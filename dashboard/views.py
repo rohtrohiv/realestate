@@ -24608,6 +24608,23 @@ def yoy_revenue_breakdown_api(request):
 			_name_to_code[r['property_name']] = r['property_number']
 			_kpi_curr[r['property_name']] = float(r['total_rental_income'] or 0)
 
+	# Fallback: if KPI didn't map properties (current month), get codes from SOT
+	_is_current_rev_month = (_kpi_month_end.year == date.today().year and _kpi_month_end.month == date.today().month)
+	_unmapped = [n for n in prop_names if n not in _name_to_code]
+	if _unmapped and _is_current_rev_month:
+		try:
+			_um_ph = ','.join(['%s'] * len(_unmapped))
+			with connection.cursor() as _sot_cur:
+				_sot_cur.execute(f"""
+					SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth
+					WHERE community_name IN ({_um_ph}) AND is_current_flag = 'Y'
+				""", _unmapped)
+				for _sn, _sc in _sot_cur.fetchall():
+					if _sn and _sc:
+						_name_to_code[_sn] = int(_sc)
+		except Exception:
+			pass
+
 	_kpi_prior = {}
 	for r in kpi_qs.filter(enddateofmonth=_kpi_py_end, property_name__in=prop_names).values('property_name', 'total_rental_income'):
 		if r['property_name']:
@@ -24623,11 +24640,142 @@ def yoy_revenue_breakdown_api(request):
 		_kpi_curr, _kpi_prior, code_to_name,
 	)
 
+	# If current month and GL view has no data, fall back to IncomeStatementActual
+	_all_curr_zero = _is_current_rev_month and all(
+		all(l.get('current', 0) == 0 for l in s.get('lines', []))
+		for s in sections
+	) if sections else _is_current_rev_month
+	if _all_curr_zero:
+		from .models import IncomeStatementActual
+		_isa_sections = []
+		# Prior year from analytics view (more reliable for older data)
+		_analytics_prior = {}
+		_expanded_numbers = list(prop_numbers)
+		_expanded_code_to_name = dict(code_to_name)
+		try:
+			with connection.cursor() as _rc:
+				_rc.execute("""
+					SELECT property_code, recap FROM web_ai.vw_property_source_of_truth
+					WHERE recap IS NOT NULL AND recap != '' AND property_code IS NOT NULL
+				""")
+				_recap_fwd = {}
+				for _nc, _oc in _rc.fetchall():
+					try: _recap_fwd[int(_nc)] = int(_oc)
+					except: pass
+			for pn in list(prop_numbers):
+				old = _recap_fwd.get(pn)
+				if old and old not in _expanded_numbers:
+					_expanded_numbers.append(old)
+					_expanded_code_to_name[old] = code_to_name.get(pn, '')
+		except Exception:
+			pass
+		if _expanded_numbers:
+			try:
+				_excluded_sections = (
+					'Operating Expense','Operating Revenue','Income',
+					'Rental Income','Other Income','Capital Expenditures',
+					'Payroll & Benefits','General & Administrative','Management Fee',
+					'Marketing','Contract Services','Repair & Maintenance',
+					'Turnover Expense','Utility Expense','Insurance & Taxes',
+					'Interest Expense','Partnership & Other Expenses'
+				)
+				_sec_ph = ','.join(['%s'] * len(_excluded_sections))
+				with connection.cursor() as _apc:
+					_apc.execute(f"""
+						SELECT property_number, category_name, income_values
+						FROM analytics.vw_bi_fact_income_budget_statements
+						WHERE property_number = ANY(%s) AND month_end_date = %s
+						AND category_name ~ '^[4]'
+						AND (income_values IS NOT NULL AND income_values != '$0.00')
+						AND category_name !~ '^Total ' AND category_name !~ '^Net '
+						AND category_name NOT IN ({_sec_ph})
+					""", [_expanded_numbers, _kpi_py_end] + list(_excluded_sections))
+					for _pn, _cn, _iv in _apc.fetchall():
+						_kn = _expanded_code_to_name.get(_pn)
+						if _kn and _iv:
+							_acct = _cn.split(' - ', 1)[1].strip() if ' - ' in _cn else _cn
+							_v = _iv.strip().replace(',','').replace('$','').replace(' ','')
+							if _v.startswith('(') and _v.endswith(')'): _v = '-' + _v[1:-1]
+							try: _analytics_prior[(_kn, _acct)] = _analytics_prior.get((_kn, _acct), 0) + float(_v)
+							except: pass
+			except Exception:
+				pass
+		for pname in prop_names:
+			_isa_curr_qs = IncomeStatementActual.objects.filter(
+				property_name=pname, year=year, month=month,
+				category='Income', is_summary_line=False,
+			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code')
+			_isa_prior_map = {}
+			for (pn, cn), amt in _analytics_prior.items():
+				if pn == pname:
+					_isa_prior_map[cn] = amt
+			if not _isa_prior_map:
+				_isa_prior_qs = IncomeStatementActual.objects.filter(
+					property_name=pname, year=py_year, month=month,
+					category='Income', is_summary_line=False,
+				).exclude(amount__isnull=True).exclude(amount=0)
+				for r in _isa_prior_qs:
+					_isa_prior_map[r.account_name] = _isa_prior_map.get(r.account_name, 0) + float(r.amount or 0)
+			lines = []
+			curr_total = 0
+			_curr_acct_names = set()
+			for r in _isa_curr_qs:
+				amt = float(r.amount or 0)
+				curr_total += amt
+				_curr_acct_names.add(r.account_name)
+				prior = _isa_prior_map.get(r.account_name, 0)
+				yoy_pct = round((amt - prior) / abs(prior) * 100, 2) if abs(prior) >= 500 else None
+				lines.append({
+					'account_code': r.account_code or '',
+					'account': r.account_name or '',
+					'current': round(amt),
+					'prior': round(prior),
+					'budget': 0,
+					'yoy_pct': yoy_pct,
+					'budget_var_pct': None,
+					'pct_of_total': None,
+					'contribution': None,
+				})
+			# Add prior-year accounts with no current activity
+			for acct_name, prior_amt in sorted(_isa_prior_map.items()):
+				if acct_name not in _curr_acct_names:
+					# Suppress YoY % for MTD — account may not have posted yet
+					yoy_pct = None if _is_current_rev_month else (-100.0 if prior_amt > 0 else (100.0 if prior_amt < 0 else None))
+					lines.append({
+						'account_code': '',
+						'account': acct_name,
+						'current': 0,
+						'prior': round(prior_amt),
+						'budget': 0,
+						'yoy_pct': yoy_pct,
+						'budget_var_pct': None,
+						'pct_of_total': None,
+						'contribution': None,
+					})
+			prior_total = sum(v for v in _isa_prior_map.values())
+			total_change = curr_total - prior_total
+			if curr_total:
+				for l in lines:
+					l['pct_of_total'] = round(l['current'] / curr_total * 100, 1) if l['current'] else None
+					line_change = l['current'] - l['prior']
+					l['contribution'] = round(line_change / total_change * 100, 1) if total_change else None
+			yoy_total = round((curr_total - prior_total) / abs(prior_total) * 100, 2) if prior_total else None
+			_isa_sections.append({
+				'property': pname,
+				'curr_total': round(curr_total),
+				'prior_total': round(prior_total),
+				'yoy_total': yoy_total,
+				'lines': lines,
+			})
+		if _isa_sections and any(s['lines'] for s in _isa_sections):
+			sections = _isa_sections
+
 	return JsonResponse({
 		'sections': sections,
 		'month': f'{month:02d}/{year}',
 		'prior_month': f'{month:02d}/{py_year}',
 		'count': sum(len(s['lines']) for s in sections),
+		'is_mtd': _is_current_rev_month,
 	})
 
 
@@ -24828,29 +24976,30 @@ def yoy_expense_breakdown_api(request):
 					'pct_of_total': None,
 					'contribution': None,
 				})
-			# Add prior-year lines that don't exist in current month (only for completed months)
-			if not _is_current_expense_month:
-				_curr_names = set(r.account_name for r in _isa_curr_qs)
-				for acct_name, prior_amt in _isa_prior_map.items():
-					if acct_name not in _curr_names:
-						budget = _budget_map.get(acct_name, 0)
-						lines.append({
-							'account_code': '',
-							'account': acct_name,
-							'current': 0,
-							'prior': round(prior_amt),
-							'budget': round(budget),
-							'yoy_pct': -100.0 if prior_amt > 0 else None,
-							'budget_var_pct': None,
-							'pct_of_total': None,
-							'contribution': None,
-						})
+			# Add prior-year lines that don't exist in current month
+			_curr_names = set(r.account_name for r in _isa_curr_qs)
+			for acct_name, prior_amt in _isa_prior_map.items():
+				if acct_name not in _curr_names:
+					budget = _budget_map.get(acct_name, 0)
+					lines.append({
+						'account_code': '',
+						'account': acct_name,
+						'current': 0,
+						'prior': round(prior_amt),
+						'budget': round(budget),
+						'yoy_pct': None if _is_current_expense_month else (-100.0 if prior_amt > 0 else None),
+						'budget_var_pct': None,
+						'pct_of_total': None,
+						'contribution': None,
+					})
 			# Compute pct_of_total and contribution
 			prior_total = sum(v for v in _isa_prior_map.values())
+			total_change = curr_total - prior_total
 			if curr_total:
 				for l in lines:
 					l['pct_of_total'] = round(l['current'] / curr_total * 100, 1) if l['current'] else None
-					l['contribution'] = round((l['current'] - l['prior']) / abs(prior_total) * 100, 1) if prior_total else None
+					line_change = l['current'] - l['prior']
+					l['contribution'] = round(line_change / total_change * 100, 1) if total_change else None
 			yoy_total = round((curr_total - prior_total) / abs(prior_total) * 100, 2) if prior_total else None
 			budget_total = sum(v for v in _budget_map.values())
 			budget_var_total = round((curr_total - budget_total) / abs(budget_total) * 100, 1) if budget_total else None

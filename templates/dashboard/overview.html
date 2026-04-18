@@ -3569,7 +3569,7 @@ function renderOvSnapshotTable(rows) {
     var isDelinquency = _ovSnapCurrentKey === 'delinquency';
     var isServiceReq = _ovSnapCurrentKey === 'service_requests';
     var isTurnTime = _ovSnapCurrentKey === 'avg_turn_time';
-    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy' || isRevenue || isExpense || isExposure || isDelinquency || isServiceReq || isTurnTime;
+    var hasUnitDrill = _ovSnapCurrentKey === 'total_units' || _ovSnapCurrentKey === 'occupancy' || isRevenue || isExpense || isExposure || isDelinquency || isServiceReq || isTurnTime || _ovSnapCurrentKey === 'yoy_operating_revenue' || _ovSnapCurrentKey === 'yoy_expense';
     var drillFn = '';
     if (hasExpirations) drillFn = 'drillRenewalUnits(\'' + eName + '\',' + (r.expirations||0) + ')';
     else if (isTradeOut) drillFn = 'drillTradeOutLeases(\'' + eName + '\')';
@@ -4764,7 +4764,9 @@ function _drillYorRevenueDetail(names) {
   var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
   document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 YoY Revenue Breakdown';
   document.getElementById('ov-unit-detail-count').textContent = '';
+  document.getElementById('toLeaseActions').style.display = 'inline';
   _clearDetailModes();
+  window._revenueBreakdownMode = true;
   panel.style.display = 'block';
   loading.style.display = 'block';
   body.innerHTML = '';
@@ -4790,14 +4792,16 @@ function _drillYorRevenueDetail(names) {
         return sign + '$' + abs.toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 0});
       }
 
+      var _isMtd = !!data.is_mtd;
       var html = '';
       data.sections.forEach(function(sec, si) {
         if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
         html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+        if (_isMtd) html += '<div style="font-size:11px;color:#92400E;font-style:italic;margin-bottom:8px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;">Current month is MTD \u2014 some accounts may appear as $0 because they have not posted yet.</div>';
         html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
         html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
         html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Account</th>';
-        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')</th>';
+        html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Current (' + data.month + ')' + (_isMtd ? ' MTD' : '') + '</th>';
         html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">Prior (' + data.prior_month + ')</th>';
         html += '<th style="text-align:right;padding:6px 8px;color:#6D6A63;">YoY %</th>';
         html += '</tr></thead><tbody>';

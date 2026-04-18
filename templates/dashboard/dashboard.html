@@ -5633,6 +5633,15 @@ function _dbDrillYorRevenue(names, asOf) {
     var loading = document.getElementById('db-unit-detail-loading');
     var body = document.getElementById('db-unit-detail-body');
     var countEl = document.getElementById('db-unit-detail-count');
+    var titleEl = document.getElementById('db-unit-detail-title');
+
+    panel.style.display = 'block';
+    loading.style.display = 'block';
+    body.innerHTML = '';
+    countEl.textContent = '';
+    document.getElementById('dbDetailActions').style.display = 'none';
+    titleEl.textContent = (names.length === 1 ? names[0] : names.length + ' Communities') + ' \u2014 YoY Revenue';
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 
     var qs = names.map(function(n) { return 'property_name=' + encodeURIComponent(n); }).join('&');
     if (asOf) qs += '&as_of=' + asOf;
@@ -5649,6 +5658,7 @@ function _dbDrillYorRevenue(names, asOf) {
             }
             countEl.textContent = data.count + ' line items \u00B7 Current: ' + data.month + ' \u00B7 Prior: ' + data.prior_month;
 
+            var _isMtd = !!data.is_mtd;
             function _fmt(v) {
                 if (v === 0) return '$0';
                 var abs = Math.abs(v);
@@ -5660,6 +5670,7 @@ function _dbDrillYorRevenue(names, asOf) {
             data.sections.forEach(function(sec, si) {
                 if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
                 html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                if (_isMtd) html += '<div style="font-size:11px;color:#92400E;font-style:italic;margin-bottom:8px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;">Current month is MTD \u2014 some accounts may appear as $0 because they have not posted yet.</div>';
                 html += '<table style="width:100%;border-collapse:collapse;font-size:12px;">';
                 html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
                 html += '<th style="text-align:left;padding:6px 8px;color:#6D6A63;">Account</th>';
