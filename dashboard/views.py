@@ -19289,6 +19289,22 @@ def property_snapshots_api(request, _as_of_date=None):
 		_prop_total_units = {}
 		_prop_occupied_units = {}
 		_prop_occupancy_pct = {}
+		# name -> current SOT property_code (bypasses recap remapping).
+		# Used when a code needs to match what's in management_fee_collected
+		# and other downstream tables that key by the CURRENT SOT code.
+		_name_to_sot_code = {}
+		try:
+			with connection.cursor() as _sot_code_cur:
+				_sot_code_cur.execute('''
+					SELECT community_name, CAST(property_code AS INTEGER)
+					FROM web_ai.vw_property_source_of_truth
+					WHERE is_current_flag = 'Y' AND community_name IS NOT NULL
+				''')
+				for _sn, _sc in _sot_code_cur.fetchall():
+					if _sn:
+						_name_to_sot_code[_sn.strip()] = _sc
+		except Exception:
+			pass
 		if rows:
 			exp, deli, rc, sr, att, rev, opex = [], [], [], [], [], [], []
 			try:
@@ -19333,6 +19349,10 @@ def property_snapshots_api(request, _as_of_date=None):
 				if not name:
 					continue
 				_name_to_code[name] = pcode
+				# For delinquency display: prefer current SOT code over recap-remapped.
+				# Otherwise re-acquired properties (Fusion, Town Center, etc.) show the
+				# historical/phantom code instead of their current active code.
+				_deli_disp_code = _name_to_sot_code.get(name.strip(), pcode)
 				_total = _prop_total_units.get(name, 0)
 				_exp_raw = float(r['exposure']) if r['exposure'] is not None else 0
 				_exp_val = round(_exp_raw * 100, 2)
@@ -19340,7 +19360,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				exp.append({'name': name, 'code': pcode, 'value': _exp_val,
 							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
 				_deli_raw = float(r['delinquency']) if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1 else 0
-				deli.append({'name': name, 'code': pcode, 'value': round(_deli_raw * 100, 2)})
+				deli.append({'name': name, 'code': _deli_disp_code, 'value': round(_deli_raw * 100, 2)})
 				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
 				att.append({'name': name, 'code': pcode, 'value': round(float(r['average_turn_time'] or 0), 1)})
 				if r['total_rental_income'] is not None:
