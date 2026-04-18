@@ -19784,24 +19784,28 @@ def property_snapshots_api(request, _as_of_date=None):
 						})
 
 			# ── Enrich with collections data for the same fiscal period ──
-			# Look up per-property latest collected_amount from management_fee_collected
-			# so the snapshot modal can show Collections | Delinq Balance | Delinq %
-			_del_coll_map = {}  # property_code -> collected_amount
+			# Look up per-property latest collected_amount from management_fee_collected.
+			# Join by property_name against SOT to get the CURRENT SOT code — bypassing
+			# the recap_map which (for Fusion/Town Center and similar re-acquisitions)
+			# remaps current codes to historical codes that have no collections data.
+			_del_coll_map = {}  # row_code -> collected_amount
 			try:
-				_del_codes = list({r['code'] for r in _del_rows if r['code']})
-				if _del_codes:
-					# Determine fiscal period from the delinquency data's period
-					# (already resolved above as _del_period_sql result)
+				_del_names_for_coll = [r['name'] for r in _del_rows if r.get('name')]
+				if _del_names_for_coll:
 					_del_fp_for_coll = None
 					if _as_of_date:
 						_del_fp_for_coll = f'{_as_of_date.month:02d}{_as_of_date.year}'
 					else:
 						_del_fp_for_coll = f'{date.today().month:02d}{date.today().year}'
-					_dc_ph = ','.join(['%s'] * len(_del_codes))
+					_nm_ph = ','.join(['%s'] * len(_del_names_for_coll))
 					with connection.cursor() as _dc_cur:
+						# Join drill-through property names to current SOT codes,
+						# then to management_fee_collected by the current SOT code.
 						_dc_cur.execute(f'''
-							SELECT c.property_code, c.collected_amount
-							FROM web_ai.management_fee_collected c
+							SELECT sot.community_name, SUM(c.collected_amount) AS collected
+							FROM web_ai.vw_property_source_of_truth sot
+							INNER JOIN web_ai.management_fee_collected c
+							       ON c.property_code = CAST(sot.property_code AS INTEGER)
 							INNER JOIN (
 								SELECT property_code, MAX(report_date) AS max_date
 								FROM web_ai.management_fee_collected
@@ -19810,11 +19814,18 @@ def property_snapshots_api(request, _as_of_date=None):
 							) latest ON c.property_code = latest.property_code
 							       AND c.report_date = latest.max_date
 							       AND c.fiscal_period = %s
-							WHERE c.property_code IN ({_dc_ph})
-						''', [_del_fp_for_coll, _del_fp_for_coll] + _del_codes)
-						for _dc_code, _dc_amt in _dc_cur.fetchall():
-							if _dc_amt is not None:
-								_del_coll_map[int(_dc_code)] = round(float(_dc_amt), 2)
+							WHERE sot.is_current_flag = 'Y'
+							  AND sot.community_name IN ({_nm_ph})
+							GROUP BY sot.community_name
+						''', [_del_fp_for_coll, _del_fp_for_coll] + _del_names_for_coll)
+						_name_coll = {}
+						for _cname, _cval in _dc_cur.fetchall():
+							if _cname and _cval is not None:
+								_name_coll[_cname.strip()] = round(float(_cval), 2)
+						for _dr in _del_rows:
+							_dr_name = (_dr.get('name') or '').strip()
+							if _dr_name in _name_coll:
+								_del_coll_map[_dr.get('code')] = _name_coll[_dr_name]
 			except Exception as _dc_exc:
 				logger.warning(f'[SNAPSHOT] Collections lookup for delinquency failed: {_dc_exc}')
 
