@@ -19731,14 +19731,14 @@ def property_snapshots_api(request, _as_of_date=None):
 	except Exception as _sr_exc:
 		print(f'Service request monthly override failed: {_sr_exc}')
 
-	# ── Override delinquency with SUM(total_delinquent) from drill-through ──
-	# Exclude applicants — only current residents and prior residents count toward
-	# the delinquency KPI. NTV (Notice to Vacate) and Misc. Income are retained.
+	# ── Override delinquency from drill-through ──
+	# Delinquency = 31+ days past due (exclude current 0-30 bucket, which is
+	# just the normal rent billing cycle, not actually delinquent).
 	try:
 		_del_where = [
 			"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
-			'total_delinquent::numeric > 0',
-			"delinquency_status NOT IN ('Applicant', 'Former applicant')",
+			'(COALESCE("30-60 Days"::numeric,0) + COALESCE("60-90 Days"::numeric,0) '
+			'+ COALESCE("90 plus days"::numeric,0)) > 0',
 		]
 		_del_params = []
 		if allowed_property_names is not None:
@@ -19773,8 +19773,12 @@ def property_snapshots_api(request, _as_of_date=None):
 			)
 			_del_params_final = _del_params
 		with connection.cursor() as _cur:
+			# "value" = 31+ days total (the delinquency figure). 0-30 still
+			# returned for display but not counted as delinquent.
 			_cur.execute(
-				f'SELECT community_name AS property_name, SUM(total_delinquent::numeric),'
+				f'SELECT community_name AS property_name,'
+				f' SUM(COALESCE("30-60 Days"::numeric,0) + COALESCE("60-90 Days"::numeric,0) '
+				f'   + COALESCE("90 plus days"::numeric,0)),'
 				f' COUNT(DISTINCT unit_number),'
 				f' SUM("0-30 Days"::numeric), SUM("30-60 Days"::numeric),'
 				f' SUM("60-90 Days"::numeric), SUM("90 plus days"::numeric)'
@@ -23784,12 +23788,14 @@ def delinquency_detail_api(request):
 		closest = cur.fetchone()[0]
 
 		# Get delinquent units aggregated at unit level from the SAME view.
-		# Exclude applicants — only current / prior residents count toward delinquency.
+		# total_delinquent column = 31+ days only (matches the card definition).
 		cur.execute("""
 			SELECT unit_number,
 				MAX("Unit_Number/Name") AS name,
 				MAX(delinquency_status) AS status,
-				SUM(total_delinquent::numeric) AS total_delinquent,
+				SUM(COALESCE("30-60 Days"::numeric,0)
+				    + COALESCE("60-90 Days"::numeric,0)
+				    + COALESCE("90 plus days"::numeric,0)) AS total_delinquent,
 				SUM("0-30 Days"::numeric) AS current_amt,
 				SUM("30-60 Days"::numeric) AS d30,
 				SUM("60-90 Days"::numeric) AS d60,
@@ -23797,9 +23803,13 @@ def delinquency_detail_api(request):
 			FROM web_ai.delinquency_drill_through
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			  AND total_delinquent IS NOT NULL
-			  AND delinquency_status NOT IN ('Applicant', 'Former applicant')
 			GROUP BY unit_number
-			ORDER BY SUM(total_delinquent::numeric) DESC
+			HAVING SUM(COALESCE("30-60 Days"::numeric,0)
+			         + COALESCE("60-90 Days"::numeric,0)
+			         + COALESCE("90 plus days"::numeric,0)) > 0
+			ORDER BY SUM(COALESCE("30-60 Days"::numeric,0)
+			           + COALESCE("60-90 Days"::numeric,0)
+			           + COALESCE("90 plus days"::numeric,0)) DESC
 		""", [prop_name, _fiscal_period])
 
 		def _parse_money(val):
@@ -29852,12 +29862,7 @@ def overview_page(request):
 	try:
 		if _skip_live_enrichment:
 			raise Exception('Skip')
-		# Exclude applicants — delinquency KPI only counts current / prior residents
-		_del_clauses = [
-			"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
-			'total_delinquent IS NOT NULL',
-			"delinquency_status NOT IN ('Applicant', 'Former applicant')",
-		]
+		_del_clauses = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'", 'total_delinquent IS NOT NULL']
 		_del_params = []
 		if allowed_property_names is not None:
 			if allowed_property_names:
@@ -29873,7 +29878,15 @@ def overview_page(request):
 				_del_clauses.append('1=0')
 		_del_w = ' WHERE ' + ' AND '.join(_del_clauses)
 		with connection.cursor() as _cur:
-			_cur.execute(f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through{_del_w}', _del_params)
+			# Delinquency = 31+ days past due.  Current rent (0-30 days) is not
+			# treated as delinquent because it's the normal billing cycle.
+			_cur.execute(
+				'SELECT SUM(COALESCE("30-60 Days"::numeric,0) '
+				'+ COALESCE("60-90 Days"::numeric,0) '
+				'+ COALESCE("90 plus days"::numeric,0)) '
+				f'FROM web_ai.delinquency_drill_through{_del_w}',
+				_del_params,
+			)
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None:
 				_amt = float(_row[0])
@@ -29917,11 +29930,9 @@ def overview_page(request):
 			# Use _active_props.names (not bare RLS vars) so the numerator matches
 			# the denominator's property set — including state filter if applied.
 			if _delinquency_balance_raw is None and _collections_total:
-				# Exclude applicants — delinquency KPI only counts current / prior residents
 				_hist_del_clauses = [
 					"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
 					'total_delinquent IS NOT NULL',
-					"delinquency_status NOT IN ('Applicant', 'Former applicant')",
 					'"Fiscal As Of month Year" = %s',
 				]
 				_hist_del_params = [_del_fp]
@@ -29931,8 +29942,12 @@ def overview_page(request):
 					_hist_del_params.extend(_ap_names)
 				_hist_del_w = ' WHERE ' + ' AND '.join(_hist_del_clauses)
 				with connection.cursor() as _hist_cur:
+					# Delinquency = 31+ days past due (exclude current 0-30 bucket)
 					_hist_cur.execute(
-						f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through{_hist_del_w}',
+						'SELECT SUM(COALESCE("30-60 Days"::numeric,0) '
+						'+ COALESCE("60-90 Days"::numeric,0) '
+						'+ COALESCE("90 plus days"::numeric,0)) '
+						f'FROM web_ai.delinquency_drill_through{_hist_del_w}',
 						_hist_del_params,
 					)
 					_hist_row = _hist_cur.fetchone()
