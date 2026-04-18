@@ -23848,27 +23848,29 @@ def rent_sqft_detail_api(request):
 		"""
 		_sql_params = [property_name]
 	else:
-		# ── Historical: dim_unit + fact_lease for resident/status + vw_fact_lease_all_units for rents ──
+		# ── Historical: dim_unit + fact_lease for rents/resident/status at as_of date ──
+		# Note: unit-level effective rent is not available historically; using
+		# fact_lease.lease_rent for both eff and gross as best available data.
 		sql = """
 			SELECT du.unit_number,
 			       du.floor_plan,
 			       du.sqft,
 			       du.number_of_bedrooms,
-			       au.effective_rent::numeric AS eff_rent,
-			       au.lease_rent::numeric AS gross_rent,
-			       au.market_rent::numeric AS mkt_rent,
+			       fl.lease_rent::numeric AS eff_rent,
+			       fl.lease_rent::numeric AS gross_rent,
+			       fl.market_plus_addl::numeric AS mkt_rent,
 			       CASE WHEN fl.lease_rent IS NOT NULL THEN fl.occupancy_status ELSE 'Vacant' END AS status,
 			       fl.household_name,
 			       fl.lease_start_date,
 			       fl.lease_end_date,
-			       CASE WHEN du.sqft > 0 AND au.effective_rent IS NOT NULL
-			            THEN ROUND(au.effective_rent::numeric / du.sqft, 2) END AS eff_per_sqft,
-			       CASE WHEN du.sqft > 0 AND au.lease_rent IS NOT NULL
-			            THEN ROUND(au.lease_rent::numeric / du.sqft, 2) END AS gross_per_sqft,
+			       CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL
+			            THEN ROUND(fl.lease_rent::numeric / du.sqft, 2) END AS eff_per_sqft,
+			       CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL
+			            THEN ROUND(fl.lease_rent::numeric / du.sqft, 2) END AS gross_per_sqft,
 			       fl.household_name AS drill_resident
 			FROM analytics.dim_unit du
 			LEFT JOIN LATERAL (
-			    SELECT f.lease_rent, f.household_name,
+			    SELECT f.lease_rent, f.market_plus_addl, f.household_name,
 			           f.lease_start_date, f.lease_end_date, f.occupancy_status
 			    FROM analytics.fact_lease f
 			    WHERE f.site_id_property_unit_number = du.site_id_property_unit_number
@@ -23879,13 +23881,6 @@ def rent_sqft_detail_api(request):
 			    ORDER BY f.lease_start_date DESC
 			    LIMIT 1
 			) fl ON true
-			LEFT JOIN LATERAL (
-			    SELECT a.effective_rent, a.lease_rent, a.market_rent
-			    FROM web_ai.vw_fact_lease_all_units a
-			    WHERE a.site_id_property_unit_number = du.site_id_property_unit_number
-			    ORDER BY a.insert_date DESC
-			    LIMIT 1
-			) au ON true
 			WHERE du.property_name = %s
 			ORDER BY du.unit_number
 		"""
