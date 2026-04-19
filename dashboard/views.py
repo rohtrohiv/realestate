@@ -329,6 +329,30 @@ def _get_insights_subheader(request=None):
 		except Exception as _sot_exc:
 			print(f'[SUBHEADER] SOT override failed: {_sot_exc}')
 
+		# Remap any old recap codes to current codes for display. The KPI snapshot
+		# table stores per-property data under whatever code the ingestion pipeline
+		# emitted, which may be the historical alias for properties whose pipeline
+		# hasn't been updated post-recap (Sundance 131, Fenwick 328, Carrington 329,
+		# Ocio 351, Coronado 711, etc.). Fusion shows 403 because its pipeline IS
+		# using the new code; the rest need remap here so the UI is consistent.
+		_final_comm_list = _sot_community_list if _sot_community_list is not None else community_list
+		try:
+			from .property_utils import _load_recap_map
+			_sub_recap_map, _, _ = _load_recap_map()
+			if _sub_recap_map and _final_comm_list:
+				for _entry in _final_comm_list:
+					_pn = _entry.get('property_number')
+					if _pn is None:
+						continue
+					try:
+						_pn_int = int(_pn)
+					except (ValueError, TypeError):
+						continue
+					if _pn_int in _sub_recap_map:
+						_entry['property_number'] = _sub_recap_map[_pn_int]
+		except Exception as _remap_exc:
+			print(f'[SUBHEADER] recap remap failed: {_remap_exc}')
+
 		return {
 			'insights_communities': _sot_count if _sot_count is not None else (agg.get('props') or 0),
 			'insights_units': _sot_units if _sot_units is not None else (agg.get('units') or 0),
@@ -336,7 +360,7 @@ def _get_insights_subheader(request=None):
 			'insights_as_of_full': display_date.strftime('%m-%d-%Y') if display_date else '',
 			'insights_as_of_options': [{'value': d.strftime('%Y-%m-%d'), 'label': d.strftime('%b %Y')} for d in available_dates],
 			'insights_selected_as_of': selected_as_of.strftime('%Y-%m-%d') if selected_as_of else '',
-			'insights_community_list': _sot_community_list if _sot_community_list is not None else community_list,
+			'insights_community_list': _final_comm_list,
 			'insights_period_from_filter': _period_from_filter,
 		}
 	except Exception as e:
