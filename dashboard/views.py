@@ -20134,8 +20134,11 @@ def property_snapshots_api(request, _as_of_date=None):
 							_exp_name_code[_kr['property_name']] = _exp_recap_map.get(_kr['property_number'], _kr['property_number'])
 				except Exception:
 					pass
-				# Build set of valid property names from KPI data for the selected period
-				_kpi_names = set(_name_to_code.keys()) if _name_to_code else None
+				# Active-property gate: SOT names (canonical), not KPI-row presence.
+				# Using _kpi_names silently zeroed out exposed units at properties that
+				# were SOT-active but lacked a KPI row yet (e.g., Olympus by the Sea,
+				# Palmilla). Card and modal now use the same active set.
+				_active_names = set((_snap_active.names or {}).values()) if _snap_active else None
 				exp_rows = []
 				for _row in cur.fetchall():
 					name, total, vacant, ntv = _row[0], _row[1], _row[2], _row[3]
@@ -20144,8 +20147,7 @@ def property_snapshots_api(request, _as_of_date=None):
 						continue
 					if not _viewing_current_month and name in _sold_names:
 						continue
-					# Only include properties that are in the KPI data for the selected period
-					if _kpi_names and name not in _kpi_names:
+					if _active_names and name not in _active_names:
 						continue
 					exp_pct = round((((vacant or 0) + (ntv or 0) + (expiring or 0)) / total) * 100, 2)
 					exp_rows.append({
@@ -20153,9 +20155,8 @@ def property_snapshots_api(request, _as_of_date=None):
 						'vacant': int(vacant or 0), 'ntv': int(ntv or 0),
 						'expiring': int(expiring or 0), 'total': int(total),
 					})
-			# Fill in active properties that had no rows in the drill-through (0% exposure)
-			# Only fill properties that have real unit counts (from snapshot); skip those
-			# with no units in the system to avoid padding the recap with zeros.
+			# Fill in SOT-active properties genuinely absent from the drill-through
+			# (brand-new onboarded properties with no units in the live MV yet).
 			_exp_names_seen = set(r['name'] for r in exp_rows)
 			_fill_source = _snap_active.names if _snap_active else _name_to_code
 			if _fill_source:
