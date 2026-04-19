@@ -84,21 +84,39 @@ dim_unit AS (
                 ELSE '$ ' || amenties_cost::text END AS amenities_formatted
     FROM analytics.vw_bi_dim_unit
 ),
+-- recap_current: per-community resolver that is INDEPENDENT of the direction
+-- of property_id vs property_mapped_id in dim_map_recap_finincials_property.
+-- The raw table uses inconsistent semantics across rows (for some communities
+-- property_id is the current code, for others it is the historical alias).
+-- Truth comes from sold_date: the row(s) with sold_date IS NULL belong to the
+-- currently-owned tenure. Town Center has two such rows (parallel aliases,
+-- no historical transition); tiebreak on smallest property_id to match
+-- vw_property_source_of_truth's canonical code.
+recap_current AS (
+    SELECT property_id, property_name,
+           FIRST_VALUE(property_id) OVER (
+               PARTITION BY property_name
+               ORDER BY CASE WHEN sold_date IS NULL THEN 0 ELSE 1 END, property_id
+           ) AS current_property_id
+    FROM analytics.dim_map_recap_finincials_property
+    WHERE property_name IS NOT NULL
+),
 dim_info_property_base AS (
     SELECT COALESCE(m.property_mapped_id, vw.property_code) AS property_code_join,
            vw.property_code, vw.community_name, vw.equity_partner,
            vw.regional_vp_sr_vp AS "Regional VP  | Sr. VP",
            vw.regional_area_manager, vw.business_manager,
-           CASE WHEN vw.property_code = 328 THEN '348-' || vw.community_name::text
-                WHEN vw.property_code = 142 THEN '143-' || vw.community_name::text
-                WHEN vw.property_code = 329 THEN '345-' || vw.community_name::text
-                WHEN vw.property_code = 351 THEN '369-' || vw.community_name::text
-                ELSE (vw.property_code || '-'::text) || vw.community_name::text END AS property_code_with_community_name,
+           -- Display string: collapse any alias/historical code to the current
+           -- property_id via recap_current. Falls back to vw.property_code for
+           -- non-recap properties (rc is NULL for them).
+           (COALESCE(rc.current_property_id, vw.property_code)::text || '-' || vw.community_name::text) AS property_code_with_community_name,
            row_number() OVER (PARTITION BY COALESCE(m.property_mapped_id, vw.property_code)
                ORDER BY CASE WHEN m.property_mapped_id IS NOT NULL THEN 0 ELSE 1 END, vw.property_code) AS rn
     FROM web_ai.vw_property_source_of_truth vw
     LEFT JOIN analytics.dim_map_recap_finincials_property m
       ON vw.property_code = m.property_id AND m.property_mapped_id <> m.property_id
+    LEFT JOIN recap_current rc
+      ON vw.property_code = rc.property_id
     WHERE vw.property_code IS NOT NULL
 ),
 dim_info_property AS (

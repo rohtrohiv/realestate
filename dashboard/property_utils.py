@@ -192,10 +192,29 @@ def _deserialize_active_props(d: dict) -> 'ActivePropertySet':
 def _load_recap_map() -> Tuple[Dict[int, int], Dict[int, int], Dict[int, str]]:
     """Load recap mapping from web_ai.map_recap_finincials_property.
 
+    The source table's property_id vs property_mapped_id direction is
+    INCONSISTENT across rows — for some communities (Sundance, Fenwick,
+    Carrington, Falcon, Ocio, Coronado) property_id is the current code and
+    property_mapped_id is the historical alias, while for others (Fusion,
+    Midtown, 7th Street, Las Colinas, Tacara, Davis, Woodbridge, Carrollton,
+    Boulevard, Town Center) the direction is flipped. Previously this loader
+    trusted property_id = new, which produced a reversed map for ~half the
+    recapped properties and caused old codes to surface in the UI.
+
+    Correct resolution per community: the row with sold_date IS NULL is the
+    currently-owned tenure, so its property_id is the canonical (new) code;
+    every other row's property_id is a historical alias mapping to it.
+
+    Town Center is the ambiguous case (two rows with sold_date IS NULL, no
+    historical transition — 12001 is a parallel Yardi alias for 120). The
+    tiebreaker picks the numerically smaller property_id, which matches the
+    code present in vw_property_source_of_truth.
+
     Returns (recap_map, recap_reverse, recap_names):
-        recap_map    : old_mapped_id -> new_property_id
-        recap_reverse: new_property_id -> old_mapped_id
-        recap_names  : new_property_id -> property_name
+        recap_map    : alias_id -> current_property_id
+        recap_reverse: current_property_id -> alias_id (one of them if
+                       multiple aliases; used for historical data fan-out)
+        recap_names  : current_property_id -> property_name
     """
     recap_map: Dict[int, int] = {}
     recap_reverse: Dict[int, int] = {}
@@ -203,16 +222,26 @@ def _load_recap_map() -> Tuple[Dict[int, int], Dict[int, int], Dict[int, str]]:
     try:
         with connection.cursor() as cur:
             cur.execute(
-                "SELECT property_id, property_mapped_id, property_name "
+                "SELECT property_id, property_name, sold_date "
                 "FROM web_ai.map_recap_finincials_property "
-                "WHERE property_id != property_mapped_id"
+                "WHERE property_id IS NOT NULL AND property_name IS NOT NULL"
             )
-            for pid, mapped, pname in cur.fetchall():
-                if pid and mapped and int(pid) != int(mapped):
-                    recap_map[int(mapped)] = int(pid)
-                    recap_reverse[int(pid)] = int(mapped)
-                    if pname:
-                        recap_names[int(pid)] = pname
+            rows = cur.fetchall()
+        by_name: Dict[str, List[Tuple[int, object]]] = {}
+        for pid, pname, sold in rows:
+            by_name.setdefault(pname, []).append((int(pid), sold))
+        for pname, items in by_name.items():
+            if len(items) < 2:
+                continue  # single row = not a recap/alias
+            active = [pid for pid, sold in items if sold is None]
+            if not active:
+                continue  # fully disposed, no current code to map to
+            current_pid = min(active)  # tiebreak for Town-Center-style ambiguity
+            recap_names[current_pid] = pname
+            for pid, _sold in items:
+                if pid != current_pid:
+                    recap_map[pid] = current_pid
+                    recap_reverse[current_pid] = pid
     except Exception as exc:
         print(f'[property_utils] recap mapping load failed: {exc}')
     return recap_map, recap_reverse, recap_names

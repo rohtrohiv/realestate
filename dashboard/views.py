@@ -19752,7 +19752,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				# Fallback: use KPI table values
 				for r in rows:
 					name = r['property_name']
-					pcode = r['property_number']
+					pcode = _snap_recap_map.get(r['property_number'], r['property_number'])
 					if name and r['renewel_conversion'] is not None:
 						_rc_row = {'name': name, 'code': pcode, 'value': round(float(r['renewel_conversion']) * 100, 2)}
 						if r['expirations'] is not None:
@@ -19823,7 +19823,7 @@ def property_snapshots_api(request, _as_of_date=None):
 								WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 								AND snapshot_date = (SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis)
 							""")
-							_att_filter = {r[0]: int(r[1]) for r in _att_snap.fetchall() if r[0]}
+							_att_filter = {r[0]: _snap_recap_map.get(int(r[1]), int(r[1])) for r in _att_snap.fetchall() if r[0]}
 					except Exception:
 						pass
 				if not _att_filter:
@@ -19837,7 +19837,13 @@ def property_snapshots_api(request, _as_of_date=None):
 					if _att_filter and _pn not in _att_filter:
 						continue
 					_att_seen.add(_pn)
-					_code = _att_filter.get(_pn, _att_code or '')
+					_att_fallback = _att_code or ''
+					if _att_fallback:
+						try:
+							_att_fallback = _snap_recap_map.get(int(_att_fallback), int(_att_fallback))
+						except (ValueError, TypeError):
+							pass
+					_code = _att_filter.get(_pn, _att_fallback)
 					_att_rows.append({'name': _pn, 'code': _code, 'value': round(float(_avg), 1)})
 				# Backfill active properties with no turns (KPI fallback for historical, 0 for current)
 				if _att_filter:
@@ -19892,7 +19898,7 @@ def property_snapshots_api(request, _as_of_date=None):
 								WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
 								AND snapshot_date = (SELECT MAX(snapshot_date) FROM web_ai.olympus_lease_trend_analysis)
 							""")
-							_sr_active_names = {r[0]: int(r[1]) for r in _sr_snap.fetchall() if r[0]}
+							_sr_active_names = {r[0]: _snap_recap_map.get(int(r[1]), int(r[1])) for r in _sr_snap.fetchall() if r[0]}
 					except Exception:
 						_sr_active_names = None
 				_sr_filter = _sr_active_names if _viewing_current_month and _sr_active_names else _name_to_code

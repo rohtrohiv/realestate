@@ -443,9 +443,22 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
     except Exception:
         logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
 
-    # Exclude legacy recap codes — their new codes already represent them
-    _RECAP_LEGACY_CODES = {'328', '351', '329', '131', '142'}
-    all_prop_codes -= _RECAP_LEGACY_CODES
+    # Exclude legacy recap codes — their new codes already represent them.
+    # Sourced dynamically from web_ai.map_recap_finincials_property so new recaps
+    # are picked up without a code change.
+    try:
+        from django.db import connection as _conn
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                "SELECT DISTINCT property_mapped_id::text "
+                "FROM web_ai.map_recap_finincials_property "
+                "WHERE property_mapped_id IS NOT NULL AND property_id IS NOT NULL "
+                "AND property_mapped_id <> property_id"
+            )
+            _legacy_recap_codes = {r[0] for r in _cur.fetchall() if r[0]}
+        all_prop_codes -= _legacy_recap_codes
+    except Exception:
+        logger.warning('build_financial_data: failed to load recap legacy codes', exc_info=True)
 
     # ── 3. Get property names/units from financial tables ─────────────────
     # Some properties might not be in OlympusLeaseTrendAnalysis
