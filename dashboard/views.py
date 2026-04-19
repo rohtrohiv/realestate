@@ -3050,15 +3050,18 @@ def _fetch_total_unit_property_snapshot(filter_clauses, filter_params, metric_co
 		return []
 
 
-def _compute_exposure_8_weeks(filter_clauses, filter_params, metric_columns, total_units):
+def _compute_exposure_8_weeks(filter_clauses, filter_params, metric_columns, total_units,
+                              view_name=None, as_of_date=None):
 	if not total_units:
 		return None, None
 	unit_type_col = metric_columns.get('unit_type')
 	move_out_col = metric_columns.get('move_out_date')
 	if not unit_type_col or not move_out_col:
 		return None, None
+	view = view_name or TOTAL_UNIT_DRILL_VIEW
+	anchor = as_of_date or date.today()
 	where_sql = ' WHERE ' + ' AND '.join(filter_clauses) if filter_clauses else ''
-	cutoff = (date.today() + timedelta(days=56)).strftime('%Y-%m-%d')
+	cutoff = (anchor + timedelta(days=56)).strftime('%Y-%m-%d')
 	sql = f"""
 		SELECT
 			COUNT(*) FILTER (
@@ -3069,7 +3072,7 @@ def _compute_exposure_8_weeks(filter_clauses, filter_params, metric_columns, tot
 				WHERE {_quote_ident(unit_type_col)} = %s
 				  AND {_quote_ident(move_out_col)}::date <= %s
 			) AS ntv_not_leased
-		FROM {TOTAL_UNIT_DRILL_VIEW}
+		FROM {view}
 	{where_sql}
 	"""
 	params = [
@@ -7448,8 +7451,11 @@ def move_out_reasons_drillthrough_export(request):
 # EXPOSURE DRILL-THROUGH VIEWS
 # ============================================================================
 
-EXPOSURE_DRILL_VIEW = 'web_ai.total_unit_occupancy_drill_through'
+EXPOSURE_DRILL_VIEW = 'web_ai.exposure_drill_through_v2'
 EXPOSURE_DRILL_PAGE_SIZE = 500
+EXPOSURE_SUPPORTED_SINCE = date(2023, 6, 23)
+EXPOSURE_DEGRADED_BEFORE = date(2024, 5, 1)
+EXPOSURE_SNAPSHOT_FALLBACK_DAYS = 3
 
 EXPOSURE_FILTER_FIELDS = [
 	{'key': 'community_name', 'label': 'Community', 'keywords': ['community'], 'multi': True},
@@ -7491,6 +7497,154 @@ EXPOSURE_DATE_FIELDS = {'move_out_date', 'make_ready_date', 'Move In', 'Lease St
 EXPOSURE_PERCENTAGE_FIELDS = set()
 
 
+def _resolve_exposure_as_of(request):
+	"""Parse ?as_of=YYYY-MM-DD, clamp to the supported window, and resolve to the
+	nearest prior snapshot within EXPOSURE_SNAPSHOT_FALLBACK_DAYS.
+
+	Returns (resolved_date, requested_date, degraded_flag, has_data_flag).
+	"""
+	raw = (request.GET.get('as_of') or '').strip() if hasattr(request, 'GET') else ''
+	if raw:
+		try:
+			requested = datetime.strptime(raw, '%Y-%m-%d').date()
+		except Exception:
+			requested = date.today()
+	else:
+		requested = date.today()
+
+	if requested < EXPOSURE_SUPPORTED_SINCE:
+		requested = EXPOSURE_SUPPORTED_SINCE
+	today = date.today()
+	if requested > today:
+		requested = today
+
+	resolved = requested
+	has_data = False
+	try:
+		with connection.cursor() as cur:
+			cur.execute(
+				f"""SELECT MAX(insert_date::date) FROM {EXPOSURE_DRILL_VIEW}
+				     WHERE insert_date::date <= %s
+				       AND insert_date::date >= %s""",
+				[requested, requested - timedelta(days=EXPOSURE_SNAPSHOT_FALLBACK_DAYS)],
+			)
+			row = cur.fetchone()
+			if row and row[0]:
+				resolved = row[0]
+				has_data = True
+	except Exception as exc:
+		print('Exposure as_of resolution failed:', exc)
+
+	degraded = resolved < EXPOSURE_DEGRADED_BEFORE
+	return resolved, requested, degraded, has_data
+
+
+def _fetch_active_total_units(allowed_numbers=None, allowed_names=None, rls_active=False,
+                              active_filters=None):
+	"""Total active (non-LivCor, non-retail) unit count, from vw_bi_dim_unit joined
+	through the same recap-aware source-of-truth logic the drillthrough view uses.
+
+	Applies the same user-facing filters (community, regional manager, regional VP,
+	equity partner, floor plan) to the denominator so exposure % matches the
+	filtered view on screen. Kept separate from v2 because v2 is per-day (exposed
+	rows only) while the denominator is point-in-time active inventory.
+
+	If rls_active is True, restricts to the given property numbers/names. If
+	rls_active is True with no allowed values, returns 0 (no access).
+	"""
+	where = ["vw.equity_partner <> 'Livcor'",
+	         "vw.equity_partner IS NOT NULL",
+	         "lower(dm.floor_plan::text) NOT LIKE %s"]
+	params = ['%retail%']
+
+	if rls_active:
+		clauses = []
+		if allowed_numbers:
+			placeholders = ','.join(['%s'] * len(allowed_numbers))
+			clauses.append(f"vw.property_code IN ({placeholders})")
+			params.extend([int(n) for n in allowed_numbers])
+		if allowed_names:
+			placeholders = ','.join(['%s'] * len(allowed_names))
+			clauses.append(f"TRIM(vw.community_name::text) IN ({placeholders})")
+			params.extend([str(n).strip() for n in allowed_names])
+		if not clauses:
+			return 0
+		where.append('(' + ' OR '.join(clauses) + ')')
+
+	af = active_filters or {}
+	def _as_list(v):
+		if not v:
+			return []
+		return v if isinstance(v, list) else [v]
+
+	community_vals = [str(x).strip() for x in _as_list(af.get('community_name')) if x]
+	if community_vals:
+		# community selector values are "N-CommunityName"; the leading number
+		# is the (possibly recap-mapped) property_code. Extract and match.
+		nums, names = [], []
+		for v in community_vals:
+			m = re.match(r'^(\d+)-(.*)$', v)
+			if m:
+				nums.append(int(m.group(1)))
+				names.append(m.group(2).strip())
+			else:
+				names.append(v)
+		clauses = []
+		if nums:
+			placeholders = ','.join(['%s'] * len(nums))
+			clauses.append(
+				"COALESCE(m.property_mapped_id, split_part(dm.site_id_property_unit_number,'-',2)::int) "
+				f"IN ({placeholders})"
+			)
+			params.extend(nums)
+		if names:
+			for n in names:
+				clauses.append("TRIM(vw.community_name::text) ILIKE %s")
+				params.append(n)
+		if clauses:
+			where.append('(' + ' OR '.join(clauses) + ')')
+
+	for af_key, col_expr in [
+		('regional_area_manager', 'vw.regional_area_manager'),
+		('Regional VP  | Sr. VP', 'vw.regional_vp_sr_vp'),
+		('equity_partner', 'vw.equity_partner'),
+	]:
+		vals = [str(x).strip() for x in _as_list(af.get(af_key)) if x]
+		if vals:
+			clauses = []
+			for v in vals:
+				clauses.append(f"{col_expr}::text ILIKE %s")
+				params.append(f"%{v}%")
+			where.append('(' + ' OR '.join(clauses) + ')')
+
+	floor_plan_vals = [str(x).strip() for x in _as_list(af.get('Floor Plan')) if x]
+	if floor_plan_vals:
+		clauses = []
+		for v in floor_plan_vals:
+			clauses.append("dm.floor_plan::text ILIKE %s")
+			params.append(f"%{v}%")
+		where.append('(' + ' OR '.join(clauses) + ')')
+
+	sql = (
+		"SELECT COUNT(DISTINCT dm.site_id_property_unit_number) "
+		"FROM analytics.vw_bi_dim_unit dm "
+		"LEFT JOIN analytics.dim_map_recap_finincials_property m "
+		"  ON split_part(dm.site_id_property_unit_number, '-', 2)::int = m.property_id "
+		"  AND m.property_mapped_id <> m.property_id "
+		"LEFT JOIN web_ai.vw_property_source_of_truth vw "
+		"  ON COALESCE(m.property_mapped_id, split_part(dm.site_id_property_unit_number, '-', 2)::int) = vw.property_code "
+		"WHERE " + ' AND '.join(where)
+	)
+	try:
+		with connection.cursor() as cur:
+			cur.execute(sql, params)
+			row = cur.fetchone()
+			return int(row[0] or 0) if row else 0
+	except Exception as exc:
+		print('Active total units query failed:', exc)
+		return 0
+
+
 def _get_exposure_drill_columns():
 	"""Get all columns from the exposure drill-through materialized view."""
 	columns = []
@@ -7503,7 +7657,7 @@ def _get_exposure_drill_columns():
 				WHERE table_schema = %s AND table_name = %s
 				ORDER BY ordinal_position
 				""",
-				['web_ai', 'total_unit_occupancy_drill_through']
+				['web_ai', 'exposure_drill_through_v2']
 			)
 			columns = [row[0] for row in cur.fetchall()]
 	except Exception as exc:
@@ -7518,7 +7672,7 @@ def _get_exposure_drill_columns():
 				"""
 				SELECT attname
 				FROM pg_attribute
-				WHERE attrelid = 'web_ai.total_unit_occupancy_drill_through'::regclass
+				WHERE attrelid = 'web_ai.exposure_drill_through_v2'::regclass
 				  AND attnum > 0
 				  AND NOT attisdropped
 				ORDER BY attnum
@@ -7591,6 +7745,7 @@ def _fetch_exposure_filter_options(
 	community_col=None,
 	allowed_numbers=None,
 	allowed_names=None,
+	as_of_date=None,
 ):
 	"""Fetch distinct filter options for exposure drill-through filters."""
 	options = {}
@@ -7637,6 +7792,14 @@ def _fetch_exposure_filter_options(
 		unit_condition_ident = _quote_ident(unit_condition_col)
 		unit_condition_filter = f" AND {unit_condition_ident} IS NOT NULL AND TRIM({unit_condition_ident}::text) <> ''"
 
+	# Pin options lookup to the resolved as_of so the DISTINCT scan only
+	# touches ~2.3k rows per query instead of ~1.8M across all snapshots.
+	as_of_clause = ''
+	as_of_params = []
+	if as_of_date is not None:
+		as_of_clause = ' AND insert_date::date = %s'
+		as_of_params = [as_of_date]
+
 	for field in EXPOSURE_FILTER_FIELDS:
 		col = _find_column_by_keywords(columns, field['keywords'])
 		if not col:
@@ -7645,12 +7808,12 @@ def _fetch_exposure_filter_options(
 		ident = _quote_ident(col)
 		sql = (
 			f"SELECT DISTINCT {ident} FROM {EXPOSURE_DRILL_VIEW} "
-			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''{unit_condition_filter}{restrict_sql} "
+			f"WHERE {ident} IS NOT NULL AND TRIM({ident}::text) <> ''{unit_condition_filter}{restrict_sql}{as_of_clause} "
 			f"ORDER BY {ident} ASC LIMIT 400"
 		)
 		try:
 			with connection.cursor() as cur:
-				params = list(restrict_params)
+				params = list(restrict_params) + list(as_of_params)
 				cur.execute(sql, params)
 				vals = [row[0] for row in cur.fetchall()]
 		except Exception as exc:
@@ -7663,20 +7826,23 @@ def _fetch_exposure_filter_options(
 	return options
 
 
-def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=None):
+def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=None,
+                            query_info=None):
 	"""Calculate summary metrics for exposure drill-through.
-	
+
 	Metrics:
-	- Unit Count: Total units in view
-	- Units Not Leased: COUNT(DISTINCT unit) WHERE "Leased/Not Leased" = 'Not Leased'
-	- Exposure 8 Weeks: AVG(exposure_8_weeks) as percentage
+	- Unit Count: Total active inventory from vw_bi_dim_unit (NOT exposed rows)
+	- Exposed Unit Count: Rows in v2 after filters (for labels only)
+	- Units Not Leased: COUNT("Unit Condition") WHERE "Leased/Not Leased" = 'Not Leased'
+	- Exposure 8 Weeks: exposed_within_56_days / total_units
 	- Forecasted Occupancy 8 Weeks: 100% - Exposure 8 Weeks
-	- Current Occupancy: (Total Units - Units Not Leased) / Total Units * 100
+	- Current Occupancy: Power BI formula (non-NTV occupiable units / total units)
 	"""
 	from datetime import datetime
-	
+
 	summary = {
 		'unit_count': 0,
+		'exposed_unit_count': 0,
 		'exposure_as_of': None,
 		'units_not_leased': 0,
 		'exposure_8_weeks': None,
@@ -7685,39 +7851,38 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 		'exposure_units': None,
 	}
 
+	query_info = query_info or {}
+	resolved_as_of = query_info.get('resolved_as_of')
+
 	# Find relevant columns
 	leased_col = _find_exact_column(columns, 'Leased/Not Leased')
 	unit_col = _find_exact_column(columns, 'unit')
 	exposure_col = _find_column_by_keywords(columns, ['exposure', '8', 'weeks'])
 	date_available_col = _find_column_by_keywords(columns, ['date', 'available', 'unit'])
-	
-	# Calculate TOTAL unit count (all units in view)
-	prop_col = (
-		_find_exact_column(columns, 'community_name')
-		or _find_exact_column(columns, 'property_name')
-		or _find_column_by_keywords(columns, ['community', 'name'])
-		or _find_column_by_keywords(columns, ['property', 'name'])
+
+	# Denominator: active inventory from vw_bi_dim_unit (matches current MV's 20,898
+	# row semantics but sourced directly, since v2 is exposed-only). Applies the
+	# same non-RLS filters so filtered exposure % stays correct.
+	total_units = _fetch_active_total_units(
+		allowed_numbers=query_info.get('allowed_numbers') or [],
+		allowed_names=query_info.get('allowed_names') or [],
+		rls_active=query_info.get('rls_active', False),
+		active_filters=active_filters,
 	)
-	prop_ident = _quote_ident(prop_col) if prop_col else '"community_name"'
+	summary['unit_count'] = total_units
+
+	# Exposed-unit row count in the view after filters (numerator-adjacent; used
+	# for the "X exposed of Y total" label, not for the ratio denominator).
 	try:
-		count_sql = f"SELECT COUNT(*) FROM {EXPOSURE_DRILL_VIEW}"
-		# Exclude rows with null/empty community from the total unit count
+		exposed_sql = f"SELECT COUNT(*) FROM {EXPOSURE_DRILL_VIEW}"
 		if filter_clauses:
-			count_sql += ' WHERE ' + ' AND '.join(filter_clauses)
-			count_sql += f" AND {prop_ident} IS NOT NULL AND TRIM({prop_ident}::text) <> ''"
-		else:
-			count_sql += f" WHERE {prop_ident} IS NOT NULL AND TRIM({prop_ident}::text) <> ''"
-		
+			exposed_sql += ' WHERE ' + ' AND '.join(filter_clauses)
 		with connection.cursor() as cur:
-			cur.execute(count_sql, filter_params)
-			total_units = cur.fetchone()[0] or 0
-			summary['unit_count'] = total_units
+			cur.execute(exposed_sql, filter_params)
+			summary['exposed_unit_count'] = int(cur.fetchone()[0] or 0)
 	except Exception as exc:
-		print('Exposure total unit count query failed:', exc)
-		import traceback
-		traceback.print_exc()
-		total_units = 0
-		summary['unit_count'] = 0
+		print('Exposed unit count query failed:', exc)
+		summary['exposed_unit_count'] = 0
 
 	# Count distinct properties
 	try:
@@ -7758,7 +7923,10 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 			'unit_type': unit_type_col,
 			'move_out_date': move_out_col,
 		}
-		exposure_units, exposure_ratio = _compute_exposure_8_weeks(filter_clauses, filter_params, metric_columns, total_units)
+		exposure_units, exposure_ratio = _compute_exposure_8_weeks(
+			filter_clauses, filter_params, metric_columns, total_units,
+			view_name=EXPOSURE_DRILL_VIEW, as_of_date=resolved_as_of,
+		)
 		if exposure_units is not None:
 			summary['exposure_units'] = exposure_units
 	
@@ -7885,8 +8053,14 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 	else:
 		summary['current_occupancy'] = '--'
 	
-	# Format exposure as of date
-	if latest_date:
+	# Format exposure as of date — prefer resolved as_of from query_info, fall
+	# back to MAX(date_available) for compatibility, then today.
+	if resolved_as_of:
+		try:
+			summary['exposure_as_of'] = resolved_as_of.strftime('%m-%d-%Y')
+		except Exception:
+			summary['exposure_as_of'] = str(resolved_as_of)
+	elif latest_date:
 		try:
 			if isinstance(latest_date, str):
 				date_obj = datetime.strptime(latest_date, '%Y-%m-%d').date()
@@ -7896,7 +8070,6 @@ def _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filte
 		except Exception:
 			summary['exposure_as_of'] = str(latest_date)
 	else:
-		# Default to today's date
 		summary['exposure_as_of'] = datetime.now().strftime('%m-%d-%Y')
 
 	# ── Year-over-Year comparison ─────────────────────────────────────────────
@@ -8222,6 +8395,10 @@ def _prepare_exposure_drill_query(request):
 		or _find_column_by_keywords(columns, ['community'])
 	)
 	community_col = _find_column_by_keywords(columns, ['community'])
+
+	# Resolve as_of early so filter-options lookups can pin to a single snapshot.
+	resolved_as_of, requested_as_of, degraded, has_data_for_as_of = _resolve_exposure_as_of(request)
+
 	filter_options = _fetch_exposure_filter_options(
 		columns,
 		property_number_col=property_number_col,
@@ -8229,6 +8406,7 @@ def _prepare_exposure_drill_query(request):
 		community_col=community_col,
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
+		as_of_date=resolved_as_of,
 	)
 
 	if not select_parts:
@@ -8251,14 +8429,18 @@ def _prepare_exposure_drill_query(request):
 	# Base filters to apply to ALL queries (including total unit count)
 	base_filter_clauses = []
 	base_filter_params = []
-	
+
+	# 0. Point-in-time snapshot filter (v2 is multi-day; pin to the resolved as_of).
+	base_filter_clauses.append("insert_date::date = %s")
+	base_filter_params.append(resolved_as_of)
+
 	# 1. Exclude Livcor properties (business rule)
 	investor_col = _find_exact_column(columns, 'equity_partner') or _find_column_by_keywords(columns, ['equity', 'partner']) or _find_column_by_keywords(columns, ['investor'])
 	if investor_col:
 		investor_ident = _quote_ident(investor_col)
 		base_filter_clauses.append(f"({investor_ident} IS NULL OR ({investor_ident}::text NOT ILIKE %s AND {investor_ident}::text NOT ILIKE %s))")
 		base_filter_params.extend(['%BLACKSTONE/LIVCOR%', '%LIVCOR%'])
-	
+
 	# Copy base filters to main filter lists
 	filter_clauses.extend(base_filter_clauses)
 	filter_params.extend(base_filter_params)
@@ -8329,6 +8511,10 @@ def _prepare_exposure_drill_query(request):
 		'rls_active': rls_active,
 		'allowed_numbers': allowed_numbers,
 		'allowed_names': allowed_names,
+		'resolved_as_of': resolved_as_of,
+		'requested_as_of': requested_as_of,
+		'degraded': degraded,
+		'has_data_for_as_of': has_data_for_as_of,
 	}
 
 
@@ -8380,7 +8566,7 @@ def _build_exposure_drill_context(request):
 	allowed_names_info = query_info.get('allowed_names', [])
 	no_access = rls_active and not (allowed_numbers_info or allowed_names_info)
 
-	summary = _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=active_filters)
+	summary = _fetch_exposure_summary(filter_clauses, filter_params, columns, active_filters=active_filters, query_info=query_info)
 	total_units = summary.get('unit_count') or 0
 
 	# ── Revenue Impact metrics ──
@@ -8654,9 +8840,14 @@ def _build_exposure_drill_context(request):
 		'exposure_trend_json': exposure_trend_json,
 		'ntv_pipeline_json': ntv_pipeline_json,
 		'concession_json': concession_json,
-		'property_list_sc_source': 'web_ai.total_unit_occupancy_drill_through',
-		'property_list_sc_logic': 'DISTINCT community_name from the unit occupancy view, filtered by the same active filters applied to the page (RLS, investor, regional manager, community). Each row in this view represents one unit; distinct community names are extracted to build the property list.',
+		'property_list_sc_source': 'web_ai.exposure_drill_through_v2  (point-in-time by insert_date::date)',
+		'property_list_sc_logic': 'DISTINCT community_name from the exposure drill-through view pinned to the resolved as_of snapshot, filtered by the same active filters applied to the page (RLS, investor, regional manager, community).',
 		'property_list_sc_count_reason': _build_exposure_property_count_reason(active_filters, rls_active, allowed_numbers_info, allowed_names_info),
+		'resolved_as_of': query_info.get('resolved_as_of'),
+		'requested_as_of': query_info.get('requested_as_of'),
+		'as_of_degraded': query_info.get('degraded') or False,
+		'as_of_has_data': query_info.get('has_data_for_as_of') if query_info.get('has_data_for_as_of') is not None else True,
+		'as_of_supported_since': EXPOSURE_SUPPORTED_SINCE,
 	}
 
 

@@ -5,6 +5,14 @@
 {% block drill_page_title %}Exposure Drill-Through{% endblock %}
 {% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
+{% block drill_subtitle_row %}
+  {% if resolved_as_of %}
+    <div class="drill-as-of" style="font-size:12px;color:#64748b;margin-top:2px;">
+      As of <strong style="color:#1e293b;">{{ resolved_as_of|date:"M j, Y" }}</strong>{% if requested_as_of and requested_as_of != resolved_as_of %} <span title="Requested {{ requested_as_of|date:'M j, Y' }} — nearest prior snapshot within 3 days was used." style="color:#94a3b8;">(requested {{ requested_as_of|date:"M j, Y" }})</span>{% endif %}
+    </div>
+  {% endif %}
+{% endblock %}
+
 {% block extra_drillthrough_styles %}
 <style>
 /* ── 7-column metric grid for Exposure page ── */
@@ -243,7 +251,37 @@ section.metrics-grid {
 </style>
 {% endblock %}
 
-{% block extra_filters %}{% endblock %}
+{% block extra_filters %}
+  {% if as_of_degraded %}
+    <div class="as-of-banner as-of-banner-degraded" role="note" style="background:#fef3c7;border:1px solid #f59e0b;color:#78350f;padding:10px 14px;border-radius:6px;margin:12px 0;display:flex;align-items:flex-start;gap:10px;font-size:13px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none;margin-top:1px;"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <div><strong>Limited coverage window.</strong> Snapshots before May&nbsp;1,&nbsp;2024 come from the event-based availability history rather than the daily archive, so daily row counts are not as dense. Values may differ from the headline card by 1-3&nbsp;pp.</div>
+    </div>
+  {% endif %}
+  {% if resolved_as_of and as_of_has_data is False %}
+    <div class="as-of-banner as-of-banner-nodata" role="note" style="background:#fee2e2;border:1px solid #ef4444;color:#7f1d1d;padding:10px 14px;border-radius:6px;margin:12px 0;display:flex;align-items:flex-start;gap:10px;font-size:13px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none;margin-top:1px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <div>
+        <strong>No snapshot on the requested date.</strong>
+        The nearest prior snapshot within 3&nbsp;days was used. If you need an earlier point-in-time, pick a date on or after <strong>{{ as_of_supported_since|date:"M j, Y" }}</strong>.
+        <button type="button" onclick="document.getElementById('asOfHelpModal').style.display='flex'" style="background:none;border:none;color:#7f1d1d;text-decoration:underline;font-size:13px;padding:0;margin-left:4px;cursor:pointer;">Why?</button>
+      </div>
+    </div>
+    <div id="asOfHelpModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(15,23,42,.45);z-index:9999;align-items:center;justify-content:center;" onclick="if(event.target===this)this.style.display='none'">
+      <div style="background:#fff;max-width:480px;padding:20px;border-radius:8px;box-shadow:0 20px 40px rgba(0,0,0,.2);">
+        <h3 style="margin:0 0 10px;font-size:16px;color:#1e293b;">Historical availability coverage</h3>
+        <p style="margin:0 0 8px;font-size:13px;color:#475569;line-height:1.5;">The exposure drill-through is built from two availability sources:</p>
+        <ul style="margin:0 0 10px 18px;font-size:13px;color:#475569;line-height:1.5;">
+          <li><strong>From May&nbsp;1,&nbsp;2024 onward</strong> — daily snapshot archive, dense and complete.</li>
+          <li><strong>Jun&nbsp;23,&nbsp;2023 – Apr&nbsp;30,&nbsp;2024</strong> — event-based history, sparser. Shown with a yellow banner.</li>
+          <li><strong>Before Jun&nbsp;23,&nbsp;2023</strong> — not available.</li>
+        </ul>
+        <p style="margin:0 0 14px;font-size:13px;color:#475569;line-height:1.5;">If your requested date has no snapshot (weekend gap or pipeline miss), we fall back to the nearest prior snapshot within 3 days. If no snapshot exists in that window, this notice appears.</p>
+        <button type="button" onclick="document.getElementById('asOfHelpModal').style.display='none'" style="background:#1e293b;color:#fff;border:none;padding:8px 14px;border-radius:4px;cursor:pointer;font-size:13px;">Close</button>
+      </div>
+    </div>
+  {% endif %}
+{% endblock %}
 
 {% block metrics_section %}
 <section class="metrics-grid" style="grid-template-columns:repeat(7,1fr) !important;">
