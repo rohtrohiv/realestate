@@ -96,26 +96,48 @@
     {% if kpi.renewal_below_50 %}<div class="db-alert">{{ kpi.renewal_below_50 }} properties below 50%</div>{% endif %}
   </div>
 
-  <!-- Trade Out -->
+  <!-- Trade Out — Portfolio Overview parity (same queries, same look) -->
   <div class="health-card" id="trade-out-card" style="--card-accent:{% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#22915A{% elif kpi.avg_trade_out != None %}#D44040{% else %}#94A3B8{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#22915A{% elif kpi.avg_trade_out != None %}#D44040{% else %}#94A3B8{% endif %};">
-    <a class="db-drill-link" href="/drillthrough/trade-out/" title="Open drillthrough"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></a>
     <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Trade Out</div>
     <div class="hc-action-row">
-      <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+      <div class="kpi-tip-wrap hc-action-icon" style="background:{% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#F0FDF4{% elif kpi.avg_trade_out != None %}#FEF2F2{% else %}#F8FAFC{% endif %};">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#22915A{% elif kpi.avg_trade_out != None %}#D44040{% else %}#94A3B8{% endif %}" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
         <span class="kpi-tip">Average effective rent difference between a new lease and the prior lease for the same unit. Positive means rents are growing. Higher is better.</span>
       </div>
-      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('trade_out');" title="View by property">
+      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('trade_out');" title="View by community">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
       </button>
     </div>
     {% if kpi.avg_trade_out != None %}
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}${{ kpi.avg_trade_out|floatformat:0 }}{% endif %}</div>
-    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% else %}Avg trade out &middot; {{ kpi.trade_out_positive }}/{{ kpi.trade_out_count }} positive{% endif %}</div>
+    <div style="display:flex;align-items:baseline;gap:6px;">
+      <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:{% if kpi.avg_trade_out >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{% if no_property_access %}&mdash;{% else %}{% if kpi.avg_trade_out >= 0 %}+{% endif %}${{ kpi.avg_trade_out|floatformat:0 }}{% endif %}</div>
+      {% if kpi.trade_out_wtd_pct != None %}<div id="hcTradeOutWtdPct" style="font-size:14px;font-weight:600;color:{% if kpi.trade_out_wtd_pct >= 0 %}#22915A{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;">{% if kpi.trade_out_wtd_pct >= 0 %}+{% endif %}{{ kpi.trade_out_wtd_pct|floatformat:2 }}%</div>{% endif %}
+    </div>
     {% else %}
-    <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">--</div>
-    <div style="font-size:11px;color:#6D6A63;">Rent trade analysis</div>
+    <div style="display:flex;align-items:baseline;gap:6px;">
+      <div id="hcTradeOut" style="font-size:24px;font-weight:700;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;line-height:1;">--</div>
+      <div id="hcTradeOutWtdPct" style="font-size:14px;font-weight:600;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;">--</div>
+    </div>
     {% endif %}
+    {% if kpi.trade_out_yoy_diff != None %}
+    <div id="hcTradeOutYoy" class="kpi-tip-wrap" style="margin-top:8px;display:inline-block;">
+      <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if kpi.trade_out_yoy_diff >= 0 %}#22915A{% else %}#D44040{% endif %};">
+        {% if kpi.trade_out_yoy_diff >= 0 %}&#9650;{% else %}&#9660;{% endif %}
+        {% if kpi.trade_out_yoy_diff >= 0 %}+{% endif %}{{ kpi.trade_out_yoy_diff|floatformat:2 }}% YoY
+      </div>
+      {% if kpi.trade_out_py_avg != None %}<span class="kpi-tip">Prior yr: {% if kpi.trade_out_py_avg >= 0 %}+{% endif %}{{ kpi.trade_out_py_avg|floatformat:2 }}%</span>{% endif %}
+    </div>
+    {% endif %}
+    <div id="hcTradeOutSub" style="font-size:10px;color:#94A3B8;margin-top:4px;">{% if kpi.trade_out_count %}{{ kpi.trade_out_positive|intcomma }} of {{ kpi.trade_out_count|intcomma }} leases positive{% endif %}</div>
+    <div id="hcTradeOutBreakdown" style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:10px;">
+      {% if kpi.trade_out_new_avg != None %}
+      <span style="color:#6D6A63;">New: <strong style="color:{% if kpi.trade_out_new_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if kpi.trade_out_new_avg >= 0 %}+{% endif %}${{ kpi.trade_out_new_avg|floatformat:0 }}</strong>{% if kpi.trade_out_new_count %} <span style="color:#94A3B8;">({{ kpi.trade_out_new_count|intcomma }})</span>{% endif %}</span>
+      {% endif %}
+      {% if kpi.trade_out_new_avg != None and kpi.trade_out_renewal_avg != None %}<span style="color:#ECEAE5;">&middot;</span>{% endif %}
+      {% if kpi.trade_out_renewal_avg != None %}
+      <span style="color:#6D6A63;">Renewal: <strong style="color:{% if kpi.trade_out_renewal_avg >= 0 %}#22915A{% else %}#D44040{% endif %};">{% if kpi.trade_out_renewal_avg >= 0 %}+{% endif %}${{ kpi.trade_out_renewal_avg|floatformat:0 }}</strong>{% if kpi.trade_out_renewal_count %} <span style="color:#94A3B8;">({{ kpi.trade_out_renewal_count|intcomma }})</span>{% endif %}</span>
+      {% endif %}
+    </div>
   </div>
 
   <!-- Service Requests -->
@@ -133,7 +155,7 @@
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.service_requests|intcomma }}{% endif %}</div>
     {% if not no_property_access and kpi.service_yoy %}<div class="db-yoy {% if kpi.service_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.service_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.service_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.service_avg_days %}avg {{ kpi.service_avg_days }} days open{% else %}Open work orders{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.service_avg_days %}avg {{ kpi.service_avg_days }}d to close{% else %}Open work orders{% endif %}</div>
   </div>
 
   <!-- Avg Turn Time (identical to Portfolio Overview) -->
@@ -324,6 +346,7 @@ var _dbTrendCfg = {
   delinquency:        {label:'Delinquency',        unit:'%',color:'#D44040',decimals:2},
   service_requests:   {label:'Service Requests',   unit:'',color:'#2E86C1',decimals:0},
   avg_turn_time:      {label:'Avg Turn Time',      unit:' days',color:'#6D28D9',decimals:1},
+  trade_out:          {label:'Trade Out',          unit:'',color:'#22915A',decimals:0,prefix:'$'},
 };
 var _dbTrendActiveKey = null;
 
@@ -474,7 +497,8 @@ var trendMap = {
   'renewal-conversion-card': 'renewal_conversion',
   'service-requests-card': 'service_requests',
   'avg-turn-time-card': 'avg_turn_time',
-  'delinquency-card': 'delinquency'
+  'delinquency-card': 'delinquency',
+  'trade-out-card': 'trade_out'
 };
 Object.keys(trendMap).forEach(function(cardId) {
   var card = document.getElementById(cardId);
@@ -510,4 +534,5 @@ Object.keys(drillMap).forEach(function(cardId) {
   a.innerHTML = drillSvg;
   card.appendChild(a);
 });
+
 </script>

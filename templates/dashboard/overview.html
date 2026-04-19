@@ -655,7 +655,7 @@
           Exposure (8 Wks)
           <span class="kpi-tip-wrap" style="display:inline-flex;align-items:center;cursor:help;text-transform:none;letter-spacing:0;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            <span class="kpi-tip tip-up">The card uses a pre-computed monthly KPI, and the drillthrough is rebuilt from unit-level history. They follow the same logic but come from different data pipelines, so small variances are expected.</span>
+            <span class="kpi-tip tip-up"><strong>Current month:</strong> live drill-through &mdash; Vacant Not Leased + NTV Not Leased (move-out &le; 8 wks) + Expiring leases (lease-end &le; 8 wks with no renewal signed).<br><br><strong>Historical months:</strong> unit-weighted average of <code>olympus_lease_kpis_trend_monthly.exposure</code> &mdash; BI's weekly-snapshotted value (Vacant + NTV only; no Expiring bucket). Weighted by <code>olympus_lease_trend_analysis.total_units</code> at the latest snapshot &le; selected month.<br><br>Both branches exclude LivCor and gate by today's SOT active-property set. Use <em>Exclude Expiring</em> below to align the current-month card with BI's definition.</span>
           </span>
         </div>
         <div class="hc-action-row">
@@ -670,14 +670,17 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
           </button>
         </div>
-        <div id="hcExposure" style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
+        <div id="hcExposure" data-exp-full="{{ avg_exposure|floatformat:2 }}"{% if exposure_no_exp is not None %} data-exp-noexp="{{ exposure_no_exp|floatformat:2 }}"{% endif %} style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}% YoY</div>
           {% if health_yoy.exposure.curr and health_yoy.exposure.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.exposure.curr }} · Prior: {{ health_yoy.exposure.prior }}</div>{% endif %}
         </div>
         {% endif %}
-        {% if exposure_unit_count %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ exposure_unit_count|intcomma }} exposed{% if exposure_total_units %} of {{ exposure_total_units|intcomma }} units{% else %} units{% endif %}</div>{% endif %}
+        {% if exposure_unit_count %}<div id="hcExposureSub" class="hc-sub-truncate" data-count-full="{{ exposure_unit_count }}"{% if exposure_unit_count_no_exp is not None %} data-count-noexp="{{ exposure_unit_count_no_exp }}"{% endif %}{% if exposure_total_units %} data-total="{{ exposure_total_units }}"{% endif %} style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ exposure_unit_count|intcomma }} exposed{% if exposure_total_units %} of {{ exposure_total_units|intcomma }} units{% else %} units{% endif %}</div>{% endif %}
+        {% if exposure_no_exp is not None %}
+        <button id="excludeExpToggle" onclick="event.preventDefault();event.stopPropagation();toggleExpExcludeExpiring(this);" type="button" title="Toggle Expiring leases in the calculation. When ON, matches BI's definition (Vacant + NTV only)." style="margin-top:6px;font-size:10px;padding:3px 8px;border:1px solid #CBD5E1;border-radius:10px;background:#F8FAFC;color:#475569;cursor:pointer;font-family:inherit;">Exclude Expiring</button>
+        {% endif %}
         <span class="at-risk-badge" id="arExposure" style="display:none;"></span>
       </div>
 
@@ -2957,6 +2960,34 @@ function _updateKpiTabStyles() {
   });
 }
 
+// Exposure card: toggle between full definition (Vacant + NTV + Expiring)
+// and BI definition (Vacant + NTV only). Current-month only — the toggle is
+// not rendered on historical months because the KPI table already excludes
+// Expiring by construction.
+function toggleExpExcludeExpiring(btn) {
+  var active = btn.classList.toggle('exp-tog-active');
+  var el = document.getElementById('hcExposure');
+  var sub = document.getElementById('hcExposureSub');
+  if (el) {
+    var v = active ? el.getAttribute('data-exp-noexp') : el.getAttribute('data-exp-full');
+    if (v) el.textContent = parseFloat(v).toFixed(2) + '%';
+  }
+  if (sub) {
+    var c = active ? sub.getAttribute('data-count-noexp') : sub.getAttribute('data-count-full');
+    var t = sub.getAttribute('data-total');
+    if (c != null && c !== '') {
+      var txt = parseInt(c, 10).toLocaleString() + ' exposed';
+      if (t) txt += ' of ' + parseInt(t, 10).toLocaleString() + ' units';
+      else txt += ' units';
+      sub.textContent = txt;
+    }
+  }
+  btn.textContent = active ? '\u2713 Excluding Expiring' : 'Exclude Expiring';
+  btn.style.background = active ? '#FEF3C7' : '#F8FAFC';
+  btn.style.borderColor = active ? '#F59E0B' : '#CBD5E1';
+  btn.style.color = active ? '#92400E' : '#475569';
+}
+
 function openKpiTrend(key, btnEl) {
   var modal = document.getElementById('kpiTrendModal');
   var cfg = _kpiTrendCfg[key];
@@ -4500,7 +4531,7 @@ function _drillExposureDetail(propNameOrNames) {
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
   var titleLabel = names.length === 1 ? names[0] : names.length + ' Properties';
-  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Exposure Detail';
+  document.getElementById('ov-unit-detail-title').textContent = titleLabel + ' \u2014 Exposure Detail (As of Today \u2014 Live)';
   document.getElementById('ov-unit-detail-count').textContent = '';
   document.getElementById('toLeaseActions').style.display = 'inline';
   window._toLeasePropertyName = names.length === 1 ? names[0] : null;
@@ -4513,9 +4544,10 @@ function _drillExposureDetail(propNameOrNames) {
   var _od = document.getElementById('ov-unit-detail-occ'); if (_od) _od.style.display = 'none';
   panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 
-  // Use the actual as-of date (today for current month), not the month-end dropdown
-  var asOf = "{{ snapshot_as_of }}";
-  if (!asOf) asOf = _getAsOfParam();
+  // Per-unit exposure detail is always current-day — PIT for historical months
+  // produced misleading counts (follow-on leases retroactively filter units).
+  var _td = new Date();
+  var asOf = _td.getFullYear() + '-' + String(_td.getMonth()+1).padStart(2,'0') + '-' + String(_td.getDate()).padStart(2,'0');
 
   var allResults = [];
   var pending = names.length;
@@ -4750,6 +4782,7 @@ function _renderTradeOutSections(results, names) {
   loading.style.display = 'none';
   var resultMap = {};
   results.forEach(function(r) { resultMap[r.name] = r.data; });
+  window._tradeOutSectionData = { resultMap: resultMap, names: names };
   var html = '', grandCount = 0, grandPositive = 0;
   names.forEach(function(name, i) {
     var data = resultMap[name];
@@ -5811,9 +5844,93 @@ function exportDetailExcel() {
   if (window._tradeOutLeaseMode) { _exportTradeOutLeaseExcel(); return; }
   if (window._revenueBreakdownMode && window._revenueBreakdownData) { _exportRevenueBreakdown(); return; }
   if (window._delinquencyDetailMode && window._delinquencyDetailData) { _exportDelinquencyDetail(); return; }
+  if (window._exposureDetailMode) { _exportExposureDetailFlat(); return; }
+  if (window._tradeOutSectionMode && window._tradeOutSectionData) { _exportTradeOutSectionFlat(); return; }
   if (_isSpecialDetailMode()) { _exportRenderedDetail(); return; }
   if (window._unitDetailMode) { _exportUnitDetailCsv(); }
   else { exportToLeaseExcel(); }
+}
+function _exportExposureDetailFlat() {
+  var asOf = (_getAsOfParam() || '').replace(/\//g, '-');
+  var body = document.getElementById('ov-unit-detail-body');
+  if (!body) return;
+  var tables = body.querySelectorAll('table[data-property]');
+  if (!tables.length) return;
+  var headers = ['Community Name', 'Unit', 'Floor Plan', 'Type', 'Lease End', 'Move Out', 'Notice', 'Days', 'Rent', 'Resident'];
+  var aoa = [headers];
+  tables.forEach(function(tbl) {
+    var propName = tbl.getAttribute('data-property') || '';
+    tbl.querySelectorAll('tbody tr').forEach(function(tr) {
+      var cells = tr.querySelectorAll('td');
+      var row = [propName];
+      cells.forEach(function(td, idx) {
+        var txt = (td.textContent || '').trim();
+        if (txt === '\u2014') { row.push(''); return; }
+        if (idx === 7) {
+          var n = parseFloat(txt.replace(/[$,]/g, ''));
+          row.push(isNaN(n) ? txt : n);
+        } else {
+          row.push(txt);
+        }
+      });
+      aoa.push(row);
+    });
+  });
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [
+    { wch: 28 }, { wch: 8 }, { wch: 11 }, { wch: 10 }, { wch: 11 },
+    { wch: 11 }, { wch: 11 }, { wch: 6 }, { wch: 9 }, { wch: 24 }
+  ];
+  ws['!autofilter'] = { ref: 'A1:J' + aoa.length };
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Exposure Detail');
+  XLSX.writeFile(wb, 'All_Properties_Exposure_Detail_' + asOf + '.xlsx');
+}
+function _exportTradeOutSectionFlat() {
+  var asOf = (_getAsOfParam() || '').replace(/\//g, '-');
+  var cache = window._tradeOutSectionData || {};
+  var resultMap = cache.resultMap || {};
+  var names = cache.names || [];
+  var headers = ['Community Name', 'Unit', 'Type', 'Floor Plan', 'Start', 'Prev Rent', 'Prev Term', 'Curr Rent', 'Curr Term', 'Trade Out $', 'Trade Out %'];
+  var aoa = [headers];
+  names.forEach(function(name) {
+    var data = resultMap[name];
+    if (!data || !data.leases) return;
+    data.leases.forEach(function(l) {
+      aoa.push([
+        name,
+        l.unit || '',
+        l.type || '',
+        l.floor_plan || '',
+        l.start || '',
+        l.prev_rent != null ? l.prev_rent : '',
+        l.prev_term || '',
+        l.curr_rent != null ? l.curr_rent : '',
+        l.term || '',
+        l.trade_out != null ? l.trade_out : '',
+        l.trade_out_pct != null ? l.trade_out_pct / 100 : ''
+      ]);
+    });
+  });
+  if (aoa.length === 1) return;
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [
+    { wch: 28 }, { wch: 8 }, { wch: 10 }, { wch: 11 }, { wch: 11 },
+    { wch: 11 }, { wch: 10 }, { wch: 11 }, { wch: 10 }, { wch: 12 }, { wch: 11 }
+  ];
+  var lastRow = aoa.length;
+  for (var r = 2; r <= lastRow; r++) {
+    ['F', 'H', 'J'].forEach(function(c) {
+      var cell = ws[c + r];
+      if (cell && typeof cell.v === 'number') cell.z = '$#,##0.00;[Red]-$#,##0.00';
+    });
+    var pctCell = ws['K' + r];
+    if (pctCell && typeof pctCell.v === 'number') pctCell.z = '0.0%';
+  }
+  ws['!autofilter'] = { ref: 'A1:K' + lastRow };
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Trade Out Detail');
+  XLSX.writeFile(wb, 'All_Properties_Trade_Out_Detail_' + asOf + '.xlsx');
 }
 function emailDetailEml() {
   if (window._tradeOutLeaseMode) { _emailTradeOutLeaseEml(); return; }
