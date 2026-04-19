@@ -1122,7 +1122,7 @@ a.card.kpi:hover, div.card.kpi:hover {
             <p class="portfolio-summary-text">
               {% if kpi.occupancy_raw >= 95 and kpi.exposure <= 7 and kpi.delinquency <= 2 %}Portfolio performance is <span class="ps-strong">strong</span> with{% elif kpi.occupancy_raw >= 93 and kpi.exposure <= 10 and kpi.delinquency <= 5 %}Portfolio performance remains <span class="ps-watch">stable</span> with{% else %}Portfolio performance <span class="ps-weak">needs attention</span> with{% endif %}
               {% if kpi.occupancy_raw >= 95 %}<span class="ps-strong">strong occupancy ({{ kpi.occupancy }})</span>{% elif kpi.occupancy_raw >= 93 %}<span class="ps-watch">moderate occupancy ({{ kpi.occupancy }})</span>{% else %}<span class="ps-weak">low occupancy ({{ kpi.occupancy }})</span>{% endif %}.
-              {% if kpi.exposure %}{% if kpi.exposure <= 5 %}Exposure is <span class="ps-strong">healthy</span>{% elif kpi.exposure <= 7 %}Exposure is <span class="ps-watch">worth monitoring</span>{% else %}Exposure is <span class="ps-weak">elevated</span>{% endif %} at <span id="exp-summary-pct">{{ kpi.exposure|floatformat:1 }}</span>%.{% endif %}
+              {% if kpi.exposure %}{% if kpi.exposure <= 5 %}Exposure is <span class="ps-strong">healthy</span>{% elif kpi.exposure <= 7 %}Exposure is <span class="ps-watch">worth monitoring</span>{% else %}Exposure is <span class="ps-weak">elevated</span>{% endif %} at {{ kpi.exposure|floatformat:1 }}%.{% endif %}
               {% if kpi.delinquency %}{% if kpi.delinquency <= 2 %}Delinquency is <span class="ps-strong">well-controlled</span>{% elif kpi.delinquency <= 5 %}Delinquency <span class="ps-watch">requires monitoring</span>{% else %}Delinquency is <span class="ps-weak">above threshold</span>{% endif %} at {{ kpi.delinquency|floatformat:1 }}%.{% endif %}
               {% if kpi.renewal_conversion %}{% if kpi.renewal_conversion >= 55 %}Renewal conversion is <span class="ps-strong">strong</span>{% elif kpi.renewal_conversion >= 45 %}Renewal conversion is <span class="ps-watch">moderate</span>{% else %}Renewal conversion <span class="ps-weak">needs attention</span>{% endif %} at {{ kpi.renewal_conversion }}%.{% endif %}
               {% if kpi.avg_turn_time %}Avg turn time is {% if kpi.avg_turn_time <= 10 %}<span class="ps-strong">fast</span>{% elif kpi.avg_turn_time <= 14 %}<span class="ps-watch">average</span>{% else %}<span class="ps-weak">slow</span>{% endif %} at {{ kpi.avg_turn_time }} days.{% endif %}
@@ -4863,27 +4863,6 @@ function openPropertySnapshot(kpiKey) {
     }
 }
 
-// Sync exposure card value from snapshot data so card matches modal total
-function _syncExposureCard() {
-    if (!_snapshotData || !_snapshotData.exposure || !_snapshotData.exposure.rows) return;
-    var rows = _snapshotData.exposure.rows;
-    var sumTotal = 0, sumExposed = 0;
-    for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        sumTotal += (r.total || 0);
-        sumExposed += (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
-    }
-    if (sumTotal > 0) {
-        var pct = (sumExposed / sumTotal * 100).toFixed(2);
-        var valEl = document.getElementById('exp-card-value');
-        if (valEl) valEl.textContent = pct + '%';
-        var subEl = document.getElementById('exp-card-sub');
-        if (subEl) subEl.textContent = sumExposed.toLocaleString() + ' exposed of ' + sumTotal.toLocaleString() + ' units';
-        var sumEl = document.getElementById('exp-summary-pct');
-        if (sumEl) sumEl.textContent = (sumExposed / sumTotal * 100).toFixed(1);
-    }
-}
-
 // Sync renewal conversion card value from snapshot data so card matches modal total
 function _syncRenewalConversionCard() {
     if (!_snapshotData || !_snapshotData.renewal_conversion || !_snapshotData.renewal_conversion.rows) return;
@@ -4995,7 +4974,6 @@ function _fetchSnapshots(kpiKey) {
             _snapshotData = data;
             _propInfoMap = data._prop_info || {};
             _snapFetching = false;
-            _syncExposureCard();
             _syncRenewalConversionCard();
             _syncAvgTurnTimeCard();
             _syncNoiCard(data);
@@ -5021,7 +4999,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 _snapshotData = data;
                 _propInfoMap = data._prop_info || {};
                 _snapFetching = false;
-                _syncExposureCard();
                 _syncRenewalConversionCard();
                 _syncAvgTurnTimeCard();
                 _syncNoiCard(data);
