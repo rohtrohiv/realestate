@@ -2247,3 +2247,37 @@ class ConcessionProjectionByUnit(models.Model):
 
     def __str__(self):
         return f"{self.pms_id} {self.bldg_unit} — {self.projection_year}-{self.projection_month:02d}"
+
+
+class ManagementFeeCollected(models.Model):
+    """
+    Monthly management fee / collections data per property.
+
+    Stores daily snapshots from the OneSite Management Fee Summary report.
+    Used to calculate Delinquency % of Collections on the overview page.
+    The fiscal_period flip on the report signals month-end close — the last
+    row for a given fiscal_period is the final end-of-month number.
+
+    Identifiers:
+      - property_code: Olympus internal code (join key, RLS key, unique key)
+      - onesite_id:    OneSite PMS ID (source traceability only)
+
+    DDL lives in the database (SET ROLE pattern); this model is unmanaged.
+    """
+    property_code = models.IntegerField(db_index=True)
+    onesite_id = models.CharField(max_length=20, db_index=True)
+    property_name = models.CharField(max_length=255)
+    fiscal_period = models.CharField(max_length=6)  # MMYYYY, zero-padded
+    report_date = models.DateField()
+    collected_amount = models.DecimalField(max_digits=14, decimal_places=2,
+                                           null=True, blank=True)
+    gross_fee_amount = models.DecimalField(max_digits=14, decimal_places=2,
+                                           null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = '"web_ai"."management_fee_collected"'
+
+    def __str__(self):
+        return f"{self.property_name} {self.fiscal_period} ({self.report_date})"

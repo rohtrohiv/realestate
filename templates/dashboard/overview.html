@@ -648,10 +648,16 @@
 
       <!-- Exposure (8 Wks) -->
       <div class="health-card" style="position:relative;cursor:default;--card-accent:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.05);border-top:3px solid {% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};">
-        <a class="hc-drill-btn" href="/drillthrough/exposure/?return_url=/overview/" title="Open drillthrough">
+        <a class="hc-drill-btn" href="/drillthrough/exposure/?return_url=/overview/{% if selected_as_of %}&amp;as_of={{ selected_as_of }}{% endif %}" title="Open drillthrough">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         </a>
-        <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;">Exposure (8 Wks)</div>
+        <div style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px;display:flex;align-items:center;gap:4px;">
+          Exposure (8 Wks)
+          <span class="kpi-tip-wrap" style="display:inline-flex;align-items:center;cursor:help;text-transform:none;letter-spacing:0;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <span class="kpi-tip tip-up">The card uses a pre-computed monthly KPI, and the drillthrough is rebuilt from unit-level history. They follow the same logic but come from different data pipelines, so small variances are expected.</span>
+          </span>
+        </div>
         <div class="hc-action-row">
           <div class="kpi-tip-wrap hc-action-icon" style="background:{% if avg_exposure > 10 %}#FEF2F2{% elif avg_exposure > 7 %}#FFFBEB{% else %}#F0FDF4{% endif %};">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %}" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -3509,7 +3515,7 @@ function renderOvSnapshotTable(rows) {
   var hasExpirations = sorted.length > 0 && sorted[0].expirations !== undefined;
   var hasOccupied = sorted.length > 0 && sorted[0].occupied !== undefined;
   var hasExposure = _ovSnapCurrentKey === 'exposure' && sorted.length > 0 && sorted[0].vacant !== undefined;
-  var hasDelinquency = sorted.length > 0 && sorted[0].d0_30 !== undefined;
+  var hasDelinquency = sorted.length > 0 && sorted[0].collections !== undefined;
   var hasServiceReq = sorted.length > 0 && sorted[0].opened !== undefined && sorted[0].closed !== undefined;
   var hasCount = sorted.length > 0 && sorted[0].count !== undefined && !hasExpirations && !hasOccupied;
   var hasYorRevenue = _ovSnapCurrentKey === 'yoy_operating_revenue' && sorted.length > 0 && sorted[0].revenue !== undefined;
@@ -3528,7 +3534,7 @@ function renderOvSnapshotTable(rows) {
   } else if (hasServiceReq) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
   } else if (hasDelinquency) {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">0\u201330</th><th style="text-align:right;">31\u201360</th><th style="text-align:right;">61\u201390</th><th style="text-align:right;">90+</th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="collections" onclick="sortOvSnapshot(\'collections\');" style="text-align:right;">Collections <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Delinq Balance <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="delinq_pct" onclick="sortOvSnapshot(\'delinq_pct\');" style="text-align:right;">Delinq % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (isExpenseSnap) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Expense <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="expense_per_unit" onclick="sortOvSnapshot(\'expense_per_unit\');" style="text-align:right;">$/Unit <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="total_units" onclick="sortOvSnapshot(\'total_units\');" style="text-align:right;">Units <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="occupancy" onclick="sortOvSnapshot(\'occupancy\');" style="text-align:right;">Occ % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'yoy_operating_revenue') {
@@ -3611,11 +3617,12 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;">' + (r.occupied || 0).toLocaleString() + '</td>';
       html += '<td style="text-align:right;">' + (r.vacant || 0).toLocaleString() + '</td>';
     } else if (hasDelinquency) {
-      var _d030 = r.d0_30 || 0, _d3160 = r.d31_60 || 0, _d6190 = r.d61_90 || 0, _d90p = r.d90_plus || 0;
-      html += '<td style="text-align:right;color:#D47820;">' + (_d030 > 0 ? '$' + _d030.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
-      html += '<td style="text-align:right;color:#D44040;">' + (_d3160 > 0 ? '$' + _d3160.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
-      html += '<td style="text-align:right;color:#B91C1C;">' + (_d6190 > 0 ? '$' + _d6190.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
-      html += '<td style="text-align:right;color:#7F1D1D;">' + (_d90p > 0 ? '$' + _d90p.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+      var _dColl = r.collections || 0;
+      var _dBal = r.value || 0;
+      var _dPct = r.delinq_pct || 0;
+      html += '<td style="text-align:right;">' + (_dColl > 0 ? '$' + _dColl.toLocaleString(undefined,{maximumFractionDigits:0}) : '\u2014') + '</td>';
+      html += '<td style="text-align:right;">' + (_dBal > 0 ? '$' + _dBal.toLocaleString(undefined,{maximumFractionDigits:0}) : '$0') + '</td>';
+      html += '<td style="text-align:right;' + (_dPct > 5 ? 'color:#D44040;font-weight:600;' : _dPct > 2 ? 'color:#D47820;' : 'color:#22915A;') + '">' + _dPct.toFixed(2) + '%</td>';
     } else if (hasServiceReq) {
       html += '<td style="text-align:right;font-weight:600;">' + r.opened + '</td>';
       html += '<td style="text-align:right;color:#22915A;">' + r.closed + '</td>';
@@ -3652,7 +3659,7 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;color:#6D6A63;">' + (_pr != null ? '$' + _pr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
       html += '<td style="text-align:right;color:#6D6A63;">' + (_cr != null ? '$' + _cr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
     }
-    if (!hasServiceReq && !isExpenseSnap) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td>';
+    if (!hasServiceReq && !isExpenseSnap && !hasDelinquency) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td>';
     if (isTradeOut) {
       var _toPctVal = (_pr != null && _pr > 0 && _cr != null) ? ((_cr - _pr) / _pr * 100).toFixed(1) : null;
       var _toPctColor = _toPctVal != null ? (_toPctVal >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
@@ -3721,14 +3728,17 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
     html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
   } else if (hasDelinquency) {
-    var _ft030 = 0, _ft3160 = 0, _ft6190 = 0, _ft90p = 0;
-    sorted.forEach(function(r) { _ft030 += (r.d0_30||0); _ft3160 += (r.d31_60||0); _ft6190 += (r.d61_90||0); _ft90p += (r.d90_plus||0); });
+    var _ftColl = 0, _ftBal = 0, _ftCollNonZero = 0, _ftBalNonZero = 0;
+    sorted.forEach(function(r) {
+      _ftColl += (r.collections || 0);
+      _ftBal += (r.value || 0);
+      if ((r.collections || 0) > 0) { _ftCollNonZero += (r.collections || 0); _ftBalNonZero += (r.value || 0); }
+    });
+    var _ftPct = _ftCollNonZero > 0 ? (_ftBalNonZero / _ftCollNonZero * 100).toFixed(2) : '0.00';
     html += '<td>Total (' + sorted.length + ')</td>';
-    html += '<td style="text-align:right;">$' + _ft030.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
-    html += '<td style="text-align:right;">$' + _ft3160.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
-    html += '<td style="text-align:right;">$' + _ft6190.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
-    html += '<td style="text-align:right;">$' + _ft90p.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
-    html += '<td style="text-align:right;">$' + sumVal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">$' + _ftColl.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;">$' + _ftBal.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
+    html += '<td style="text-align:right;font-weight:700;">' + _ftPct + '%</td>';
   } else if (isTradeOut) {
     // Footer: Avg Trade Out $ = average of per-community averages
     // Trade Out % = weighted: Σ(New Rent − Old Rent) / Σ(Old Rent) × 100
