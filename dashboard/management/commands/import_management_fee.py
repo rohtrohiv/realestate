@@ -336,8 +336,16 @@ class Command(BaseCommand):
             )
 
         if onesite_id not in self.pms_to_codes:
+            # Fallback: SOT may have the property but no pms_id linked yet
+            # (e.g. new acquisitions).  Match by header property_name.
+            if header_name:
+                _hn = header_name.strip().lower()
+                if _hn in self.name_to_code:
+                    m = self.name_to_code[_hn]
+                    return m['code'], m['name'], None
             return None, None, (
-                f'OneSite ID {onesite_id} not found in SOT (header={header_name})'
+                f'OneSite ID {onesite_id} not found in SOT and header name '
+                f'[{header_name}] did not match any current SOT property'
             )
 
         mappings = self.pms_to_codes[onesite_id]
