@@ -3657,7 +3657,7 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;color:#6D6A63;">' + (_pr != null ? '$' + _pr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
       html += '<td style="text-align:right;color:#6D6A63;">' + (_cr != null ? '$' + _cr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
     }
-    if (!hasServiceReq && !isExpenseSnap) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td>';
+    if (!hasServiceReq && !isExpenseSnap && !hasDelinquency) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td>';
     if (isTradeOut) {
       var _toPctVal = (_pr != null && _pr > 0 && _cr != null) ? ((_cr - _pr) / _pr * 100).toFixed(1) : null;
       var _toPctColor = _toPctVal != null ? (_toPctVal >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
