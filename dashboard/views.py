@@ -23631,12 +23631,13 @@ def kpi_trends_api(request):
 	start = date(ref.year - 1, ref.month, 1) if ref.month <= 12 else date(ref.year, 1, 1)
 
 	# Main KPI rows: do NOT filter on total_rental_income so partial current month is included.
+	# Exposure is excluded here and computed separately below (unit-weighted,
+	# matches Overview card's historical branch). See exp_by_month_uw below.
 	rows = (
 		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref)
 		.values('enddateofmonth')
 		.annotate(
 			avg_renewal=Avg('renewel_conversion', filter=Q(renewel_conversion__isnull=False)),
-			avg_exposure=Avg('exposure', filter=Q(exposure__isnull=False)),
 			avg_delinquency=Avg('delinquency', filter=Q(delinquency__gte=0, delinquency__lte=1)),
 			avg_service=Avg('service_request', filter=Q(service_request__isnull=False)),
 			avg_turn=Avg('average_turn_time', filter=Q(average_turn_time__isnull=False)),
@@ -23661,6 +23662,97 @@ def kpi_trends_api(request):
 		.annotate(total_expense=Sum('total_operating_expense'))
 	):
 		exp_by_month[er['enddateofmonth']] = er['total_expense']
+
+	# Exposure per month — matches the Overview card's branching:
+	#   historical months  -> unit-weighted KPI table + trend-analysis units
+	#   current partial    -> live total_unit_occupancy_drill_through
+	# Active-property gate resolved once at ref for same-store semantics.
+	exp_by_month_uw = {}
+	try:
+		from .property_utils import get_active_properties_for_period as _gapfp
+		_exp_active = _gapfp(
+			ref,
+			allowed_property_numbers=(
+				list(allowed_property_numbers)
+				if allowed_property_numbers is not None else None
+			),
+			allowed_property_names=(
+				list(allowed_property_names)
+				if allowed_property_names is not None else None
+			),
+			exclude_livcor=True,
+			state_filter=_st or None,
+		)
+		_exp_codes = list(_exp_active.codes) if _exp_active and _exp_active.codes else []
+		if _exp_codes:
+			from datetime import timedelta as _exp_td2
+			_exp_month_ends = [r['enddateofmonth'] for r in rows]
+			_today_cur = _date_cls.today()
+			_cutoff = (_today_cur + _exp_td2(days=56)).strftime('%Y-%m-%d')
+			_today_s = _today_cur.strftime('%Y-%m-%d')
+			with connection.cursor() as _exp_cur:
+				for _me in _exp_month_ends:
+					_is_partial = (_me.year == _today_cur.year and _me.month == _today_cur.month)
+					if _is_partial:
+						# Live branch — mirrors overview_page current-month SQL.
+						_exp_cur.execute("""
+							SELECT
+							    COUNT(*) AS total_units,
+							    COUNT(*) FILTER (
+							        WHERE type IN ('Vacant Not Leased Not Ready',
+							                       'Vacant Not Leased Ready')
+							    ) AS vacant,
+							    COUNT(*) FILTER (
+							        WHERE type = 'NTV Not Leased'
+							          AND "Lease End"::date <= %s
+							    ) AS ntv,
+							    COUNT(*) FILTER (
+							        WHERE type IS NULL
+							          AND "Lease End"::date >  %s
+							          AND "Lease End"::date <= %s
+							          AND NOT EXISTS (
+							              SELECT 1 FROM web_ai.vw_fact_lease _fl
+							              WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+							                AND _fl.lease_end_date > dt."Lease End"::date
+							                AND _fl.lease_start_date
+							                    BETWEEN dt."Lease End"::date - INTERVAL '30 days'
+							                        AND dt."Lease End"::date + INTERVAL '30 days'
+							          )
+							    ) AS expiring
+							FROM web_ai.total_unit_occupancy_drill_through dt
+							WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE %s
+							  AND property_code = ANY(%s)
+						""", [_cutoff, _today_s, _cutoff, '%livcor%', _exp_codes])
+						_r = _exp_cur.fetchone() or (0, 0, 0, 0)
+						_total = int(_r[0] or 0)
+						_exposed = int((_r[1] or 0) + (_r[2] or 0) + (_r[3] or 0))
+						exp_by_month_uw[_me] = round(_exposed / _total * 100, 2) if _total else None
+					else:
+						# Historical: unit-weighted KPI aggregation (matches card).
+						_exp_cur.execute("""
+							SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
+							       SUM(t.total_units)::numeric                           AS total
+							FROM web_ai.olympus_lease_kpis_trend_monthly k
+							JOIN web_ai.olympus_lease_trend_analysis t
+							     ON t.property_code = k.property_code
+							    AND t.snapshot_date = (
+							        SELECT MAX(snapshot_date)
+							        FROM web_ai.olympus_lease_trend_analysis
+							        WHERE snapshot_date <= %s
+							    )
+							WHERE k.enddateofmonth = %s
+							  AND k.property_code  = ANY(%s)
+							  AND k.exposure IS NOT NULL
+							  AND (k.equity_partner IS NULL
+							       OR LOWER(k.equity_partner) NOT LIKE %s)
+						""", [_me, _me, _exp_codes, '%livcor%'])
+						_r = _exp_cur.fetchone()
+						if _r and _r[1] and float(_r[1]) > 0:
+							exp_by_month_uw[_me] = round(float(_r[0]) / float(_r[1]) * 100, 2)
+						else:
+							exp_by_month_uw[_me] = None
+	except Exception as _exp_trend_exc:
+		print(f'[kpi_trends_api] exposure trend failed: {_exp_trend_exc}')
 
 	labels = []
 	series = {
@@ -23757,7 +23849,7 @@ def kpi_trends_api(request):
 		labels.append(dt.strftime('%b %y'))
 		series['occupancy'].append(occ_by_month.get((dt.year, dt.month), None))
 		series['renewal_conversion'].append(round(float(r['avg_renewal'] or 0) * 100, 1))
-		series['exposure'].append(round(float(r['avg_exposure'] or 0) * 100, 2))
+		series['exposure'].append(exp_by_month_uw.get(dt))
 		series['delinquency'].append(round(float(r['avg_delinquency'] or 0) * 100, 2))
 		series['service_requests'].append(round(float(r['avg_service'] or 0)))
 		series['avg_turn_time'].append(round(float(r['avg_turn'] or 0), 1))
@@ -31055,137 +31147,78 @@ def overview_page(request):
 					exposure_unit_count = _exp_exposed
 					exposure_total_units = _exp_total
 		else:
-			# Historical month: PIT reconstruction (matches live current-month calc).
-			# Same three buckets: Vacant / NTV / Expiring — each requires no
-			# follow-on lease. NTV is additionally capped to the 8-week horizon
-			# so the metric's date scope is symmetric across buckets.
-			# Active-property gate: SOT (_active_props.codes), not KPI-row presence.
-			from datetime import timedelta as _exp_td
+			# Historical month: unit-weighted aggregation of the KPI monthly
+			# table. Uses stored k.exposure (decimal fraction from BI pipeline),
+			# weighted by per-property total_units from the latest trend-analysis
+			# snapshot on-or-before the selected month. Replaces prior PIT
+			# reconstruction (2026-04-19) — PIT retroactively filtered follow-on
+			# leases and systematically under-counted historical exposure.
+			# See Z:\app\kpi_card_calculations.md for rationale.
+			# Active-property gate: SOT (_active_props.codes) still applied so
+			# retail/Livcor/sold properties stay out.
 			_ov_exp_date = _selected_as_of or latest_kpi_date or _today
-			_ov_exp_end = _ov_exp_date + _exp_td(days=56)
 			_ov_exp_active_codes = list(_active_props.codes) if _active_props else []
 			if _ov_exp_active_codes:
 				with connection.cursor() as _ov_exp_cur:
 					_ov_exp_cur.execute("""
-						WITH unit_status AS (
-							SELECT d.site_id_property_unit_number AS sid,
-								fl.lease_end_date AS current_lease_end,
-								CASE
-									WHEN fl.move_in_date IS NOT NULL
-										 AND fl.move_in_date <= %s
-										 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
-									THEN CASE
-										WHEN fl.notice_given_date IS NOT NULL
-											 AND fl.notice_given_date <= %s
-											 AND fl.lease_end_date IS NOT NULL
-											 AND fl.lease_end_date <= %s THEN 'NTV'
-										WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
-										ELSE 'Occupied'
-									END
-									ELSE 'Vacant'
-								END AS pit_status
-							FROM web_ai.unit_level_details d
-							LEFT JOIN LATERAL (
-								SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
-								FROM web_ai.vw_fact_lease fl2
-								WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
-								  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
-								  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
-								ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
-							) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
-							WHERE d.property_number = ANY(%s)
-						)
-						SELECT COUNT(*) AS total,
-							COUNT(*) FILTER (WHERE pit_status = 'Vacant'
-								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
-							) + COUNT(*) FILTER (WHERE pit_status = 'NTV'
-								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
-							) + COUNT(*) FILTER (WHERE pit_status = 'Expiring'
-								AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
-									AND _fl.lease_end_date > current_lease_end
-									AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days')
-							) AS exposed
-						FROM unit_status
-					""", [_ov_exp_date, _ov_exp_date,
-					      _ov_exp_date, _ov_exp_end,
-					      _ov_exp_date, _ov_exp_end,
-					      _ov_exp_date, _ov_exp_date,
-					      _ov_exp_active_codes,
-					      _ov_exp_date, _ov_exp_date])
+						SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
+						       SUM(t.total_units)::numeric                           AS total
+						FROM web_ai.olympus_lease_kpis_trend_monthly k
+						JOIN web_ai.olympus_lease_trend_analysis t
+						     ON t.property_code = k.property_code
+						    AND t.snapshot_date = (
+						        SELECT MAX(snapshot_date)
+						        FROM web_ai.olympus_lease_trend_analysis
+						        WHERE snapshot_date <= %s
+						    )
+						WHERE k.enddateofmonth = %s
+						  AND k.property_code  = ANY(%s)
+						  AND k.exposure IS NOT NULL
+						  AND (k.equity_partner IS NULL
+						       OR LOWER(k.equity_partner) NOT LIKE %s)
+					""", [_ov_exp_date, _ov_exp_date, _ov_exp_active_codes, '%livcor%'])
 					_ov_exp_r = _ov_exp_cur.fetchone()
-					if _ov_exp_r and _ov_exp_r[0] and _ov_exp_r[0] > 0:
-						live_exposure = round(float(_ov_exp_r[1]) / float(_ov_exp_r[0]) * 100, 2)
-						exposure_unit_count = int(_ov_exp_r[1])
-						exposure_total_units = int(_ov_exp_r[0])
+					if _ov_exp_r and _ov_exp_r[1] and float(_ov_exp_r[1]) > 0:
+						live_exposure = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
+						exposure_unit_count = int(round(float(_ov_exp_r[0])))
+						exposure_total_units = int(float(_ov_exp_r[1]))
 	except Exception as _ov_exp_exc:
 		print(f'Portfolio exposure calc failed: {_ov_exp_exc}')
 
-	# Prior-year exposure — same PIT reconstruction as historical card path,
-	# same three buckets with NOT EXISTS follow-on checks, same 8-week NTV cap,
-	# same SOT active-property gate. Same-store semantics: uses today's active
-	# property codes so YoY is apples-to-apples against today's portfolio.
-	# Cache key bumped to v2 — old key held pre-alignment values.
+	# Prior-year exposure — same unit-weighted KPI-table aggregation the card's
+	# historical branch now uses, evaluated at ref-1yr. Same-store semantics:
+	# active-property set is today's _active_props.codes so YoY compares against
+	# today's portfolio. Cache key bumped to v3 — prior _v2 held PIT values.
 	exp_py_rate = None
 	try:
 		if latest_kpi_date:
-			from datetime import timedelta as _exp_py_td
-			_exp_py_cache_key = f'overview_exp_py_v2_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			_exp_py_cache_key = f'overview_exp_py_v3_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
 			exp_py_rate = _ov_cache.get(_exp_py_cache_key)
 			if exp_py_rate is None:
 				_exp_py_date = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
-				_exp_py_end = _exp_py_date + _exp_py_td(days=56)
 				_exp_py_active_codes = list(_active_props.codes) if _active_props else []
 				if _exp_py_active_codes:
 					with connection.cursor() as _exp_py_cur:
 						_exp_py_cur.execute("""
-							WITH unit_status AS (
-								SELECT d.site_id_property_unit_number AS sid,
-									fl.lease_end_date AS current_lease_end,
-									CASE
-										WHEN fl.move_in_date IS NOT NULL
-											 AND fl.move_in_date <= %s
-											 AND (fl.moved_out_date IS NULL OR fl.moved_out_date > %s)
-										THEN CASE
-											WHEN fl.notice_given_date IS NOT NULL
-												 AND fl.notice_given_date <= %s
-												 AND fl.lease_end_date IS NOT NULL
-												 AND fl.lease_end_date <= %s THEN 'NTV'
-											WHEN fl.lease_end_date IS NOT NULL AND fl.lease_end_date > %s AND fl.lease_end_date <= %s THEN 'Expiring'
-											ELSE 'Occupied'
-										END
-										ELSE 'Vacant'
-									END AS pit_status
-								FROM web_ai.unit_level_details d
-								LEFT JOIN LATERAL (
-									SELECT fl2.move_in_date, fl2.moved_out_date, fl2.notice_given_date, fl2.lease_end_date
-									FROM web_ai.vw_fact_lease fl2
-									WHERE fl2.site_id_property_unit_number = d.site_id_property_unit_number
-									  AND fl2.occupancy_status IN ('Current resident', 'Former resident')
-									  AND fl2.move_in_date IS NOT NULL AND fl2.move_in_date <= %s
-									ORDER BY fl2.move_in_date DESC, fl2.lease_start_date DESC LIMIT 1
-								) fl ON fl.moved_out_date IS NULL OR fl.moved_out_date > %s
-								WHERE d.property_number = ANY(%s)
-							)
-							SELECT COUNT(*) AS total,
-								COUNT(*) FILTER (WHERE pit_status = 'Vacant'
-									AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
-								) + COUNT(*) FILTER (WHERE pit_status = 'NTV'
-									AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid AND _fl.move_in_date > %s)
-								) + COUNT(*) FILTER (WHERE pit_status = 'Expiring'
-									AND NOT EXISTS (SELECT 1 FROM web_ai.vw_fact_lease _fl WHERE _fl.site_id_property_unit_number = sid
-										AND _fl.lease_end_date > current_lease_end
-										AND _fl.lease_start_date BETWEEN current_lease_end - INTERVAL '30 days' AND current_lease_end + INTERVAL '30 days')
-								) AS exposed
-							FROM unit_status
-						""", [_exp_py_date, _exp_py_date,
-						      _exp_py_date, _exp_py_end,
-						      _exp_py_date, _exp_py_end,
-						      _exp_py_date, _exp_py_date,
-						      _exp_py_active_codes,
-						      _exp_py_date, _exp_py_date])
+							SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
+							       SUM(t.total_units)::numeric                           AS total
+							FROM web_ai.olympus_lease_kpis_trend_monthly k
+							JOIN web_ai.olympus_lease_trend_analysis t
+							     ON t.property_code = k.property_code
+							    AND t.snapshot_date = (
+							        SELECT MAX(snapshot_date)
+							        FROM web_ai.olympus_lease_trend_analysis
+							        WHERE snapshot_date <= %s
+							    )
+							WHERE k.enddateofmonth = %s
+							  AND k.property_code  = ANY(%s)
+							  AND k.exposure IS NOT NULL
+							  AND (k.equity_partner IS NULL
+							       OR LOWER(k.equity_partner) NOT LIKE %s)
+						""", [_exp_py_date, _exp_py_date, _exp_py_active_codes, '%livcor%'])
 						_exp_py_row = _exp_py_cur.fetchone()
-						if _exp_py_row and _exp_py_row[0] and _exp_py_row[0] > 0:
-							exp_py_rate = round(float(_exp_py_row[1]) / float(_exp_py_row[0]) * 100, 2)
+						if _exp_py_row and _exp_py_row[1] and float(_exp_py_row[1]) > 0:
+							exp_py_rate = round(float(_exp_py_row[0]) / float(_exp_py_row[1]) * 100, 2)
 							_ov_cache.set(_exp_py_cache_key, exp_py_rate, None)
 	except Exception as _exp_py_exc:
 		print(f'[OVERVIEW] Prior-year exposure failed: {_exp_py_exc}')
