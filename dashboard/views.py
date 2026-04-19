@@ -19731,15 +19731,9 @@ def property_snapshots_api(request, _as_of_date=None):
 	except Exception as _sr_exc:
 		print(f'Service request monthly override failed: {_sr_exc}')
 
-	# ── Override delinquency from drill-through ──
-	# Delinquency = 31+ days past due (exclude current 0-30 bucket, which is
-	# just the normal rent billing cycle, not actually delinquent).
+	# ── Override delinquency with SUM(total_delinquent) from drill-through ──
 	try:
-		_del_where = [
-			"LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'",
-			'(COALESCE("30-60 Days"::numeric,0) + COALESCE("60-90 Days"::numeric,0) '
-			'+ COALESCE("90 plus days"::numeric,0)) > 0',
-		]
+		_del_where = ["LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'", 'total_delinquent::numeric > 0']
 		_del_params = []
 		if allowed_property_names is not None:
 			if allowed_property_names:
@@ -19773,12 +19767,8 @@ def property_snapshots_api(request, _as_of_date=None):
 			)
 			_del_params_final = _del_params
 		with connection.cursor() as _cur:
-			# "value" = 31+ days total (the delinquency figure). 0-30 still
-			# returned for display but not counted as delinquent.
 			_cur.execute(
-				f'SELECT community_name AS property_name,'
-				f' SUM(COALESCE("30-60 Days"::numeric,0) + COALESCE("60-90 Days"::numeric,0) '
-				f'   + COALESCE("90 plus days"::numeric,0)),'
+				f'SELECT community_name AS property_name, SUM(total_delinquent::numeric),'
 				f' COUNT(DISTINCT unit_number),'
 				f' SUM("0-30 Days"::numeric), SUM("30-60 Days"::numeric),'
 				f' SUM("60-90 Days"::numeric), SUM("90 plus days"::numeric)'
@@ -23787,15 +23777,12 @@ def delinquency_detail_api(request):
 		""", [prop_name, _fiscal_period])
 		closest = cur.fetchone()[0]
 
-		# Get delinquent units aggregated at unit level from the SAME view.
-		# total_delinquent column = 31+ days only (matches the card definition).
+		# Get delinquent units aggregated at unit level from the SAME view
 		cur.execute("""
 			SELECT unit_number,
 				MAX("Unit_Number/Name") AS name,
 				MAX(delinquency_status) AS status,
-				SUM(COALESCE("30-60 Days"::numeric,0)
-				    + COALESCE("60-90 Days"::numeric,0)
-				    + COALESCE("90 plus days"::numeric,0)) AS total_delinquent,
+				SUM(total_delinquent::numeric) AS total_delinquent,
 				SUM("0-30 Days"::numeric) AS current_amt,
 				SUM("30-60 Days"::numeric) AS d30,
 				SUM("60-90 Days"::numeric) AS d60,
@@ -23804,12 +23791,7 @@ def delinquency_detail_api(request):
 			WHERE community_name = %s AND "Fiscal As Of month Year" = %s
 			  AND total_delinquent IS NOT NULL
 			GROUP BY unit_number
-			HAVING SUM(COALESCE("30-60 Days"::numeric,0)
-			         + COALESCE("60-90 Days"::numeric,0)
-			         + COALESCE("90 plus days"::numeric,0)) > 0
-			ORDER BY SUM(COALESCE("30-60 Days"::numeric,0)
-			           + COALESCE("60-90 Days"::numeric,0)
-			           + COALESCE("90 plus days"::numeric,0)) DESC
+			ORDER BY SUM(total_delinquent::numeric) DESC
 		""", [prop_name, _fiscal_period])
 
 		def _parse_money(val):
@@ -29878,15 +29860,7 @@ def overview_page(request):
 				_del_clauses.append('1=0')
 		_del_w = ' WHERE ' + ' AND '.join(_del_clauses)
 		with connection.cursor() as _cur:
-			# Delinquency = 31+ days past due.  Current rent (0-30 days) is not
-			# treated as delinquent because it's the normal billing cycle.
-			_cur.execute(
-				'SELECT SUM(COALESCE("30-60 Days"::numeric,0) '
-				'+ COALESCE("60-90 Days"::numeric,0) '
-				'+ COALESCE("90 plus days"::numeric,0)) '
-				f'FROM web_ai.delinquency_drill_through{_del_w}',
-				_del_params,
-			)
+			_cur.execute(f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through{_del_w}', _del_params)
 			_row = _cur.fetchone()
 			if _row and _row[0] is not None:
 				_amt = float(_row[0])
@@ -29942,12 +29916,8 @@ def overview_page(request):
 					_hist_del_params.extend(_ap_names)
 				_hist_del_w = ' WHERE ' + ' AND '.join(_hist_del_clauses)
 				with connection.cursor() as _hist_cur:
-					# Delinquency = 31+ days past due (exclude current 0-30 bucket)
 					_hist_cur.execute(
-						'SELECT SUM(COALESCE("30-60 Days"::numeric,0) '
-						'+ COALESCE("60-90 Days"::numeric,0) '
-						'+ COALESCE("90 plus days"::numeric,0)) '
-						f'FROM web_ai.delinquency_drill_through{_hist_del_w}',
+						f'SELECT SUM(total_delinquent::numeric) FROM web_ai.delinquency_drill_through{_hist_del_w}',
 						_hist_del_params,
 					)
 					_hist_row = _hist_cur.fetchone()
