@@ -17342,7 +17342,7 @@ def dashboard(request):
 					for _en, _ev, _entv, _eexp in _ec_cur.fetchall():
 						_en_s = (_en or '').strip()
 						if _en_s and _en_s in _exp_sot_names and _en_s in _exp_kpi_names:
-							_exp_by_comm[_en_s] = (int(_ev or 0) + int(_entv or 0) + int(_eexp or 0))
+							_exp_by_comm[_en_s] = (int(_ev or 0) + int(_entv or 0))
 				# Sum over all SOT-active properties (missing drill-through = 0 exposed)
 				_exp_total = sum(_exp_sot_units.get(n, 0) for n in _exp_sot_names)
 				_exp_exposed = sum(_exp_by_comm.get(n, 0) for n in _exp_sot_names)
@@ -19255,7 +19255,14 @@ def property_snapshots_api(request, _as_of_date=None):
 	_snap_rls = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
 	_snap_qs_raw = request.GET.urlencode()
 	_snap_cache_key = f'snap_api_{_snap_rls}_{_snap_hl.md5(_snap_qs_raw.encode()).hexdigest()}'
-	if request.GET.get('rebuild') != '1':
+	if request.GET.get('rebuild') == '1':
+		# Also delete the normal (non-rebuild) cache entry so stale data doesn't
+		# persist in the database-backed cache after code changes.
+		_snap_normal_qs = '&'.join(f'{k}={v}' for k, v in sorted(request.GET.items()) if k != 'rebuild')
+		_snap_normal_key = f'snap_api_{_snap_rls}_{_snap_hl.md5(_snap_normal_qs.encode()).hexdigest()}'
+		_snap_cache.delete(_snap_normal_key)
+		_snap_cache.delete(_snap_cache_key)
+	else:
 		_snap_cached = _snap_cache.get(_snap_cache_key)
 		if _snap_cached is not None:
 			return JsonResponse(_snap_cached)
@@ -20186,7 +20193,7 @@ def property_snapshots_api(request, _as_of_date=None):
 				_pit_cur.execute(_pit_exp_sql, _pit_params)
 				exp_rows = []
 				for _pn, _pc, _tot, _exp, _vac, _ntv_c, _expiring in _pit_cur.fetchall():
-					_exp = _vac + _ntv_c + _expiring  # compute from filtered counts
+					_exp = _vac + _ntv_c  # expiring excluded from exposure calc
 					if _pn and _tot and _tot > 0:
 						# Only include properties active in the portfolio (and state-filtered)
 						if _pn not in _name_to_code:
@@ -20370,7 +20377,7 @@ def property_snapshots_api(request, _as_of_date=None):
 						continue
 					if _active_names and name not in _active_names:
 						continue
-					exp_pct = round((((vacant or 0) + (ntv or 0) + (expiring or 0)) / total) * 100, 2)
+					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
 					exp_rows.append({
 						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
 						'vacant': int(vacant or 0), 'ntv': int(ntv or 0),
@@ -31311,7 +31318,7 @@ def overview_page(request):
 					if _active_prop_names and _name not in _active_prop_names:
 						continue
 					_exp_total += _units
-					_exp_exposed += (_vac or 0) + (_ntv or 0) + (_expiring or 0)
+					_exp_exposed += (_vac or 0) + (_ntv or 0)
 				if _exp_total > 0:
 					live_exposure = round(_exp_exposed / _exp_total * 100, 2)
 					exposure_unit_count = _exp_exposed
