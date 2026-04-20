@@ -4761,15 +4761,29 @@ def total_unit_detail(request, unit_token):
 	total_days_since_unit_acquired_value = None
 	occupancy_lease_ids = set()
 
-	unit_level_mv_records = []
+	lease_records = []
+	service_records = []
+	amenity_records = []
 	if unit_level_lookup:
 		try:
-			unit_level_mv_records = list(UnitLevelDrillThrough.objects.filter(site_id_property_unit_number=unit_level_lookup))
+			lease_records = list(UnitLeaseDetail.objects.filter(site_id_property_unit_number=unit_level_lookup))
 		except Exception as exc:
-			print('Unit level drill query failed:', exc)
-			unit_level_mv_records = []
+			print('Unit lease detail query failed:', exc)
+			lease_records = []
+		try:
+			service_records = list(UnitServiceRequestHistory.objects.filter(site_id_property_unit_number=unit_level_lookup))
+		except Exception as exc:
+			print('Unit service request history query failed:', exc)
+			service_records = []
+		try:
+			amenity_records = list(UnitAmenityDetails.objects.filter(site_id_property_unit_number=unit_level_lookup))
+		except Exception as exc:
+			print('Unit amenity details query failed:', exc)
+			amenity_records = []
 
-	if unit_level_mv_records:
+	unit_level_mv_records = lease_records or service_records or amenity_records
+
+	if lease_records or service_records or amenity_records:
 		mv_currency_fields = {'effective_rent', 'previous_lease_effective_rent', 'trade_out_dollars', 'amenity_cost'}
 		mv_percent_fields = {'trade_out_pct'}
 		mv_date_fields = {
@@ -4848,7 +4862,8 @@ def total_unit_detail(request, unit_token):
 		service_request_map = {}
 		history_map = OrderedDict()
 
-		for record in unit_level_mv_records:
+		# Lease aggregation (one row per lease from unit_lease_detail)
+		for record in lease_records:
 			if record is None:
 				continue
 			lease_identifier_raw = getattr(record, 'lease_id', None)
@@ -4871,7 +4886,34 @@ def total_unit_detail(request, unit_token):
 								total_days_since_unit_acquired_value = total_candidate
 					except Exception:
 						pass
-			# Amenity aggregation
+
+			lease_key = (
+				record.lease_id or '',
+				record.lease_start_date,
+				record.move_in_date,
+				record.actual_lease_end,
+			)
+			if any(lease_key):
+				history_entry = history_map.get(lease_key)
+				if not history_entry:
+					history_entry = {}
+					history_map[lease_key] = history_entry
+				for field in (
+					'lease_id', 'move_in_date', 'lease_start_date', 'effective_lease_start_date',
+					'scheduled_lease_end', 'actual_lease_end', 'rate_type', 'move_out_notice_date',
+					'actual_move_out_date', 'move_out_reason', 'days_occupied', 'effective_days_occupied',
+					'total_days_since_unit_acquired', 'is_employee_lease', 'effective_rent',
+					'previous_lease_effective_rent', 'trade_out_dollars', 'trade_out_pct',
+					'lease_term', 'previous_term'
+				):
+					value = getattr(record, field, None)
+					if history_entry.get(field) in (None, '') and value not in (None, ''):
+						history_entry[field] = value
+
+		# Amenity aggregation (one row per amenity from unit_amenity_details)
+		for record in amenity_records:
+			if record is None:
+				continue
 			if record.amenity or record.amenity_type or record.amenity_level or record.amenity_cost is not None:
 				amenity_key = (
 					(str(record.amenity_type or '').strip()),
@@ -4897,7 +4939,10 @@ def total_unit_detail(request, unit_token):
 							if (entry.get(field) in (None, '') and value not in (None, '')):
 								entry[field] = value
 
-			# Service request aggregation
+		# Service request aggregation (one row per request from unit_service_request_history)
+		for record in service_records:
+			if record is None:
+				continue
 			if record.request_number:
 				sr_entry = service_request_map.get(record.request_number)
 				if not sr_entry:
@@ -4914,30 +4959,6 @@ def total_unit_detail(request, unit_token):
 						value = getattr(record, field, None)
 						if sr_entry.get(field) in (None, '') and value not in (None, ''):
 							sr_entry[field] = value
-
-			# Lease history aggregation
-			lease_key = (
-				record.lease_id or '',
-				record.lease_start_date,
-				record.move_in_date,
-				record.actual_lease_end,
-			)
-			if any(lease_key):
-				history_entry = history_map.get(lease_key)
-				if not history_entry:
-					history_entry = {}
-					history_map[lease_key] = history_entry
-				for field in (
-					'lease_id', 'move_in_date', 'lease_start_date', 'effective_lease_start_date',
-					'scheduled_lease_end', 'actual_lease_end', 'rate_type', 'move_out_notice_date',
-					'actual_move_out_date', 'move_out_reason', 'days_occupied', 'effective_days_occupied',
-					'total_days_since_unit_acquired', 'is_employee_lease', 'effective_rent',
-					'previous_lease_effective_rent', 'trade_out_dollars', 'trade_out_pct',
-					'lease_term', 'previous_term'
-				):
-					value = getattr(record, field, None)
-					if history_entry.get(field) in (None, '') and value not in (None, ''):
-						history_entry[field] = value
 
 		# Build amenity rows and totals
 		if amenity_map:
@@ -25056,7 +25077,7 @@ def executed_rent_yoy_detail_api(request):
 	as_of_filter = ''
 	as_of_params = []
 	if as_of:
-		as_of_filter = ' AND u."LeaseStartDate" <= %s'
+		as_of_filter = ' AND u.lease_start_date <= %s'
 		as_of_params = [as_of]
 
 	def _money(val):
@@ -25073,19 +25094,19 @@ def executed_rent_yoy_detail_api(request):
 		WITH new_leases AS (
 		    SELECT DISTINCT ON (u.site_id_property_unit_number)
 		           u.site_id_property_unit_number,
-		           u."Previous Lease Effetive Rent" AS prior_rent,
-		           u."EffRent" AS current_rent,
-		           u."LeaseStartDate" AS lease_start,
-		           COALESCE(u."ActualLeaseEnd", u."ScheduledLeaseEnd") AS lease_end
-		    FROM web_ai.unit_level_drill_through u
+		           u.previous_lease_effective_rent AS prior_rent,
+		           u.effective_rent AS current_rent,
+		           u.lease_start_date AS lease_start,
+		           COALESCE(u.actual_lease_end, u.scheduled_lease_end) AS lease_end
+		    FROM web_ai.unit_lease_detail u
 		    WHERE u.site_id_property_unit_number IN (
 		        SELECT DISTINCT site_id_property_unit_number
 		        FROM web_ai.total_unit_occupancy_drill_through
 		        WHERE community_name IN ({placeholders})
 		    )
-		      AND u."RateType" = 'New'
+		      AND u.rate_type = 'New'
 		      {as_of_filter}
-		    ORDER BY u.site_id_property_unit_number, u."LeaseStartDate" DESC NULLS LAST
+		    ORDER BY u.site_id_property_unit_number, u.lease_start_date DESC NULLS LAST
 		)
 		SELECT d.community_name,
 		       d.unit,

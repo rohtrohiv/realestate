@@ -875,6 +875,74 @@ class UnitLevelDrillThrough(models.Model):
 		db_table = '"web_ai"."unit_level_drill_through"'
 
 
+class UnitLeaseDetail(models.Model):
+	"""Unmanaged model for the `web_ai.unit_lease_detail` materialized view.
+
+	Split-out from unit_level_drill_through (2026-04-20) — one row per lease.
+	"""
+	site_id_property_unit_number = models.CharField(max_length=50, primary_key=True)
+	unit_number = models.CharField(max_length=30, blank=True, null=True)
+	bedrooms_bathrooms = models.TextField(blank=True, null=True)
+	resident_name = models.CharField(max_length=200, blank=True, null=True)
+	lease_id = models.CharField(max_length=20, blank=True, null=True)
+	rate_type = models.CharField(max_length=20, blank=True, null=True)
+	is_employee_lease = models.BooleanField(blank=True, null=True)
+	move_in_date = models.DateField(blank=True, null=True)
+	lease_start_date = models.DateField(blank=True, null=True)
+	scheduled_lease_end = models.DateField(blank=True, null=True)
+	actual_lease_end = models.DateField(blank=True, null=True)
+	move_out_notice_date = models.DateField(blank=True, null=True)
+	actual_move_out_date = models.DateField(blank=True, null=True)
+	move_out_reason = models.CharField(max_length=120, blank=True, null=True)
+	lease_term = models.IntegerField(blank=True, null=True)
+	previous_term = models.IntegerField(blank=True, null=True)
+	effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	previous_lease_effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	trade_out_dollars = models.DecimalField(max_digits=15, decimal_places=2, blank=True, null=True)
+	trade_out_pct = models.DecimalField(max_digits=20, decimal_places=18, blank=True, null=True)
+	days_occupied = models.IntegerField(blank=True, null=True)
+	effective_lease_start_date = models.DateField(blank=True, null=True)
+	effective_days_occupied = models.IntegerField(blank=True, null=True)
+	total_days_since_unit_acquired = models.IntegerField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."unit_lease_detail"'
+
+
+class UnitServiceRequestHistory(models.Model):
+	"""Unmanaged model for the `web_ai.unit_service_request_history` materialized view.
+
+	Split-out from unit_level_drill_through (2026-04-20) — one row per service request.
+	"""
+	site_id_property_unit_number = models.CharField(max_length=80, primary_key=True)
+	request_number = models.CharField(max_length=20, blank=True, null=True)
+	item = models.CharField(max_length=256, blank=True, null=True)
+	status = models.CharField(max_length=20, blank=True, null=True)
+	created_date_time = models.DateTimeField(blank=True, null=True)
+	completed_date_time = models.DateTimeField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."unit_service_request_history"'
+
+
+class UnitAmenityDetails(models.Model):
+	"""Unmanaged model for the `web_ai.unit_amenity_details` materialized view.
+
+	Split-out from unit_level_drill_through (2026-04-20) — one row per amenity.
+	"""
+	site_id_property_unit_number = models.CharField(max_length=50, primary_key=True)
+	amenity = models.CharField(max_length=100, blank=True, null=True)
+	amenity_level = models.CharField(max_length=30, blank=True, null=True)
+	amenity_type = models.CharField(max_length=20, blank=True, null=True)
+	amenity_cost = models.FloatField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."unit_amenity_details"'
+
+
 class MoveOutReasonsDrillThrough(models.Model):
 	"""Unmanaged model for the `web_ai.move_out_reasons_drill_through` materialized view.
 

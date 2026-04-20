@@ -574,7 +574,7 @@ This is the most complex drillthrough, using multi-table CTEs.
 | BudgetLineItem | `property_code` | String | `"324"` | Same |
 | FinanceDrillThrough | `community` | String | `"324 - Odyssey Lake"` | Pattern: `{property_number} - {property_name}` |
 | total_unit_occupancy_drill_through | `property_name` | String | `"Odyssey Lake"` | No property number in some views |
-| unit_level_drill_through | `site_id_property_unit_number` | String | `"3184421-324-1-8103"` | Pattern: `{site_id}-{property_number}-{unit}` |
+| unit_lease_detail / unit_service_request_history / unit_amenity_details | `site_id_property_unit_number` | String | `"3184421-324-1-8103"` | Pattern: `{site_id}-{property_number}-{unit}`. Replaces deprecated `unit_level_drill_through` (split 2026-04-20 to avoid cross-product row explosion). |
 | fact_lease_expiration_renewal | `site_id_property_unit_number` | String | Same | Same pattern |
 | Report files | OnesiteID | String | `"3184421"` | Filename: `{OnesiteID}_{PropertyName}_Report.xls` |
 | Portfolio Excel | Col A (Property Number) | Varies | N/A | Asset Name (Col B) is join key to Loan List |
