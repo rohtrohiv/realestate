@@ -237,6 +237,40 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         'rent', 'income', 'kpi', 'move-in', 'move-out', 'renewal',
     ])
 
+    # ── Reminder intent (schedule a deferred Teams DM) ──
+    reminder_section = ''
+    try:
+        from dashboard.olly_reminders import (
+            wants_reminder as _olly_wants_reminder,
+            parse_reminder_request as _olly_parse_reminder,
+            create_reminder as _olly_create_reminder,
+        )
+        if user_email and _olly_wants_reminder(text_lower):
+            _parsed = _olly_parse_reminder(clean_text)
+            if _parsed:
+                _r = _olly_create_reminder(
+                    user_email=user_email,
+                    send_at=_parsed['send_at'],
+                    message=_parsed['message'],
+                    created_by=f'olly-teams@{user_email}',
+                )
+                _when = _parsed['send_at'].strftime('%b %d at %I:%M %p %Z').replace(' at 0', ' at ').strip()
+                reminder_section = (
+                    f'ACTION COMPLETED — Scheduled reminder #{_r.pk} for {_when}. '
+                    f'Content: "{_parsed["message"]}". It will arrive as a DM here in this Teams chat.\n'
+                    f'INSTRUCTIONS: Confirm in ONE short sentence with the time, e.g. '
+                    f'"Got it - I\'ll ping you on {_when} about {_parsed["message"]}."\n\n'
+                )
+            else:
+                reminder_section = (
+                    'REMINDER INTENT — user wants a reminder but no specific time was given.\n'
+                    'INSTRUCTIONS: Ask them when to fire it, giving examples like '
+                    '"in 3 days", "tomorrow at 9am", "next Monday at 2pm". '
+                    'Do NOT create the reminder yet. Confirm the time in their NEXT message.\n\n'
+                )
+    except Exception as _rem_exc:
+        print(f'[OllyBot] Reminder intent error: {_rem_exc}')
+
     # ── People data (only when needed) ──
     people_section = ''
     if needs_people:
@@ -419,6 +453,7 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         f"- For deep analysis, suggest the web app at olympusproperty.ai.\n"
         f"- BIRTHDAYS: Only share month and day (e.g. April 19). NEVER reveal the birth year or age.\n\n"
 
+        + reminder_section
         + portfolio_section
         + people_section
         + knowledge_section
