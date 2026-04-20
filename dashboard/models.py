@@ -2349,3 +2349,33 @@ class ManagementFeeCollected(models.Model):
 
     def __str__(self):
         return f"{self.property_name} {self.fiscal_period} ({self.report_date})"
+
+
+class OllyReminder(models.Model):
+    """Deferred Teams DM from Olly. A scheduled management command sweeps
+    rows whose send_at has passed and dispatches via send_proactive_message().
+    """
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('sent', 'Sent'),
+        ('failed', 'Failed'),
+        ('canceled', 'Canceled'),
+    ]
+
+    user_email = models.CharField(max_length=320)
+    send_at = models.DateTimeField()
+    subject = models.CharField(max_length=500, blank=True, null=True)
+    html_body = models.TextField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending')
+    sent_at = models.DateTimeField(blank=True, null=True)
+    error = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.CharField(max_length=320, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = '"web_ai"."olly_reminder"'
+        ordering = ['send_at']
+
+    def __str__(self):
+        return f"Reminder #{self.pk} -> {self.user_email} @ {self.send_at} ({self.status})"
