@@ -34456,6 +34456,8 @@ def _ai_chat_inner(request):
 			r'\bmake\s+(?:a\s+)?note\b',
 			r'\balways\s+remember\b',
 		])
+		from dashboard.olly_reminders import wants_reminder as _olly_wants_reminder
+		_wants_reminder = _olly_wants_reminder(_msg_lower)
 
 		# Build current user identity string — Graph AD data takes priority over CSV
 		_cu = request.user
@@ -35143,6 +35145,35 @@ def _ai_chat_inner(request):
 					))
 			except Exception as _mon_exc:
 				print(f'[OLLY] Monitor intent error: {_mon_exc}')
+
+		# ── Reminder intent (schedule a deferred Teams DM) ───────────────────
+		if _wants_reminder and _cu_email:
+			try:
+				from dashboard.olly_reminders import parse_reminder_request, create_reminder
+				_parsed = parse_reminder_request(user_message)
+				if _parsed:
+					_r = create_reminder(
+						user_email=_cu_email,
+						send_at=_parsed['send_at'],
+						message=_parsed['message'],
+						created_by=f'olly-web@{_cu_email}',
+					)
+					_when = _parsed['send_at'].strftime('%b %d at %I:%M %p %Z').replace(' at 0', ' at ').strip() if hasattr(_parsed['send_at'], 'strftime') else str(_parsed['send_at'])
+					portfolio_context += (
+						f'ACTION COMPLETED — Scheduled reminder #{_r.pk} for {_when}. '
+						f'Content: "{_parsed["message"]}". It will arrive as a DM in the Olly-AI Teams chat.\n'
+						f'INSTRUCTIONS: Confirm in ONE short sentence and mention the time, e.g. '
+						f'"Got it — I\'ll ping you on {_when} about {_parsed["message"]}."\n'
+					)
+				else:
+					portfolio_context += (
+						'REMINDER INTENT — user wants a reminder but no specific time was given.\n'
+						'INSTRUCTIONS: Ask them when to fire it, giving examples like '
+						'"in 3 days", "tomorrow at 9am", "next Monday at 2pm". '
+						'Do NOT create the reminder yet. Confirm the time in their NEXT message.\n'
+					)
+			except Exception as _rem_exc:
+				print(f'[OLLY] Reminder intent error: {_rem_exc}')
 
 		# Project Tracker — OlyDev SharePoint list
 		if _wants_projects:
