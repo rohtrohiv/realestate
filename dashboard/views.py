@@ -19607,13 +19607,23 @@ def service_card_api(request, key):
 
 
 @login_required
-def property_snapshots_api(request, _as_of_date=None):
+def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	"""AJAX endpoint: returns per-property KPI data on demand (lazy-loaded).
 
 	_as_of_date: optional date upper bound — when called from overview_page this is
 	             latest_kpi_date so rankings match the "As of MM/DD/YYYY" shown on the page.
 	             Can also be supplied via GET param 'as_of_date' (format: MM/DD/YYYY) for
 	             client-side AJAX calls so rankings refresh dynamically when the date changes.
+
+	_only_sections: optional iterable of KPI section names (e.g.
+	                {'renewal_conversion', 'avg_turn_time'}).  When provided, only
+	                those sections are computed and the function returns early,
+	                skipping the remaining ~11 sections + trailing metadata +
+	                the 30-min cache write.  Default None = compute everything
+	                (backwards-compatible for every existing caller).  Currently
+	                the narrowing fast-path supports subsets of
+	                {'renewal_conversion', 'avg_turn_time'}; other values fall
+	                through to full computation.
 	"""
 	# If called via AJAX (GET param), parse the date from the request
 	if _as_of_date is None:
@@ -19632,12 +19642,20 @@ def property_snapshots_api(request, _as_of_date=None):
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
 
+	# Normalize _only_sections to a set for fast membership checks.  None means
+	# "compute everything" (backwards-compatible default).
+	_only_set = set(_only_sections) if _only_sections else None
+
 	# ── Cache check: snapshot API is expensive (30-50 queries); cache for 30 min ──
 	from django.core.cache import cache as _snap_cache
 	import hashlib as _snap_hl
 	_snap_rls = 'full' if allowed_property_numbers is None and allowed_property_names is None else 'rls'
 	_snap_qs_raw = request.GET.urlencode()
-	_snap_cache_key = f'snap_api_{_snap_rls}_{_snap_hl.md5(_snap_qs_raw.encode()).hexdigest()}'
+	# Cache key includes _only_sections so narrowed and full responses cache
+	# independently (a narrowed response must never be served to a full-response
+	# caller and vice-versa).
+	_snap_only_part = ('|only:' + ','.join(sorted(_only_set))) if _only_set is not None else ''
+	_snap_cache_key = f'snap_api_{_snap_rls}_{_snap_hl.md5((_snap_qs_raw + _snap_only_part).encode()).hexdigest()}'
 	if request.GET.get('rebuild') != '1':
 		_snap_cached = _snap_cache.get(_snap_cache_key)
 		if _snap_cached is not None:
@@ -20262,6 +20280,44 @@ def property_snapshots_api(request, _as_of_date=None):
 				snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
 	except:
 		pass
+
+	# ── Narrowing fast-path (Phase 2) ──
+	# When the caller only needs renewal_conversion and/or avg_turn_time (both
+	# already computed above), skip the remaining 11 KPI sections + trailing
+	# metadata (_dates, _prop_info, _excluded_livcor) and return early.
+	# Response is still cached under its narrowed cache key.  Default callers
+	# pass _only_sections=None so this branch never fires for them.
+	#
+	# Before returning we (a) replicate the ATT active-property backfill that
+	# the full path normally runs at ~22378 (adding rows with value=None for
+	# active props missing from the drill-through), because the trend helper
+	# averages Σ row.value / count(rows) and must get the same denominator as
+	# the card, and (b) strip every non-requested KPI key left behind by the
+	# first-pass row iteration at ~19980.
+	if _only_set is not None and _only_set.issubset({'renewal_conversion', 'avg_turn_time'}):
+		if 'avg_turn_time' in _only_set and _snap_active and _snap_active.names:
+			_att_snap = snap.get('avg_turn_time')
+			if isinstance(_att_snap, dict):
+				_att_rows_curr = _att_snap.get('rows', [])
+				_att_seen_names = set(r.get('name', '') for r in _att_rows_curr)
+				_att_seen_codes = set()
+				for _r in _att_rows_curr:
+					_rc_code = _r.get('code')
+					if _rc_code not in (None, ''):
+						try:
+							_att_seen_codes.add(int(_rc_code))
+						except (ValueError, TypeError):
+							pass
+				for _fc, _fn in _snap_active.names.items():
+					if _fn and _fn not in _att_seen_names and _fc not in _att_seen_codes:
+						_att_rows_curr.append({'name': _fn, 'code': str(_fc), 'value': None})
+				_att_snap['rows'] = _att_rows_curr
+		snap = {k: v for k, v in snap.items() if k.startswith('_') or k in _only_set}
+		try:
+			_snap_cache.set(_snap_cache_key, snap, 1800)
+		except Exception:
+			pass
+		return JsonResponse(snap)
 
 	# Service requests: override with monthly opened/closed/avg from drill-through
 	try:
@@ -24022,11 +24078,19 @@ def _snap_request_for_month(request, month_end):
 def _trend_card_renewal_conversion(request, month_end):
 	"""Card override comes from property_snapshots_api (overview_page:32793-32813):
 	avg_renewal_conversion = Σ row.renewed / Σ row.expirations * 100.
-	Invoke that same endpoint with _as_of_date=month_end and sum its rows."""
+	Invoke that same endpoint with _as_of_date=month_end and sum its rows.
+
+	Passes the SAME _only_sections set used by _trend_card_turn_time so both
+	helpers share one narrowed-cache entry per month (~2× snapshot calls saved
+	per trend request).  Both sections are already computed and cached before
+	the early-return fires in property_snapshots_api (Phase 2)."""
 	try:
 		import json as _json
 		_shim = _snap_request_for_month(request, month_end)
-		resp = property_snapshots_api(_shim, _as_of_date=month_end)
+		resp = property_snapshots_api(
+			_shim, _as_of_date=month_end,
+			_only_sections={'renewal_conversion', 'avg_turn_time'},
+		)
 		data = _json.loads(resp.content.decode('utf-8')) if hasattr(resp, 'content') else {}
 	except Exception as _rc_exc:
 		print(f'[trend_card_rc] property_snapshots_api failed for {month_end}: {_rc_exc}')
@@ -24085,11 +24149,17 @@ def _trend_card_turn_time(request, month_end):
 	"""Card override comes from property_snapshots_api (overview_page:32814-32828):
 	avg_turn = Σ row.value / count(rows).  Invoke that same endpoint with
 	_as_of_date=month_end and average its rows.  Per-month shim request so
-	property_snapshots_api caches each month separately."""
+	property_snapshots_api caches each month separately.
+
+	Passes the SAME _only_sections set used by _trend_card_renewal_conversion
+	so the second call per month hits the shared narrowed-cache entry (Phase 2)."""
 	try:
 		import json as _json
 		_shim = _snap_request_for_month(request, month_end)
-		resp = property_snapshots_api(_shim, _as_of_date=month_end)
+		resp = property_snapshots_api(
+			_shim, _as_of_date=month_end,
+			_only_sections={'renewal_conversion', 'avg_turn_time'},
+		)
 		data = _json.loads(resp.content.decode('utf-8')) if hasattr(resp, 'content') else {}
 	except Exception as _att_exc:
 		print(f'[trend_card_att] property_snapshots_api failed for {month_end}: {_att_exc}')
