@@ -364,7 +364,7 @@
         <div class="page-title-text">Portfolio Overview</div>
         <div style="font-size:12px;color:var(--t2);margin-top:2px;">
           {% if property_list|length > 1 %}
-            <span onclick="document.getElementById('ov-prop-units-modal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:var(--sky);font-weight:600;">
+            <span onclick="openOvPropertySnapshot('total_units','Communities')" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:var(--sky);font-weight:600;">
               <span id="ssPropertyCount">{{ property_list|length }}</span> Communit{{ property_list|length|pluralize:"y,ies" }}
             </span>
           {% elif property_list|length == 1 %}
@@ -456,7 +456,7 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
             <span class="kpi-tip">Number of distinct apartment communities (properties) in the portfolio.</span>
           </div>
-          <button class="kpi-prop-btn" onclick="document.getElementById('ov-prop-units-modal').style.display='flex'" title="View community list">
+          <button class="kpi-prop-btn" onclick="openOvPropertySnapshot('total_units','Communities')" title="View community list">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
           </button>
       </div>
@@ -1091,88 +1091,6 @@
 {% block extra_scripts %}
 {% include "dashboard/partials/_property_list_modal.html" %}
 
-<!-- Property list with unit counts modal -->
-<div id="ov-prop-units-modal" style="display:none;position:fixed;z-index:1000;inset:0;width:100%;height:100%;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;" onclick="if(event.target===this)this.style.display='none'">
-  <div style="background:#fff;border-radius:16px;max-width:560px;width:90vw;padding:32px 24px;box-shadow:0 8px 32px rgba(0,0,0,.18);position:relative;">
-    <button onclick="document.getElementById('ov-prop-units-modal').style.display='none'" style="position:absolute;top:18px;right:18px;background:none;border:none;font-size:28px;color:#273B56;cursor:pointer;">&times;</button>
-    <h2 style="margin-bottom:18px;color:#273B56;font-size:22px;font-weight:700;">Communities <span id="ovPropModalCount" style="font-size:15px;color:#273B56;font-weight:500;">({{ property_list_with_units|length }})</span></h2>
-    <div style="margin-bottom:14px;">
-      <input id="ov-prop-units-search" type="text" placeholder="Search properties..." style="width:100%;padding:10px 16px;border-radius:8px;border:1px solid #cfd8dc;font-size:15px;outline:none;box-sizing:border-box;" />
-    </div>
-    <div style="max-height:380px;overflow-y:auto;">
-      <table id="ovCommTable" style="width:100%;border-collapse:collapse;">
-        <thead>
-          <tr style="background:#e8f0f0;">
-            <th onclick="sortCommTable('code')" style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Code <span class="comm-sort-arrow"></span></th>
-            <th onclick="sortCommTable('name')" style="padding:8px 14px;text-align:left;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Property Name <span class="comm-sort-arrow"></span></th>
-            <th onclick="sortCommTable('units')" style="padding:8px 14px;text-align:right;font-size:13px;color:#273B56;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Units <span class="comm-sort-arrow"></span></th>
-          </tr>
-        </thead>
-        <tbody id="ovCommBody">
-          {% for p in property_list_with_units %}
-          <tr class="ov-pu-row" data-code="{{ p.code }}" data-prop-name="{{ p.name }}" data-units="{{ p.units }}" style="border-bottom:1px solid #f0f0f0;">
-            <td class="ov-pu-num" style="padding:8px 14px;color:#666;font-size:14px;">{{ p.code }}</td>
-            <td style="padding:8px 14px;font-size:14px;">{{ p.name }}{% if p.manual %} <span style="font-size:10px;background:#FFF4E0;color:#B8860B;padding:1px 6px;border-radius:8px;font-weight:600;">Manual</span>{% endif %}</td>
-            <td class="ov-pu-units" style="padding:8px 14px;font-size:14px;text-align:right;">{{ p.units|intcomma }}</td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="3" style="padding:16px;text-align:center;color:#999;">No properties found</td></tr>
-          {% endfor %}
-          {% if property_list_with_units %}
-          <tr id="ovPropModalTotal" style="background:#e8f0f0;font-weight:700;">
-            <td style="padding:8px 14px;"></td>
-            <td style="padding:8px 14px;font-size:14px;">Total ({{ property_list_with_units|length }})</td>
-            <td id="ovPropModalTotalUnits" style="padding:8px 14px;font-size:14px;text-align:right;">{{ portfolio_unit_count|intcomma }}</td>
-          </tr>
-          {% endif %}
-        </tbody>
-      </table>
-      <script>
-      var _commSortKey='name', _commSortAsc=true;
-      function sortCommTable(key) {
-        if (_commSortKey===key) _commSortAsc=!_commSortAsc;
-        else { _commSortKey=key; _commSortAsc = key==='name'; }
-        var tbody=document.getElementById('ovCommBody');
-        var rows=Array.from(tbody.querySelectorAll('.ov-pu-row'));
-        var total=document.getElementById('ovPropModalTotal');
-        rows.sort(function(a,b){
-          var va,vb;
-          if(key==='name'){va=(a.dataset.propName||'').toLowerCase();vb=(b.dataset.propName||'').toLowerCase();return _commSortAsc?(va<vb?-1:va>vb?1:0):(va>vb?-1:va<vb?1:0);}
-          if(key==='code'){va=parseInt(a.dataset.code)||0;vb=parseInt(b.dataset.code)||0;}
-          else{va=parseInt(a.dataset.units)||0;vb=parseInt(b.dataset.units)||0;}
-          return _commSortAsc?va-vb:vb-va;
-        });
-        rows.forEach(function(r){tbody.appendChild(r);});
-        if(total)tbody.appendChild(total);
-      }
-      </script>
-    </div>
-  </div>
-</div>
-<script>
-document.addEventListener('DOMContentLoaded', function(){
-  var inp = document.getElementById('ov-prop-units-search');
-  if(inp){
-    inp.addEventListener('input', function(){
-      var q = this.value.toLowerCase();
-      var visCount = 0, visUnits = 0;
-      document.querySelectorAll('.ov-pu-row').forEach(function(row){
-        var match = row.textContent.toLowerCase().indexOf(q) >= 0;
-        row.style.display = match ? '' : 'none';
-        if (match) {
-          visCount++;
-          var unitCell = row.querySelector('.ov-pu-units');
-          if (unitCell) visUnits += parseInt(unitCell.textContent.replace(/,/g, '')) || 0;
-        }
-      });
-      var countEl = document.getElementById('ovPropModalCount');
-      if (countEl) countEl.textContent = '(' + visCount + ')';
-      var totalEl = document.getElementById('ovPropModalTotalUnits');
-      if (totalEl) totalEl.textContent = visUnits.toLocaleString();
-    });
-  }
-});
-</script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
@@ -1241,37 +1159,6 @@ function _showSsBanner(excluded) {
 function _hideSsBanner() {
   var banner = document.getElementById('ssBanner');
   if (banner) banner.style.display = 'none';
-}
-
-function _filterPropModal(excluded) {
-  var excludedNames = {};
-  (excluded || []).forEach(function(p) { excludedNames[p.name] = true; });
-  var rows = document.querySelectorAll('.ov-pu-row');
-  var visCount = 0, visUnits = 0;
-  rows.forEach(function(row) {
-    var name = row.getAttribute('data-prop-name');
-    if (excluded.length && excludedNames[name]) {
-      row.style.display = 'none';
-    } else {
-      row.style.display = '';
-      visCount++;
-      var unitCell = row.querySelector('.ov-pu-units');
-      if (unitCell) visUnits += parseInt(unitCell.textContent.replace(/,/g, '')) || 0;
-    }
-  });
-  // Renumber visible rows
-  var idx = 0;
-  rows.forEach(function(row) {
-    if (row.style.display !== 'none') {
-      idx++;
-      var numCell = row.querySelector('.ov-pu-num');
-      if (numCell) numCell.textContent = idx;
-    }
-  });
-  var countEl = document.getElementById('ovPropModalCount');
-  if (countEl) countEl.textContent = '(' + visCount + ')';
-  var totalEl = document.getElementById('ovPropModalTotalUnits');
-  if (totalEl) totalEl.textContent = _numFmt(visUnits);
 }
 
 function _getAsOfParam() {
@@ -1395,8 +1282,6 @@ function setSsMode(mode) {
     } else if (infoEl) {
       infoEl.innerHTML = '<div style="margin-top:8px;font-size:11px;color:#94A3B8;">No properties excluded — all are same store.</div>';
     }
-    // Filter property list modal
-    _filterPropModal(ss.excluded || []);
     // Show notification banner
     _showSsBanner(ss.excluded || []);
   } else {
@@ -1418,8 +1303,7 @@ function setSsMode(mode) {
     el = document.getElementById('hcTradeOut');    if (el) { el.textContent = _allKpis.avg_trade_out; el.style.color = _allKpis.trade_out_color; }
     el = document.getElementById('hcTradeOutSub'); if (el) el.textContent = _allKpis.trade_out_sub;
     el = document.getElementById('hcTradeOutYoy'); if (el) el.style.display = '';
-    // Restore property list modal & hide banner
-    _filterPropModal([]);
+    // Hide exclusion banner
     _hideSsBanner();
     // Restore charts
     if (_chartCombined) {
@@ -2437,24 +2321,8 @@ function renderPerformers(key) {
                 if (n && _propInfoMap[n] && _propInfoMap[n].code && !_nameCodeMap[n]) _nameCodeMap[n] = String(_propInfoMap[n].code);
             });
         }
-        document.querySelectorAll('.ov-pu-row').forEach(function(row) {
-            var nm = (row.getAttribute('data-prop-name') || '').trim();
-            var cd = (row.getAttribute('data-code') || '').trim();
-            if (nm && cd && !_nameCodeMap[nm]) _nameCodeMap[nm] = cd;
-        });
 
         var _missingNames = _allNames.filter(function(n) { return !_rankedNames[n]; });
-        if (_missingNames.length < (_expectedCount - _rankCount)) {
-            var _allKnown = {};
-            _allNames.forEach(function(n) { _allKnown[n] = true; });
-            document.querySelectorAll('.ov-pu-row').forEach(function(row) {
-                var nm = (row.getAttribute('data-prop-name') || '').trim();
-                if (nm && !_allKnown[nm] && !_rankedNames[nm]) {
-                    _missingNames.push(nm);
-                    _allKnown[nm] = true;
-                }
-            });
-        }
         var _missingCount = _expectedCount - _rankCount;
         var _isYoY = (key && key.indexOf('yoy') !== -1) || key === 'executed_rent_yoy';
         var _badgeText = _rankCount + ' of ' + _expectedCount + ' properties' + (_isYoY ? ' — ' + _missingCount + ' not owned in prior year' : '');
@@ -3501,7 +3369,7 @@ function _sendKpiTrendDraft() {
   renderNext();
 }
 
-function openOvPropertySnapshot(kpiKey) {
+function openOvPropertySnapshot(kpiKey, displayTitle) {
   _ovSnapCurrentKey = kpiKey;
   if (kpiKey === 'total_units') {
     _ovSnapSortKey = 'name';
@@ -3523,14 +3391,15 @@ function openOvPropertySnapshot(kpiKey) {
   if (!kpi || !kpi.rows || !kpi.rows.length) {
     if (_snapFetching || !_snapshotData.occupancy) {
       // Data still loading — show spinner and render when ready
-      document.getElementById('ov-snapshot-title').textContent = 'Loading...';
+      document.getElementById('ov-snapshot-title').textContent = displayTitle || 'Loading...';
       document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">Loading data\u2026</td></tr>';
       var _waitKey = kpiKey;
+      var _waitTitle = displayTitle;
       (function _poll() {
         setTimeout(function() {
           var d = _snapshotData[_waitKey];
           if (d && d.rows && d.rows.length) {
-            document.getElementById('ov-snapshot-title').textContent = d.label + ' by Community';
+            document.getElementById('ov-snapshot-title').textContent = _waitTitle || (d.label + ' by Community');
             var asOfEl = document.getElementById('ov-snapshot-asof');
             if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[_waitKey] ? _snapshotData._dates[_waitKey].date : 'As of {{ snapshot_date_display }}';
             var _valLabel = document.getElementById('ov-snap-value-label');
@@ -3539,17 +3408,17 @@ function openOvPropertySnapshot(kpiKey) {
           } else if (_snapFetching) {
             _poll();
           } else {
-            document.getElementById('ov-snapshot-title').textContent = 'No Data';
+            document.getElementById('ov-snapshot-title').textContent = _waitTitle || 'No Data';
             document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available for this KPI.</td></tr>';
           }
         }, 300);
       })();
     } else {
-      document.getElementById('ov-snapshot-title').textContent = 'No Data';
+      document.getElementById('ov-snapshot-title').textContent = displayTitle || 'No Data';
       document.getElementById('ov-snapshot-tbody').innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#6D6A63;">No data available for this KPI.</td></tr>';
     }
   } else {
-    document.getElementById('ov-snapshot-title').textContent = kpi.label + ' by Community';
+    document.getElementById('ov-snapshot-title').textContent = displayTitle || (kpi.label + ' by Community');
     var asOfEl = document.getElementById('ov-snapshot-asof');
     if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[kpiKey] ? _snapshotData._dates[kpiKey].date : 'As of {{ snapshot_date_display }}';
     var _valLabel = document.getElementById('ov-snap-value-label');
@@ -5465,6 +5334,7 @@ function _drillSelectedUnitDetail(names) {
   // Fetch units for each selected property in parallel
   var allUnits = [];
   var perProperty = {};  // name -> units array (for stacked rendering)
+  var perPropertyStatus = {};  // name -> status_counts object (for per-section chip row)
   var pending = names.length;
   names.forEach(function(name) {
     fetch('/api/unit-detail/?property_name=' + encodeURIComponent(name) + _asOfQS())
@@ -5476,6 +5346,7 @@ function _drillSelectedUnitDetail(names) {
         } else {
           perProperty[name] = [];
         }
+        perPropertyStatus[name] = data.status_counts || {};
         pending--;
         if (pending <= 0) {
           loading.style.display = 'none';
@@ -5494,7 +5365,7 @@ function _drillSelectedUnitDetail(names) {
             document.getElementById('ov-unit-detail-title').textContent = names.length + (names.length === 1 ? ' Community' : ' Communities');
             document.getElementById('ov-unit-detail-count').textContent = allUnits.length + ' total units';
             window._toLeaseIncludeProperty = false;
-            _renderStackedUnitSections(names, perProperty);
+            _renderStackedUnitSections(names, perProperty, perPropertyStatus);
           } else {
             document.getElementById('ov-unit-detail-count').textContent = allUnits.length + ' units';
             window._toLeaseIncludeProperty = names.length > 1;
@@ -5504,6 +5375,7 @@ function _drillSelectedUnitDetail(names) {
       })
       .catch(function() {
         perProperty[name] = perProperty[name] || [];
+        perPropertyStatus[name] = perPropertyStatus[name] || {};
         pending--;
         if (pending <= 0) {
           loading.style.display = 'none';
@@ -5515,7 +5387,7 @@ function _drillSelectedUnitDetail(names) {
               document.getElementById('ov-unit-detail-title').textContent = names.length + (names.length === 1 ? ' Community' : ' Communities');
               document.getElementById('ov-unit-detail-count').textContent = allUnits.length + ' total units';
               window._toLeaseIncludeProperty = false;
-              _renderStackedUnitSections(names, perProperty);
+              _renderStackedUnitSections(names, perProperty, perPropertyStatus);
             } else {
               document.getElementById('ov-unit-detail-count').textContent = allUnits.length + ' units';
               window._toLeaseIncludeProperty = names.length > 1;
@@ -5529,9 +5401,10 @@ function _drillSelectedUnitDetail(names) {
   });
 }
 
-function _renderStackedUnitSections(names, perProperty) {
+function _renderStackedUnitSections(names, perProperty, perPropertyStatus) {
   var body = document.getElementById('ov-unit-detail-body');
-  var statusColors = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant Not Leased Ready':'#D44040','Vacant Not Leased Not Ready':'#D44040','Vacant Leased Ready':'#6D28D9','Vacant Leased Not Ready':'#6D28D9'};
+  var statusColors = {'Current Resident':'#22915A','NTV Not Leased':'#D47820','NTV Leased':'#2E86C1','Vacant Not Leased Ready':'#D44040','Vacant Not Leased Not Ready':'#D44040','Vacant Leased Ready':'#6D28D9','Vacant Leased Not Ready':'#6D28D9','Model':'#94A3B8','Down':'#94A3B8','Employee':'#3B82F6'};
+  perPropertyStatus = perPropertyStatus || {};
   // Show combined total in the header row (next to Excel/Email buttons)
   var _allUnits = [];
   names.forEach(function(n) { _allUnits = _allUnits.concat(perProperty[n] || []); });
@@ -5560,6 +5433,18 @@ function _renderStackedUnitSections(names, perProperty) {
     html += '<span style="font-size:12px;color:#6D6A63;">' + units.length + ' units</span>';
     html += '<span style="font-size:12px;font-weight:600;padding:2px 10px;border-radius:12px;color:' + occColor + ';background:' + occBg + ';">' + pct + '% Occ &middot; ' + occupied + ' occupied &middot; ' + vacant + ' vacant</span>';
     html += '</div>';
+
+    // Status-breakdown chip row (mirrors drillUnitDetail/purple-arrow)
+    var sc = perPropertyStatus[name] || {};
+    var _scKeys = Object.keys(sc);
+    if (_scKeys.length) {
+      html += '<div style="display:flex;gap:12px;margin-bottom:12px;padding:10px 12px;background:#F9FAFB;border-radius:8px;font-size:12px;flex-wrap:wrap;">';
+      _scKeys.forEach(function(s) {
+        var c = statusColors[s] || '#6D6A63';
+        html += '<span style="color:' + c + ';"><strong>' + sc[s] + '</strong> ' + s + '</span>';
+      });
+      html += '</div>';
+    }
 
     if (!units.length) {
       html += '<div style="text-align:center;padding:12px;color:#6D6A63;">No unit data found.</div>';
@@ -8132,14 +8017,6 @@ function _openPerfCardLegacy(key) {
     var snapContent = document.querySelector('#ov-property-snapshot-modal .snap-content');
     var snapHandle = document.querySelector('#ov-property-snapshot-modal .snap-header');
     makeDraggable(snapContent, snapHandle);
-
-    // Communities modal
-    var commModal = document.querySelector('#ov-prop-units-modal > div');
-    var commHandle = commModal ? commModal.querySelector('h2') : null;
-    if (commHandle) {
-      commHandle.style.cursor = 'move';
-      makeDraggable(commModal, commHandle);
-    }
 
     // Service card modal
     var scModal = document.querySelector('#serviceCardModal > div');
