@@ -24223,8 +24223,35 @@ def kpi_trends_api(request):
 	from .models import OlympusLeaseKpisTrendMonthly, OlympusLeaseTrendAnalysis
 	from django.db.models import Avg, Sum, Q
 	from django.db.models.functions import ExtractYear, ExtractMonth
+	from django.core.cache import cache as _trend_cache
+	import hashlib as _trend_hl
 
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Phase-1 endpoint cache (60s TTL) ──
+	# Key ingredients per user spec: endpoint + rls hash + state + as_of + months.
+	# rebuild=1 bypasses.  rls hash covers both allowed_property_numbers and
+	# allowed_property_names so users with different row-level access get
+	# different cache entries.
+	_rls_parts = []
+	if allowed_property_numbers is not None:
+		_rls_parts.append('N:' + ','.join(str(n) for n in sorted(allowed_property_numbers)))
+	else:
+		_rls_parts.append('N:*')
+	if allowed_property_names is not None:
+		_rls_parts.append('M:' + ','.join(sorted(allowed_property_names)))
+	else:
+		_rls_parts.append('M:*')
+	_rls_hash = _trend_hl.md5('|'.join(_rls_parts).encode()).hexdigest()[:12]
+	_tc_state  = request.GET.get('state', '').strip().upper()
+	_tc_as_of  = request.GET.get('as_of', '').strip()
+	_tc_months = request.GET.get('months', '').strip()
+	_tc_key = f'kpi_trends_api__{_rls_hash}__s={_tc_state}__a={_tc_as_of}__m={_tc_months}'
+	if request.GET.get('rebuild') != '1':
+		_tc_cached = _trend_cache.get(_tc_key)
+		if _tc_cached is not None:
+			return JsonResponse(_tc_cached)
+
 	qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
 	if allowed_property_numbers is not None:
@@ -24502,13 +24529,18 @@ def kpi_trends_api(request):
 		actual_as_of = latest_snap_date or _today
 	else:
 		actual_as_of = ref
-	return JsonResponse({
+	_tc_payload = {
 		'labels': labels,
 		'series': series,
 		'as_of': actual_as_of.strftime('%m-%d-%Y'),
 		'is_partial_month': _is_partial_month,
 		'partial_through': actual_as_of.strftime('%m-%d-%Y') if _is_partial_month else None,
-	})
+	}
+	try:
+		_trend_cache.set(_tc_key, _tc_payload, 60)
+	except Exception:
+		pass
+	return JsonResponse(_tc_payload)
 
 
 @login_required
@@ -44344,8 +44376,30 @@ def overview_trends_api(request):
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
 	from .property_utils import get_active_properties_for_period as _gapfp_t, month_end
 	from .models import IncomeStatementActual as _RentISA
+	from django.core.cache import cache as _trend_cache
+	import hashlib as _trend_hl
 	months = max(1, min(60, int(request.GET.get('months', 12))))
 	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# ── Phase-1 endpoint cache (60s TTL) ──
+	# Key = endpoint + rls hash + state + as_of + months.  rebuild=1 bypasses.
+	_rls_parts = []
+	if allowed_property_numbers is not None:
+		_rls_parts.append('N:' + ','.join(str(n) for n in sorted(allowed_property_numbers)))
+	else:
+		_rls_parts.append('N:*')
+	if allowed_property_names is not None:
+		_rls_parts.append('M:' + ','.join(sorted(allowed_property_names)))
+	else:
+		_rls_parts.append('M:*')
+	_rls_hash = _trend_hl.md5('|'.join(_rls_parts).encode()).hexdigest()[:12]
+	_tc_state = request.GET.get('state', '').strip().upper()
+	_tc_as_of = request.GET.get('as_of', '').strip()
+	_tc_key = f'overview_trends_api__{_rls_hash}__s={_tc_state}__a={_tc_as_of}__m={months}'
+	if request.GET.get('rebuild') != '1':
+		_tc_cached = _trend_cache.get(_tc_key)
+		if _tc_cached is not None:
+			return JsonResponse(_tc_cached)
 
 	kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 
@@ -44506,12 +44560,17 @@ def overview_trends_api(request):
 			vac_cost_data.append(_vc)
 			conc_data.append(_conc)
 
-	return JsonResponse({
+	_tc_payload = {
 		'revenue_trend':   {'labels': rev_labels,  'data': rev_data},
 		'occupancy_trend': {'labels': occ_labels,  'data': occ_data},
 		'rent_analysis':   {'labels': rent_labels, 'effective_rent': eff_rent_data, 'gross_rent': gross_rent_data, 'vacancy_cost': vac_cost_data, 'concessions': conc_data},
 		'months': months,
-	})
+	}
+	try:
+		_trend_cache.set(_tc_key, _tc_payload, 60)
+	except Exception:
+		pass
+	return JsonResponse(_tc_payload)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
