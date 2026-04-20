@@ -6566,6 +6566,10 @@ function _dbRenderDetail(key, data, propName) {
         // Executed Rent YoY detail
         var units = data.units || [];
         countEl.textContent = units.length + ' units';
+        if (!units.length) {
+            body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No unit-level lease data available for this community.</div>';
+            return;
+        }
         var tbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
         tbl += '<thead><tr style="position:sticky;top:0;background:#F9FAFB;">';
         tbl += '<th style="text-align:left;padding:4px 8px;border-bottom:2px solid #E5E7EB;">Community</th>';

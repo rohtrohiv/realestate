@@ -17424,7 +17424,7 @@ def dashboard(request):
 					for _en, _ev, _entv, _eexp in _ec_cur.fetchall():
 						_en_s = (_en or '').strip()
 						if _en_s and _en_s in _exp_sot_names and _en_s in _exp_kpi_names:
-							_exp_by_comm[_en_s] = (int(_ev or 0) + int(_entv or 0) + int(_eexp or 0))
+							_exp_by_comm[_en_s] = (int(_ev or 0) + int(_entv or 0))
 				# Sum over all SOT-active properties (missing drill-through = 0 exposed)
 				_exp_total = sum(_exp_sot_units.get(n, 0) for n in _exp_sot_names)
 				_exp_exposed = sum(_exp_by_comm.get(n, 0) for n in _exp_sot_names)
@@ -20720,7 +20720,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						continue
 					if _active_names and name not in _active_names:
 						continue
-					exp_pct = round((((vacant or 0) + (ntv or 0) + (expiring or 0)) / total) * 100, 2)
+					exp_pct = round((((vacant or 0) + (ntv or 0)) / total) * 100, 2)
 					exp_rows.append({
 						'name': name, 'code': _exp_name_code.get(name, ''), 'value': exp_pct,
 						'vacant': int(vacant or 0), 'ntv': int(ntv or 0),

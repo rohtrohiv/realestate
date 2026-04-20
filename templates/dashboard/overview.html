@@ -2648,12 +2648,6 @@ function _buildPerfCard(name, data, primaryKey, companions, rank, isTop) {
             extraHtml += '</div>';
         }
     }
-    if (primaryKey === 'service_requests') {
-        var srCount = data['service_requests_count'];
-        if (srCount !== undefined && srCount > 0) {
-            extraHtml += '<div style="font-size:10px;color:#94A3B8;margin-top:5px;">' + srCount.toLocaleString() + ' open requests</div>';
-        }
-    }
     if (primaryKey === 'trade_out') {
         var toPct   = data['trade_out_pct'];
         var toCount = data['trade_out_count'];
@@ -2896,7 +2890,7 @@ document.addEventListener('DOMContentLoaded', function() {
       <thead><tr>
         <th style="width:40px;">#</th>
         <th data-sort="name" onclick="sortOvSnapshot('name');">Community <span class="ov-sort-arrow">&#9660;</span></th>
-        <th data-sort="value" onclick="sortOvSnapshot('value');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>
+        <th data-sort="value" onclick="sortOvSnapshot('value');" style="text-align:right;"><span id="ov-snap-value-label">Value</span> <span class="ov-sort-arrow">&#9660;</span></th>
       </tr></thead>
       <tbody id="ov-snapshot-tbody"></tbody>
     </table>
@@ -3509,8 +3503,13 @@ function _sendKpiTrendDraft() {
 
 function openOvPropertySnapshot(kpiKey) {
   _ovSnapCurrentKey = kpiKey;
-  _ovSnapSortKey = 'value';
-  _ovSnapSortAsc = false;
+  if (kpiKey === 'total_units') {
+    _ovSnapSortKey = 'name';
+    _ovSnapSortAsc = true;
+  } else {
+    _ovSnapSortKey = 'value';
+    _ovSnapSortAsc = false;
+  }
   _snapSelected.clear();
   document.getElementById('ov-snapshot-search').value = '';
   document.getElementById('ov-unit-detail-panel').style.display = 'none';
@@ -3534,6 +3533,8 @@ function openOvPropertySnapshot(kpiKey) {
             document.getElementById('ov-snapshot-title').textContent = d.label + ' by Community';
             var asOfEl = document.getElementById('ov-snapshot-asof');
             if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[_waitKey] ? _snapshotData._dates[_waitKey].date : 'As of {{ snapshot_date_display }}';
+            var _valLabel = document.getElementById('ov-snap-value-label');
+            if (_valLabel) _valLabel.textContent = _waitKey === 'avg_turn_time' ? 'Avg. Turn Time' : 'Value';
             renderOvSnapshotTable(d.rows);
           } else if (_snapFetching) {
             _poll();
@@ -3551,6 +3552,8 @@ function openOvPropertySnapshot(kpiKey) {
     document.getElementById('ov-snapshot-title').textContent = kpi.label + ' by Community';
     var asOfEl = document.getElementById('ov-snapshot-asof');
     if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[kpiKey] ? _snapshotData._dates[kpiKey].date : 'As of {{ snapshot_date_display }}';
+    var _valLabel = document.getElementById('ov-snap-value-label');
+    if (_valLabel) _valLabel.textContent = kpiKey === 'avg_turn_time' ? 'Avg. Turn Time' : 'Value';
     renderOvSnapshotTable(kpi.rows);
   }
 }
@@ -3571,8 +3574,8 @@ function renderOvSnapshotTable(rows) {
       return _ovSnapSortAsc ? va - vb : vb - va;
     }
     if (_ovSnapSortKey === 'exposed') {
-      va = (a.vacant || 0) + (a.ntv || 0) + (a.expiring || 0);
-      vb = (b.vacant || 0) + (b.ntv || 0) + (b.expiring || 0);
+      va = (a.vacant || 0) + (a.ntv || 0);
+      vb = (b.vacant || 0) + (b.ntv || 0);
       return _ovSnapSortAsc ? va - vb : vb - va;
     }
     if (_ovSnapSortKey === 'trade_out_pct') {
@@ -3608,7 +3611,7 @@ function renderOvSnapshotTable(rows) {
   } else if (hasOccupied) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="total" onclick="sortOvSnapshot(\'total\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="occupied" onclick="sortOvSnapshot(\'occupied\');" style="text-align:right;">Occupied <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="vacant" onclick="sortOvSnapshot(\'vacant\');" style="text-align:right;">Vacant <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Occ % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasServiceReq) {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="closed" onclick="sortOvSnapshot(\'closed\');" style="text-align:right;">Closed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_days" onclick="sortOvSnapshot(\'avg_days\');" style="text-align:right;">Avg Days <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasDelinquency) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="collections" onclick="sortOvSnapshot(\'collections\');" style="text-align:right;">Collections <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Delinq Balance <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="delinq_pct" onclick="sortOvSnapshot(\'delinq_pct\');" style="text-align:right;">Delinq % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (isExpenseSnap) {
@@ -3680,7 +3683,7 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;">' + exp + '</td>';
       html += '<td style="text-align:right;">' + ren + '</td>';
     } else if (hasExposure) {
-      var _expUnits = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+      var _expUnits = (r.vacant || 0) + (r.ntv || 0);
       sumVacant += _expUnits;
       sumTotal += (r.total || 0);
       html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
@@ -4015,7 +4018,7 @@ function refreshTradeOutCard() {
 
 function openTradeOutSnapshot() {
   _ovSnapCurrentKey = 'trade_out';
-  _ovSnapSortKey = 'value';
+  _ovSnapSortKey = 'trade_out_pct';
   _ovSnapSortAsc = false;
   _snapSelected.clear();
   document.getElementById('ov-snapshot-search').value = '';
@@ -4433,7 +4436,7 @@ function _renderSRSections(results, names, asOf) {
   }
 
   html += '<div style="color:#94A3B8;font-size:10px;margin-top:8px;">Source: web_ai.service_request_drill_through \u00B7 Open as of ' + asOf + '</div>';
-  document.getElementById('ov-unit-detail-count').textContent = grandTotal + ' open requests';
+  document.getElementById('ov-unit-detail-count').textContent = '';
   body.innerHTML = html;
 }
 
@@ -4615,13 +4618,13 @@ function _renderExposureSection(data, propName) {
     return '<div style="text-align:center;padding:12px;color:#22915A;font-weight:600;">No exposed units \u2014 0% exposure</div>';
   }
   var totalUnits = (data.totals && data.totals[propName]) || 0;
-  var exposed = data.units.length;
   var vacant = 0, ntv = 0, expiring = 0;
   data.units.forEach(function(u) {
     if (u.status === 'Vacant') vacant++;
     else if (u.status === 'NTV') ntv++;
     else if (u.status === 'Expiring') expiring++;
   });
+  var exposed = vacant + ntv;
   var expPct = totalUnits > 0 ? (exposed / totalUnits * 100).toFixed(1) : '0.0';
   var expColor = expPct > 10 ? '#D44040' : expPct > 7 ? '#D47820' : '#22915A';
 
@@ -4679,7 +4682,7 @@ function _renderExposureSections(results, names, asOf) {
     if (i > 0) html += '<div style="border-top:3px solid #273B56;margin:16px 0;"></div>';
     html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + name + '</div>';
     html += _renderExposureSection(data, name);
-    if (data && data.units) grandExposed += data.units.length;
+    if (data && data.units) grandExposed += data.units.filter(function(u){ return u.status !== 'Expiring'; }).length;
     if (data && data.totals && data.totals[name]) grandTotal += data.totals[name];
   });
 
@@ -5740,7 +5743,7 @@ function exportSnapshotExcel() {
                r.avg_prev_rent && r.avg_prev_rent > 0 && r.avg_curr_rent != null ? ((r.avg_curr_rent - r.avg_prev_rent) / r.avg_prev_rent * 100).toFixed(2) + '%' : '');
     }
     else if (hasExpenseSnap) { row.push(r.value || 0, r.expense_per_unit || '', r.total_units || 0, r.occupancy || 0); }
-    else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0), r.value); }
+    else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0), r.value); }
     else if (hasOcc) { row.push(r.total || 0, r.occupied || 0, r.vacant || 0, r.value); }
     else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
     else { row.push(r.value); }
@@ -5826,7 +5829,7 @@ function emailSnapshot() {
       h += '<td style="padding:4px 8px;text-align:right;">' + (r.occupancy > 0 ? r.occupancy.toFixed(1) + '%' : '\u2014') + '</td>';
     }
     else if (hasExposureEmail) {
-      var _emailExposed = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+      var _emailExposed = (r.vacant || 0) + (r.ntv || 0);
       h += '<td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td>';
       h += '<td style="padding:4px 8px;text-align:right;">' + _emailExposed + '</td>';
       h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + (typeof r.value === 'number' ? r.value.toFixed(2) : r.value) + '%</td>';
@@ -7276,12 +7279,12 @@ var OV_SERVICE_CARDS = {
   },
   exposure: {
     title: 'Exposure (8 Weeks)',
-    formula: '(Vacant Not Leased + NTV Not Leased + Expiring Not Renewed) / Total Units × 100',
-    tables: ['web_ai.total_unit_occupancy_drill_through', 'web_ai.vw_fact_lease (renewal check)'],
-    fields: ['type', '"Lease End"', 'site_id_property_unit_number', 'lease_start_date', 'lease_end_date'],
-    filters: function() { return ['Excludes LivCor', 'Vacant: type IN (Vacant Not Leased Ready, Vacant Not Leased Not Ready)', 'NTV: type = NTV Not Leased', 'Expiring: type IS NULL, Lease End within 8 weeks, AND no renewal/replacement lease in vw_fact_lease (±30 days of lease end)', 'Excludes Vacant Leased, NTV Leased, and renewed Expiring units']; },
+    formula: '(Vacant Not Leased + NTV Not Leased) / Total Units × 100',
+    tables: ['web_ai.total_unit_occupancy_drill_through'],
+    fields: ['type', '"Lease End"', 'site_id_property_unit_number'],
+    filters: function() { return ['Excludes LivCor', 'Vacant: type IN (Vacant Not Leased Ready, Vacant Not Leased Not Ready)', 'NTV: type = NTV Not Leased', 'Excludes Vacant Leased, NTV Leased, and Expiring leases']; },
     yoy: 'Compares current month vs same month prior year (PIT reconstruction)',
-    notes: 'True exposure: only units at risk with no signed replacement. Vacant Leased & NTV Leased excluded (replacement tenant signed). Expiring units excluded if a renewal lease exists within ±30 days of current lease end. Lower is better.'
+    notes: 'Exposure: only vacant and NTV units at risk. Vacant Leased & NTV Leased excluded (replacement tenant signed). Expiring leases excluded from calculations but visible in detail table. Lower is better.'
   },
   delinquency: {
     title: 'Delinquency',
