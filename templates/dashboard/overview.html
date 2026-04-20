@@ -5436,6 +5436,7 @@ function _renderRevenueTrendChart(el, containerId, propName, data) {
 }
 
 function _drillSelectedUnitDetail(names) {
+  _clearDetailModes();
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
@@ -6558,6 +6559,7 @@ function _emailTradeOutLeaseEml() {
 
 // ── Unit Detail drill-down (Total Units / Occupancy) ──
 function drillUnitDetail(propertyName) {
+  _clearDetailModes();
   var panel = document.getElementById('ov-unit-detail-panel');
   var loading = document.getElementById('ov-unit-detail-loading');
   var body = document.getElementById('ov-unit-detail-body');
