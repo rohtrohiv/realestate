@@ -24628,7 +24628,7 @@ def kpi_trends_api(request):
 		'partial_through': actual_as_of.strftime('%m-%d-%Y') if _is_partial_month else None,
 	}
 	try:
-		_trend_cache.set(_tc_key, _tc_payload, 60)
+		_trend_cache.set(_tc_key, _tc_payload, 300)
 	except Exception:
 		pass
 	return JsonResponse(_tc_payload)
@@ -44689,7 +44689,7 @@ def overview_trends_api(request):
 		'months': months,
 	}
 	try:
-		_trend_cache.set(_tc_key, _tc_payload, 60)
+		_trend_cache.set(_tc_key, _tc_payload, 300)
 	except Exception:
 		pass
 	return JsonResponse(_tc_payload)
