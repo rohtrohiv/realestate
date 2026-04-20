@@ -3433,8 +3433,13 @@ function _sendKpiTrendDraft() {
 
 function openOvPropertySnapshot(kpiKey) {
   _ovSnapCurrentKey = kpiKey;
-  _ovSnapSortKey = 'value';
-  _ovSnapSortAsc = false;
+  if (kpiKey === 'total_units') {
+    _ovSnapSortKey = 'name';
+    _ovSnapSortAsc = true;
+  } else {
+    _ovSnapSortKey = 'value';
+    _ovSnapSortAsc = false;
+  }
   _snapSelected.clear();
   document.getElementById('ov-snapshot-search').value = '';
   document.getElementById('ov-unit-detail-panel').style.display = 'none';
