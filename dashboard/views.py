@@ -31557,142 +31557,133 @@ def overview_page(request):
 		print(f'[OVERVIEW] concessions trend failed: {_conc_exc}')
 		conc_data = [0] * len(rent_labels)
 
-	# ── State breakdown via vw_property_source_of_truth + recap-aware join ──
-	# Follows the same history-vs-current rules as the KPI cards:
-	#   Current month  → latest snapshot for units/occ, ISA for revenue
-	#   Historical     → period snapshot for units/occ, KPI for revenue
-	#   Active props   → not sold as of the selected period
+	# ── State breakdown: active-set membership + property_code joins ──
+	# Membership: get_active_properties_for_period (SOT rule — acquired, not
+	# sold, not LivCor/BX, not Development, RLS-respecting).
+	# Every data source joins on property_code (never community_name).
+	# alias_map CTE rolls legacy recap codes into their canonical current code,
+	# so the buggy recap-table direction can no longer drop or misroute a
+	# property.  LEFT JOINs guarantee new acquisitions appear in state counts
+	# even before their monthly KPI/concession rows populate.
 	regional_data = []
 	try:
-		# Use latest_snap_date for current month (matches KPI card _count_snap logic)
-		_reg_snap_date = latest_snap_date if _is_current_month_selected else _display_snap_date
-		_rls_prop_filter = ''
-		_extra_filters = ''
-		_rls_params = []
-		if allowed_property_numbers is not None and allowed_property_numbers:
-			_ph = ','.join(['%s'] * len(allowed_property_numbers))
-			_rls_prop_filter = f'AND sot.property_code IN ({_ph})'
-			_rls_params.extend(allowed_property_numbers)
-		elif allowed_property_names is not None and allowed_property_names:
-			_ph = ','.join(['%s'] * len(allowed_property_names))
-			_rls_prop_filter = f'AND sot.community_name IN ({_ph})'
-			_rls_params.extend(allowed_property_names)
-		# Apply page-level state filter
-		if _state_property_numbers is not None and _state_property_numbers:
-			_st_ph = ','.join(['%s'] * len(_state_property_numbers))
-			_extra_filters += f' AND sot.property_code IN ({_st_ph})'
-			_rls_params.extend(_state_property_numbers)
-		elif _state_property_numbers is not None:
-			# State selected but no matching properties — force empty result
-			_extra_filters += ' AND 1=0'
-		# Active properties: include properties not yet sold as of selected period
-		_sold_filter = 'AND sot.original_sold_date IS NULL'
-		_sold_params = []
-		if _selected_as_of and not _is_current_month_selected:
-			_sold_filter = 'AND (sot.original_sold_date IS NULL OR sot.original_sold_date > %s)'
-			_sold_params = [_selected_as_of]
-		# Current month: use ISA for revenue (KPI has NULL); historical: use KPI
-		if _is_current_month_selected:
-			_rev_cte = """rev AS (
-				SELECT s2.property_code::int AS true_property_code,
-				       SUM(i.amount) AS total_rental_income
-				FROM web_ai.income_statement_actual i
-				JOIN web_ai.vw_property_source_of_truth s2
-					ON s2.property_code::text = i.property_code
-					AND s2.is_current_flag = 'Y'
-				WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
-				AND i.account_name = 'Total Operating Revenue'
-				AND LOWER(COALESCE(s2.equity_partner,'')) NOT LIKE '%%livcor%%'
-				AND LOWER(COALESCE(s2.equity_partner,'')) NOT IN ('bx')
-				GROUP BY s2.property_code
-			),"""
-			_rev_params = [_today.year, _today.month]
-		else:
-			_rev_cte = """rev AS (
+		from .property_utils import get_active_properties_for_period
+		_aps = get_active_properties_for_period(
+			_selected_as_of or _today,
+			allowed_property_numbers=allowed_property_numbers,
+			allowed_property_names=allowed_property_names,
+		)
+		_active_codes = set(_aps.codes)
+		# Page-level state filter (header dropdown) — intersect, not SQL WHERE
+		if _state_property_numbers is not None:
+			_active_codes &= set(_state_property_numbers) if _state_property_numbers else set()
+		# Drop any active property without a state (can't group by '')
+		_ap_rows = [
+			(int(c), (_aps.states.get(c) or '').strip(),
+			 (_aps.investors.get(c) or '').strip(), (_aps.names.get(c) or '').strip())
+			for c in sorted(_active_codes)
+			if (_aps.states.get(c) or '').strip()
+		]
+		if _ap_rows:
+			# alias_map: canonical→canonical (identity) + every legacy alias→canonical
+			_alias_rows = [(int(c), int(c)) for c in sorted(_active_codes)]
+			for _alias, _current in _aps.recap_map.items():
+				if int(_current) in _active_codes:
+					_alias_rows.append((int(_alias), int(_current)))
+			_ap_values_sql = ','.join(['(%s,%s,%s,%s)'] * len(_ap_rows))
+			_al_values_sql = ','.join(['(%s,%s)'] * len(_alias_rows))
+			_ap_params = [v for row in _ap_rows for v in row]
+			_al_params = [v for row in _alias_rows for v in row]
+			# Revenue CTE: current month → ISA (KPI has NULL for in-flight month);
+			# historical → KPI monthly total_rental_income at latest_kpi_date.
+			if _is_current_month_selected:
+				_rev_cte = """rev AS (
+					SELECT am.canonical_code AS property_code,
+					       SUM(i.amount) AS total_rental_income
+					FROM web_ai.income_statement_actual i
+					JOIN alias_map am ON am.source_code::text = i.property_code
+					WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
+					  AND i.account_name = 'Total Operating Revenue'
+					GROUP BY am.canonical_code
+				),"""
+				_rev_params = [_today.year, _today.month]
+			else:
+				_rev_cte = """rev AS (
+					SELECT am.canonical_code AS property_code,
+					       SUM(a.total_rental_income) AS total_rental_income
+					FROM web_ai.olympus_lease_kpis_trend_monthly a
+					JOIN alias_map am ON am.source_code = a.property_code
+					WHERE a.enddateofmonth = %s
+					GROUP BY am.canonical_code
+				),"""
+				_rev_params = [latest_kpi_date]
+			_reg_snap_date = latest_snap_date if _is_current_month_selected else _display_snap_date
+			_map_sql = f"""
+				WITH active_props(property_code, state, investor, name) AS (VALUES {_ap_values_sql}),
+				alias_map(source_code, canonical_code) AS (VALUES {_al_values_sql}),
+				snap AS (
+					SELECT am.canonical_code AS property_code,
+					       SUM(a.total_units) AS total_units,
+					       AVG(CASE WHEN a.percentage_occupacy > 0 THEN a.percentage_occupacy END) AS pct_occ
+					FROM web_ai.olympus_lease_trend_analysis a
+					JOIN alias_map am ON am.source_code = a.property_code
+					WHERE a.snapshot_date = %s
+					GROUP BY am.canonical_code
+				),
+				{_rev_cte}
+				kpi AS (
+					SELECT am.canonical_code AS property_code,
+					       AVG(CASE WHEN a.delinquency BETWEEN 0 AND 1 THEN a.delinquency * 100 END) AS delq,
+					       AVG(CASE WHEN a.exposure    BETWEEN 0 AND 1 THEN a.exposure    * 100 END) AS expo
+					FROM web_ai.olympus_lease_kpis_trend_monthly a
+					JOIN alias_map am ON am.source_code = a.property_code
+					WHERE a.enddateofmonth = %s
+					GROUP BY am.canonical_code
+				),
+				concessions AS (
+					SELECT am.canonical_code AS property_code,
+					       AVG(
+					           CASE WHEN TRIM(REPLACE(REPLACE(t."Current lease Concession"::text, '$', ''), ',', ''))
+					                       ~ '^[0-9]+(\\.[0-9]+)?$'
+					                THEN TRIM(REPLACE(REPLACE(t."Current lease Concession"::text, '$', ''), ',', ''))::numeric
+					           END
+					       ) AS avg_concession
+					FROM web_ai.trade_out_drill_through t
+					JOIN alias_map am ON am.source_code = t.property_code
+					WHERE t."Current lease Concession" IS NOT NULL
+					GROUP BY am.canonical_code
+				)
 				SELECT
-					COALESCE(b.property_id, a.property_code) AS true_property_code,
-					a.total_rental_income
-				FROM web_ai.olympus_lease_kpis_trend_monthly a
-				LEFT JOIN web_ai.map_recap_finincials_property b
-					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
-				WHERE a.enddateofmonth = %s AND a.equity_partner NOT ILIKE 'Livcor'
-				AND LOWER(COALESCE(a.equity_partner,'')) NOT IN ('bx')
-			),"""
-			_rev_params = [latest_kpi_date]
-		_map_sql = f"""
-			WITH snap AS (
-				SELECT
-					COALESCE(b.property_id, a.property_code) AS true_property_code,
-					a.percentage_occupacy, a.total_units
-				FROM web_ai.olympus_lease_trend_analysis a
-				LEFT JOIN web_ai.map_recap_finincials_property b
-					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
-				WHERE a.snapshot_date = %s AND a.equity_partner NOT ILIKE 'Livcor'
-				AND LOWER(COALESCE(a.equity_partner,'')) NOT IN ('bx')
-			),
-			{_rev_cte}
-			kpi AS (
-				SELECT
-					COALESCE(b.property_id, a.property_code) AS true_property_code,
-					a.delinquency, a.exposure
-				FROM web_ai.olympus_lease_kpis_trend_monthly a
-				LEFT JOIN web_ai.map_recap_finincials_property b
-					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
-				WHERE a.enddateofmonth = %s AND a.equity_partner NOT ILIKE 'Livcor'
-				AND LOWER(COALESCE(a.equity_partner,'')) NOT IN ('bx')
-			),
-			concessions AS (
-				SELECT
-					sot2.property_code AS true_property_code,
-					AVG(
-						CASE WHEN TRIM(REPLACE(REPLACE(t."Current lease Concession"::text, '$', ''), ',', ''))
-								  ~ '^[0-9]+(\\.[0-9]+)?$'
-							 THEN TRIM(REPLACE(REPLACE(t."Current lease Concession"::text, '$', ''), ',', ''))::numeric
-						END
-					) AS avg_concession
-				FROM web_ai.trade_out_drill_through t
-				JOIN web_ai.vw_property_source_of_truth sot2 ON sot2.community_name = t.community_name
-				WHERE t."Current lease Concession" IS NOT NULL
-				GROUP BY sot2.property_code
-			)
-			SELECT
-				sot.state,
-				COUNT(DISTINCT sot.property_code)                                                             AS property_count,
-				SUM(s.total_units)                                                                            AS total_units,
-				ROUND(AVG(CASE WHEN s.percentage_occupacy > 0 THEN s.percentage_occupacy END)::numeric, 1)   AS avg_occupancy,
-				ROUND(SUM(r.total_rental_income) / 1000000.0, 2)                                             AS revenue_m,
-				ROUND(AVG(CASE WHEN k.delinquency BETWEEN 0 AND 1 THEN k.delinquency * 100 END)::numeric, 2) AS avg_delinquency,
-				ROUND(AVG(CASE WHEN k.exposure    BETWEEN 0 AND 1 THEN k.exposure    * 100 END)::numeric, 2) AS avg_exposure,
-				ROUND(AVG(c.avg_concession)::numeric, 0)                                                     AS avg_concessions
-			FROM web_ai.vw_property_source_of_truth sot
-			INNER JOIN snap       s ON s.true_property_code = sot.property_code
-			LEFT JOIN rev         r ON r.true_property_code = sot.property_code
-			LEFT JOIN kpi         k ON k.true_property_code = sot.property_code
-			LEFT JOIN concessions c ON c.true_property_code = sot.property_code
-			WHERE sot.property_code IS NOT NULL
-				{_sold_filter}
-				AND sot.equity_partner NOT ILIKE 'Livcor'
-				AND LOWER(COALESCE(sot.equity_partner,'')) NOT IN ('bx')
-				AND sot.state IS NOT NULL AND TRIM(sot.state) != ''
-				{_rls_prop_filter}
-				{_extra_filters}
-			GROUP BY sot.state
-			ORDER BY SUM(s.total_units) DESC NULLS LAST
-		"""
-		_all_params = [_reg_snap_date] + _rev_params + [latest_kpi_date] + _sold_params + _rls_params
-		with connection.cursor() as _cur:
-			_cur.execute(_map_sql, _all_params)
-			for _state, _props, _units, _occ, _rev, _delq, _expo, _con in _cur.fetchall():
-				regional_data.append({
-					'name':        (_state or '').strip(),
-					'units':       int(_units)        if _units is not None else 0,
-					'properties':  int(_props)        if _props is not None else 0,
-					'occupancy':   float(_occ)        if _occ   is not None else None,
-					'revenue':     float(_rev)        if _rev   is not None else None,
-					'delinquency': float(_delq)       if _delq  is not None else None,
-					'exposure':    float(_expo)       if _expo  is not None else None,
-					'concessions': float(_con)        if _con   is not None else None,
-				})
+					ap.state,
+					COUNT(DISTINCT ap.property_code)                       AS property_count,
+					SUM(s.total_units)                                     AS total_units,
+					ROUND(AVG(s.pct_occ)::numeric, 1)                      AS avg_occupancy,
+					ROUND(SUM(r.total_rental_income) / 1000000.0, 2)       AS revenue_m,
+					ROUND(AVG(k.delq)::numeric, 2)                         AS avg_delinquency,
+					ROUND(AVG(k.expo)::numeric, 2)                         AS avg_exposure,
+					ROUND(AVG(c.avg_concession)::numeric, 0)               AS avg_concessions
+				FROM active_props ap
+				LEFT JOIN snap        s ON s.property_code = ap.property_code
+				LEFT JOIN rev         r ON r.property_code = ap.property_code
+				LEFT JOIN kpi         k ON k.property_code = ap.property_code
+				LEFT JOIN concessions c ON c.property_code = ap.property_code
+				GROUP BY ap.state
+				ORDER BY SUM(s.total_units) DESC NULLS LAST
+			"""
+			_all_params = _ap_params + _al_params + [_reg_snap_date] + _rev_params + [latest_kpi_date]
+			with connection.cursor() as _cur:
+				_cur.execute(_map_sql, _all_params)
+				for _state, _props, _units, _occ, _rev, _delq, _expo, _con in _cur.fetchall():
+					regional_data.append({
+						'name':        (_state or '').strip(),
+						'units':       int(_units)        if _units is not None else 0,
+						'properties':  int(_props)        if _props is not None else 0,
+						'occupancy':   float(_occ)        if _occ   is not None else None,
+						'revenue':     float(_rev)        if _rev   is not None else None,
+						'delinquency': float(_delq)       if _delq  is not None else None,
+						'exposure':    float(_expo)       if _expo  is not None else None,
+						'concessions': float(_con)        if _con   is not None else None,
+					})
 	except Exception as _map_exc:
 		print(f'[OVERVIEW] heat map data failed: {_map_exc}')
 

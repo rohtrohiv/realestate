@@ -1758,8 +1758,8 @@ function _renderConcessionsDrill(data, body) {
 
 // ── Regional bar chart (metric-switchable) ──
 const regionalMetricCfg = {
-  units:      { label: 'Units',        getter: r => r.units,      fmt: v => v.toLocaleString() + ' units', yFmt: v => v.toLocaleString(),       color: '13,118,110',  title: 'Units by State',      sub: 'Top 10 states by unit count' },
-  properties: { label: 'Properties',   getter: r => r.properties, fmt: v => v + (v===1?' prop':' props'),  yFmt: v => v,                         color: '46,134,193',  title: 'Properties by State', sub: 'Top 10 states by property count' },
+  units:      { label: 'Units',        getter: r => r.units,      fmt: v => v.toLocaleString() + ' units', yFmt: v => v.toLocaleString(),       color: '13,118,110',  title: 'Units by State',      sub: 'Unit count per state' },
+  properties: { label: 'Properties',   getter: r => r.properties, fmt: v => v + (v===1?' prop':' props'),  yFmt: v => v,                         color: '46,134,193',  title: 'Properties by State', sub: 'Property count per state' },
   occupancy:  { label: 'Occupancy %',  getter: r => r.occupancy,  fmt: v => v.toFixed(1) + '%',            yFmt: v => v + '%',                   color: '72,201,176',  title: 'Occupancy by State',  sub: 'Average occupancy % per state' },
   revenue:    { label: 'Revenue ($M)', getter: r => r.revenue,    fmt: v => '$' + v.toFixed(2) + 'M',      yFmt: v => '$' + v + 'M',             color: '109,40,217',  title: 'Revenue by State',    sub: 'Total revenue ($M) per state' },
 };
@@ -1768,15 +1768,13 @@ let regionalChart = null;
 
 function drawRegionalChart(metric) {
   const cfg  = regionalMetricCfg[metric];
-  // Sort by metric descending, take top 10
-  const top10 = [...regData]
+  const sorted = [...regData]
     .filter(r => r.name !== 'Other' && cfg.getter(r) != null)
-    .sort((a, b) => cfg.getter(b) - cfg.getter(a))
-    .slice(0, 10);
+    .sort((a, b) => cfg.getter(b) - cfg.getter(a));
 
-  const labels = top10.map(r => r.name);
-  const values = top10.map(r => cfg.getter(r));
-  const colors = top10.map((_, i) => `rgba(${cfg.color},${0.45 + i/top10.length*0.45})`);
+  const labels = sorted.map(r => r.name);
+  const values = sorted.map(r => cfg.getter(r));
+  const colors = sorted.map((_, i) => `rgba(${cfg.color},${0.45 + i/Math.max(sorted.length,1)*0.45})`);
 
   // Update card title/sub
   document.getElementById('regionalChartTitle').textContent = cfg.title;
