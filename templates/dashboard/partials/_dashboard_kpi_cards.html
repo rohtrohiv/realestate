@@ -10,7 +10,7 @@
 .kpi-tip-wrap:hover .kpi-tip { display: block; }
 .kpi-prop-btn { background: none; border: 1px solid #D5D3CD; border-radius: 5px; padding: 3px 5px; cursor: pointer; color: #6D6A63; transition: color .15s, border-color .15s, background .15s; display: flex; align-items: center; justify-content: center; }
 .kpi-prop-btn:hover { color: #273B56; border-color: #273B56; background: rgba(39,59,86,.04); }
-.kpi-trend-btn { background: none; border: 1px solid #D5D3CD; border-radius: 5px; padding: 3px 5px; cursor: pointer; color: #6D6A63; transition: color .15s, border-color .15s, background .15s; display: flex; align-items: center; justify-content: center; }
+.kpi-trend-btn { background: none; border: 1px solid #D5D3CD; border-radius: 5px; padding: 3px 5px; margin: 0; cursor: pointer; color: #6D6A63; transition: color .15s, border-color .15s, background .15s; display: flex; align-items: center; justify-content: center; }
 .kpi-trend-btn:hover { color: #273B56; border-color: #273B56; background: rgba(39,59,86,.04); }
 .db-yoy { font-size:11px;font-weight:600;margin-bottom:4px; }
 .db-yoy.up-bad { color:#D44040; }
@@ -171,9 +171,6 @@
       </div>
       <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('avg_turn_time');" title="View by community">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
-      </button>
-      <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openAvgTurnTimeChartModal();" title="12-month trend">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 8 14 14 10 10 6 16 2 12"/></svg>
       </button>
     </div>
     <div id="dbTurnTimeValue" style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.avg_turn_time }}<span style="font-size:13px;font-weight:500;color:#94A3B8;"> days</span>{% if kpi.turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}{% endif %}</div>

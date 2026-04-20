@@ -6036,7 +6036,17 @@ function _dbDrillNoi(name, code, asOf) {
             }
 
             var html = '';
-            html += '<div style="font-size:13px;color:#6D6A63;margin-bottom:12px;">Source: income_statement_actual (is_mtd=false, summary lines). Reconciles to Total Operating Revenue, Total Operating Expense, and NOI for ' + data.month + '.</div>';
+            // Current-month partial-snapshot badge
+            if (data.is_current_month) {
+                html += '<div style="margin-bottom:10px;padding:8px 12px;background:#FEF3C7;border:1px solid #F59E0B;border-radius:6px;font-size:12px;color:#92400E;">';
+                html += '<strong>Partial month</strong> \u2014 ' + data.month + ' is the current month. Data is a snapshot through <strong>' + (data.as_of_date || 'latest import') + '</strong>. Expenses typically post later than revenue, so NOI % will look inflated until month-end close.';
+                html += '</div>';
+            }
+            // Source + reconciliation status
+            var reconTxt = data.is_reconciled
+                ? 'Reconciles to Total Operating Revenue, Total Operating Expense, and NOI.'
+                : 'Reconciliation drift detected \u2014 see warning below.';
+            html += '<div style="font-size:13px;color:#6D6A63;margin-bottom:12px;">Source: income_statement_actual summary lines for ' + data.month + (data.as_of_date ? ' (cutoff ' + data.as_of_date + ')' : '') + '. ' + reconTxt + '</div>';
 
             // ── Revenue section ──
             html += '<div style="font-size:14px;font-weight:700;color:#22915A;margin:12px 0 6px;">Revenue</div>';

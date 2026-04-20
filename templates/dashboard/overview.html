@@ -1791,6 +1791,25 @@ function drawRegionalChart(metric) {
     regionalChart.options.scales.y.ticks.callback = v => cfg.yFmt(v);
     regionalChart.update();
   } else {
+    const barValueLabels = {
+      id: 'barValueLabels',
+      afterDatasetsDraw(chart) {
+        const { ctx } = chart;
+        const meta = chart.getDatasetMeta(0);
+        const currentCfg = regionalMetricCfg[chart.$metric || 'units'];
+        ctx.save();
+        ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#374151';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        meta.data.forEach((bar, i) => {
+          const v = chart.data.datasets[0].data[i];
+          if (v == null) return;
+          ctx.fillText(currentCfg.fmt(v), bar.x, bar.y - 4);
+        });
+        ctx.restore();
+      }
+    };
     regionalChart = new Chart(document.getElementById('chartRegional'), {
       type: 'bar',
       data: {
@@ -1799,6 +1818,7 @@ function drawRegionalChart(metric) {
       },
       options: {
         responsive: true, maintainAspectRatio: false,
+        layout: { padding: { top: 18 } },
         plugins: {
           legend: { display: false },
           tooltip: { callbacks: { label: ctx => ` ${cfg.fmt(ctx.parsed.y)}` } }
@@ -1807,9 +1827,11 @@ function drawRegionalChart(metric) {
           x: { grid: { display: false }, ticks: { font: { size: 9 }, maxRotation: 35, minRotation: 35 } },
           y: { grid: { color: 'rgba(0,0,0,.06)' }, ticks: { callback: v => cfg.yFmt(v), font: { size: 10 } } }
         }
-      }
+      },
+      plugins: [barValueLabels]
     });
   }
+  regionalChart.$metric = metric;
 }
 
 drawRegionalChart('units');

@@ -16588,11 +16588,13 @@ def dashboard(request):
 				finance_kpi_display['fin_exp_yoy_dollar'] = (f'+{_fkpi_fmt(_exp_change)}' if _exp_change >= 0 else f'-{_fkpi_fmt(abs(_exp_change))}')
 				finance_kpi_display['fin_exp_yoy_up'] = _exp_change >= 0
 
-		# ── Override NOI % card to use ISA weighted calc (matches drill modal footer) ──
+		# ── Override NOI % card to use ISA weighted calc (Level 1 of NOI drill) ──
 		# Card = (Σ Revenue − Σ Expense) / Σ Revenue, filtered to active non-LivCor
-		# properties so it matches the Level 2 drill "NOI as % of Revenue by
-		# Community" (and therefore Level 3 GL breakdown) exactly. Uses the same
-		# get_active_properties_for_period resolver as the drill to stay in sync.
+		# properties, targeting the SAME (year, month) that Level 3 will use.
+		# Driving both levels through _resolve_noi_drill_period() is what keeps
+		# the card main value, subtitle dollars, and Level 3 GL breakdown
+		# reconciled. For the current month this is a partial snapshot through
+		# max(as_of_date); for prior months it is a closed month-end.
 		try:
 			from .property_utils import get_active_properties_for_period as _noi_gafp
 			_noi_ref_date = _fkpi_kpi_date or date.today()
@@ -16619,14 +16621,18 @@ def dashboard(request):
 			if _noi_iso_codes:
 				_noi_qs_base = _noi_qs_base.filter(property_code__in=_noi_iso_codes)
 
-			_noi_target_y, _noi_target_m = None, None
-			if _fkpi_kpi_date:
-				if _noi_qs_base.filter(year=_fkpi_kpi_date.year, month=_fkpi_kpi_date.month).exists():
-					_noi_target_y, _noi_target_m = _fkpi_kpi_date.year, _fkpi_kpi_date.month
-			if _noi_target_y is None:
-				_noi_lr = _noi_qs_base.order_by('-year', '-month').values('year', 'month').first()
-				if _noi_lr:
-					_noi_target_y, _noi_target_m = _noi_lr['year'], _noi_lr['month']
+			# Shared period resolver — same month Levels 2 + 3 will use.
+			_noi_period = _resolve_noi_drill_period(request)
+			_noi_target_y = _noi_period['year'] if _noi_period else None
+			_noi_target_m = _noi_period['month'] if _noi_period else None
+			# If the resolver points to a month the filtered query has no rows
+			# for (edge case: all active props excluded), fall back to latest
+			# month within _noi_qs_base so we still produce a value.
+			if _noi_target_y and _noi_target_m:
+				if not _noi_qs_base.filter(year=_noi_target_y, month=_noi_target_m).exists():
+					_noi_lr = _noi_qs_base.order_by('-year', '-month').values('year', 'month').first()
+					if _noi_lr:
+						_noi_target_y, _noi_target_m = _noi_lr['year'], _noi_lr['month']
 
 			if _noi_target_y and _noi_target_m:
 				_noi_mqs = _noi_qs_base.filter(year=_noi_target_y, month=_noi_target_m)
@@ -16635,6 +16641,11 @@ def dashboard(request):
 				if _noi_rev > 0:
 					_noi_pct_val = (_noi_rev - _noi_exp) / _noi_rev * 100
 					finance_kpi_display['noi_percent_revenue'] = f'{_noi_pct_val:.2f}%'
+					# Card subtitle dollars derived from the SAME filtered query as
+					# the % above so main value, Revenue, and NOI reconcile exactly
+					# (NOI = Rev − Exp, matching the drill modal's footer math).
+					finance_kpi_display['fin_noi_card_revenue'] = _fkpi_fmt(_noi_rev)
+					finance_kpi_display['fin_noi_card_noi'] = _fkpi_fmt(_noi_rev - _noi_exp)
 		except Exception as _noi_isa_exc:
 			print(f'[DASHBOARD] NOI% ISA override failed: {_noi_isa_exc}')
 		# ── YoY Revenue from KPI model (has full month data back to 2021) ──
@@ -18621,8 +18632,12 @@ def dashboard(request):
 				'prior_expense': 'fin_py_expense',
 				'exp_yoy_dollar': 'fin_exp_yoy_dollar',
 				'exp_yoy_up': 'fin_exp_yoy_up',
-				'current_revenue_display': 'fin_revenue',
-				'current_noi': 'fin_noi',
+				# NOI card subtitle reads card-specific keys so the displayed Revenue
+				# and NOI reconcile with the card's main % (same filtered active
+				# non-LivCor ISA scope, NOI = Rev − Exp). Regular 'fin_revenue' /
+				# 'fin_noi' remain available for other cards/pages.
+				'current_revenue_display': 'fin_noi_card_revenue',
+				'current_noi': 'fin_noi_card_noi',
 				'rev_yoy_up': 'fin_rev_yoy_up',
 				'rev_yoy_pct': 'fin_rev_yoy_pct',
 				'rev_yoy_prop_count': 'fin_rev_prop_count',
@@ -22226,11 +22241,16 @@ def property_snapshots_api(request, _as_of_date=None):
 		pass
 
 	# ── Enrich noi_percent_revenue rows with revenue + NOI from IncomeStatementActual ──
+	# Level 2 of the NOI drill. Target month is driven by the same shared resolver
+	# that the Level 1 card override and the Level 3 GL API use — this is what
+	# keeps the modal footer, card %, and per-property GL breakdown tied.
 	try:
 		if snap.get('noi_percent_revenue', {}).get('rows'):
 			from dashboard.models import IncomeStatementActual as _ISA
-			# Match ISA month to the FinanceKpiScorecard date for consistency
-			if fin_latest:
+			_noi_l2_period = _resolve_noi_drill_period(request) if request is not None else None
+			if _noi_l2_period:
+				_isa_y, _isa_m = _noi_l2_period['year'], _noi_l2_period['month']
+			elif fin_latest:
 				_isa_y, _isa_m = fin_latest.year, fin_latest.month
 			else:
 				_isa_agg = _ISA.objects.filter(is_mtd=False).aggregate(latest_y=Max('year'), latest_m=Max('month'))
@@ -25775,7 +25795,14 @@ def yoy_expense_breakdown_api(request):
 # NOTE: Total Adjustment is already netted INTO Total Rental Income (i.e., Gross Income
 # minus adjustments = Rental Income), so it is NOT a direct addend of Total Operating
 # Revenue. We surface it as a memo line below Rental Income instead of a rollup row.
-_NOI_REVENUE_ROLLUPS = ('Total Rental Income', 'Total Other Income')
+_NOI_REVENUE_ROLLUPS = (
+	'Total Rental Income',
+	'Total Other Income',
+	# Mixed-use properties (e.g. 405, 401, 221, 373, 125, 432, 404) also
+	# roll retail/commercial space income into Total Operating Revenue.
+	# Without this line, Level 3 Revenue under-counts for those properties.
+	'Total Retail and Commercial Income',
+)
 _NOI_REVENUE_MEMO = ('Total Adjustment',)
 _NOI_EXPENSE_ROLLUPS = (
 	'Total Payroll & Benefits',
@@ -25788,6 +25815,86 @@ _NOI_EXPENSE_ROLLUPS = (
 	'Total Utility Expense',
 	'Total Insurance & Taxes',
 )
+
+
+def _resolve_noi_drill_period(request):
+	"""Single source of truth for which ISA month each of the three NOI drill
+	levels targets. Keeping Levels 1/2/3 on the same (year, month) + as_of_date
+	is what makes the card, modal, and GL drill reconcile.
+
+	Resolution order:
+	  1. ?as_of=YYYY-MM-DD   (an explicit date anchors the whole path)
+	  2. ?period_month=Mon-YYYY  (dashboard selector)
+	  3. Latest ISA month that has a Total Operating Revenue summary line
+
+	Returns:
+		{
+		  'year': int, 'month': int,
+		  'as_of_date': date | None,   # max(ISA.as_of_date) for that (y, m)
+		  'is_current_month': bool,    # (y, m) == today's (y, m)
+		  'source': str,               # 'as_of' | 'period_month' | 'latest_isa'
+		}
+	Returns None if no ISA data is available at all.
+	"""
+	from datetime import datetime as _dt, date as _date
+	from django.db.models import Max as _Max
+	from .models import IncomeStatementActual as _ISA
+
+	year = month = None
+	source = None
+
+	_as_of_param = (request.GET.get('as_of', '') or '').strip() if hasattr(request, 'GET') else ''
+	if _as_of_param:
+		try:
+			_d = _dt.strptime(_as_of_param, '%Y-%m-%d').date()
+			year, month = _d.year, _d.month
+			source = 'as_of'
+		except (ValueError, TypeError):
+			pass
+
+	if year is None:
+		_pm = (request.GET.get('period_month', '') or '').strip() if hasattr(request, 'GET') else ''
+		if _pm:
+			import re as _re
+			import calendar as _cal
+			_m = _re.match(r'([A-Za-z]{3})[- ](\d{4})', _pm)
+			if _m:
+				try:
+					year = int(_m.group(2))
+					month = list(_cal.month_abbr).index(_m.group(1))
+					source = 'period_month'
+				except (ValueError, IndexError):
+					year = month = None
+
+	if year is None:
+		# Pick the latest (year, month) PAIR that actually has a Total Operating
+		# Revenue summary line. Using independent Max(year) + Max(month) would
+		# return bogus combinations like (2026, 12) when stray Dec rows exist
+		# but are unrelated to Apr/current-month data.
+		_latest_row = (_ISA.objects
+			.filter(is_mtd=False, is_summary_line=True, account_name='Total Operating Revenue')
+			.order_by('-year', '-month')
+			.values('year', 'month')
+			.first())
+		if _latest_row:
+			year, month = _latest_row['year'], _latest_row['month']
+			source = 'latest_isa'
+
+	if not year or not month:
+		return None
+
+	_aod = _ISA.objects.filter(
+		year=year, month=month, is_mtd=False
+	).aggregate(d=_Max('as_of_date')).get('d')
+
+	_today = _date.today()
+	return {
+		'year': year,
+		'month': month,
+		'as_of_date': _aod,
+		'is_current_month': (year == _today.year and month == _today.month),
+		'source': source,
+	}
 
 
 @login_required
@@ -25811,18 +25918,18 @@ def noi_breakdown_api(request):
 	if not prop_names and not prop_code:
 		return JsonResponse({'error': 'property_name or property_code required'}, status=400)
 
-	# Resolve month from ?as_of=YYYY-MM-DD. Fall back to latest complete ISA month
-	# (same finalized-month logic as the Revenue/Expense KPI values).
-	year, month = None, None
-	_as_of = (request.GET.get('as_of', '') or '').strip()
-	if _as_of:
-		try:
-			_dt = datetime.strptime(_as_of, '%Y-%m-%d').date()
-			year, month = _dt.year, _dt.month
-		except (ValueError, TypeError):
-			pass
+	# Resolve (year, month, as_of_date, is_current_month) from the shared helper
+	# so Level 3 targets the same month as the card and drill modal footer.
+	_period = _resolve_noi_drill_period(request)
+	year = _period['year'] if _period else None
+	month = _period['month'] if _period else None
+	_is_current = bool(_period['is_current_month']) if _period else False
+	_period_aod = _period['as_of_date'] if _period else None
 
 	def _pull(y, m, prop_filter_qs):
+		# Both current and prior months pull from is_mtd=False ISA rows — the
+		# ingestion replaces rows daily so current-month data is a partial
+		# snapshot through max(as_of_date), and prior months are closed.
 		return prop_filter_qs.filter(is_mtd=False, year=y, month=m, is_summary_line=True)
 
 	# Base queryset scoped to requested property.
@@ -25832,8 +25939,8 @@ def noi_breakdown_api(request):
 	elif prop_names:
 		_isa_base = _isa_base.filter(property_name__in=prop_names)
 
-	# If no as_of given, pick the latest complete month that has both revenue and
-	# expense summary lines for this property (closed-month logic).
+	# If the resolver came up empty (no ISA data anywhere yet), fall back to the
+	# latest month this specific property has a Total Operating Revenue line for.
 	if not year or not month:
 		latest = (_isa_base
 			.filter(is_mtd=False, is_summary_line=True, account_name='Total Operating Revenue')
@@ -25880,15 +25987,42 @@ def noi_breakdown_api(request):
 				out.append(entry)
 		return out
 
-	rev_lines = _section_lines(_NOI_REVENUE_ROLLUPS)
+	# Revenue rollup selection: pick the subset of available rollups that best
+	# reconciles to Total Operating Revenue for THIS property. Most properties
+	# use Rental Income + Other Income; mixed-use properties roll Retail in too;
+	# a few properties carry a tiny Retail line that P&L nets out elsewhere.
+	def _pick_revenue_rollups():
+		primary = [n for n in ('Total Rental Income', 'Total Other Income') if n in by_name]
+		primary_sum = sum(by_name[n] for n in primary)
+		gap = rev_total - primary_sum
+		retail = 'Total Retail and Commercial Income'
+		if retail in by_name and abs(rev_total - (primary_sum + by_name[retail])) < abs(gap):
+			return primary + [retail]
+		return primary
+
+	rev_lines = _section_lines(_pick_revenue_rollups())
 	rev_memo_lines = _section_lines(_NOI_REVENUE_MEMO, memo=True)
 	exp_lines = _section_lines(_NOI_EXPENSE_ROLLUPS)
 
-	# Add a small recon check so the client can surface drift if any appears.
+	# Reconciliation check. The Revenue section must tie to Total Operating
+	# Revenue and the Expense section to Total Operating Expense (true
+	# accounting definition, excluding Interest / Partnership & Other / CapEx).
+	# Allow $1 of rounding noise before flagging.
 	_rev_sum = sum(l['amount'] for l in rev_lines)
 	_exp_sum = sum(l['amount'] for l in exp_lines)
 	_rev_diff = round(rev_total - _rev_sum, 2)
 	_exp_diff = round(exp_total - _exp_sum, 2)
+	_is_reconciled = abs(_rev_diff) < 1.0 and abs(_exp_diff) < 1.0
+
+	# Resolve property's own max(as_of_date) for the target month — for current
+	# month, this is the data cutoff (partial snapshot through this date); for
+	# prior months, this is the finalize/import date.
+	_prop_aod = _isa_base.filter(
+		year=year, month=month, is_mtd=False
+	).aggregate(d=_Max('as_of_date')).get('d')
+	_aod_str = _prop_aod.strftime('%Y-%m-%d') if _prop_aod else (
+		_period_aod.strftime('%Y-%m-%d') if _period_aod else None
+	)
 
 	return JsonResponse({
 		'property_name': _display_name,
@@ -25896,6 +26030,10 @@ def noi_breakdown_api(request):
 		'month': f'{month:02d}/{year}',
 		'year': year,
 		'month_num': month,
+		# Current-month vs prior-month context so the UI can label partial data.
+		'is_current_month': _is_current,
+		'as_of_date': _aod_str,
+		'is_reconciled': _is_reconciled,
 		'revenue': {
 			'lines': rev_lines,
 			'memo_lines': rev_memo_lines,
@@ -31465,6 +31603,7 @@ def overview_page(request):
 				WHERE i.year = %s AND i.month = %s AND i.is_mtd = false
 				AND i.account_name = 'Total Operating Revenue'
 				AND LOWER(COALESCE(s2.equity_partner,'')) NOT LIKE '%%livcor%%'
+				AND LOWER(COALESCE(s2.equity_partner,'')) NOT IN ('bx')
 				GROUP BY s2.property_code
 			),"""
 			_rev_params = [_today.year, _today.month]
@@ -31477,6 +31616,7 @@ def overview_page(request):
 				LEFT JOIN web_ai.map_recap_finincials_property b
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.enddateofmonth = %s AND a.equity_partner NOT ILIKE 'Livcor'
+				AND LOWER(COALESCE(a.equity_partner,'')) NOT IN ('bx')
 			),"""
 			_rev_params = [latest_kpi_date]
 		_map_sql = f"""
@@ -31488,6 +31628,7 @@ def overview_page(request):
 				LEFT JOIN web_ai.map_recap_finincials_property b
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.snapshot_date = %s AND a.equity_partner NOT ILIKE 'Livcor'
+				AND LOWER(COALESCE(a.equity_partner,'')) NOT IN ('bx')
 			),
 			{_rev_cte}
 			kpi AS (
@@ -31498,6 +31639,7 @@ def overview_page(request):
 				LEFT JOIN web_ai.map_recap_finincials_property b
 					ON a.property_code = b.property_mapped_id AND b.property_id != b.property_mapped_id
 				WHERE a.enddateofmonth = %s AND a.equity_partner NOT ILIKE 'Livcor'
+				AND LOWER(COALESCE(a.equity_partner,'')) NOT IN ('bx')
 			),
 			concessions AS (
 				SELECT
@@ -31530,6 +31672,7 @@ def overview_page(request):
 			WHERE sot.property_code IS NOT NULL
 				{_sold_filter}
 				AND sot.equity_partner NOT ILIKE 'Livcor'
+				AND LOWER(COALESCE(sot.equity_partner,'')) NOT IN ('bx')
 				AND sot.state IS NOT NULL AND TRIM(sot.state) != ''
 				{_rls_prop_filter}
 				{_extra_filters}
