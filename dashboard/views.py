@@ -22323,50 +22323,8 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	except Exception:
 		pass
 
-	# 2. Occupancy YoY from OlympusLeaseTrendAnalysis
-	try:
-		if 'occupancy' in snap and snap['occupancy'].get('rows'):
-			_oq = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-			if _snap_active_codes:
-				_oq = _oq.filter(property_number__in=_snap_active_codes)
-			elif allowed_property_numbers is not None:
-				_oq = _oq.filter(property_number__in=allowed_property_numbers) if allowed_property_numbers else _oq.none()
-			elif allowed_property_names is not None:
-				_oq = _oq.filter(property_name__in=allowed_property_names) if allowed_property_names else _oq.none()
-			if inv_list:
-				_oq = _oq.filter(investor__in=inv_list)
-			if mgr_list:
-				_oq = _oq.filter(regional_area_manager__in=mgr_list)
-			if comm_list:
-				_oq = _oq.filter(property_name__in=comm_list)
-			# Respect as_of for occupancy YoY
-			if _snap_as_of:
-				try:
-					_occ_as_of = _snap_dt.strptime(_snap_as_of, '%Y-%m-%d').date()
-					_ol = _oq.filter(snapshotdate__lte=_occ_as_of).aggregate(latest=Max('snapshotdate'))['latest']
-				except (ValueError, TypeError):
-					_ol = _oq.aggregate(latest=Max('snapshotdate'))['latest']
-			else:
-				_ol = _oq.aggregate(latest=Max('snapshotdate'))['latest']
-			_oq_base = _oq.filter(snapshotdate__lte=_as_of_date) if _as_of_date else _oq
-			_ol = _oq_base.aggregate(latest=Max('snapshotdate'))['latest']
-			if _ol:
-				_op_target = _ol.replace(year=_ol.year - 1)
-				_op = _oq.filter(snapshotdate__lte=_op_target).aggregate(latest=Max('snapshotdate'))['latest']
-				if _op:
-					_occ_py = {}
-					for r in _oq.filter(snapshotdate=_op).values('property_name', 'occupied_units', 'total_units'):
-						n = r['property_name']
-						t = r['total_units'] or 0
-						o = r['occupied_units'] or 0
-						if n and t > 0 and o <= t and n not in _occ_py:
-							_occ_py[n] = round(o / t * 100, 2)
-					for row in snap['occupancy']['rows']:
-						pv = _occ_py.get(row['name'])
-						if pv is not None:
-							row['yoy'] = round(row['value'] - pv, 2)
-	except Exception:
-		pass
+	# 2. Occupancy YoY — disabled pending investigation of data quality
+	#    issues (bad 0% snapshots on specific dates, missing properties).
 
 	# 3. Financial KPIs YoY from FinanceKpiScorecard
 	try:
