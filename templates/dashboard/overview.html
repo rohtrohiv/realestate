@@ -6897,6 +6897,16 @@ document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape' && document.getElementById('toFilterModal').style.display === 'flex') closeToFilters();
   if (e.key === 'Escape' && document.getElementById('ov-property-snapshot-modal').style.display === 'flex') closeOvSnapshot();
 });
+
+// ── Shared helpers needed by Excel/Email exports (must be outside developer-only block) ──
+var _SC_CTX_IS_CURRENT = {% if is_current_month %}true{% else %}false{% endif %};
+function _scDynamicAsOf() {
+  if (_SC_CTX_IS_CURRENT) {
+    var d = new Date();
+    return String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0') + '-' + d.getFullYear();
+  }
+  return (_snapshotData && _snapshotData._as_of_date) || _getAsOfParam() || _pageAsOfDate || '';
+}
 </script>
 
 {% if is_developer %}
@@ -7410,16 +7420,6 @@ var OV_SERVICE_CARDS = {
     notes: 'Same data as Units by State. Number of active communities per state, limited to properties present in the snapshot. Color scale: light teal (low) → dark navy (high).'
   }
 };
-
-// ── Dynamic as-of date helper (uses live page state, not baked template var) ──
-function _scDynamicAsOf() {
-  // For current month, show today's date instead of month-end
-  if (_SC_CTX_IS_CURRENT) {
-    var d = new Date();
-    return String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0') + '-' + d.getFullYear();
-  }
-  return (_snapshotData && _snapshotData._as_of_date) || _getAsOfParam() || _pageAsOfDate || '';
-}
 
 // ── Build filters dynamically from frontend state (live _snapshotData) ──
 var _SC_FILTERS = {
