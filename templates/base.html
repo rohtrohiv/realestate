@@ -614,6 +614,11 @@
               </div>
               {% endif %}
 
+              <!-- My Pipeline (Theresa only) -->
+              {% if request.user.email|lower == 'theresa.morgan@olympusproperty.com' %}
+              <a href="/my-pipeline/" class="topbar-link">My Pipeline</a>
+              {% endif %}
+
               <!-- 6. Admin (superuser / spdeveloper only) -->
               {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
               <div class="nav-dropdown" id="g-admin">
