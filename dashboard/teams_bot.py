@@ -151,107 +151,37 @@ def _serialize_ref(ref):
 
 
 async def _handle_workflow_command(turn_context: TurnContext, user_text: str) -> bool:
-    """Handle Z:\\app workflow approve/reject commands from Theresa in Teams.
+    """Recognise Z:\\app workflow approve/reject commands and redirect to email.
 
-    Returns True if the command was consumed (handled or rejected for auth/slug
-    reasons with a user-visible reply). Returns False if the message wasn't
-    actually a workflow command after all — caller falls through to AI chat.
+    The approval pipeline is email-based (the admin machine polls Theresa's
+    inbox and executes actions locally where Z:\\app\\ is accessible).
+    Production Django can't reach Z:\\app\\ directly, so we don't try to
+    execute the action here — we just acknowledge and point Theresa back to
+    the approval email.
+
+    Returns True if the message was recognised as a workflow command (and a
+    redirect reply was sent). False if it wasn't — caller falls through to AI
+    chat.
     """
     import re
 
     text = (user_text or '').strip()
     text_lower = text.lower()
 
-    # Parse "approve <slug>"
     m_approve = re.match(r'^approve\s+([a-z0-9][a-z0-9\-]{1,79})\s*$', text_lower)
-    # Parse "reject <slug>:<reason>" (reason is whatever follows the first colon)
     m_reject = re.match(r'^reject\s+([a-z0-9][a-z0-9\-]{1,79})\s*(?::\s*(.+))?$', text, re.IGNORECASE)
 
     if not (m_approve or m_reject):
-        # Starts with approve/reject but doesn't match the workflow format.
-        # Don't consume — might be chat to the AI.
-        return False
+        return False  # Not a workflow command; let AI chat handle it
 
-    # ── Verify sender is Theresa (case-insensitive email match) ──
-    approver_email = ''
-    try:
-        from_obj = turn_context.activity.from_property
-        user_aad_id = getattr(from_obj, 'aad_object_id', '') or ''
-        if user_aad_id:
-            from dashboard.graph_api import _graph
-            import urllib.parse
-            graph_user = _graph(
-                f'/users/{urllib.parse.quote(user_aad_id)}',
-                {'$select': 'mail'},
-            )
-            approver_email = (graph_user.get('mail', '') or '').strip().lower()
-    except Exception as e:
-        print(f'[OllyBot] workflow command: failed to resolve sender email: {e}')
-
-    # Lazy import so Django init doesn't fail if Z:\ is unmounted
-    try:
-        from workflow import actions as wf_actions
-    except Exception as e:
-        await turn_context.send_activity(
-            f"⚠️ Workflow action module not importable: {e}"
-        )
-        return True
-
-    if not wf_actions.is_theresa(approver_email):
-        await turn_context.send_activity(
-            "⚠️ Only Theresa can approve/reject workflow items. "
-            "(Your identity didn't match.)"
-        )
-        return True
-
-    # ── Dispatch ──
-    if m_approve:
-        slug = m_approve.group(1)
-        try:
-            result = await sync_to_async(wf_actions.approve, thread_sensitive=False)(
-                slug, approver_email
-            )
-        except wf_actions.WorkflowActionError as e:
-            await turn_context.send_activity(f"⚠️ Can't approve `{slug}`: {e}")
-            return True
-        except Exception as e:
-            print(f'[OllyBot] approve exception: {traceback.format_exc()}')
-            await turn_context.send_activity(f"⚠️ Approve failed: {e}")
-            return True
-        if result.get('already'):
-            await turn_context.send_activity(
-                f"ℹ️ `{slug}` is already in status **{result['status']}** — no action taken."
-            )
-        else:
-            await turn_context.send_activity(
-                f"✅ **Approved:** {result['title']}\n\n"
-                f"Moved to `{result['approved_folder']}`. Claude will pick this up."
-            )
-        return True
-
-    # m_reject
-    slug = m_reject.group(1).lower()
-    reason = (m_reject.group(2) or '').strip()
-    if not reason:
-        await turn_context.send_activity(
-            f"⚠️ Reject needs a reason. Send: `reject {slug}: <your reason>`"
-        )
-        return True
-    try:
-        result = await sync_to_async(wf_actions.reject, thread_sensitive=False)(
-            slug, reason, approver_email
-        )
-    except wf_actions.WorkflowActionError as e:
-        await turn_context.send_activity(f"⚠️ Can't reject `{slug}`: {e}")
-        return True
-    except Exception as e:
-        print(f'[OllyBot] reject exception: {traceback.format_exc()}')
-        await turn_context.send_activity(f"⚠️ Reject failed: {e}")
-        return True
+    slug = (m_approve or m_reject).group(1).lower()
+    verb = 'approve' if m_approve else 'reject'
+    subject = f"{verb.upper()} {slug}"
     await turn_context.send_activity(
-        f"✗ **Rejected:** {result['title']}\n\n"
-        f"Moved back to `{result['research_folder']}` with your reason recorded. "
-        "Claude will revise and re-submit."
+        f"ℹ️ I hear you on `{verb} {slug}`, but the workflow pipeline is **email-based**, "
+        f"not Teams. To {verb} it, open the approval email in Outlook and tap the "
+        f"**{verb.capitalize()}** button — or send a new email to yourself with subject "
+        f"`{subject}`. The poller processes replies every ~90 seconds."
     )
     return True
 
