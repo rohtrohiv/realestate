@@ -73,6 +73,16 @@ async def _on_turn(turn_context: TurnContext):
         if not user_text:
             return
 
+        # ── Z:\app workflow approval commands ──
+        # Format: "approve <slug>"  or  "reject <slug>: <reason>"
+        # Sender identity (verified by Teams) is the credential — only Theresa can approve.
+        _wf_lower = user_text.lower().strip()
+        if _wf_lower.startswith('approve ') or _wf_lower.startswith('reject '):
+            handled = await _handle_workflow_command(turn_context, user_text)
+            if handled:
+                return
+            # If not handled (e.g. sender isn't Theresa), fall through to AI chat
+
         # Check if this is a URL for a pending monitor job
         import re
         url_match = re.search(r'(https?://\S+)', user_text)
@@ -138,6 +148,42 @@ def _serialize_ref(ref):
         'channel_id': getattr(ref, 'channel_id', None),
         'service_url': getattr(ref, 'service_url', None),
     }
+
+
+async def _handle_workflow_command(turn_context: TurnContext, user_text: str) -> bool:
+    """Recognise Z:\\app workflow approve/reject commands and redirect to email.
+
+    The approval pipeline is email-based (the admin machine polls Theresa's
+    inbox and executes actions locally where Z:\\app\\ is accessible).
+    Production Django can't reach Z:\\app\\ directly, so we don't try to
+    execute the action here — we just acknowledge and point Theresa back to
+    the approval email.
+
+    Returns True if the message was recognised as a workflow command (and a
+    redirect reply was sent). False if it wasn't — caller falls through to AI
+    chat.
+    """
+    import re
+
+    text = (user_text or '').strip()
+    text_lower = text.lower()
+
+    m_approve = re.match(r'^approve\s+([a-z0-9][a-z0-9\-]{1,79})\s*$', text_lower)
+    m_reject = re.match(r'^reject\s+([a-z0-9][a-z0-9\-]{1,79})\s*(?::\s*(.+))?$', text, re.IGNORECASE)
+
+    if not (m_approve or m_reject):
+        return False  # Not a workflow command; let AI chat handle it
+
+    slug = (m_approve or m_reject).group(1).lower()
+    verb = 'approve' if m_approve else 'reject'
+    subject = f"{verb.upper()} {slug}"
+    await turn_context.send_activity(
+        f"ℹ️ I hear you on `{verb} {slug}`, but the workflow pipeline is **email-based**, "
+        f"not Teams. To {verb} it, open the approval email in Outlook and tap the "
+        f"**{verb.capitalize()}** button — or send a new email to yourself with subject "
+        f"`{subject}`. The poller processes replies every ~90 seconds."
+    )
+    return True
 
 
 async def _handle_ai_chat(turn_context: TurnContext, user_text: str):
