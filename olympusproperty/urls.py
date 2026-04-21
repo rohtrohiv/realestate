@@ -28,6 +28,7 @@ urlpatterns = [
     # path('accounts/', include('django.contrib.auth.urls')),
     path('', include('dashboard.urls')),
     path('workflow/', include('workflow.urls')),
+    path('my-pipeline/', include('mypipeline.urls')),
     path("auth/", include("django_auth_adfs.urls")),
     # path('oauth2/', include('django_auth_adfs.urls')),
     # Alias so /dashboard/sample/ also works (maps to sample_page)
