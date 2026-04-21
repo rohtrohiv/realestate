@@ -27006,7 +27006,11 @@ def trade_out_snapshot_data(request):
 				})
 
 	# ── Backfill active properties that had no trade-out data this month ──
-	for code in sorted(_active_props.codes):
+	# Backfill ONLY codes that are inside the narrowed active set (respects
+	# investor/regional/community filters). Using _active_props.codes here would
+	# backfill all 78 communities with zeros regardless of the user's filter.
+	_backfill_codes = _to_code_set if _to_code_set else set(_active_props.codes)
+	for code in sorted(_backfill_codes):
 		if code not in _seen_codes:
 			rows.append({
 				'name': _active_props.names.get(code, f'Property {code}'),
