@@ -6137,6 +6137,14 @@ function _exportRevenueBreakdown() {
   XLSX.writeFile(wb, filename);
 }
 
+function _toExcelDate(s) {
+  if (!s) return '';
+  var parts = s.split(/[\/\-]/);
+  if (parts.length !== 3) return s;
+  var m = parseInt(parts[0]), d = parseInt(parts[1]), y = parseInt(parts[2]);
+  if (isNaN(m) || isNaN(d) || isNaN(y) || y < 1900) return s;
+  return new Date(y, m - 1, d);
+}
 function _exportUnitDetailCsv() {
   var units = window._toLeaseData || [];
   if (!units.length) return;
@@ -6181,13 +6189,21 @@ function _exportUnitDetailCsv() {
       row.push(u.property || '', u.code || '');
     }
     row.push(u.unit || '', u.floor_plan || '', u.status || '');
-    row.push(u.lease_start || '', u.lease_end || '', u.move_in || '', u.move_out || '');
+    row.push(_toExcelDate(u.lease_start), _toExcelDate(u.lease_end), _toExcelDate(u.move_in), _toExcelDate(u.move_out));
     row.push(u.eff_rent != null ? u.eff_rent : '', u.mkt_rent != null ? u.mkt_rent : '');
     row.push(u.resident || '');
     data.push(row);
   });
 
-  var ws = XLSX.utils.aoa_to_sheet(data);
+  var ws = XLSX.utils.aoa_to_sheet(data, {cellDates: true});
+  // Format date cells as MM/DD/YYYY
+  var _ref = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+  for (var _R = _ref.s.r; _R <= _ref.e.r; _R++) {
+    for (var _C = _ref.s.c; _C <= _ref.e.c; _C++) {
+      var _cell = ws[XLSX.utils.encode_cell({r: _R, c: _C})];
+      if (_cell && _cell.t === 'd') _cell.z = 'MM/DD/YYYY';
+    }
+  }
   ws['!cols'] = hdr.map(function(h, i) {
     var max = h.length;
     data.forEach(function(row) { var v = String(row[i] || ''); if (v.length > max) max = v.length; });

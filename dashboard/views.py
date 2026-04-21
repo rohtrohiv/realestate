@@ -20501,6 +20501,30 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					for _fn, _fc in _sr_filter.items():
 						if _fn not in _sr_seen_names:
 							_sr_rows.append({'name': _fn, 'code': _fc, 'value': None, 'opened': 0, 'closed': 0, 'avg_days': None})
+				# Rank by avg days_open for currently-open requests (matches KPI card metric)
+				try:
+					_sr_open_rls = ["status NOT IN ('Complete', 'Canceled')", 'days_open > 0']
+					_sr_open_p = []
+					if allowed_property_names is not None:
+						if allowed_property_names:
+							_sr_open_rls.append('community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')')
+							_sr_open_p.extend(allowed_property_names)
+						else:
+							_sr_open_rls.append('1=0')
+					_sr_open_rls.append("LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'")
+					with connection.cursor() as _sr_open_cur:
+						_sr_open_cur.execute(
+							'SELECT community_name, ROUND(AVG(days_open)::numeric, 1)'
+							' FROM web_ai.service_request_drill_through'
+							' WHERE ' + ' AND '.join(_sr_open_rls) +
+							' GROUP BY community_name',
+							_sr_open_p
+						)
+						_sr_open_map = {(r[0] or '').strip(): float(r[1]) for r in _sr_open_cur.fetchall() if r[0] and r[1] is not None}
+					for row in _sr_rows:
+						row['value'] = _sr_open_map.get(row['name'])
+				except Exception:
+					pass  # keep avg_days (completion time) as fallback
 				if _sr_rows:
 					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
 	except Exception as _sr_exc:
