@@ -17,7 +17,7 @@ from django.db import connection
 from django.db.models import Max, Sum, Avg, Count, Q
 from django.db.models.functions import ExtractYear, ExtractMonth
 from django.urls import reverse
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, QueryDict
 from django.utils import timezone
 from django.core.cache import cache
 from django.utils.safestring import mark_safe
@@ -34,6 +34,25 @@ GRAPH_GROUP_CACHE_PREFIX = "graph_group_name:"
 GRAPH_GROUP_CACHE_SECONDS = 3600
 GRAPH_BATCH_ENDPOINT = "https://graph.microsoft.com/v1.0/$batch"
 GRAPH_BATCH_MAX = 20  # Microsoft Graph $batch limit per request
+
+
+def _build_dashboard_params(req_get, period_overrides):
+	"""Build a QueryDict for DashboardPageService carrying dashboard filter keys
+	(investor, regional_manager, community) from request.GET PLUS period overrides.
+
+	Does NOT copy the full request.GET — avoids leaking unrelated params into
+	the service layer. DashboardPageService._build_where() reads these via
+	self.params.getlist(), which QueryDict satisfies.
+	"""
+	pd = QueryDict(mutable=True)
+	for key in ('investor', 'regional_manager', 'community'):
+		for v in req_get.getlist(key):
+			if v:
+				pd.appendlist(key, v)
+	for k, v in (period_overrides or {}).items():
+		pd[k] = v
+	return pd
+
 
 def _get_locmem_cache():
 	"""Return the fast process-local cache (falls back to default if 'locmem' alias missing)."""
@@ -16006,7 +16025,7 @@ def dashboard(request):
 	_db_inv = ','.join(sorted(request.GET.getlist('investor')))
 	_db_mgr = ','.join(sorted(request.GET.getlist('regional_manager')))
 	_db_comm = ','.join(sorted(request.GET.getlist('community')))
-	_db_cache_key = f'dashboard_page_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
+	_db_cache_key = f'dashboard_page_v2_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
 	if request.GET.get('rebuild') == '1':
 		_db_cache.delete(_db_cache_key)
 	_db_cached_ctx = _db_cache.get(_db_cache_key)
@@ -16107,7 +16126,7 @@ def dashboard(request):
 					year_data = svc_periods[cur_year_str]
 					if cur_month_name in year_data.get('months', []):
 						# Current month found in data
-						params = {'period_mode': 'month', 'period_month': f"{cur_month_name}-{cur_year_str}"}
+						params = _build_dashboard_params(request.GET, {'period_mode': 'month', 'period_month': f"{cur_month_name}-{cur_year_str}"})
 					else:
 						# Current month not in data, fall back to latest available
 						latest_year = next(iter(sorted(svc_periods.keys(), reverse=True)))
@@ -16117,17 +16136,17 @@ def dashboard(request):
 							months = quarters.get(latest_quarter, [])
 							if months:
 								latest_month = sorted(months, key=lambda m: datetime.strptime(m, '%b'))[-1]
-								params = {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"}
+								params = _build_dashboard_params(request.GET, {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"})
 							else:
-								params = {'period_mode': 'year', 'period_year': 'all'}
+								params = _build_dashboard_params(request.GET, {'period_mode': 'year', 'period_year': 'all'})
 						else:
 							# no quarters -> try months top-level (compat)
 							months_top = svc_periods.get(latest_year, {}).get('months') or []
 							if months_top:
 								latest_month = sorted(months_top, key=lambda m: datetime.strptime(m, '%b'))[-1]
-								params = {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"}
+								params = _build_dashboard_params(request.GET, {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"})
 							else:
-								params = {'period_mode': 'year', 'period_year': 'all'}
+								params = _build_dashboard_params(request.GET, {'period_mode': 'year', 'period_year': 'all'})
 				else:
 					# Current year not in data, fall back to latest available
 					latest_year = next(iter(sorted(svc_periods.keys(), reverse=True)))
@@ -16137,22 +16156,22 @@ def dashboard(request):
 						months = quarters.get(latest_quarter, [])
 						if months:
 							latest_month = sorted(months, key=lambda m: datetime.strptime(m, '%b'))[-1]
-							params = {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"}
+							params = _build_dashboard_params(request.GET, {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"})
 						else:
-							params = {'period_mode': 'year', 'period_year': 'all'}
+							params = _build_dashboard_params(request.GET, {'period_mode': 'year', 'period_year': 'all'})
 					else:
 						# no quarters -> try months top-level (compat)
 						months_top = svc_periods.get(latest_year, {}).get('months') or []
 						if months_top:
 							latest_month = sorted(months_top, key=lambda m: datetime.strptime(m, '%b'))[-1]
-							params = {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"}
+							params = _build_dashboard_params(request.GET, {'period_mode': 'month', 'period_month': f"{latest_month}-{latest_year}"})
 						else:
-							params = {'period_mode': 'year', 'period_year': 'all'}
+							params = _build_dashboard_params(request.GET, {'period_mode': 'year', 'period_year': 'all'})
 			except Exception:
-				params = {'period_mode': 'year', 'period_year': 'all'}
+				params = _build_dashboard_params(request.GET, {'period_mode': 'year', 'period_year': 'all'})
 		else:
 			# no period data available at all; preserve previous default
-			params = {'period_mode': 'year', 'period_year': 'all'}
+			params = _build_dashboard_params(request.GET, {'period_mode': 'year', 'period_year': 'all'})
 	else:
 		# pass through user-supplied GET parameters
 		params = request.GET
