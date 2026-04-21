@@ -19886,6 +19886,31 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 		state_filter=_state_filter or None,
 	)
 	_snap_active_codes = list(_snap_active.codes) if _snap_active else None
+
+	# Narrow the active-property set by any user-applied investor/regional/community
+	# filters so every popup section (exposure, occupancy, trade out, etc.) only
+	# reflects the filtered subset. Rebuilds `_snap_active` as a new frozen
+	# ActivePropertySet whose codes/names/states/investors only contain the
+	# narrowed property_numbers.
+	if _snap_active and (
+		any(v for v in request.GET.getlist('investor')) or
+		any(v for v in request.GET.getlist('regional_manager')) or
+		any(v for v in request.GET.getlist('community'))
+	):
+		_snap_narrowed = set(_narrow_active_codes_by_filters(request.GET, _snap_active_codes) or [])
+		if _snap_narrowed != set(_snap_active_codes or []):
+			from .property_utils import ActivePropertySet as _SnapAPS
+			_snap_active = _SnapAPS(
+				codes=frozenset(_snap_narrowed),
+				names={c: n for c, n in (_snap_active.names or {}).items() if c in _snap_narrowed},
+				states={c: s for c, s in (_snap_active.states or {}).items() if c in _snap_narrowed},
+				investors={c: i for c, i in (_snap_active.investors or {}).items() if c in _snap_narrowed},
+				details=tuple(d for d in (_snap_active.details or ()) if d.get('property_number') in _snap_narrowed),
+				recap_map=_snap_active.recap_map or {},
+				recap_reverse=_snap_active.recap_reverse or {},
+			)
+			_snap_active_codes = sorted(_snap_narrowed)
+
 	# Expand with old recap codes so KPI rows under old codes are included
 	_snap_kpi_codes = list(_snap_active_codes) if _snap_active_codes else None
 	if _snap_kpi_codes and _snap_active:
