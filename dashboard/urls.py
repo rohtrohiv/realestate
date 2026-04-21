@@ -46,6 +46,7 @@ urlpatterns = [
     path('api/revenue-trend/', views.revenue_trend_api, name='revenue_trend_api'),
     path('api/yoy-revenue-breakdown/', views.yoy_revenue_breakdown_api, name='yoy_revenue_breakdown_api'),
     path('api/yoy-expense-breakdown/', views.yoy_expense_breakdown_api, name='yoy_expense_breakdown_api'),
+    path('api/noi-breakdown/', views.noi_breakdown_api, name='noi_breakdown_api'),
     path('api/exposure-pit/', views.exposure_pit_api, name='exposure_pit_api'),
     path('api/delinquency-detail/', views.delinquency_detail_api, name='delinquency_detail_api'),
     path('api/kpi-trends/', views.kpi_trends_api, name='kpi_trends_api'),

@@ -18,6 +18,7 @@ AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")
 AZURE_CLIENT_SECRET = os.getenv("AZURE_CLIENT_SECRET", "")
 BOT_APP_ID = os.getenv("BOT_APP_ID", os.getenv("AZURE_CLIENT_ID", ""))
 BOT_APP_SECRET = os.getenv("BOT_APP_SECRET", os.getenv("AZURE_CLIENT_SECRET", ""))
+WORKFLOW_OWNER_EMAILS = os.getenv("WORKFLOW_OWNER_EMAILS", "theresa.morgan@olympusproperty.com")
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 GOOGLE_VISION_API_KEY = os.getenv("GOOGLE_VISION_API_KEY", "AIzaSyBimoWN5qsx4n8tTDX0pw_HR-pdTfKFPIc")
@@ -72,6 +73,8 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'django.contrib.humanize',
     'dashboard',
+    'workflow',
+    'mypipeline',
     'django_extensions',
 ]
 

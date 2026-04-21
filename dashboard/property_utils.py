@@ -46,11 +46,14 @@ Usage
 from __future__ import annotations
 
 import calendar
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
+from django.core.cache import cache as _django_cache
 from django.db import connection
 
 
@@ -93,16 +96,125 @@ class ActivePropertySet:
 
 
 # ---------------------------------------------------------------------------
+# Cache helpers
+# ---------------------------------------------------------------------------
+
+_ACTIVE_PROPS_TTL = 4 * 3600  # 4 hours
+
+
+def _rls_hash(
+    allowed_property_numbers: Optional[List[int]] = None,
+    allowed_property_names: Optional[List[str]] = None,
+) -> str:
+    """Deterministic hash of the RLS scope for cache keying.
+
+    Returns 'full' for unrestricted users, or a short hex digest of the
+    sorted property codes/names for restricted users.
+    """
+    if allowed_property_numbers is None and allowed_property_names is None:
+        return 'full'
+    if allowed_property_numbers is not None:
+        payload = json.dumps(sorted(allowed_property_numbers), separators=(',', ':'))
+    else:
+        payload = json.dumps(sorted(allowed_property_names or []), separators=(',', ':'))
+    return hashlib.md5(payload.encode()).hexdigest()[:12]
+
+
+def _prop_hash(codes: FrozenSet[int]) -> str:
+    """Deterministic hash of a set of property codes for downstream cache keys."""
+    if not codes:
+        return 'empty'
+    payload = ','.join(str(c) for c in sorted(codes))
+    return hashlib.md5(payload.encode()).hexdigest()[:12]
+
+
+def _data_version(key: str) -> str:
+    """Read a data-version counter from cache.  Returns '' if unset."""
+    return str(_django_cache.get(f'data_version:{key}') or '')
+
+
+def _active_props_cache_key(
+    period_date: date,
+    rls: str,
+    state: str,
+    exclude_livcor: bool,
+) -> str:
+    v = _data_version('property_set')
+    period = period_date.strftime('%Y_%m')
+    st = (state or '').strip().upper()
+    lc = '1' if exclude_livcor else '0'
+    return f'active_props:{v}:{period}:{rls}:{st}:{lc}'
+
+
+def _serialize_active_props(ap: 'ActivePropertySet') -> dict:
+    """Serialize ActivePropertySet to a JSON-safe dict for caching."""
+    return {
+        'codes': sorted(ap.codes),
+        'names': {str(k): v for k, v in ap.names.items()},
+        'states': {str(k): v for k, v in ap.states.items()},
+        'investors': {str(k): v for k, v in ap.investors.items()},
+        'details': list(ap.details),
+        'recap_map': {str(k): v for k, v in ap.recap_map.items()},
+        'recap_reverse': {str(k): v for k, v in ap.recap_reverse.items()},
+    }
+
+
+def _deserialize_active_props(d: dict) -> 'ActivePropertySet':
+    """Reconstruct ActivePropertySet from cached dict."""
+    # Convert date strings back to date objects in details
+    details = []
+    for row in d.get('details', []):
+        row_copy = dict(row)
+        for date_key in ('acquisition_date', 'sold_date'):
+            val = row_copy.get(date_key)
+            if isinstance(val, str):
+                try:
+                    row_copy[date_key] = datetime.strptime(val, '%Y-%m-%d').date()
+                except (ValueError, TypeError):
+                    row_copy[date_key] = None
+        details.append(row_copy)
+
+    return ActivePropertySet(
+        codes=frozenset(int(c) for c in d['codes']),
+        names={int(k): v for k, v in d['names'].items()},
+        states={int(k): v for k, v in d['states'].items()},
+        investors={int(k): v for k, v in d['investors'].items()},
+        details=tuple(details),
+        recap_map={int(k): v for k, v in d['recap_map'].items()},
+        recap_reverse={int(k): v for k, v in d['recap_reverse'].items()},
+    )
+
+
+# ---------------------------------------------------------------------------
 # Recap mapping loader (cached per-request via module-level dict)
 # ---------------------------------------------------------------------------
 
 def _load_recap_map() -> Tuple[Dict[int, int], Dict[int, int], Dict[int, str]]:
     """Load recap mapping from web_ai.map_recap_finincials_property.
 
+    The source table's property_id vs property_mapped_id direction is
+    INCONSISTENT across rows — for some communities (Sundance, Fenwick,
+    Carrington, Falcon, Ocio, Coronado) property_id is the current code and
+    property_mapped_id is the historical alias, while for others (Fusion,
+    Midtown, 7th Street, Las Colinas, Tacara, Davis, Woodbridge, Carrollton,
+    Boulevard, Town Center) the direction is flipped. Previously this loader
+    trusted property_id = new, which produced a reversed map for ~half the
+    recapped properties and caused old codes to surface in the UI.
+
+    Correct resolution per community: the row with sold_date IS NULL is the
+    currently-owned tenure, so its property_id is the canonical (new) code;
+    every other row's property_id is a historical alias mapping to it.
+
+    Town Center is the ambiguous case (two rows with sold_date IS NULL, no
+    historical transition — 12001 is a parallel Yardi alias for 120). The
+    tiebreaker picks the numerically smaller property_id, which matches the
+    code present in vw_property_source_of_truth.
+
     Returns (recap_map, recap_reverse, recap_names):
-        recap_map    : old_mapped_id -> new_property_id
-        recap_reverse: new_property_id -> old_mapped_id
-        recap_names  : new_property_id -> property_name
+        recap_map    : alias_id -> current_property_id
+        recap_reverse: current_property_id -> alias_id (one of them if
+                       multiple aliases; used for historical data fan-out)
+        recap_names  : current_property_id -> property_name
     """
     recap_map: Dict[int, int] = {}
     recap_reverse: Dict[int, int] = {}
@@ -110,16 +222,26 @@ def _load_recap_map() -> Tuple[Dict[int, int], Dict[int, int], Dict[int, str]]:
     try:
         with connection.cursor() as cur:
             cur.execute(
-                "SELECT property_id, property_mapped_id, property_name "
+                "SELECT property_id, property_name, sold_date "
                 "FROM web_ai.map_recap_finincials_property "
-                "WHERE property_id != property_mapped_id"
+                "WHERE property_id IS NOT NULL AND property_name IS NOT NULL"
             )
-            for pid, mapped, pname in cur.fetchall():
-                if pid and mapped and int(pid) != int(mapped):
-                    recap_map[int(mapped)] = int(pid)
-                    recap_reverse[int(pid)] = int(mapped)
-                    if pname:
-                        recap_names[int(pid)] = pname
+            rows = cur.fetchall()
+        by_name: Dict[str, List[Tuple[int, object]]] = {}
+        for pid, pname, sold in rows:
+            by_name.setdefault(pname, []).append((int(pid), sold))
+        for pname, items in by_name.items():
+            if len(items) < 2:
+                continue  # single row = not a recap/alias
+            active = [pid for pid, sold in items if sold is None]
+            if not active:
+                continue  # fully disposed, no current code to map to
+            current_pid = min(active)  # tiebreak for Town-Center-style ambiguity
+            recap_names[current_pid] = pname
+            for pid, _sold in items:
+                if pid != current_pid:
+                    recap_map[pid] = current_pid
+                    recap_reverse[current_pid] = pid
     except Exception as exc:
         print(f'[property_utils] recap mapping load failed: {exc}')
     return recap_map, recap_reverse, recap_names
@@ -169,6 +291,23 @@ def get_active_properties_for_period(
     state_filter : str | None
         Optional US state abbreviation (e.g. 'TX') to restrict results.
     """
+
+    # ── Layer 1 cache lookup ──
+    # Cache the result for the default (include_sold_after=True) case.
+    # Non-default callers bypass the cache.
+    _use_cache = include_sold_after  # only cache the default path
+    _cache_key = None
+    if _use_cache:
+        _rls = _rls_hash(allowed_property_numbers, allowed_property_names)
+        _cache_key = _active_props_cache_key(
+            period_date, _rls, state_filter or '', exclude_livcor,
+        )
+        _cached = _django_cache.get(_cache_key)
+        if _cached is not None:
+            try:
+                return _deserialize_active_props(_cached)
+            except Exception:
+                pass  # cache corrupt — fall through to fresh query
 
     where_clauses = [
         "property_code IS NOT NULL",
@@ -269,7 +408,7 @@ def get_active_properties_for_period(
     # The old code should NOT appear as a separate active community —
     # if it has a disposition date it is considered sold.
 
-    return ActivePropertySet(
+    result = ActivePropertySet(
         codes=frozenset(codes),
         names=names,
         states=states,
@@ -278,6 +417,15 @@ def get_active_properties_for_period(
         recap_map=recap_map,
         recap_reverse=recap_reverse,
     )
+
+    # ── Layer 1 cache write ──
+    if _use_cache and _cache_key:
+        try:
+            _django_cache.set(_cache_key, _serialize_active_props(result), _ACTIVE_PROPS_TTL)
+        except Exception:
+            pass  # cache write failure is non-fatal
+
+    return result
 
 
 # ---------------------------------------------------------------------------

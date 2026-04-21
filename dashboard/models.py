@@ -875,6 +875,74 @@ class UnitLevelDrillThrough(models.Model):
 		db_table = '"web_ai"."unit_level_drill_through"'
 
 
+class UnitLeaseDetail(models.Model):
+	"""Unmanaged model for the `web_ai.unit_lease_detail` materialized view.
+
+	Split-out from unit_level_drill_through (2026-04-20) — one row per lease.
+	"""
+	site_id_property_unit_number = models.CharField(max_length=50, primary_key=True)
+	unit_number = models.CharField(max_length=30, blank=True, null=True)
+	bedrooms_bathrooms = models.TextField(blank=True, null=True)
+	resident_name = models.CharField(max_length=200, blank=True, null=True)
+	lease_id = models.CharField(max_length=20, blank=True, null=True)
+	rate_type = models.CharField(max_length=20, blank=True, null=True)
+	is_employee_lease = models.BooleanField(blank=True, null=True)
+	move_in_date = models.DateField(blank=True, null=True)
+	lease_start_date = models.DateField(blank=True, null=True)
+	scheduled_lease_end = models.DateField(blank=True, null=True)
+	actual_lease_end = models.DateField(blank=True, null=True)
+	move_out_notice_date = models.DateField(blank=True, null=True)
+	actual_move_out_date = models.DateField(blank=True, null=True)
+	move_out_reason = models.CharField(max_length=120, blank=True, null=True)
+	lease_term = models.IntegerField(blank=True, null=True)
+	previous_term = models.IntegerField(blank=True, null=True)
+	effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	previous_lease_effective_rent = models.DecimalField(max_digits=19, decimal_places=2, blank=True, null=True)
+	trade_out_dollars = models.DecimalField(max_digits=15, decimal_places=2, blank=True, null=True)
+	trade_out_pct = models.DecimalField(max_digits=20, decimal_places=18, blank=True, null=True)
+	days_occupied = models.IntegerField(blank=True, null=True)
+	effective_lease_start_date = models.DateField(blank=True, null=True)
+	effective_days_occupied = models.IntegerField(blank=True, null=True)
+	total_days_since_unit_acquired = models.IntegerField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."unit_lease_detail"'
+
+
+class UnitServiceRequestHistory(models.Model):
+	"""Unmanaged model for the `web_ai.unit_service_request_history` materialized view.
+
+	Split-out from unit_level_drill_through (2026-04-20) — one row per service request.
+	"""
+	site_id_property_unit_number = models.CharField(max_length=80, primary_key=True)
+	request_number = models.CharField(max_length=20, blank=True, null=True)
+	item = models.CharField(max_length=256, blank=True, null=True)
+	status = models.CharField(max_length=20, blank=True, null=True)
+	created_date_time = models.DateTimeField(blank=True, null=True)
+	completed_date_time = models.DateTimeField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."unit_service_request_history"'
+
+
+class UnitAmenityDetails(models.Model):
+	"""Unmanaged model for the `web_ai.unit_amenity_details` materialized view.
+
+	Split-out from unit_level_drill_through (2026-04-20) — one row per amenity.
+	"""
+	site_id_property_unit_number = models.CharField(max_length=50, primary_key=True)
+	amenity = models.CharField(max_length=100, blank=True, null=True)
+	amenity_level = models.CharField(max_length=30, blank=True, null=True)
+	amenity_type = models.CharField(max_length=20, blank=True, null=True)
+	amenity_cost = models.FloatField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."unit_amenity_details"'
+
+
 class MoveOutReasonsDrillThrough(models.Model):
 	"""Unmanaged model for the `web_ai.move_out_reasons_drill_through` materialized view.
 
@@ -2247,3 +2315,67 @@ class ConcessionProjectionByUnit(models.Model):
 
     def __str__(self):
         return f"{self.pms_id} {self.bldg_unit} — {self.projection_year}-{self.projection_month:02d}"
+
+
+class ManagementFeeCollected(models.Model):
+    """
+    Monthly management fee / collections data per property.
+
+    Stores daily snapshots from the OneSite Management Fee Summary report.
+    Used to calculate Delinquency % of Collections on the overview page.
+    The fiscal_period flip on the report signals month-end close — the last
+    row for a given fiscal_period is the final end-of-month number.
+
+    Identifiers:
+      - property_code: Olympus internal code (join key, RLS key, unique key)
+      - onesite_id:    OneSite PMS ID (source traceability only)
+
+    DDL lives in the database (SET ROLE pattern); this model is unmanaged.
+    """
+    property_code = models.IntegerField(db_index=True)
+    onesite_id = models.CharField(max_length=20, db_index=True)
+    property_name = models.CharField(max_length=255)
+    fiscal_period = models.CharField(max_length=6)  # MMYYYY, zero-padded
+    report_date = models.DateField()
+    collected_amount = models.DecimalField(max_digits=14, decimal_places=2,
+                                           null=True, blank=True)
+    gross_fee_amount = models.DecimalField(max_digits=14, decimal_places=2,
+                                           null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = '"web_ai"."management_fee_collected"'
+
+    def __str__(self):
+        return f"{self.property_name} {self.fiscal_period} ({self.report_date})"
+
+
+class OllyReminder(models.Model):
+    """Deferred Teams DM from Olly. A scheduled management command sweeps
+    rows whose send_at has passed and dispatches via send_proactive_message().
+    """
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('sent', 'Sent'),
+        ('failed', 'Failed'),
+        ('canceled', 'Canceled'),
+    ]
+
+    user_email = models.CharField(max_length=320)
+    send_at = models.DateTimeField()
+    subject = models.CharField(max_length=500, blank=True, null=True)
+    html_body = models.TextField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='pending')
+    sent_at = models.DateTimeField(blank=True, null=True)
+    error = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.CharField(max_length=320, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = '"web_ai"."olly_reminder"'
+        ordering = ['send_at']
+
+    def __str__(self):
+        return f"Reminder #{self.pk} -> {self.user_email} @ {self.send_at} ({self.status})"

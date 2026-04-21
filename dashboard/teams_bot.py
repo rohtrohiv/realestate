@@ -73,6 +73,16 @@ async def _on_turn(turn_context: TurnContext):
         if not user_text:
             return
 
+        # ── Z:\app workflow approval commands ──
+        # Format: "approve <slug>"  or  "reject <slug>: <reason>"
+        # Sender identity (verified by Teams) is the credential — only Theresa can approve.
+        _wf_lower = user_text.lower().strip()
+        if _wf_lower.startswith('approve ') or _wf_lower.startswith('reject '):
+            handled = await _handle_workflow_command(turn_context, user_text)
+            if handled:
+                return
+            # If not handled (e.g. sender isn't Theresa), fall through to AI chat
+
         # Check if this is a URL for a pending monitor job
         import re
         url_match = re.search(r'(https?://\S+)', user_text)
@@ -138,6 +148,42 @@ def _serialize_ref(ref):
         'channel_id': getattr(ref, 'channel_id', None),
         'service_url': getattr(ref, 'service_url', None),
     }
+
+
+async def _handle_workflow_command(turn_context: TurnContext, user_text: str) -> bool:
+    """Recognise Z:\\app workflow approve/reject commands and redirect to email.
+
+    The approval pipeline is email-based (the admin machine polls Theresa's
+    inbox and executes actions locally where Z:\\app\\ is accessible).
+    Production Django can't reach Z:\\app\\ directly, so we don't try to
+    execute the action here — we just acknowledge and point Theresa back to
+    the approval email.
+
+    Returns True if the message was recognised as a workflow command (and a
+    redirect reply was sent). False if it wasn't — caller falls through to AI
+    chat.
+    """
+    import re
+
+    text = (user_text or '').strip()
+    text_lower = text.lower()
+
+    m_approve = re.match(r'^approve\s+([a-z0-9][a-z0-9\-]{1,79})\s*$', text_lower)
+    m_reject = re.match(r'^reject\s+([a-z0-9][a-z0-9\-]{1,79})\s*(?::\s*(.+))?$', text, re.IGNORECASE)
+
+    if not (m_approve or m_reject):
+        return False  # Not a workflow command; let AI chat handle it
+
+    slug = (m_approve or m_reject).group(1).lower()
+    verb = 'approve' if m_approve else 'reject'
+    subject = f"{verb.upper()} {slug}"
+    await turn_context.send_activity(
+        f"ℹ️ I hear you on `{verb} {slug}`, but the workflow pipeline is **email-based**, "
+        f"not Teams. To {verb} it, open the approval email in Outlook and tap the "
+        f"**{verb.capitalize()}** button — or send a new email to yourself with subject "
+        f"`{subject}`. The poller processes replies every ~90 seconds."
+    )
+    return True
 
 
 async def _handle_ai_chat(turn_context: TurnContext, user_text: str):
@@ -236,6 +282,40 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         'portfolio', 'properties', 'how many', 'total', 'average',
         'rent', 'income', 'kpi', 'move-in', 'move-out', 'renewal',
     ])
+
+    # ── Reminder intent (schedule a deferred Teams DM) ──
+    reminder_section = ''
+    try:
+        from dashboard.olly_reminders import (
+            wants_reminder as _olly_wants_reminder,
+            parse_reminder_request as _olly_parse_reminder,
+            create_reminder as _olly_create_reminder,
+        )
+        if user_email and _olly_wants_reminder(text_lower):
+            _parsed = _olly_parse_reminder(clean_text)
+            if _parsed:
+                _r = _olly_create_reminder(
+                    user_email=user_email,
+                    send_at=_parsed['send_at'],
+                    message=_parsed['message'],
+                    created_by=f'olly-teams@{user_email}',
+                )
+                _when = _parsed['send_at'].strftime('%b %d at %I:%M %p %Z').replace(' at 0', ' at ').strip()
+                reminder_section = (
+                    f'ACTION COMPLETED — Scheduled reminder #{_r.pk} for {_when}. '
+                    f'Content: "{_parsed["message"]}". It will arrive as a DM here in this Teams chat.\n'
+                    f'INSTRUCTIONS: Confirm in ONE short sentence with the time, e.g. '
+                    f'"Got it - I\'ll ping you on {_when} about {_parsed["message"]}."\n\n'
+                )
+            else:
+                reminder_section = (
+                    'REMINDER INTENT — user wants a reminder but no specific time was given.\n'
+                    'INSTRUCTIONS: Ask them when to fire it, giving examples like '
+                    '"in 3 days", "tomorrow at 9am", "next Monday at 2pm". '
+                    'Do NOT create the reminder yet. Confirm the time in their NEXT message.\n\n'
+                )
+    except Exception as _rem_exc:
+        print(f'[OllyBot] Reminder intent error: {_rem_exc}')
 
     # ── People data (only when needed) ──
     people_section = ''
@@ -419,6 +499,7 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         f"- For deep analysis, suggest the web app at olympusproperty.ai.\n"
         f"- BIRTHDAYS: Only share month and day (e.g. April 19). NEVER reveal the birth year or age.\n\n"
 
+        + reminder_section
         + portfolio_section
         + people_section
         + knowledge_section
