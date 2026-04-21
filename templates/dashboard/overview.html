@@ -106,7 +106,7 @@
 .yoy-tip-ov {
   position:absolute; left:0; top:calc(100% + 6px);
   background:#1e293b; color:#e2e8f0; font-size:11px; line-height:1.5;
-  padding:8px 12px; border-radius:8px; width:max-content; max-width:220px;
+  padding:8px 12px; border-radius:8px; width:max-content; max-width:340px;
   box-shadow:0 6px 20px rgba(0,0,0,.25); z-index:100;
   white-space:nowrap; pointer-events:none;
   opacity:0; transition:opacity .18s;
@@ -510,7 +510,7 @@
       {% if health_yoy.revenue %}
       <div class="yoy-tip-wrap-ov" style="margin-top:4px;">
         <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.revenue.up %}#22915A{% else %}#D44040{% endif %};">{% if health_yoy.revenue.up %}▲{% else %}▼{% endif %} {{ health_yoy.revenue.pct }}% YoY</div>
-        {% if health_yoy.revenue.curr and health_yoy.revenue.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.revenue.curr }} · Prior: {{ health_yoy.revenue.prior }} ({{ health_yoy.revenue.curr_props }} properties)</div>{% endif %}
+        {% if health_yoy.revenue.curr and health_yoy.revenue.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.revenue.curr }} · Prior: {{ health_yoy.revenue.prior }}</div>{% endif %}
       </div>
       {% else %}
       <div class="kpi-change">
@@ -540,7 +540,7 @@
       {% if health_yoy.expense %}
       <div class="yoy-tip-wrap-ov" style="margin-top:4px;">
         <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.expense.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.expense.up %}▲{% else %}▼{% endif %} {{ health_yoy.expense.pct }}% YoY</div>
-        {% if health_yoy.expense.curr and health_yoy.expense.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.expense.curr }} · Prior: {{ health_yoy.expense.prior }} ({{ health_yoy.expense.curr_props }} properties)</div>{% endif %}
+        {% if health_yoy.expense.curr and health_yoy.expense.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.expense.curr }} · Prior: {{ health_yoy.expense.prior }}</div>{% endif %}
       </div>
       {% else %}
       <div class="kpi-change">
@@ -626,7 +626,7 @@
             {% if trade_out_yoy_diff >= 0 %}&#9650;{% else %}&#9660;{% endif %}
             {% if trade_out_yoy_diff >= 0 %}+{% endif %}{{ trade_out_yoy_diff|floatformat:2 }}% YoY
           </div>
-          {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Prior yr: {% if trade_out_py_avg >= 0 %}+{% endif %}{{ trade_out_py_avg|floatformat:2 }}%</div>{% endif %}
+          {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Current: {% if trade_out_wtd_pct >= 0 %}+{% endif %}{{ trade_out_wtd_pct|floatformat:2 }}% · Prior: {% if trade_out_py_avg >= 0 %}+{% endif %}{{ trade_out_py_avg|floatformat:2 }}%</div>{% endif %}
         </div>
         {% else %}
         <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;display:none;">
@@ -735,7 +735,7 @@
         {% if health_yoy.service_requests %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
           <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.service_requests.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.service_requests.up %}▲{% else %}▼{% endif %} {{ health_yoy.service_requests.pct }}% YoY</div>
-          {% if health_yoy.service_requests.curr and health_yoy.service_requests.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.service_requests.curr }} · Prior: {{ health_yoy.service_requests.prior }}</div>{% endif %}
+          {% if health_yoy.service_requests.curr and health_yoy.service_requests.prior %}<div class="yoy-tip-ov" id="hcServiceYoyTip">Current: <span id="hcServiceYoyCurr">{{ health_yoy.service_requests.curr }}</span> · Prior: {{ health_yoy.service_requests.prior }}</div>{% endif %}
         </div>
         {% endif %}
         <div id="hcServiceAvgDays" class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{% if service_avg_days is not None %}avg {{ service_avg_days }}d to close{% endif %}</div>
@@ -2613,6 +2613,8 @@ function _syncServiceRequestCard() {
     });
     var el = document.getElementById('hcService');
     if (el) el.textContent = totalOpened.toLocaleString();
+    var yoyCurrEl = document.getElementById('hcServiceYoyCurr');
+    if (yoyCurrEl) yoyCurrEl.textContent = totalOpened.toLocaleString();
     var avgEl = document.getElementById('hcServiceAvgDays');
     if (avgEl) {
         if (daysCount > 0) {

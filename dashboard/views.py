@@ -30986,7 +30986,7 @@ def overview_page(request):
 							'up': _rev_yoy_pct >= 0,
 							'curr': _rev_curr_str,
 							'prior': _rev_py_str,
-							'curr_props': len(_rev_curr_props),
+							'curr_props': total_properties,
 						}
 	except Exception as _rev_yoy_exc:
 		print(f'[OVERVIEW] YoY revenue failed: {_rev_yoy_exc}')
@@ -31076,7 +31076,7 @@ def overview_page(request):
 							'up': _exp_yoy_pct >= 0,
 							'curr': _exp_curr_str,
 							'prior': _exp_py_str,
-							'curr_props': len(_exp_curr_props),
+							'curr_props': total_properties,
 						}
 	except Exception as _exp_yoy_exc:
 		total_expense_m = 0
@@ -32963,6 +32963,9 @@ def overview_page(request):
 					context['avg_renewal_conversion'] = avg_renewal_conversion
 					context['rc_expirations'] = rc_expirations
 					context['rc_renewed'] = rc_renewed
+					# Re-sync YoY tooltip so "Current" matches the snapshot-derived card value
+					if health_yoy.get('renewal_conversion'):
+						health_yoy['renewal_conversion']['curr'] = f"{avg_renewal_conversion:.2f}%"
 		except Exception:
 			pass
 		# Override avg turn time card from snapshot popup totals
@@ -32973,8 +32976,12 @@ def overview_page(request):
 				_snap_att_sum = sum(float(r.get('value', 0) or 0) for r in _snap_att_rows)
 				_snap_att_count = len(_snap_att_rows)
 				if _snap_att_count > 0:
-					context['avg_turn'] = round(_snap_att_sum / _snap_att_count, 1)
+					_snap_avg_turn = round(_snap_att_sum / _snap_att_count, 1)
+					context['avg_turn'] = _snap_avg_turn
 					_snap_att_units = sum(1 for r in _snap_att_rows if float(r.get('value', 0) or 0) > 0)
+					# Re-sync YoY tooltip so "Current" matches the snapshot-derived card value
+					if health_yoy.get('avg_turn_time'):
+						health_yoy['avg_turn_time']['curr'] = f"{_snap_avg_turn:.1f}"
 					# Unit count: keep the drill-through count if available
 					if _ov_turn_unit_count:
 						context['turn_unit_count_mtd'] = _ov_turn_unit_count
