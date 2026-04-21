@@ -22043,9 +22043,9 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			print(f'Financial KPI fallback from monthly table failed: {exc}')
 			traceback.print_exc()
 
-	# ── Trade Out per property from web_ai.trade_out_drill_through ──
-	# Same source as the card to ensure values match.
-	# Filtered to the as-of month (latest snapshot date)
+	# ── Trade Out per property from web_ai.fact_lease_trade_out ──
+	# Aligned with Portfolio Overview / Property Overview: same source table,
+	# same filters, same per-community averaging, same % calculation.
 	_snap_to_card_avg = None
 	_snap_to_card_pct = None
 	try:
@@ -22056,57 +22056,77 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			_snap_month_end = date(_snap_ref.year + 1, 1, 1)
 		else:
 			_snap_month_end = date(_snap_ref.year, _snap_ref.month + 1, 1)
+
+		# Build active code set from canonical active properties, expanded with recap codes
+		_to_code_set = set(_snap_active.codes) if _snap_active else set()
+		if _snap_active:
+			for _nc in list(_to_code_set):
+				_oc = _snap_active.recap_reverse.get(_nc)
+				if _oc:
+					_to_code_set.add(_oc)
+
+		# Investor filter: restrict to property codes matching selected investors
+		if inv_list:
+			try:
+				with _to_conn.cursor() as _inv_cur:
+					_inv_ph = ','.join(['%s'] * len(inv_list))
+					_inv_cur.execute(
+						f"SELECT DISTINCT property_number FROM web_ai.olympus_lease_kpis_trend_monthly WHERE investor IN ({_inv_ph})",
+						inv_list,
+					)
+					_inv_codes = {int(r[0]) for r in _inv_cur.fetchall() if r[0] is not None}
+					_to_code_set &= _inv_codes
+			except Exception:
+				pass
+
+		_to_active_codes = sorted(_to_code_set)
 		_to_rls = [
-			'"Trade Out $" IS NOT NULL',
-			'"Current Lease Start Date" >= %s',
-			'"Current Lease Start Date" < %s',
-			'("Previous Lease Effective Rent")::numeric > 0',
+			'"Trade_Out_$" IS NOT NULL',
+			'"Current_lease_Eff_Rent"::numeric > 0',
+			'"Previous_Lease_Eff_Rent"::numeric > 0',
+			'"Current_lease_Lease_Start"::date >= %s',
+			'"Current_lease_Lease_Start"::date < %s',
 		]
 		_to_params = [_snap_month_start, _snap_month_end]
-		# Livcor exclusion
-		_to_rls.append("equity_partner NOT ILIKE '%%livcor%%'")
-		if allowed_property_numbers:
-			ph = ','.join(['%s'] * len(allowed_property_numbers))
-			_to_rls.append(f'property_code::int IN ({ph})')
-			_to_params.extend(allowed_property_numbers)
-		if _state_prop_nums is not None and _state_prop_nums:
-			ph = ','.join(['%s'] * len(_state_prop_nums))
-			_to_rls.append(f'property_code::int IN ({ph})')
-			_to_params.extend(_state_prop_nums)
-		elif _state_prop_nums is not None:
+		if _to_active_codes:
+			ph = ','.join(['%s'] * len(_to_active_codes))
+			_to_rls.append(
+				f'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ({ph})'
+			)
+			_to_params.extend(_to_active_codes)
+		else:
 			_to_rls.append('1=0')
 		if comm_list:
 			ph = ','.join(['%s'] * len(comm_list))
-			_to_rls.append(f'community_name IN ({ph})')
+			_to_rls.append(f'"Property_Name" IN ({ph})')
 			_to_params.extend(comm_list)
-		if inv_list:
-			ph = ','.join(['%s'] * len(inv_list))
-			_to_rls.append(f'equity_partner IN ({ph})')
-			_to_params.extend(inv_list)
 		_to_where = ' AND '.join(_to_rls)
 		_to_sql = f"""
-			SELECT property_code::int AS prop_code, community_name,
-				AVG("Trade Out $"::numeric) AS avg_trade_out,
-				AVG("Trade Out %%"::numeric) AS avg_trade_pct,
+			SELECT "Property_Name",
+				SPLIT_PART(MIN(site_id_property_unit_number), '-', 2)::int AS prop_code,
+				AVG("Trade_Out_$"::numeric) AS avg_trade_out,
 				COUNT(*) AS lease_count,
-				SUM(CASE WHEN "Trade Out $"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count,
-				AVG("Previous Lease Effective Rent"::numeric) AS avg_prev,
-				AVG("Current Lease Effective Rent"::numeric) AS avg_curr
-			FROM web_ai.trade_out_drill_through
+				SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS positive_count,
+				AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,
+				AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr
+			FROM web_ai.fact_lease_trade_out
 			WHERE {_to_where}
-			GROUP BY property_code::int, community_name
+			GROUP BY "Property_Name"
 			HAVING COUNT(*) >= 1
-			ORDER BY property_code::int
+			ORDER BY "Property_Name"
 		"""
+		_recap_fwd = _snap_active.recap_map if _snap_active else {}
 		with _to_conn.cursor() as _cur:
 			_cur.execute(_to_sql, _to_params)
 			_to_rows = []
-			for _code, _cname, _avg, _pct, _cnt, _pos, _prev, _curr in _cur.fetchall():
+			for _cname, _code, _avg, _cnt, _pos, _prev, _curr in _cur.fetchall():
+				display_code = _recap_fwd.get(_code, _code) if _code else ''
+				_pct = round((float(_curr) - float(_prev)) / float(_prev) * 100, 2) if _prev and float(_prev) > 0 and _curr is not None else None
 				_to_rows.append({
 					'name': _cname or '',
-					'code': str(int(_code)) if _code else '',
+					'code': str(int(display_code)) if display_code else '',
 					'value': round(float(_avg), 2),
-					'pct': round(float(_pct), 2) if _pct is not None else None,
+					'pct': _pct,
 					'count': int(_cnt),
 					'positive': int(_pos or 0),
 					'avg_prev_rent': round(float(_prev), 2) if _prev is not None else None,
@@ -22114,7 +22134,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				})
 		if _to_rows:
 			snap['trade_out'] = {'label': 'Trade Out Analysis', 'unit': '', 'prefix': '$', 'rows': _to_rows}
-			# Save snapshot-derived card values so they can override the card calculation
+			# Card values: sum-of-community-averages approach (matches Portfolio Overview)
 			_to_val_rows = [r for r in _to_rows if r.get('value') is not None]
 			if _to_val_rows:
 				_snap_to_card_avg = round(sum(r['value'] for r in _to_val_rows) / len(_to_val_rows), 2)
