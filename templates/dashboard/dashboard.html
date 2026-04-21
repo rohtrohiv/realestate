@@ -5172,8 +5172,8 @@ function renderSnapshotTable(rows) {
             return _snapSortAsc ? va - vb : vb - va;
         }
         if (_snapSortKey === 'exposed') {
-            va = (a.vacant || 0) + (a.ntv || 0) + (a.expiring || 0);
-            vb = (b.vacant || 0) + (b.ntv || 0) + (b.expiring || 0);
+            va = (a.vacant || 0) + (a.ntv || 0);
+            vb = (b.vacant || 0) + (b.ntv || 0);
             return _snapSortAsc ? va - vb : vb - va;
         }
         if (_snapSortKey === 'trade_out_pct') {
@@ -5292,7 +5292,7 @@ function renderSnapshotTable(rows) {
             html += '<td style="text-align:right;">' + exp + '</td>';
             html += '<td style="text-align:right;">' + ren + '</td>';
         } else if (hasExposure) {
-            var _expUnits = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+            var _expUnits = (r.vacant || 0) + (r.ntv || 0);
             sumVacant += _expUnits;
             sumTotal += (r.total || 0);
             html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
@@ -6446,16 +6446,17 @@ function _dbRenderDetail(key, data, propName) {
         var _expVacant = _expRow ? (_expRow.vacant || 0) : 0;
         var _expNtv = _expRow ? (_expRow.ntv || 0) : 0;
         var _expExpiring = _expRow ? (_expRow.expiring || 0) : 0;
-        var _expPct = _expRow ? _expRow.value : (units.length && _expTotal ? (units.length / _expTotal * 100).toFixed(1) : 0);
-        countEl.textContent = units.length + ' exposed of ' + _expTotal + ' units';
-
-        // Summary banner (matching Portfolio Overview style)
         var _vacCount = 0, _ntvCount = 0, _expiringCount = 0;
         units.forEach(function(u) {
             if (u.status === 'Vacant') _vacCount++;
             else if (u.status === 'NTV') _ntvCount++;
             else if (u.status === 'Expiring') _expiringCount++;
         });
+        var _exposedCount = _vacCount + _ntvCount;
+        var _expPct = _expRow ? _expRow.value : (_exposedCount && _expTotal ? (_exposedCount / _expTotal * 100).toFixed(1) : 0);
+        countEl.textContent = _exposedCount + ' exposed of ' + _expTotal + ' units';
+
+        // Summary banner (matching Portfolio Overview style)
         var bannerHtml = '<div style="margin-bottom:12px;">';
         bannerHtml += '<div style="font-weight:700;font-size:14px;margin-bottom:2px;">' + propName + '</div>';
         bannerHtml += '<div style="background:#FEF2F2;border-left:4px solid #D47820;border-radius:8px;padding:12px 16px;margin-bottom:8px;">';
@@ -6465,7 +6466,7 @@ function _dbRenderDetail(key, data, propName) {
         bannerHtml += '<div style="margin-top:4px;font-size:13px;">';
         bannerHtml += '<span style="color:#D44040;font-weight:600;">' + _vacCount + ' Vacant</span> &nbsp; ';
         bannerHtml += '<span style="color:#D47820;font-weight:600;">' + _ntvCount + ' NTV</span> &nbsp; ';
-        bannerHtml += '<span style="color:#2E86C1;font-weight:600;">' + _expiringCount + ' Expiring</span> &nbsp; ';
+        if (_expiringCount > 0) bannerHtml += '<span style="color:#2E86C1;font-weight:600;">' + _expiringCount + ' Expiring</span> &nbsp; ';
         bannerHtml += '<span>' + _expTotal + ' total units</span>';
         bannerHtml += '</div></div></div>';
 
@@ -6843,7 +6844,7 @@ function exportSnapshotExcel() {
             row.push(r.avg_prev_rent || '', r.avg_curr_rent || '', r.value || 0,
                      r.avg_prev_rent && r.avg_prev_rent > 0 && r.avg_curr_rent != null ? ((r.avg_curr_rent - r.avg_prev_rent) / r.avg_prev_rent * 100).toFixed(2) + '%' : '');
         }
-        else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0), r.value); }
+        else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0), r.value); }
         else if (hasOcc) { row.push(r.total || 0, r.occupied || 0, r.vacant || 0, r.value); }
         else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
         else if (hasDel) { row.push(r.collections || 0, r.value || 0, (r.delinq_pct != null ? r.delinq_pct.toFixed(2) + '%' : '')); }
@@ -6932,7 +6933,7 @@ function emailSnapshot() {
         var bg = i % 2 ? '#F9FAFB' : '#fff';
         h += '<tr style="background:' + bg + ';"><td style="padding:4px 8px;">' + (r.code||'') + '</td><td style="padding:4px 8px;">' + r.name + '</td>';
         if (hasExposureEmail) {
-            var _emailExposed = (r.vacant || 0) + (r.ntv || 0) + (r.expiring || 0);
+            var _emailExposed = (r.vacant || 0) + (r.ntv || 0);
             h += '<td style="padding:4px 8px;text-align:right;">' + (r.total||0).toLocaleString() + '</td>';
             h += '<td style="padding:4px 8px;text-align:right;">' + _emailExposed + '</td>';
             h += '<td style="padding:4px 8px;text-align:right;font-weight:600;">' + (typeof r.value === 'number' ? r.value.toFixed(2) : r.value) + '%</td>';
