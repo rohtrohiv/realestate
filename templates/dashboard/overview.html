@@ -3492,7 +3492,7 @@ function renderOvSnapshotTable(rows) {
   } else if (hasOccupied) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="total" onclick="sortOvSnapshot(\'total\');" style="text-align:right;">Total <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="occupied" onclick="sortOvSnapshot(\'occupied\');" style="text-align:right;">Occupied <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="vacant" onclick="sortOvSnapshot(\'vacant\');" style="text-align:right;">Vacant <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Occ % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasServiceReq) {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="closed" onclick="sortOvSnapshot(\'closed\');" style="text-align:right;">Closed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="avg_days" onclick="sortOvSnapshot(\'avg_days\');" style="text-align:right;">Avg Days <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="opened" onclick="sortOvSnapshot(\'opened\');" style="text-align:right;">Opened <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="closed" onclick="sortOvSnapshot(\'closed\');" style="text-align:right;">Closed <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg Days <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (hasDelinquency) {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="collections" onclick="sortOvSnapshot(\'collections\');" style="text-align:right;">Collections <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Delinq Balance <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="delinq_pct" onclick="sortOvSnapshot(\'delinq_pct\');" style="text-align:right;">Delinq % <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (isExpenseSnap) {
@@ -5627,6 +5627,7 @@ function exportSnapshotExcel() {
   var hasExpenseSnap = _ovSnapCurrentKey === 'expense' && exportRows[0] && exportRows[0].total_units !== undefined;
   var hasExposure = _ovSnapCurrentKey === 'exposure' && exportRows[0] && exportRows[0].vacant !== undefined;
   var hasTradeOut = _ovSnapCurrentKey === 'trade_out' && exportRows[0] && exportRows[0].avg_prev_rent !== undefined;
+  var hasSRExport = _ovSnapCurrentKey === 'service_requests' && exportRows[0] && exportRows[0].opened !== undefined;
 
   // Build header
   var hdr = ['Code', 'Community'];
@@ -5635,6 +5636,7 @@ function exportSnapshotExcel() {
   else if (hasExposure) { hdr.push('Total Units', 'Exposed', 'Exposure %'); }
   else if (hasOcc) { hdr.push('Total', 'Occupied', 'Vacant', 'Occ %'); }
   else if (hasExp) { hdr.push('Expirations', 'Renewed', 'Conv %'); }
+  else if (hasSRExport) { hdr.push('Opened', 'Closed', 'Avg Days'); }
   else { hdr.push('Value'); }
 
   var asOfDate = (_getAsOfParam() || '{{ snapshot_date_display|default:"" }}').replace(/\//g, '-');
@@ -5654,6 +5656,7 @@ function exportSnapshotExcel() {
     else if (hasExposure) { row.push(r.total || 0, (r.vacant || 0) + (r.ntv || 0), r.value); }
     else if (hasOcc) { row.push(r.total || 0, r.occupied || 0, r.vacant || 0, r.value); }
     else if (hasExp) { row.push(r.expirations || 0, r.renewed || 0, r.value); }
+    else if (hasSRExport) { row.push(r.opened || 0, r.closed || 0, r.avg_days !== null ? r.avg_days : ''); }
     else { row.push(r.value); }
     data.push(row);
   });
