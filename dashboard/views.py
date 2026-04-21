@@ -22484,13 +22484,17 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 
 	# Occupancy snapshot date
 	try:
-		_occ_qs_d = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _kd:
-			_od = _occ_qs_d.filter(snapshotdate__lte=_kd).aggregate(m=Max('snapshotdate'))['m']
+		if _viewing_current_month:
+			# Current month uses live drill-through data, not the snapshot table
+			_snap_dates['occupancy'] = {'date': f'As of {_ref_str}', 'field': 'unit status (live)', 'table': 'web_ai.total_unit_occupancy_drill_through'}
 		else:
-			_od = _occ_qs_d.aggregate(m=Max('snapshotdate'))['m']
-		if _od:
-			_snap_dates['occupancy'] = {'date': _od.strftime('%b %d, %Y'), 'field': 'snapshot_date', 'table': 'web_ai.olympus_lease_trend_analysis'}
+			_occ_qs_d = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
+			if _kd:
+				_od = _occ_qs_d.filter(snapshotdate__lte=_kd).aggregate(m=Max('snapshotdate'))['m']
+			else:
+				_od = _occ_qs_d.aggregate(m=Max('snapshotdate'))['m']
+			if _od:
+				_snap_dates['occupancy'] = {'date': _od.strftime('%b %d, %Y'), 'field': 'snapshot_date', 'table': 'web_ai.olympus_lease_trend_analysis'}
 	except Exception:
 		pass
 
