@@ -19887,29 +19887,6 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	)
 	_snap_active_codes = list(_snap_active.codes) if _snap_active else None
 
-	# Build a name-only filter set from investor/regional/community. We DON'T
-	# replace _snap_active (which carries recap mappings that downstream queries
-	# depend on); instead we'll post-filter each popup section's rows below to
-	# only include properties whose name matches the user's filter selection.
-	_snap_filter_names = None
-	if (
-		any(v for v in request.GET.getlist('investor')) or
-		any(v for v in request.GET.getlist('regional_manager')) or
-		any(v for v in request.GET.getlist('community'))
-	):
-		_snap_filter_codes = set(_narrow_active_codes_by_filters(request.GET, _snap_active_codes) or [])
-		if _snap_active:
-			_snap_filter_names = {
-				n for c, n in (_snap_active.names or {}).items()
-				if c in _snap_filter_codes and n
-			}
-		# Also include the raw `community=` filter values (property_name matches)
-		_raw_comm = [v for v in request.GET.getlist('community') if v]
-		if _raw_comm:
-			if _snap_filter_names is None:
-				_snap_filter_names = set()
-			_snap_filter_names.update(_raw_comm)
-
 	# Expand with old recap codes so KPI rows under old codes are included
 	_snap_kpi_codes = list(_snap_active_codes) if _snap_active_codes else None
 	if _snap_kpi_codes and _snap_active:
@@ -22741,20 +22718,6 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			snap['_excluded_livcor'] = []
 	except Exception:
 		snap['_excluded_livcor'] = []
-
-	# ── Post-filter popup rows by investor/regional/community selection ──
-	# Each popup section has a 'rows' list keyed by property 'name'; drop any
-	# row whose name is not in the narrowed filter set. Applied here so recap
-	# mapping and raw queries earlier run UNCHANGED against the full active set.
-	if _snap_filter_names is not None:
-		_snap_kept = set(_snap_filter_names)
-		for _snap_section_key, _snap_section in list(snap.items()):
-			if not isinstance(_snap_section, dict):
-				continue
-			_rows = _snap_section.get('rows')
-			if not isinstance(_rows, list):
-				continue
-			_snap_section['rows'] = [r for r in _rows if (r.get('name') or r.get('property_name') or '').strip() in _snap_kept]
 
 	# Cache the result for 30 minutes (rankings data doesn't change frequently)
 	try:
