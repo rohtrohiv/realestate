@@ -416,25 +416,41 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
     # Properties with actuals or budget (not summary-only); discard blank codes
     all_prop_codes = (actual_props | budget_props) - {'', None}
 
-    # Filter out LivCor if requested
+    # Filter out excluded investors (LivCor + BX) and type='Development' properties.
+    # Active-universe rule (per Theresa): financial reporting = is_current_flag='Y'
+    # AND type <> 'Development' AND equity_partner NOT IN (Livcor, BX).
+    sot_investors = {}
+    sot_types = {}
+    try:
+        from django.db import connection as _conn
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                "SELECT property_code::text, equity_partner, type "
+                "FROM web_ai.vw_property_source_of_truth"
+            )
+            for _code, _inv, _typ in _cur.fetchall():
+                if _code:
+                    if _inv:
+                        sot_investors[_code] = _inv
+                    if _typ:
+                        sot_types[_code] = _typ
+    except Exception:
+        logger.warning('build_financial_data: failed to load SOT investors/types', exc_info=True)
+
+    # Always exclude BX; also exclude the caller-supplied investor (defaults to LivCor)
+    _excluded_investors = {'bx'}
     if investor_exclude:
-        exclude_codes = set()
-        # Also check SOT view as fallback for properties missing from latest trend snapshot
-        sot_investors = {}
-        try:
-            from django.db import connection as _conn
-            with _conn.cursor() as _cur:
-                _cur.execute("SELECT property_code, equity_partner FROM web_ai.vw_property_source_of_truth WHERE equity_partner IS NOT NULL")
-                for _row in _cur.fetchall():
-                    sot_investors[str(_row[0])] = _row[1]
-        except Exception:
-            pass
-        for code in all_prop_codes:
-            meta = prop_meta.get(code, {})
-            investor = meta.get('investor', '') or sot_investors.get(code, '')
-            if investor.lower() == investor_exclude.lower():
-                exclude_codes.add(code)
-        all_prop_codes -= exclude_codes
+        _excluded_investors.add(investor_exclude.lower())
+    exclude_codes = set()
+    for code in all_prop_codes:
+        meta = prop_meta.get(code, {})
+        investor = (meta.get('investor') or sot_investors.get(code, '') or '').lower()
+        ptype = sot_types.get(code, '')
+        if investor in _excluded_investors:
+            exclude_codes.add(code)
+        elif ptype == 'Development':
+            exclude_codes.add(code)
+    all_prop_codes -= exclude_codes
 
     # Filter out disposed/sold properties
     try:
@@ -444,16 +460,31 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
         logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
 
     # Exclude legacy recap codes — their new codes already represent them.
-    # Sourced dynamically from web_ai.map_recap_finincials_property so new recaps
-    # are picked up without a code change.
+    # The mapping table's property_id / property_mapped_id columns do NOT
+    # consistently name the "old" side (e.g. Fusion: id=402 old, mapped=403 new;
+    # Sundance: id=140 new, mapped=131 old). Join SOT.is_current_flag='N' to pick
+    # whichever side of each pair is actually retired.
     try:
         from django.db import connection as _conn
         with _conn.cursor() as _cur:
             _cur.execute(
-                "SELECT DISTINCT property_mapped_id::text "
-                "FROM web_ai.map_recap_finincials_property "
-                "WHERE property_mapped_id IS NOT NULL AND property_id IS NOT NULL "
-                "AND property_mapped_id <> property_id"
+                "SELECT DISTINCT code::text FROM ("
+                "  SELECT m.property_id::text AS code "
+                "  FROM web_ai.map_recap_finincials_property m "
+                "  JOIN web_ai.vw_property_source_of_truth s "
+                "    ON s.property_code::text = m.property_id::text "
+                "  WHERE m.property_mapped_id IS NOT NULL AND m.property_id IS NOT NULL "
+                "    AND m.property_mapped_id <> m.property_id "
+                "    AND s.is_current_flag = 'N' "
+                "  UNION "
+                "  SELECT m.property_mapped_id::text AS code "
+                "  FROM web_ai.map_recap_finincials_property m "
+                "  JOIN web_ai.vw_property_source_of_truth s "
+                "    ON s.property_code::text = m.property_mapped_id::text "
+                "  WHERE m.property_mapped_id IS NOT NULL AND m.property_id IS NOT NULL "
+                "    AND m.property_mapped_id <> m.property_id "
+                "    AND s.is_current_flag = 'N'"
+                ") t WHERE code IS NOT NULL"
             )
             _legacy_recap_codes = {r[0] for r in _cur.fetchall() if r[0]}
         all_prop_codes -= _legacy_recap_codes
