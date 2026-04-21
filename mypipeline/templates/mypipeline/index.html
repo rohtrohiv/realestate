@@ -38,7 +38,7 @@
   <textarea id="mp-problem" placeholder="Describe the problem. Olly can help — just ask.">{{ draft.problem }}</textarea>
 
   <label>Attachments</label>
-  <div id="mp-drop" class="mp-drop">Drop images / text / PDF here, or click to select. 10 MB each, 20 files max.</div>
+  <div id="mp-drop" class="mp-drop">Drop or paste (Ctrl+V) images / text / PDF here, or click to select. 10 MB each, 20 files max.</div>
   <div id="mp-files">
     {% for f in files %}<span class="mp-file-chip">{{ f.name }} ({{ f.size|filesizeformat }})</span>{% endfor %}
   </div>
@@ -110,6 +110,33 @@
     inp.multiple = true;
     inp.onchange = () => uploadFiles(inp.files);
     inp.click();
+  });
+
+  // Paste-to-upload: anywhere on the page, if the clipboard has images, grab
+  // them and upload. Text/HTML pastes still work normally (we only preventDefault
+  // when we actually consumed image data).
+  document.addEventListener('paste', (e) => {
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    const imageFiles = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === 'file' && (it.type || '').startsWith('image/')) {
+        const blob = it.getAsFile();
+        if (!blob) continue;
+        // Synthesize a stable, human-readable filename with timestamp + extension
+        const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+        const named = new File([blob], `pasted-${ts}.${ext}`, { type: blob.type });
+        imageFiles.push(named);
+      }
+    }
+    if (imageFiles.length) {
+      e.preventDefault();
+      drop.classList.add('hover');
+      setTimeout(() => drop.classList.remove('hover'), 400);
+      statusEl.textContent = 'Uploading pasted ' + (imageFiles.length === 1 ? 'image…' : imageFiles.length + ' images…');
+      uploadFiles(imageFiles);
+    }
   });
 
   async function uploadFiles(fileList) {
