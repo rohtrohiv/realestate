@@ -16614,8 +16614,8 @@ def dashboard(request):
 		# properties, targeting the SAME (year, month) that Level 3 will use.
 		# Driving both levels through _resolve_noi_drill_period() is what keeps
 		# the card main value, subtitle dollars, and Level 3 GL breakdown
-		# reconciled. For the current month this is a partial snapshot through
-		# max(as_of_date); for prior months it is a closed month-end.
+		# reconciled. Skipped for the current (incomplete) month per DAX rule
+		# so the card correctly shows N/A; only applied to closed historical months.
 		try:
 			from .property_utils import get_active_properties_for_period as _noi_gafp
 			_noi_ref_date = _fkpi_kpi_date or date.today()
@@ -16655,7 +16655,14 @@ def dashboard(request):
 					if _noi_lr:
 						_noi_target_y, _noi_target_m = _noi_lr['year'], _noi_lr['month']
 
-			if _noi_target_y and _noi_target_m:
+			# DAX rule: NOI shows N/A for the current (incomplete) month.
+			# Skip the ISA override so format_finance_kpi_values()'s N/A is preserved.
+			_noi_today = date.today()
+			_noi_is_current_month = (
+				_noi_target_y == _noi_today.year and _noi_target_m == _noi_today.month
+			)
+
+			if _noi_target_y and _noi_target_m and not _noi_is_current_month:
 				_noi_mqs = _noi_qs_base.filter(year=_noi_target_y, month=_noi_target_m)
 				_noi_rev = float((_noi_mqs.filter(account_name='Total Operating Revenue').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
 				_noi_exp = float((_noi_mqs.filter(account_name='Total Operating Expense').aggregate(t=_FKPI_Sum('amount'))['t']) or 0)
