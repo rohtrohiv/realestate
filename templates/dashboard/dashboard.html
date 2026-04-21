@@ -4989,9 +4989,12 @@ function _syncAvgTurnTimeCard() {
     if (!_snapshotData || !_snapshotData.avg_turn_time || !_snapshotData.avg_turn_time.rows) return;
     var rows = _snapshotData.avg_turn_time.rows;
     if (!rows.length) return;
+    // Only average properties that actually had turns (exclude null/0)
+    var withTurns = rows.filter(function(r) { return r.value !== null && r.value !== undefined && r.value > 0; });
+    if (!withTurns.length) return;
     var sum = 0;
-    for (var i = 0; i < rows.length; i++) sum += (parseFloat(rows[i].value) || 0);
-    var avg = (sum / rows.length).toFixed(1);
+    for (var i = 0; i < withTurns.length; i++) sum += parseFloat(withTurns[i].value);
+    var avg = (sum / withTurns.length).toFixed(1);
     var valEl = document.getElementById('dbTurnTimeValue');
     if (valEl) {
         var accent = parseFloat(avg) > 14 ? '#D44040' : parseFloat(avg) > 10 ? '#D47820' : '#22915A';
@@ -5183,6 +5186,11 @@ function renderSnapshotTable(rows) {
         }
         if (va === null || va === undefined) return 1;
         if (vb === null || vb === undefined) return -1;
+        // For avg turn time, push no-turns (null/0) rows to the bottom
+        if (_snapCurrentKey === 'avg_turn_time' && _snapSortKey === 'value') {
+            var aN = (va === 0); var bN = (vb === 0);
+            if (aN !== bN) return aN ? 1 : -1;
+        }
         va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
         return _snapSortAsc ? va - vb : vb - va;
     });
@@ -5240,8 +5248,11 @@ function renderSnapshotTable(rows) {
         var r = sorted[i];
         var _dp = hasDelinquency ? '$' : prefix;
         var displayVal;
+        var _isNoTurns = _snapCurrentKey === 'avg_turn_time' && (r.value === null || r.value === undefined || r.value === 0);
         if (r.transition) {
             displayVal = '<span style="color:#D97706;font-weight:600;" title="Prior year data is unreliable due to a property recode transition">N/A</span>';
+        } else if (_isNoTurns) {
+            displayVal = '<span style="color:#94A3B8;font-style:italic;">No turns</span>';
         } else if (r.value === null || r.value === undefined) {
             displayVal = '<span style="color:#2E86C1;font-weight:600;">New</span>';
         } else {
@@ -5498,11 +5509,17 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">$' + _toCrAvg.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
         html += '<td style="text-align:right;font-weight:700;color:' + (_toAvg >= 0 ? '#22915A' : '#D44040') + ';">' + _toAvgSign + '$' + Math.abs(_toAvg).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
         html += '<td style="text-align:right;font-weight:700;color:' + _toWtdColor + ';">' + _toWtdSign + _toWtdPct + '%</td>';
+    } else if (_snapCurrentKey === 'avg_turn_time') {
+        // Avg turn time: total count = all properties; average excludes no-turns
+        var _attWithTurns = sorted.filter(function(r) { return r.value !== null && r.value !== undefined && r.value > 0; });
+        var _attAvg = _attWithTurns.length > 0 ? _attWithTurns.reduce(function(s, r) { return s + r.value; }, 0) / _attWithTurns.length : 0;
+        html += '<td>Avg (' + sorted.length + ')</td>';
+        html += '<td style="text-align:right;">' + _attAvg.toFixed(1) + unit + '</td>';
     } else {
         var _nonNullCount = sorted.filter(function(r){ return r.value !== null && r.value !== undefined && !r.transition; }).length;
         var _footerAvg = _nonNullCount > 0 ? sumVal / _nonNullCount : 0;
         html += '<td>Total (' + sorted.length + ')</td>';
-        var _isAvgMetric = _snapCurrentKey === 'avg_turn_time' || _snapCurrentKey === 'service_requests';
+        var _isAvgMetric = _snapCurrentKey === 'service_requests';
         if (isPercent) {
             html += '<td style="text-align:right;">' + prefix + (sorted.length > 0 ? (sumVal / sorted.length).toFixed(2) : '0.00') + unit + '</td>';
         } else if (_isAvgMetric) {

@@ -3458,6 +3458,12 @@ function renderOvSnapshotTable(rows) {
       vb = (b.avg_prev_rent > 0 && b.avg_curr_rent != null) ? (b.avg_curr_rent - b.avg_prev_rent) / b.avg_prev_rent * 100 : -9999;
       return _ovSnapSortAsc ? va - vb : vb - va;
     }
+    // For avg turn time, push no-turns (null/0) rows to the bottom
+    if (_ovSnapCurrentKey === 'avg_turn_time' && _ovSnapSortKey === 'value') {
+      var aN = (va === null || va === undefined || va === 0);
+      var bN = (vb === null || vb === undefined || vb === 0);
+      if (aN !== bN) return aN ? 1 : -1;
+    }
     va = parseFloat(va) || 0; vb = parseFloat(vb) || 0;
     return _ovSnapSortAsc ? va - vb : vb - va;
   });
@@ -3518,7 +3524,10 @@ function renderOvSnapshotTable(rows) {
     var rankCls = i < 3 ? 'ov-snap-rank top3' : 'ov-snap-rank';
     var _dp = hasDelinquency ? '$' : prefix;
     var displayVal;
-    if (r.value === null || r.value === undefined) {
+    var _isNoTurns = _ovSnapCurrentKey === 'avg_turn_time' && (r.value === null || r.value === undefined || r.value === 0);
+    if (_isNoTurns) {
+      displayVal = '<span style="color:#94A3B8;font-style:italic;">No turns</span>';
+    } else if (r.value === null || r.value === undefined) {
       displayVal = '<span style="color:#2E86C1;font-weight:600;">New</span>';
     } else {
       displayVal = _dp + (typeof r.value === 'number' ? r.value.toLocaleString(undefined, {minimumFractionDigits: isPercent ? 2 : 0, maximumFractionDigits: hasDelinquency ? 0 : 2}) : r.value) + unit;
@@ -3724,8 +3733,14 @@ function renderOvSnapshotTable(rows) {
     html += '<td style="text-align:right;">$' + _toCrAvg.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
     html += '<td style="text-align:right;font-weight:700;color:' + (_toAvg >= 0 ? '#22915A' : '#D44040') + ';">' + _toAvgSign + '$' + Math.abs(_toAvg).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + '</td>';
     html += '<td style="text-align:right;font-weight:700;color:' + _toWtdColor + ';">' + _toWtdSign + _toWtdPct + '%</td>';
+  } else if (_ovSnapCurrentKey === 'avg_turn_time') {
+    // Avg turn time: total count = all properties; average excludes no-turns
+    var _attWithTurns = sorted.filter(function(r) { return r.value !== null && r.value !== undefined && r.value > 0; });
+    var _attAvg = _attWithTurns.length > 0 ? _attWithTurns.reduce(function(s, r) { return s + r.value; }, 0) / _attWithTurns.length : 0;
+    html += '<td>Avg (' + sorted.length + ')</td>';
+    html += '<td style="text-align:right;">' + _attAvg.toFixed(1) + unit + '</td>';
   } else {
-    var isAvgMetric = _ovSnapCurrentKey === 'avg_turn_time' || _ovSnapCurrentKey === 'service_requests' || _ovSnapCurrentKey === 'renewal_conversion';
+    var isAvgMetric = _ovSnapCurrentKey === 'service_requests' || _ovSnapCurrentKey === 'renewal_conversion';
     var avgVal = sorted.length > 0 ? sumVal / sorted.length : 0;
     html += '<td>Total (' + sorted.length + ')</td>';
     if (isPercent || isAvgMetric) {

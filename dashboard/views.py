@@ -17206,7 +17206,7 @@ def dashboard(request):
 				del_den += del_cnt
 			
 			avg_turn = r.get('avg_turn')
-			if avg_turn is not None and cnt:
+			if avg_turn is not None and float(avg_turn) > 0 and cnt:
 				turn_num += float(avg_turn) * cnt
 				turn_den += cnt
 
@@ -17568,7 +17568,7 @@ def dashboard(request):
 						_turn_rls_clause = ' AND 1=0'
 				with _turn_conn.cursor() as _turn_cur:
 					_turn_cur.execute("""
-						SELECT SUM(community_avg), SUM(unit_count)::int
+						SELECT SUM(community_avg), COUNT(*), SUM(unit_count)::int
 						FROM (
 							SELECT community_name,
 								AVG(turn_days) AS community_avg,
@@ -17591,11 +17591,13 @@ def dashboard(request):
 					] + _turn_rls_params)
 					_turn_row = _turn_cur.fetchone()
 					_turn_sum = float(_turn_row[0]) if _turn_row and _turn_row[0] is not None else 0
-					_turn_units = int(_turn_row[1]) if _turn_row and _turn_row[1] is not None else 0
+					_turn_community_count = int(_turn_row[1]) if _turn_row and _turn_row[1] else 0
+					_turn_units = int(_turn_row[2]) if _turn_row and _turn_row[2] is not None else 0
 
-				# Divide by active property count (same as overview page)
-				_db_att_active = len(_db_active_props.names) if _db_active_props else 0
-				_db_att_denom = max(_db_att_active, 1)
+				# Divide by count of communities with turns (not all active props)
+				# Properties with 0 turns have no turn time to average and
+				# would skew the result downward if included.
+				_db_att_denom = max(_turn_community_count, 1)
 				if _turn_sum > 0:
 					kpi_overrides['avg_turn_time'] = round(_turn_sum / _db_att_denom, 1)
 					kpi_overrides['turn_unit_count'] = _turn_units
@@ -20006,7 +20008,9 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				_deli_raw = float(r['delinquency']) if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1 else 0
 				deli.append({'name': name, 'code': _deli_disp_code, 'value': round(_deli_raw * 100, 2)})
 				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
-				att.append({'name': name, 'code': pcode, 'value': round(float(r['average_turn_time'] or 0), 1)})
+				_att_raw = r['average_turn_time']
+				_att_val = round(float(_att_raw), 1) if _att_raw is not None and float(_att_raw) > 0 else None
+				att.append({'name': name, 'code': pcode, 'value': _att_val})
 				if r['total_rental_income'] is not None:
 					rev.append({'name': name, 'code': pcode, 'value': round(float(r['total_rental_income']), 0)})
 				if r['total_operating_expense'] is not None:
@@ -20298,12 +20302,13 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 							pass
 					_code = _att_filter.get(_pn, _att_fallback)
 					_att_rows.append({'name': _pn, 'code': _code, 'value': round(float(_avg), 1)})
-				# Backfill active properties with no turns (KPI fallback for historical, 0 for current)
+				# Backfill active properties with no turns — value=None so they
+				# appear in the summary but are excluded from avg/ranking.
 				if _att_filter:
 					for _fn, _fc in _att_filter.items():
 						if _fn not in _att_seen:
-							_kpi_att = next((r['average_turn_time'] for r in rows if r['property_name'] == _fn and r['average_turn_time'] is not None), None)
-							_att_rows.append({'name': _fn, 'code': _fc, 'value': round(float(_kpi_att), 1) if _kpi_att is not None else 0})
+							_kpi_att = next((r['average_turn_time'] for r in rows if r['property_name'] == _fn and r['average_turn_time'] is not None and float(r['average_turn_time']) > 0), None)
+							_att_rows.append({'name': _fn, 'code': _fc, 'value': round(float(_kpi_att), 1) if _kpi_att is not None else None})
 			if _att_rows:
 				snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': _att_rows}
 	except:
@@ -24219,11 +24224,12 @@ def _trend_card_turn_time(request, month_end):
 	rows = (data.get('avg_turn_time') or {}).get('rows', [])
 	if not rows:
 		return None
-	vsum = sum(float(r.get('value', 0) or 0) for r in rows)
-	cnt = len(rows)
-	if cnt <= 0:
+	# Only average properties that actually had turns (value not None/0)
+	with_turns = [r for r in rows if r.get('value') is not None and float(r.get('value', 0)) > 0]
+	if not with_turns:
 		return None
-	return round(vsum / cnt, 1)
+	vsum = sum(float(r['value']) for r in with_turns)
+	return round(vsum / len(with_turns), 1)
 
 
 def _trend_card_trade_out(trade_out_codes, month_end):
@@ -31174,10 +31180,11 @@ def overview_page(request):
 				_ov_turn_sum = float(_ov_turn_row[0]) if _ov_turn_row and _ov_turn_row[0] is not None else 0
 				_ov_turn_units = int(_ov_turn_row[2]) if _ov_turn_row and _ov_turn_row[2] is not None else 0
 
-			# Use active property count from get_active_properties_for_period()
-			# (properties with no turns count as 0, matching snapshot footer)
-			_ov_active_count = len(_active_props.names) if _active_props else 0
-			_ov_turn_denom = max(_ov_active_count, 1)
+			# Use count of communities that actually had turns as denominator
+			# (properties with 0 turns are excluded — they have no turn time
+			# to average and would skew the portfolio number downward)
+			_ov_turn_community_count = int(_ov_turn_row[1]) if _ov_turn_row and _ov_turn_row[1] else 0
+			_ov_turn_denom = max(_ov_turn_community_count, 1)
 			if _ov_turn_sum > 0:
 				avg_turn = round(_ov_turn_sum / _ov_turn_denom, 1)
 				_ov_turn_unit_count = _ov_turn_units
@@ -31185,10 +31192,10 @@ def overview_page(request):
 					_ov_turn_is_mtd = True
 	except Exception as _ov_turn_exc:
 		print(f'[OVERVIEW_TURN] Drill-through turn time failed: {_ov_turn_exc}')
-		# Fall back to KPI monthly table
+		# Fall back to KPI monthly table — only include properties with turns (> 0)
 		_ov_turn_num = 0.0
 		_ov_turn_den = 0
-		for _tr in current_kpi.filter(average_turn_time__isnull=False).values('average_turn_time'):
+		for _tr in current_kpi.filter(average_turn_time__isnull=False, average_turn_time__gt=0).values('average_turn_time'):
 			_ov_turn_num += float(_tr['average_turn_time'])
 			_ov_turn_den += 1
 		avg_turn = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
@@ -33001,15 +33008,18 @@ def overview_page(request):
 			pass
 		# Override avg turn time card from snapshot popup totals
 		# so card and popup always agree (single source of truth).
+		# Only average properties that actually had turns (value is not None);
+		# 0-turn properties would skew the portfolio average downward.
 		try:
 			_snap_att_rows = (_snap_parsed.get('avg_turn_time') or {}).get('rows', [])
 			if _snap_att_rows:
-				_snap_att_sum = sum(float(r.get('value', 0) or 0) for r in _snap_att_rows)
-				_snap_att_count = len(_snap_att_rows)
+				_snap_att_with_turns = [r for r in _snap_att_rows if r.get('value') is not None and float(r.get('value', 0)) > 0]
+				_snap_att_sum = sum(float(r['value']) for r in _snap_att_with_turns)
+				_snap_att_count = len(_snap_att_with_turns)
 				if _snap_att_count > 0:
 					_snap_avg_turn = round(_snap_att_sum / _snap_att_count, 1)
 					context['avg_turn'] = _snap_avg_turn
-					_snap_att_units = sum(1 for r in _snap_att_rows if float(r.get('value', 0) or 0) > 0)
+					_snap_att_units = _snap_att_count
 					# Re-sync YoY tooltip so "Current" matches the snapshot-derived card value
 					if health_yoy.get('avg_turn_time'):
 						health_yoy['avg_turn_time']['curr'] = f"{_snap_avg_turn:.1f}"
