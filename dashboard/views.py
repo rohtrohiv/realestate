@@ -16066,7 +16066,7 @@ def dashboard(request):
 	_db_inv = ','.join(sorted(request.GET.getlist('investor')))
 	_db_mgr = ','.join(sorted(request.GET.getlist('regional_manager')))
 	_db_comm = ','.join(sorted(request.GET.getlist('community')))
-	_db_cache_key = f'dashboard_page_v3_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
+	_db_cache_key = f'dashboard_page_v4_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
 	if request.GET.get('rebuild') == '1':
 		_db_cache.delete(_db_cache_key)
 	_db_cached_ctx = _db_cache.get(_db_cache_key)
@@ -19163,22 +19163,38 @@ def dashboard(request):
 	try:
 		kpi = context.get('kpi') or {}
 		if _dashboard_is_current_month:
-			with connection.cursor() as _oa_cur:
-				_oa_cur.execute("""
-					SELECT
-						COUNT(*) AS total,
-						COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'
-							AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')
-						) AS occupied
-					FROM web_ai.total_unit_occupancy_drill_through d
-					LEFT JOIN web_ai.vw_property_source_of_truth sot
-						ON sot.community_name = d.community_name
-					WHERE d.community_name IS NOT NULL
-						AND d.equity_partner NOT ILIKE '%%Livcor%%'
-						AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'
-						AND (sot.original_sold_date IS NULL)
-				""")
-				_oa_row = _oa_cur.fetchone()
+			# Apply investor/regional/community narrowing via _db_active_codes.
+			# _db_active_codes is None → portfolio-wide (unchanged).
+			# _db_active_codes == [] → user filter matches nothing → render zeros.
+			# _db_active_codes == [n, m, ...] → restrict to that property_number set.
+			_oa_filter_sql_curmo = ""
+			_oa_filter_params_curmo = []
+			_oa_row = None
+			if _db_active_codes is not None:
+				if not _db_active_codes:
+					_oa_row = (0, 0)
+				else:
+					_oa_ph_curmo = ','.join(['%s'] * len(_db_active_codes))
+					_oa_filter_sql_curmo = f" AND d.property_number IN ({_oa_ph_curmo})"
+					_oa_filter_params_curmo = list(_db_active_codes)
+			if _oa_row is None:
+				with connection.cursor() as _oa_cur:
+					_oa_cur.execute(f"""
+						SELECT
+							COUNT(*) AS total,
+							COUNT(*) FILTER (WHERE COALESCE(d.type,'') NOT ILIKE '%%Vacant%%'
+								AND COALESCE(d.type,'') NOT IN ('Model','Down','Corporate','Admin','Employee')
+							) AS occupied
+						FROM web_ai.total_unit_occupancy_drill_through d
+						LEFT JOIN web_ai.vw_property_source_of_truth sot
+							ON sot.community_name = d.community_name
+						WHERE d.community_name IS NOT NULL
+							AND d.equity_partner NOT ILIKE '%%Livcor%%'
+							AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'
+							AND (sot.original_sold_date IS NULL)
+							{_oa_filter_sql_curmo}
+					""", _oa_filter_params_curmo)
+					_oa_row = _oa_cur.fetchone()
 				if _oa_row and _oa_row[0] > 0:
 					_oa_total = int(_oa_row[0])
 					_oa_occupied = int(_oa_row[1])
