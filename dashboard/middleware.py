@@ -98,7 +98,6 @@ _SYSTEM_EXACT = ('/',)
 # Drill-throughs, AJAX filters, and API calls used within pages the user
 # already has access to — allowed for any user with at least one page.
 _SHARED_CHILD_PREFIXES = (
-    '/drillthrough/',
     '/api/',
     '/ai-',
     '/verification/',

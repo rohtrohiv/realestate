@@ -64,8 +64,8 @@ def register_page(slug: str, label: str, url_prefix: str = '', bm_allowed: bool 
 # ── Static list for pre-existing pages ──────────────────────────────────────
 # slug                  label                           url_prefix              bm_allowed
 ALL_PAGES = [
-    ('dashboard',           'Dashboard / Home',             '/dashboard/',          True),
-    ('overview',            'Property Overview',            '/overview/',           True),
+    ('dashboard',           'Property Overview',             '/dashboard/',          True),
+    ('overview',            'Portfolio Overview',            '/overview/',           True),
     ('drillthrough',        'All Drillthrough Views',       '/drillthrough/',       True),
     ('analytics',           'Advanced Analytics',           '/analytics/',          False),
     ('financial_reporting', 'Financial Reporting',          '/financial-reporting/',False),
@@ -183,3 +183,11 @@ def sync_registry_to_db():
 
     if to_create:
         GroupAccessPolicy.objects.bulk_create(to_create, ignore_conflicts=True)
+
+    # ── Fix stale labels on existing rows ──────────────────────────────────
+    registry_labels = {slug: label for slug, label, _, _ in get_all_pages()}
+    for obj in GroupAccessPolicy.objects.filter(page_slug__in=registry_labels.keys()):
+        expected = registry_labels[obj.page_slug]
+        if obj.page_label != expected:
+            obj.page_label = expected
+            obj.save(update_fields=['page_label'])
