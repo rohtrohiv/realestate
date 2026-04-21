@@ -54,6 +54,47 @@ def _build_dashboard_params(req_get, period_overrides):
 	return pd
 
 
+def _narrow_active_codes_by_filters(req_get, active_codes):
+	"""Intersect `active_codes` with property codes matching investor /
+	regional_manager / community filters from request.GET.
+
+	The underlying services' _filter_queryset() uses `active_property_codes`
+	as its chokepoint — by narrowing the list here, filter semantics apply
+	automatically across every KPI / chart / drill-through that the dashboard
+	services produce. If no filters are set, returns `active_codes` unchanged.
+
+	Dropdown values come from OlympusLeaseTrendAnalysis (see
+	DashboardService.get_filter_options) so we query the same model:
+	  - investor           → investor column
+	  - regional_manager   → regional_area_manager column
+	  - community          → property_name column (dropdown shows names)
+	Returns: list[int] of narrowed property_numbers, or `active_codes` if no
+	filters are applied. Empty list if filters exclude everything.
+	"""
+	sel_inv  = [v for v in req_get.getlist('investor') if v]
+	sel_mgr  = [v for v in req_get.getlist('regional_manager') if v]
+	sel_comm = [v for v in req_get.getlist('community') if v]
+	if not (sel_inv or sel_mgr or sel_comm):
+		return active_codes
+
+	qs = OlympusLeaseTrendAnalysis.objects.all()
+	if sel_inv:
+		qs = qs.filter(investor__in=sel_inv)
+	if sel_mgr:
+		qs = qs.filter(regional_area_manager__in=sel_mgr)
+	if sel_comm:
+		qs = qs.filter(property_name__in=sel_comm)
+	matching_codes = set(
+		int(c) for c in qs.values_list('property_number', flat=True).distinct()
+		if c is not None
+	)
+	if active_codes is None:
+		return sorted(matching_codes)
+	# Intersect with pre-existing active codes so RLS / period-active filtering
+	# still wins when narrower than the user's filter selection.
+	return sorted(set(int(c) for c in active_codes) & matching_codes)
+
+
 def _get_locmem_cache():
 	"""Return the fast process-local cache (falls back to default if 'locmem' alias missing)."""
 	from django.core.cache import caches
@@ -16025,7 +16066,7 @@ def dashboard(request):
 	_db_inv = ','.join(sorted(request.GET.getlist('investor')))
 	_db_mgr = ','.join(sorted(request.GET.getlist('regional_manager')))
 	_db_comm = ','.join(sorted(request.GET.getlist('community')))
-	_db_cache_key = f'dashboard_page_v2_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
+	_db_cache_key = f'dashboard_page_v3_{_db_rls_key}_{_db_as_of}_{_db_mode}_{_db_period}_{_db_inv}_{_db_mgr}_{_db_comm}'
 	if request.GET.get('rebuild') == '1':
 		_db_cache.delete(_db_cache_key)
 	_db_cached_ctx = _db_cache.get(_db_cache_key)
@@ -16190,6 +16231,11 @@ def dashboard(request):
 	else:
 		_db_active_codes = None
 		_db_active_props = None
+
+	# Narrow active codes by user-selected filters so investor/regional/community
+	# cascade through EVERY query in both DashboardService and DashboardPageService
+	# (both gate their queries on self.active_property_codes).
+	_db_active_codes = _narrow_active_codes_by_filters(request.GET, _db_active_codes)
 
 	svc = DashboardPageService(
 		params,
