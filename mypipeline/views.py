@@ -213,9 +213,10 @@ def refine(request, draft_id):
     system = (
         "You are Olly, helping Theresa draft a pipeline proposal. "
         f"Current job type: {draft.job_type.upper()}. {job_type_blurb(draft.job_type)} "
-        "Return ONLY JSON with this exact shape:\n"
-        '{"title": "...", "problem": "...", "notes": "short coaching"}\n'
-        "No prose outside the JSON."
+        "Your entire response must be a single JSON object and NOTHING else. "
+        "No preamble. No markdown. No code fences. No trailing commentary. "
+        "Exact shape:\n"
+        '{"title": "...", "problem": "...", "notes": "short coaching"}'
     )
     user = f"Title: {draft.title}\n\nProblem: {draft.problem}\n\nGuidance: {guidance or '(none)'}"
 
@@ -231,12 +232,49 @@ def refine(request, draft_id):
         return JsonResponse({"error": "Olly call failed; try again."}, status=502)
 
     text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
-    try:
-        return JsonResponse(json.loads(text))
-    except json.JSONDecodeError:
+    parsed = _parse_refine_json(text)
+    if parsed is None:
+        log.warning("mypipeline.refine unparseable output: %r", text[:400])
         return JsonResponse(
             {"error": "Olly returned unparseable text", "raw": text[:500]}, status=502
         )
+    return JsonResponse(parsed)
+
+
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+
+
+def _parse_refine_json(text: str) -> dict | None:
+    """Robust JSON extraction for Claude's replies.
+
+    Handles:
+      1. Raw JSON
+      2. JSON wrapped in ```json ... ``` or ``` ... ```
+      3. JSON with a prose preamble (e.g. "Here is the refined text:\n{...}")
+    """
+    if not text:
+        return None
+    # 1. Try raw
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    # 2. Strip code fences
+    m = _CODE_FENCE_RE.search(text)
+    if m:
+        try:
+            return json.loads(m.group(1))
+        except json.JSONDecodeError:
+            pass
+    # 3. Find first { and matching last }
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        try:
+            return json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            pass
+    return None
 
 
 @login_required
