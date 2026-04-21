@@ -20492,7 +20492,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					_sr_code = _sr_filter.get(_pn, '') if _sr_filter else ''
 					_sr_rows.append({
 						'name': _pn, 'code': _sr_code,
-						'value': float(_avg) if _avg is not None else None,
+						'value': int(_opened or 0),
 						'opened': int(_opened or 0), 'closed': int(_closed or 0),
 						'avg_days': float(_avg) if _avg is not None else None,
 					})
@@ -20500,7 +20500,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				if _sr_filter:
 					for _fn, _fc in _sr_filter.items():
 						if _fn not in _sr_seen_names:
-							_sr_rows.append({'name': _fn, 'code': _fc, 'value': None, 'opened': 0, 'closed': 0, 'avg_days': None})
+							_sr_rows.append({'name': _fn, 'code': _fc, 'value': 0, 'opened': 0, 'closed': 0, 'avg_days': None})
 				if _sr_rows:
 					snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': _sr_rows}
 	except Exception as _sr_exc:
