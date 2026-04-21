@@ -47030,19 +47030,25 @@ def investor_asset_summary(request):
 				if r[3] is not None:
 					mkt_rent_map[pid] = float(r[3])
 
-			# ── 4b. Delinquency from KPI table (latest month) — keyed by property_code ──
+			# ── 4b. Delinquency from KPI table (last COMPLETE month) — keyed by property_code ──
+			# Matches Portfolio Overview rules: latest month with revenue data, filter
+			# delinquency to valid range [0,1] (raw outliers exist), multiply by 100 for display.
 			try:
 				cur.execute("""
 					SELECT property_code, delinquency
 					FROM olympus_lease_kpis_trend_monthly
-					WHERE enddateofmonth = (SELECT MAX(enddateofmonth) FROM olympus_lease_kpis_trend_monthly)
+					WHERE enddateofmonth = (
+					    SELECT MAX(enddateofmonth) FROM olympus_lease_kpis_trend_monthly
+					    WHERE total_rental_income IS NOT NULL
+					)
 					  AND equity_partner NOT ILIKE '%%livcor%%'
 					  AND delinquency IS NOT NULL
+					  AND delinquency BETWEEN 0 AND 1
 				""")
 				for r in cur.fetchall():
 					pid = int(r[0]) if r[0] else None
 					if pid and r[1] is not None:
-						delinq_map[pid] = float(r[1])
+						delinq_map[pid] = float(r[1]) * 100
 			except Exception:
 				pass
 
