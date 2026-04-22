@@ -545,6 +545,51 @@ from workflow import actions as wf_actions
 
 @login_required
 @require_http_methods(["GET"])
+def item_detail(request, stage, slug):
+    """Return full item.json + README.md for a pipeline item.
+
+    Used by the nav's click-to-open detail modal. Owner-gated; path-sandboxed.
+    """
+    _require_owner(request)
+    if stage not in _ALLOWED_STAGES:
+        raise Http404("unknown stage")
+    if not SLUG_RE.match(slug):
+        raise Http404("invalid slug")
+
+    base = _STAGE_TO_DIR[stage].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        raise Http404("path escape")
+    if not item_dir.is_dir():
+        raise Http404("not found")
+
+    item = {}
+    try:
+        item = json.loads((item_dir / "item.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    readme = ""
+    try:
+        readme = (item_dir / "README.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+
+    notes = _list_note_files(item_dir)
+
+    return JsonResponse({
+        "slug": slug,
+        "stage": stage,
+        "item": item,
+        "readme": readme,
+        "notes": notes,
+    })
+
+
+@login_required
+@require_http_methods(["GET"])
 def note_file(request, stage, slug, filename):
     """Serve an image from <stage>/<slug>/notes/<filename> inline.
 
