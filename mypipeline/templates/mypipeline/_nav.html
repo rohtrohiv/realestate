@@ -1,0 +1,56 @@
+{# Expects context var `stages` (dict) from _scan_stages_safe(). #}
+
+{% if stages.error %}
+  <div class="mp-empty">Navigator unavailable ({{ stages.error }})</div>
+{% endif %}
+
+<section data-bucket="un_researched">
+  <h3>Un-researched ({{ stages.un_researched|length }})</h3>
+  <ul id="mp-un-researched-list" class="mp-sortable">
+    {% for it in stages.un_researched %}
+      {% include "mypipeline/_nav_item.html" with it=it stage_url="research" proposals_buttons=False reorderable=True is_locked=forloop.first %}
+    {% empty %}
+      <li class="mp-empty">None. Promote a draft to start.</li>
+    {% endfor %}
+  </ul>
+  {% if stages.un_researched|length > 1 %}
+    <div class="mp-nav-hint">Drag to reorder priority. Top item is locked (currently researching).</div>
+  {% endif %}
+</section>
+
+<section data-bucket="in_review">
+  <h3>In Review ({{ stages.in_review|length }})</h3>
+  <ul>
+    {% for it in stages.in_review %}
+      {% include "mypipeline/_nav_item.html" with it=it stage_url="research" proposals_buttons=False reorderable=False is_locked=False %}
+    {% empty %}
+      <li class="mp-empty">None.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section data-bucket="proposals">
+  <h3>Proposals ({{ stages.proposals|length }})</h3>
+  <ul>
+    {% for it in stages.proposals %}
+      {% include "mypipeline/_nav_item.html" with it=it stage_url="proposals" proposals_buttons=True reorderable=False is_locked=False %}
+    {% empty %}
+      <li class="mp-empty">None awaiting approval.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section data-bucket="approved">
+  <h3>Approved ({{ stages.approved|length }})</h3>
+  <ul>
+    {% for it in stages.approved %}
+      {% include "mypipeline/_nav_item.html" with it=it stage_url="approved" proposals_buttons=False reorderable=False is_locked=False %}
+    {% empty %}
+      <li class="mp-empty">None.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section data-bucket="closed">
+  <h3 class="mp-folder" id="mp-open-closed">Closed ({{ stages.closed|length }}) ▸</h3>
+</section>

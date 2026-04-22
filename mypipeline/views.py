@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import os
 import re
 import shutil
+import sys as _sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,13 +23,13 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils.text import slugify
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 
-from .models import PipelineDraft
+from .models import PipelineApprovalEvent, PipelineDraft, PipelineItemOrder
 from .readme_templates import render_readme, job_type_blurb
 
 # Single source of truth is the WORKFLOW_ROOT env var (also read by
@@ -52,6 +55,165 @@ WINDOWS_RESERVED_STEMS = frozenset({
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
 })
+
+# ── Stage navigator constants ────────────────────────────────────────
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{1,79}$")
+
+_STAGE_CACHE: dict = {"ts": 0.0, "data": None}
+_STAGE_TTL_SECONDS = 5  # short TTL → acceptable cross-worker staleness window
+
+_ALLOWED_STAGES = {"research", "proposals", "approved", "done"}
+_STAGE_TO_DIR = {
+    "research":  WORKFLOW_ROOT / "Research",
+    "proposals": WORKFLOW_ROOT / "Proposals",
+    "approved":  WORKFLOW_ROOT / "Approved",
+    "done":      WORKFLOW_ROOT / "Approved" / "Done",
+}
+
+_RESEARCH_STATUSES  = {"research"}
+_IN_REVIEW_STATUSES = {"validating", "needs_revision", "pending_gpt", "pending_claude", "rejected"}
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+_SUMMARY_MAX_CHARS = 280
+
+
+def _extract_problem_summary(readme_path: Path) -> str:
+    """Pull the first ~280 chars of the Problem section.
+
+    Tries multiple heading variants so slightly-off README templates still
+    yield summaries. Falls back to empty string if nothing matches.
+    """
+    try:
+        text = readme_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for pattern in (
+        r"^##\s*1\.\s*Problem\b.*$",
+        r"^##\s*Problem\b.*$",
+        r"^#\s*1\.\s*Problem\b.*$",
+        r"^#\s*Problem\b.*$",
+    ):
+        m = re.search(pattern, text, re.MULTILINE)
+        if m:
+            rest = text[m.end():]
+            next_h = re.search(r"^#{1,3}\s+", rest, re.MULTILINE)
+            body = rest[:next_h.start()] if next_h else rest
+            body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).strip()
+            body = re.sub(r"\s+", " ", body)
+            if body:
+                return body[:_SUMMARY_MAX_CHARS]
+    return ""
+
+
+def _list_note_files(item_dir: Path) -> list[dict]:
+    notes = item_dir / "notes"
+    if not notes.is_dir():
+        return []
+    return [
+        {"name": p.name, "ext": p.suffix.lower(), "is_image": p.suffix.lower() in _IMAGE_EXTS}
+        for p in sorted(notes.iterdir()) if p.is_file()
+    ]
+
+
+def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
+    if not base.is_dir():
+        return []
+    items = []
+    for entry in base.iterdir():
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        if stage_key == "approved" and entry.name == "Done":
+            continue
+        item_json = entry / "item.json"
+        if not item_json.is_file():
+            continue
+        try:
+            data = json.loads(item_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        notes = _list_note_files(entry)
+        image_count = sum(1 for n in notes if n["is_image"])
+        items.append({
+            "slug":              data.get("slug") or entry.name,
+            "title":             data.get("title") or entry.name,
+            "created":           data.get("created") or "",
+            "completed":         (data.get("execution") or {}).get("completed_ts") or "",
+            "status":            data.get("status") or "",
+            "tags":              data.get("tags") or [],
+            "stage_dir":         stage_key,
+            "summary":           _extract_problem_summary(entry / "README.md"),
+            "notes":             notes,
+            "image_count":       image_count,
+            "extra_image_count": max(0, image_count - 3),
+        })
+    return items
+
+
+def _sort_key_created(iso_str: str):
+    if not iso_str:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        s = iso_str.replace("Z", "+00:00") if iso_str.endswith("Z") else iso_str
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _scan_stages() -> dict:
+    now = time.time()
+    if _STAGE_CACHE["data"] is not None and (now - _STAGE_CACHE["ts"]) < _STAGE_TTL_SECONDS:
+        return _STAGE_CACHE["data"]
+
+    research_items = _read_stage_folder("research", _STAGE_TO_DIR["research"])
+    un_researched  = [it for it in research_items if it["status"] in _RESEARCH_STATUSES]
+    in_review      = [it for it in research_items if it["status"] in _IN_REVIEW_STATUSES]
+
+    proposals = _read_stage_folder("proposals", _STAGE_TO_DIR["proposals"])
+    approved  = _read_stage_folder("approved",  _STAGE_TO_DIR["approved"])
+    closed    = _read_stage_folder("done",      _STAGE_TO_DIR["done"])
+
+    # Un-researched uses user-driven sort_key (fallback: created desc).
+    # Everything else: created desc (closed uses completed desc).
+    order_map = dict(PipelineItemOrder.objects.values_list("slug", "sort_key"))
+    DEFAULT_SORT_KEY = 1e12  # items with no explicit sort_key go to the bottom
+    for it in un_researched:
+        it["sort_key"] = order_map.get(it["slug"], DEFAULT_SORT_KEY)
+    un_researched.sort(
+        key=lambda it: (it["sort_key"], -_sort_key_created(it["created"]).timestamp())
+    )
+
+    for bucket in (in_review, proposals, approved):
+        bucket.sort(key=lambda it: _sort_key_created(it["created"]), reverse=True)
+    closed.sort(key=lambda it: _sort_key_created(it["completed"] or it["created"]), reverse=True)
+
+    data = {
+        "un_researched": un_researched,
+        "in_review": in_review,
+        "proposals": proposals,
+        "approved": approved,
+        "closed": closed,
+        "error": "",
+    }
+    _STAGE_CACHE["ts"] = now
+    _STAGE_CACHE["data"] = data
+    return data
+
+
+def _scan_stages_safe() -> dict:
+    try:
+        return _scan_stages()
+    except Exception as e:
+        log.exception("mypipeline._scan_stages failed: %s", e)
+        return {"un_researched": [], "in_review": [], "proposals": [],
+                "approved": [], "closed": [], "error": str(e)}
+
+
+def _invalidate_stage_cache() -> None:
+    _STAGE_CACHE["ts"] = 0.0
+    _STAGE_CACHE["data"] = None
 
 
 def _owner_emails() -> set[str]:
@@ -143,6 +305,7 @@ def index(request):
         "draft": draft,
         "files": _list_attachments(draft.id),
         "job_type_choices": PipelineDraft.JOB_TYPE_CHOICES,
+        "stages": _scan_stages_safe(),
     })
 
 
@@ -362,8 +525,203 @@ def promote(request, draft_id):
             draft.save(update_fields=["promoted_to_slug", "updated_ts"])
 
         log.info("mypipeline.promote draft=%s -> %s user=%s", draft.id, slug, email)
+        _invalidate_stage_cache()
         return JsonResponse({"slug": slug})
     except Exception as e:
         shutil.rmtree(staging_target, ignore_errors=True)
         log.exception("mypipeline.promote failed: %s", e)
         return JsonResponse({"error": f"Promote failed: {e}"}, status=500)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Stage navigator endpoints (note_file, approve_item, reject_item, reorder)
+# ═══════════════════════════════════════════════════════════════════════
+
+# workflow/actions.py is a real Django app in this project; it handles its
+# OWN Z:\app\workflow\ sys.path injection internally for _common lookup.
+# No path hacks needed here.
+from workflow import actions as wf_actions
+
+
+@login_required
+@require_http_methods(["GET"])
+def note_file(request, stage, slug, filename):
+    """Serve an image from <stage>/<slug>/notes/<filename> inline.
+
+    Images only (_IMAGE_EXTS: png/jpg/jpeg/gif/webp). PDFs/text notes are
+    intentionally out of scope for this iteration.
+
+    Four independent path-traversal guards: stage whitelist + slug regex +
+    image-extension whitelist + .resolve().relative_to(base) containment.
+    """
+    _require_owner(request)
+    if stage not in _ALLOWED_STAGES:
+        raise Http404("unknown stage")
+    if not SLUG_RE.match(slug):
+        raise Http404("invalid slug")
+    ext = Path(filename).suffix.lower()
+    if ext not in _IMAGE_EXTS:
+        raise Http404("disallowed extension")
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise Http404("bad filename")
+
+    base = _STAGE_TO_DIR[stage].resolve()
+    target = (base / slug / "notes" / filename).resolve()
+    try:
+        target.relative_to(base)
+    except ValueError:
+        raise Http404("path escape")
+    if not target.is_file():
+        raise Http404("not found")
+
+    mtype, _ = mimetypes.guess_type(str(target))
+    resp = FileResponse(
+        target.open("rb"),
+        as_attachment=False,
+        content_type=mtype or "application/octet-stream",
+    )
+    resp["Cache-Control"] = "private, max-age=60"
+    return resp
+
+
+@login_required
+@require_http_methods(["POST"])
+def approve_item(request, slug):
+    email = _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+    try:
+        result = wf_actions.approve(slug, approver=email)
+    except wf_actions.WorkflowActionError as e:
+        return JsonResponse({"error": str(e)}, status=409)
+
+    event_logged = True
+    try:
+        PipelineApprovalEvent.objects.create(
+            slug=slug, decision="approve", approver_email=email, note=""
+        )
+    except Exception as e:
+        event_logged = False
+        log.exception("mypipeline.approve ledger insert failed slug=%s: %s", slug, e)
+
+    # When an item leaves un-researched (promoted to approved), drop its order row.
+    PipelineItemOrder.objects.filter(slug=slug).delete()
+
+    _invalidate_stage_cache()
+    log.info(
+        "mypipeline.approve slug=%s by=%s already=%s event_logged=%s",
+        slug, email,
+        result.get("already", False) if isinstance(result, dict) else False,
+        event_logged,
+    )
+    return JsonResponse({
+        "ok": True,
+        "slug": slug,
+        "title": (result or {}).get("title", slug),
+        "already": (result or {}).get("already", False),
+        "event_logged": event_logged,
+    })
+
+
+@login_required
+@require_http_methods(["POST"])
+def reject_item(request, slug):
+    email = _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+    try:
+        payload = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    reason = (payload.get("reason") or "").strip()[:2000]
+    if not reason:
+        return JsonResponse({"error": "reason required"}, status=400)
+
+    try:
+        result = wf_actions.reject(slug, reason=reason, rejector=email)
+    except wf_actions.WorkflowActionError as e:
+        return JsonResponse({"error": str(e)}, status=409)
+
+    event_logged = True
+    try:
+        PipelineApprovalEvent.objects.create(
+            slug=slug, decision="reject", approver_email=email, note=reason
+        )
+    except Exception as e:
+        event_logged = False
+        log.exception("mypipeline.reject ledger insert failed slug=%s: %s", slug, e)
+
+    _invalidate_stage_cache()
+    log.info(
+        "mypipeline.reject slug=%s by=%s reason_len=%d event_logged=%s",
+        slug, email, len(reason), event_logged,
+    )
+    return JsonResponse({
+        "ok": True,
+        "slug": slug,
+        "title": (result or {}).get("title", slug),
+        "event_logged": event_logged,
+    })
+
+
+@login_required
+@require_http_methods(["POST"])
+def reorder_un_researched(request):
+    """Update sort_key for un-researched items.
+
+    POST JSON: {"order": ["slug1", "slug2", ...]}  — the new desired order
+    (top to bottom). We assign sort_key = index*100, leaving gaps for
+    future drag-in-between inserts.
+
+    Rule: the item Claude is currently researching (the top of the queue
+    at request start) is LOCKED. If the client sends an order that would
+    move that slug away from position 0, we reject (409) with the
+    expected-locked-slug so the client can re-render.
+
+    Only non-ignored slugs in un-researched are recognized; other slugs
+    in the payload are silently dropped.
+    """
+    _require_owner(request)
+    try:
+        payload = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    requested = payload.get("order") or []
+    if not isinstance(requested, list) or not all(isinstance(s, str) for s in requested):
+        return JsonResponse({"error": "order must be a list of strings"}, status=400)
+
+    # Current scan determines locked slug and valid slug set
+    stages = _scan_stages()
+    un_researched = stages.get("un_researched") or []
+    valid_slugs = {it["slug"] for it in un_researched}
+    if not un_researched:
+        return JsonResponse({"ok": True, "order": []})
+
+    locked_slug = un_researched[0]["slug"]
+
+    # Filter the request to slugs that are actually in un-researched
+    new_order = [s for s in requested if s in valid_slugs]
+    # Any missing valid slugs get appended in their current relative order
+    for it in un_researched:
+        if it["slug"] not in new_order:
+            new_order.append(it["slug"])
+
+    if new_order[0] != locked_slug:
+        return JsonResponse(
+            {"error": "cannot reorder the locked (currently-researching) item",
+             "locked_slug": locked_slug}, status=409,
+        )
+
+    # Upsert sort_keys
+    with transaction.atomic():
+        for idx, slug in enumerate(new_order):
+            if not SLUG_RE.match(slug):
+                continue  # silently skip bad slugs
+            PipelineItemOrder.objects.update_or_create(
+                slug=slug,
+                defaults={"sort_key": float(idx) * 100.0},
+            )
+
+    _invalidate_stage_cache()
+    log.info("mypipeline.reorder order=%s", new_order)
+    return JsonResponse({"ok": True, "order": new_order})

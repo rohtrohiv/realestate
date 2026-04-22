@@ -9,4 +9,9 @@ urlpatterns = [
     path("upload/<uuid:draft_id>/", views.upload, name="upload"),
     path("refine/<uuid:draft_id>/", views.refine, name="refine"),
     path("promote/<uuid:draft_id>/", views.promote, name="promote"),
+    # Stage navigator endpoints
+    path("note/<str:stage>/<str:slug>/<str:filename>/", views.note_file, name="note_file"),
+    path("approve/<str:slug>/", views.approve_item, name="approve_item"),
+    path("reject/<str:slug>/",  views.reject_item,  name="reject_item"),
+    path("reorder/", views.reorder_un_researched, name="reorder"),
 ]
