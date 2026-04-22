@@ -167,6 +167,17 @@ def _scan_stages() -> dict:
     if _STAGE_CACHE["data"] is not None and (now - _STAGE_CACHE["ts"]) < _STAGE_TTL_SECONDS:
         return _STAGE_CACHE["data"]
 
+    # Guard: WORKFLOW_ROOT (Z:\app) only exists on the admin workstation.
+    # On Linux servers (test/prod), return an explicit "use admin workstation"
+    # notice instead of scanning phantom relative paths.
+    if not _STAGE_TO_DIR["research"].is_dir():
+        data = {"un_researched": [], "in_review": [], "proposals": [],
+                "approved": [], "closed": [],
+                "error": "Navigator only available on admin workstation (Z:\\app not accessible)"}
+        _STAGE_CACHE["ts"] = now
+        _STAGE_CACHE["data"] = data
+        return data
+
     research_items = _read_stage_folder("research", _STAGE_TO_DIR["research"])
     un_researched  = [it for it in research_items if it["status"] in _RESEARCH_STATUSES]
     in_review      = [it for it in research_items if it["status"] in _IN_REVIEW_STATUSES]
