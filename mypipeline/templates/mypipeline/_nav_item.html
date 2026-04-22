@@ -9,8 +9,7 @@
             data-slug="{{ it.slug }}" data-title="{{ it.title }}"
             data-delete-url="{% url 'mypipeline:delete_un_researched' it.slug %}">✕</button>
   {% endif %}
-  {# Hold / resume button — visible on un-researched, in-review, and on-hold
-     rows. Not shown on proposals, approved, or closed. #}
+  {% comment %}Hold/resume button — visible on un-researched, in-review, and on-hold rows. Not shown on proposals, approved, or closed.{% endcomment %}
   {% if it.status == "research" or it.status == "on_hold" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" %}
     <button type="button" class="mp-hold-btn"
             data-slug="{{ it.slug }}" data-title="{{ it.title }}"

@@ -255,8 +255,13 @@
   const draftId = document.getElementById('mp-root').dataset.draftId;
   const statusEl = document.getElementById('mp-status');
   let saveTimer = null;
+  // Set to true once the draft has been promoted; blocks any stray autosaves
+  // (pagehide, in-flight scheduled timer) from creating a ghost draft with
+  // the form's stale values after the promote fires.
+  let suppressSave = false;
 
   async function saveDraft() {
+    if (suppressSave) { statusEl.textContent = 'Saved'; return; }
     statusEl.textContent = 'Saving…';
     try {
       const body = JSON.stringify({
@@ -275,9 +280,10 @@
   }
 
   function scheduleAutosave() {
-    if (saveTimer) clearTimeout(saveTimer);
+    if (suppressSave) return;
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
     statusEl.textContent = 'Editing…';
-    saveTimer = setTimeout(saveDraft, 600);
+    saveTimer = setTimeout(() => { saveTimer = null; saveDraft(); }, 600);
   }
 
   ['mp-title', 'mp-problem'].forEach(id => {
@@ -285,7 +291,12 @@
   });
   document.getElementById('mp-jobtype').addEventListener('change', scheduleAutosave);
   window.addEventListener('pagehide', () => {
-    if (saveTimer) { clearTimeout(saveTimer); saveDraft(); }
+    if (suppressSave) return;
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      saveDraft();
+    }
   });
 
   const drop = document.getElementById('mp-drop');
@@ -376,7 +387,11 @@
   };
 
   document.getElementById('mp-promote').onclick = async () => {
-    if (saveTimer) { clearTimeout(saveTimer); await saveDraft(); }
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      await saveDraft();
+    }
     if (!confirm('Promote this draft to Research\\?')) return;
     const r = await fetch('/my-pipeline/promote/' + draftId + '/', {
       method: 'POST',
@@ -384,6 +399,10 @@
     });
     const d = await r.json();
     if (!r.ok) return alert(d.error || 'Promote failed');
+    // Block any further autosaves (pagehide, stray timers, browser unload)
+    // from resurrecting the just-submitted content as a new draft.
+    suppressSave = true;
+    if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
     alert('Promoted to Research\\' + d.slug);
     window.location.reload();
   };
