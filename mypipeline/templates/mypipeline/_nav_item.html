@@ -5,6 +5,9 @@
     {% if reorderable and not is_locked %}draggable="true" class="mp-draggable"{% elif is_locked %}class="mp-locked"{% endif %}>
   {% if reorderable %}
     <span class="mp-handle" title="{% if is_locked %}Locked — currently researching{% else %}Drag to reorder{% endif %}">{% if is_locked %}🔒{% else %}⋮⋮{% endif %}</span>
+    <button type="button" class="mp-delete-btn" title="Delete this item"
+            data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+            data-delete-url="{% url 'mypipeline:delete_un_researched' it.slug %}">✕</button>
   {% endif %}
   <div class="mp-nav-title">{{ it.title }}</div>
   {% if it.summary %}

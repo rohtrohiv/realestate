@@ -722,6 +722,56 @@ def reject_item(request, slug):
 
 @login_required
 @require_http_methods(["POST"])
+def delete_un_researched(request, slug):
+    """Permanently delete an un-researched item (Research\\<slug>\\).
+
+    Owner-gated; only allowed for items in Research/ with status=research
+    (i.e., un-researched — not yet submitted for review). Safer than
+    allowing delete on in-review / proposal / approved items which may
+    have AI review history attached.
+
+    Cleans up:
+      - Z:\\app\\Research\\<slug>\\ (rmtree)
+      - PipelineItemOrder(slug=slug) row
+      - Stage cache
+    """
+    _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    base = _STAGE_TO_DIR["research"].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        return JsonResponse({"error": "path escape"}, status=400)
+    if not item_dir.is_dir():
+        return JsonResponse({"error": "not found"}, status=404)
+
+    # Confirm the item is actually un-researched
+    try:
+        data = json.loads((item_dir / "item.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+    if data.get("status") != "research":
+        return JsonResponse(
+            {"error": f"can only delete un-researched items; this item is {data.get('status')!r}"},
+            status=409,
+        )
+
+    try:
+        shutil.rmtree(str(item_dir))
+    except OSError as e:
+        return JsonResponse({"error": f"rmtree failed: {e}"}, status=500)
+
+    PipelineItemOrder.objects.filter(slug=slug).delete()
+    _invalidate_stage_cache()
+    log.info("mypipeline.delete_un_researched slug=%s title=%r", slug, data.get("title"))
+    return JsonResponse({"ok": True, "slug": slug, "title": data.get("title", slug)})
+
+
+@login_required
+@require_http_methods(["POST"])
 def reorder_un_researched(request):
     """Update sort_key for un-researched items.
 

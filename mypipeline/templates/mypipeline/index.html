@@ -48,6 +48,15 @@
   .mp-nav .mp-handle { display: inline-block; width: 16px; font-size: 11px;
                        color: #9AA0A6; margin-right: 6px; user-select: none;
                        vertical-align: top; }
+  .mp-nav .mp-delete-btn { position: absolute; top: 6px; right: 6px;
+                           width: 22px; height: 22px; padding: 0;
+                           background: transparent; color: #9AA0A6;
+                           border: 1px solid transparent; border-radius: 50%;
+                           font-size: 12px; font-weight: 600; cursor: pointer;
+                           line-height: 1; opacity: 0; transition: all .12s; }
+  .mp-nav li:hover .mp-delete-btn { opacity: 1; }
+  .mp-nav .mp-delete-btn:hover { background: #FEE2E2; color: #DC2626;
+                                 border-color: #FCA5A5; }
   .mp-nav .mp-nav-title { font-size: 13px; font-weight: 600; line-height: 1.25;
                           color: #1E3A5F; display: inline-block; max-width: calc(100% - 30px);
                           vertical-align: top; }
@@ -577,11 +586,40 @@
   document.querySelectorAll('[data-detail-url]').forEach(li => {
     li.addEventListener('click', (e) => {
       // Don't trigger on clicks on controls inside the item (buttons, drag
-      // handle, thumbnails, inputs).
-      if (e.target.closest('button, a, input, textarea, .mp-handle')) return;
+      // handle, thumbnails, inputs, delete X).
+      if (e.target.closest('button, a, input, textarea, .mp-handle, .mp-delete-btn')) return;
       const url = li.dataset.detailUrl;
       if (!url) return;
       openDetailModal(url, li.dataset.slug, li.dataset.stage);
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════
+  // Navigator: delete un-researched
+  // ═══════════════════════════════════════════════════════════════════
+
+  document.querySelectorAll('.mp-delete-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const slug = btn.dataset.slug;
+      const title = btn.dataset.title || slug;
+      const url = btn.dataset.deleteUrl;
+      if (!url) return;
+      if (!confirm('Delete "' + title + '"?\n\nThis removes Z:\\app\\Research\\' + slug + '\\ permanently. This cannot be undone.')) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(url, { method: 'POST', headers: JSON_HEAD(), body: '{}' });
+        const d = await r.json();
+        if (!r.ok) {
+          alert(d.error || 'Delete failed');
+          btn.disabled = false;
+          return;
+        }
+        window.location.reload();
+      } catch (err) {
+        alert('Delete failed: ' + err);
+        btn.disabled = false;
+      }
     });
   });
 
