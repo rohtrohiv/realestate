@@ -72,6 +72,7 @@ _STAGE_TO_DIR = {
 
 _RESEARCH_STATUSES  = {"research"}
 _IN_REVIEW_STATUSES = {"validating", "needs_revision", "pending_gpt", "pending_claude", "rejected"}
+_ON_HOLD_STATUSES   = {"on_hold"}
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 _SUMMARY_MAX_CHARS = 280
@@ -171,8 +172,8 @@ def _scan_stages() -> dict:
     # On Linux servers (test/prod), return an explicit "use admin workstation"
     # notice instead of scanning phantom relative paths.
     if not _STAGE_TO_DIR["research"].is_dir():
-        data = {"un_researched": [], "in_review": [], "proposals": [],
-                "approved": [], "closed": [],
+        data = {"un_researched": [], "in_review": [], "on_hold": [],
+                "proposals": [], "approved": [], "closed": [],
                 "error": "Navigator only available on admin workstation (Z:\\app not accessible)"}
         _STAGE_CACHE["ts"] = now
         _STAGE_CACHE["data"] = data
@@ -181,6 +182,7 @@ def _scan_stages() -> dict:
     research_items = _read_stage_folder("research", _STAGE_TO_DIR["research"])
     un_researched  = [it for it in research_items if it["status"] in _RESEARCH_STATUSES]
     in_review      = [it for it in research_items if it["status"] in _IN_REVIEW_STATUSES]
+    on_hold        = [it for it in research_items if it["status"] in _ON_HOLD_STATUSES]
 
     proposals = _read_stage_folder("proposals", _STAGE_TO_DIR["proposals"])
     approved  = _read_stage_folder("approved",  _STAGE_TO_DIR["approved"])
@@ -196,13 +198,14 @@ def _scan_stages() -> dict:
         key=lambda it: (it["sort_key"], -_sort_key_created(it["created"]).timestamp())
     )
 
-    for bucket in (in_review, proposals, approved):
+    for bucket in (in_review, on_hold, proposals, approved):
         bucket.sort(key=lambda it: _sort_key_created(it["created"]), reverse=True)
     closed.sort(key=lambda it: _sort_key_created(it["completed"] or it["created"]), reverse=True)
 
     data = {
         "un_researched": un_researched,
         "in_review": in_review,
+        "on_hold": on_hold,
         "proposals": proposals,
         "approved": approved,
         "closed": closed,
@@ -218,8 +221,8 @@ def _scan_stages_safe() -> dict:
         return _scan_stages()
     except Exception as e:
         log.exception("mypipeline._scan_stages failed: %s", e)
-        return {"un_researched": [], "in_review": [], "proposals": [],
-                "approved": [], "closed": [], "error": str(e)}
+        return {"un_researched": [], "in_review": [], "on_hold": [],
+                "proposals": [], "approved": [], "closed": [], "error": str(e)}
 
 
 def _invalidate_stage_cache() -> None:
@@ -718,6 +721,92 @@ def reject_item(request, slug):
         "title": (result or {}).get("title", slug),
         "event_logged": event_logged,
     })
+
+
+@login_required
+@require_http_methods(["POST"])
+def toggle_hold(request, slug):
+    """Toggle an item between active research (status=research) and
+    paused (status=on_hold). Only applies to items in Research/.
+
+    POST JSON (optional): {"action": "hold"|"resume"}
+    If action omitted, we toggle based on current status.
+    """
+    _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    base = _STAGE_TO_DIR["research"].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        return JsonResponse({"error": "path escape"}, status=400)
+    if not item_dir.is_dir():
+        return JsonResponse({"error": "not found"}, status=404)
+
+    item_path = item_dir / "item.json"
+    try:
+        data = json.loads(item_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+
+    current = data.get("status") or ""
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    action = (body.get("action") or "").strip().lower()
+
+    # Only allow transitions between research ↔ on_hold / in-review ↔ on_hold.
+    # Don't allow holding a proposal or approved item from this endpoint.
+    active_statuses = _RESEARCH_STATUSES | _IN_REVIEW_STATUSES
+
+    if action == "hold":
+        if current not in active_statuses:
+            return JsonResponse(
+                {"error": f"cannot hold from status {current!r}"}, status=409,
+            )
+        # Preserve the pre-hold status so resume can restore it
+        data.setdefault("hold_prev_status", current)
+        data["status"] = "on_hold"
+        data["held_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    elif action == "resume":
+        if current != "on_hold":
+            return JsonResponse(
+                {"error": f"cannot resume from status {current!r}"}, status=409,
+            )
+        # Restore the prior status, defaulting to 'research' if not recorded
+        prev = data.pop("hold_prev_status", None) or "research"
+        data["status"] = prev
+        data["resumed_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    else:
+        # Auto-toggle
+        if current == "on_hold":
+            prev = data.pop("hold_prev_status", None) or "research"
+            data["status"] = prev
+            data["resumed_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+            action = "resume"
+        elif current in active_statuses:
+            data.setdefault("hold_prev_status", current)
+            data["status"] = "on_hold"
+            data["held_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+            action = "hold"
+        else:
+            return JsonResponse(
+                {"error": f"cannot toggle hold from status {current!r}"}, status=409,
+            )
+
+    try:
+        item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError as e:
+        return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
+
+    _invalidate_stage_cache()
+    log.info("mypipeline.toggle_hold slug=%s action=%s new_status=%s",
+             slug, action, data["status"])
+    return JsonResponse({"ok": True, "slug": slug, "action": action,
+                         "new_status": data["status"]})
 
 
 @login_required

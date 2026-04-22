@@ -29,6 +29,17 @@
   </ul>
 </section>
 
+<section data-bucket="on_hold">
+  <h3>On Hold ({{ stages.on_hold|length }})</h3>
+  <ul>
+    {% for it in stages.on_hold %}
+      {% include "mypipeline/_nav_item.html" with it=it stage_url="research" proposals_buttons=False reorderable=False is_locked=False %}
+    {% empty %}
+      <li class="mp-empty">None on hold.</li>
+    {% endfor %}
+  </ul>
+</section>
+
 <section data-bucket="proposals">
   <h3>Proposals ({{ stages.proposals|length }})</h3>
   <ul>

@@ -57,6 +57,20 @@
   .mp-nav li:hover .mp-delete-btn { opacity: 1; }
   .mp-nav .mp-delete-btn:hover { background: #FEE2E2; color: #DC2626;
                                  border-color: #FCA5A5; }
+  .mp-nav .mp-hold-btn { position: absolute; top: 6px; right: 34px;
+                         padding: 2px 8px; background: transparent;
+                         color: #6D6A63; border: 1px solid transparent;
+                         border-radius: 10px; font-size: 10px; font-weight: 600;
+                         cursor: pointer; line-height: 1.4; opacity: 0;
+                         transition: all .12s; white-space: nowrap; }
+  .mp-nav li:hover .mp-hold-btn { opacity: 1; }
+  .mp-nav .mp-hold-btn:hover { background: #FEF3C7; color: #B45309;
+                               border-color: #FDE68A; }
+  /* On-hold items: always show resume button (not just on hover) */
+  .mp-nav section[data-bucket="on_hold"] .mp-hold-btn { opacity: 1;
+                                                        background: #FEF3C7;
+                                                        color: #B45309;
+                                                        border-color: #FDE68A; }
   .mp-nav .mp-nav-title { font-size: 13px; font-weight: 600; line-height: 1.25;
                           color: #1E3A5F; display: inline-block; max-width: calc(100% - 30px);
                           vertical-align: top; }
@@ -587,7 +601,7 @@
     li.addEventListener('click', (e) => {
       // Don't trigger on clicks on controls inside the item (buttons, drag
       // handle, thumbnails, inputs, delete X).
-      if (e.target.closest('button, a, input, textarea, .mp-handle, .mp-delete-btn')) return;
+      if (e.target.closest('button, a, input, textarea, .mp-handle, .mp-delete-btn, .mp-hold-btn')) return;
       const url = li.dataset.detailUrl;
       if (!url) return;
       openDetailModal(url, li.dataset.slug, li.dataset.stage);
@@ -597,6 +611,33 @@
   // ═══════════════════════════════════════════════════════════════════
   // Navigator: delete un-researched
   // ═══════════════════════════════════════════════════════════════════
+
+  document.querySelectorAll('.mp-hold-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const slug = btn.dataset.slug;
+      const status = btn.dataset.status;
+      const url = btn.dataset.holdUrl;
+      const action = status === 'on_hold' ? 'resume' : 'hold';
+      btn.disabled = true;
+      try {
+        const r = await fetch(url, {
+          method: 'POST', headers: JSON_HEAD(),
+          body: JSON.stringify({ action }),
+        });
+        const d = await r.json();
+        if (!r.ok) {
+          alert(d.error || 'Hold/resume failed');
+          btn.disabled = false;
+          return;
+        }
+        window.location.reload();
+      } catch (err) {
+        alert('Hold/resume failed: ' + err);
+        btn.disabled = false;
+      }
+    });
+  });
 
   document.querySelectorAll('.mp-delete-btn').forEach(btn => {
     btn.addEventListener('click', async (e) => {
