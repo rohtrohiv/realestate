@@ -16,6 +16,7 @@ olympusproperty/local_logger.py
 db.sqlite3
 /media/
 /staticfiles/
+.cache/
 
 # VSCode
 .vscode/
