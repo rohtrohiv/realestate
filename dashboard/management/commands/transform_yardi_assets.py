@@ -27,11 +27,25 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import shutil
+import tempfile
+
+import openpyxl
 import xlrd
 import xlwt
 from django.core.management.base import BaseCommand, CommandError
 
 from dashboard.models import ManagementFeeCollected
+
+# Yardi property-code lookup source (the "current OnsiteID" column lives here).
+RMPI_XLSM = Path(
+    r"C:\Users\Administrator\OneDrive - Olympus Property\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm"
+)
+RMPI_SHEET = "RevenueManagementPropertyInfo"
+# Column indices in the RMPI sheet (0-based):
+RMPI_COL_PROPERTY_NUM = 0   # "Property #"
+RMPI_COL_NAME         = 2   # "Name"
+RMPI_COL_ONSITE_ID    = 3   # "OnsiteID" — the Yardi/current PMS code we want
 
 log = logging.getLogger(__name__)
 
@@ -156,6 +170,7 @@ class Command(BaseCommand):
 
         lookup = self._build_lookup()
         self.stdout.write(f"Loaded {len(lookup)} onesite_id -> property_code mappings")
+        pms_lookup = self._build_pms_lookup()
 
         skip_ids = opts["skip_onesite_ids"] or ["3626778"]
 
@@ -213,7 +228,7 @@ class Command(BaseCommand):
         wrote = 0
         skipped = 0
         for src in targets:
-            status = self._process_file(src, lookup, out_dir,
+            status = self._process_file(src, lookup, pms_lookup, out_dir,
                                         dry_run=opts["dry_run"],
                                         overwrite=opts["overwrite"])
             if status == "wrote":
@@ -238,17 +253,14 @@ class Command(BaseCommand):
         return out
 
     def _build_lookup(self) -> dict:
-        """Pick the MOST RECENT property_code per onesite_id (by report_date).
+        """{filename_onesite_id (str): (internal_property_code (int), name (str))}.
 
-        Properties occasionally get re-coded in the PMS over time. When that
-        happens, ManagementFeeCollected has rows with the old and new codes
-        for the same onesite_id. Picking the latest report_date's code gives
-        us the current/valid mapping.
-
-        Blank onesite_ids are ignored entirely.
+        Uses ManagementFeeCollected as the bridge from the legacy RealPage
+        onesite_id (embedded in source filenames) to Olympus's internal
+        property_code. Picks the MOST RECENT row per onesite_id (by
+        report_date) so recapped properties resolve to their CURRENT code,
+        not an old sold-off one. Blank onesite_ids are ignored.
         """
-        # Order by report_date ascending so the last-written entry in our
-        # dict is the latest. {onesite_id: (property_code, property_name)}
         out = {}
         for r in ManagementFeeCollected.objects.order_by("report_date").values(
             "onesite_id", "property_code", "property_name"
@@ -259,7 +271,50 @@ class Command(BaseCommand):
             out[oid] = (r["property_code"], r["property_name"])
         return out
 
-    def _process_file(self, src, lookup, out_dir, dry_run, overwrite):
+    def _build_pms_lookup(self) -> dict:
+        """{internal_property_code (int): (yardi_onsite_id (int), name (str))}.
+
+        Reads RevenueManagementPropertyInfo.xlsm to get the current Yardi
+        OnsiteID — this is the value we write to output col H. The sheet
+        is often open in Excel on the admin workstation, so we copy to
+        a temp path before reading to avoid WinError 13.
+        """
+        if not RMPI_XLSM.is_file():
+            raise CommandError(f"RMPI workbook not found: {RMPI_XLSM}")
+        # Copy to temp to dodge sharing violations
+        tmp = Path(tempfile.gettempdir()) / "rmpi_copy.xlsm"
+        try:
+            shutil.copy2(str(RMPI_XLSM), str(tmp))
+        except OSError as e:
+            raise CommandError(f"Failed copying RMPI workbook (is it open?): {e}")
+
+        wb = openpyxl.load_workbook(str(tmp), data_only=True, read_only=True)
+        if RMPI_SHEET not in wb.sheetnames:
+            raise CommandError(
+                f"Sheet {RMPI_SHEET!r} not found in {RMPI_XLSM.name}. "
+                f"Sheets: {wb.sheetnames}"
+            )
+        ws = wb[RMPI_SHEET]
+        out = {}
+        rows_seen = 0
+        for r in ws.iter_rows(min_row=2, values_only=True):
+            rows_seen += 1
+            prop_num = r[RMPI_COL_PROPERTY_NUM] if len(r) > RMPI_COL_PROPERTY_NUM else None
+            pms_id   = r[RMPI_COL_ONSITE_ID]    if len(r) > RMPI_COL_ONSITE_ID else None
+            name     = r[RMPI_COL_NAME]         if len(r) > RMPI_COL_NAME else ""
+            if prop_num is None or pms_id is None:
+                continue
+            try:
+                out[int(prop_num)] = (int(pms_id), str(name or "").strip())
+            except (TypeError, ValueError):
+                continue
+        self.stdout.write(
+            f"Loaded {len(out)} property_code -> OnsiteID mappings from RMPI "
+            f"(of {rows_seen} sheet rows)"
+        )
+        return out
+
+    def _process_file(self, src, lookup, pms_lookup, out_dir, dry_run, overwrite):
         m = FILENAME_RE.match(src.name)
         if not m:
             self.stdout.write(self.style.WARNING(f"SKIP (name mismatch): {src.name}"))
@@ -270,20 +325,29 @@ class Command(BaseCommand):
         lookup_hit = lookup.get(onesite_id)
         if not lookup_hit:
             self.stdout.write(self.style.ERROR(
-                f"SKIP (onesite_id {onesite_id} not in ManagementFeeCollected): {src.name}"
+                f"SKIP (onesite_id {onesite_id} not in ManagementFeeCollected — not a current property): {src.name}"
             ))
             return "skipped"
-        property_code, property_name_from_db = lookup_hit
-        if property_code is None or (isinstance(property_code, str) and not property_code.strip()):
-            self.stdout.write(self.style.ERROR(
-                f"SKIP (null/blank property_code for onesite_id {onesite_id}): {src.name}"
-            ))
-            return "skipped"
+        # Two-step lookup to get the YARDI OnsiteID (current PMS # — what
+        # goes in col H):
+        #   1. filename's OLD onesite_id -> ManagementFeeCollected -> property_code
+        #   2. property_code -> RMPI xlsm -> new OnsiteID (Yardi)
+        # The filename's embedded onesite_id is the legacy RealPage ID; Yardi
+        # uses different numbers.
+        property_code_internal, property_name_from_db = lookup_hit
         if property_name_from_db.strip().lower() != property_name_from_file.strip().lower():
             self.stdout.write(self.style.WARNING(
                 f"NAME MISMATCH: filename='{property_name_from_file}' "
                 f"vs DB='{property_name_from_db}'"
             ))
+
+        pms_hit = pms_lookup.get(property_code_internal)
+        if pms_hit is None:
+            self.stdout.write(self.style.ERROR(
+                f"SKIP (property_code {property_code_internal} not in RMPI): {src.name}"
+            ))
+            return "skipped"
+        yardi_onsite_id, rmpi_name = pms_hit
 
         wb = xlrd.open_workbook(str(src))
         sh = wb.sheets()[0]
@@ -323,7 +387,7 @@ class Command(BaseCommand):
                 ))
                 return "skipped"
 
-        rows = list(self._extract_rows(sh, property_name_from_file, property_code,
+        rows = list(self._extract_rows(sh, property_name_from_file, yardi_onsite_id,
                                        start_row=header_row_idx + 1))
 
         if dry_run:
@@ -345,7 +409,10 @@ class Command(BaseCommand):
         ))
         return "wrote"
 
-    def _extract_rows(self, sh, property_name, property_code, start_row):
+    def _extract_rows(self, sh, property_name, property_code_pms, start_row):
+        """property_code_pms is the OneSite PMS # (a.k.a. onesite_id) that
+        gets written to col H of the output. NOT the internal Olympus
+        property_code."""
         """Walk source rows from `start_row` down. Skip category-header rows
         (col[1] set, no asset/item). Emit one output row per data row with:
 
@@ -382,7 +449,9 @@ class Command(BaseCommand):
                 "model":         stringify_cell(cell(SRC_MODEL_COL)),
                 "serial_number": stringify_cell(cell(SRC_SERIAL_COL)),
                 "property_name": property_name,
-                "property_code": property_code,
+                # Write as string so xlwt produces a text cell (no ".0"
+                # coercion via Excel's float storage for numeric cells).
+                "property_code": str(property_code_pms),
                 "unit_num":      stringify_cell(cell(SRC_LOCATION_COL)),
                 "date_purchase": self._format_date(cell(SRC_DATE_COL), sh.book.datemode),
             }
