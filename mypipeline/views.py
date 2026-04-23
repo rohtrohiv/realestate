@@ -558,6 +558,58 @@ from workflow import actions as wf_actions
 
 
 @login_required
+@require_http_methods(["POST"])
+def add_feedback(request, stage, slug):
+    """Append a timestamped feedback note to <item_dir>/notes/review_feedback.md.
+
+    POST JSON: {"note": "..."}.
+    """
+    email = _require_owner(request)
+    if stage not in _ALLOWED_STAGES:
+        return JsonResponse({"error": "unknown stage"}, status=400)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    base = _STAGE_TO_DIR[stage].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        return JsonResponse({"error": "path escape"}, status=400)
+    if not item_dir.is_dir():
+        return JsonResponse({"error": "not found"}, status=404)
+
+    try:
+        payload = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    note = (payload.get("note") or "").strip()[:10000]
+    if not note:
+        return JsonResponse({"error": "note required"}, status=400)
+
+    notes_dir = item_dir / "notes"
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    feedback_path = notes_dir / "review_feedback.md"
+    ts = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    entry = f"\n---\n### {ts} — {email}\n\n{note}\n"
+    try:
+        with feedback_path.open("a", encoding="utf-8") as f:
+            if feedback_path.stat().st_size == 0:
+                f.write("# Review Feedback\n\n"
+                        "Timestamped notes from Theresa about this item. "
+                        "Claude reads this file when picking up the item.\n")
+            f.write(entry)
+    except OSError as e:
+        return JsonResponse({"error": f"write failed: {e}"}, status=500)
+
+    _invalidate_stage_cache()
+    log.info("mypipeline.add_feedback stage=%s slug=%s by=%s len=%d",
+             stage, slug, email, len(note))
+    return JsonResponse({"ok": True, "slug": slug, "stage": stage,
+                         "bytes": len(entry)})
+
+
+@login_required
 @require_http_methods(["GET"])
 def item_detail(request, stage, slug):
     """Return full item.json + README.md for a pipeline item.
@@ -593,12 +645,22 @@ def item_detail(request, stage, slug):
 
     notes = _list_note_files(item_dir)
 
+    # Load existing review feedback if present
+    feedback = ""
+    fb_path = item_dir / "notes" / "review_feedback.md"
+    if fb_path.is_file():
+        try:
+            feedback = fb_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+
     return JsonResponse({
         "slug": slug,
         "stage": stage,
         "item": item,
         "readme": readme,
         "notes": notes,
+        "feedback": feedback,
     })
 
 

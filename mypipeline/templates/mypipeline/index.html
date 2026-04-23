@@ -173,6 +173,33 @@
                                       cursor: pointer; border: 0; padding: 0; }
   .mp-detail-panel .mp-detail-loading { text-align: center; padding: 40px;
                                         color: #6D6A63; }
+  .mp-detail-panel .mp-detail-feedback { margin-top: 20px; padding-top: 14px;
+                                         border-top: 1px solid #E5E7EB; }
+  .mp-detail-panel .mp-detail-feedback h3 { font-size: 13px; color: #6D6A63;
+                                            text-transform: uppercase;
+                                            letter-spacing: .5px; margin: 0 0 8px 0; }
+  .mp-detail-panel .mp-feedback-history { background: #F9FAFB;
+                                          border: 1px solid #E5E7EB;
+                                          border-radius: 6px; padding: 10px 14px;
+                                          font-size: 12px; max-height: 200px;
+                                          overflow-y: auto; margin-bottom: 10px;
+                                          white-space: pre-wrap;
+                                          font-family: 'Consolas', monospace; }
+  .mp-detail-panel .mp-feedback-textarea { width: 100%; min-height: 80px;
+                                           padding: 8px 10px;
+                                           border: 1px solid #cfd8dc;
+                                           border-radius: 6px; font-size: 13px;
+                                           font-family: inherit;
+                                           box-sizing: border-box; }
+  .mp-detail-panel .mp-feedback-submit { margin-top: 8px;
+                                         background: #1E3A5F; color: #fff;
+                                         border: 0; border-radius: 6px;
+                                         padding: 8px 18px; font-size: 13px;
+                                         font-weight: 600; cursor: pointer; }
+  .mp-detail-panel .mp-feedback-submit:disabled { opacity: 0.5;
+                                                   cursor: not-allowed; }
+  .mp-detail-panel .mp-feedback-status { display: inline-block; margin-left: 10px;
+                                         font-size: 11px; color: #6D6A63; }
 </style>
 
 <div class="mp-layout">
@@ -601,18 +628,72 @@
           ? '<div class="mp-detail-notes"><h3>Attachments (' + d.notes.filter(n => n.is_image).length + ')</h3><div class="mp-thumb-strip">' + noteHtml + '</div></div>'
           : '';
 
+        const existingFeedback = d.feedback || '';
+        const feedbackBlock =
+          '<div class="mp-detail-feedback">' +
+            '<h3>Your feedback</h3>' +
+            (existingFeedback
+              ? '<div class="mp-feedback-history">' + escapeHtml(existingFeedback) + '</div>'
+              : '') +
+            '<textarea class="mp-feedback-textarea" id="mp-feedback-textarea-' + d.slug + '" ' +
+              'placeholder="Type a note to Claude about this item (changes to request, questions, etc.)&#10;Submit to append to notes/review_feedback.md"></textarea>' +
+            '<button type="button" class="mp-feedback-submit" ' +
+              'data-slug="' + escapeHtml(d.slug) + '" data-stage="' + escapeHtml(d.stage) + '">Save feedback</button>' +
+            '<span class="mp-feedback-status" id="mp-feedback-status-' + d.slug + '"></span>' +
+          '</div>';
+
         detailContent.innerHTML =
           '<button type="button" class="mp-detail-close" id="mp-detail-close-2" aria-label="Close">×</button>' +
           '<h2>' + escapeHtml(item.title || d.slug) + '</h2>' +
           '<div class="mp-detail-meta">' + metaBits.join(' ') + '</div>' +
           '<div class="mp-detail-body">' + renderMarkdownish(d.readme || '(no README)') + '</div>' +
-          notesBlock;
+          notesBlock +
+          feedbackBlock;
         const newClose = document.getElementById('mp-detail-close-2');
         if (newClose) newClose.addEventListener('click', () => detailOverlay.classList.remove('open'));
+
+        // Wire the feedback submit button
+        const submitBtn = detailContent.querySelector('.mp-feedback-submit');
+        if (submitBtn) {
+          submitBtn.addEventListener('click', async () => {
+            const slug = submitBtn.dataset.slug;
+            const stage = submitBtn.dataset.stage;
+            const ta = document.getElementById('mp-feedback-textarea-' + slug);
+            const statusSpan = document.getElementById('mp-feedback-status-' + slug);
+            const note = (ta && ta.value || '').trim();
+            if (!note) { if (statusSpan) statusSpan.textContent = 'Type a note first.'; return; }
+            submitBtn.disabled = true;
+            if (statusSpan) statusSpan.textContent = 'Saving…';
+            try {
+              const r = await fetch('/my-pipeline/feedback/' + encodeURIComponent(stage) + '/' + encodeURIComponent(slug) + '/', {
+                method: 'POST', headers: JSON_HEAD(),
+                body: JSON.stringify({ note }),
+              });
+              const resp = await r.json();
+              if (!r.ok) {
+                if (statusSpan) statusSpan.textContent = 'Failed: ' + (resp.error || 'unknown');
+                submitBtn.disabled = false;
+                return;
+              }
+              if (ta) ta.value = '';
+              if (statusSpan) statusSpan.textContent = 'Saved. Reload to see it in history.';
+              submitBtn.disabled = false;
+              // Re-fetch the detail so the feedback history updates inline
+              openDetailModal(li_detail_url(stage, slug), slug, stage);
+            } catch (err) {
+              if (statusSpan) statusSpan.textContent = 'Failed: ' + err;
+              submitBtn.disabled = false;
+            }
+          });
+        }
       })
       .catch(err => {
         detailContent.innerHTML = '<div class="mp-detail-loading">Failed to load: ' + escapeHtml(err.error || err.message || 'unknown error') + '</div>';
       });
+  }
+
+  function li_detail_url(stage, slug) {
+    return '/my-pipeline/item/' + encodeURIComponent(stage) + '/' + encodeURIComponent(slug) + '/';
   }
 
   // Click handler on all nav items with a data-detail-url
