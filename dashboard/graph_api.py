@@ -1347,3 +1347,136 @@ def create_project_full(name: str, description: str = '', system: str = '',
         notes=notes,
     )
     return result
+
+
+# ── Claude reply-loop helpers ─────────────────────────────────────────────────
+
+def get_message_body(user_email: str, message_id: str) -> dict | None:
+    """Fetch full message content (body HTML/text + metadata) for a single message.
+    Returns dict with keys: id, subject, from, received, body_html, body_text,
+    conversation_id, is_read. Returns None on failure."""
+    try:
+        m = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/messages/{message_id}',
+            {'$select': 'id,subject,from,toRecipients,receivedDateTime,body,conversationId,isRead'}
+        )
+        body = m.get('body') or {}
+        ctype = body.get('contentType', '')
+        content = body.get('content', '') or ''
+        return {
+            'id': m.get('id', ''),
+            'subject': m.get('subject', '') or '',
+            'from': (m.get('from') or {}).get('emailAddress', {}).get('address', ''),
+            'received': m.get('receivedDateTime', '') or '',
+            'body_html': content if ctype == 'html' else '',
+            'body_text': content if ctype == 'text' else '',
+            'conversation_id': m.get('conversationId', '') or '',
+            'is_read': bool(m.get('isRead', False)),
+        }
+    except Exception as e:
+        print(f'[Graph] get_message_body error: {e}')
+        return None
+
+
+def list_claude_replies_since(user_email: str, watermark_iso: str,
+                               folder_id: str = 'inbox',
+                               max_results: int = 500) -> list[dict]:
+    """List messages in a folder with receivedDateTime >= watermark.
+
+    Graph $filter does NOT support contains() on subject for messages
+    (returns 400), so caller must client-side filter by subject content.
+    Pages via @odata.nextLink up to max_results.
+    """
+    path = f'/users/{urllib.parse.quote(user_email)}/mailFolders/{folder_id}/messages'
+    params = {
+        '$filter': f'receivedDateTime ge {watermark_iso}',
+        '$orderby': 'receivedDateTime asc',
+        '$select': 'id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview',
+        '$top': 100,
+    }
+    out: list[dict] = []
+    try:
+        result = _graph(path, params)
+        while True:
+            for m in result.get('value', []):
+                out.append({
+                    'id': m.get('id', ''),
+                    'subject': m.get('subject', '') or '',
+                    'from': (m.get('from') or {}).get('emailAddress', {}).get('address', ''),
+                    'received': (m.get('receivedDateTime', '') or '')[:16].replace('T', ' '),
+                    'received_dt': m.get('receivedDateTime', '') or '',
+                    'is_read': bool(m.get('isRead', True)),
+                    'preview': (m.get('bodyPreview', '') or '')[:200],
+                })
+                if len(out) >= max_results:
+                    return out
+            next_link = result.get('@odata.nextLink')
+            if not next_link:
+                break
+            result = _graph(next_link)
+    except Exception as e:
+        print(f'[Graph] list_claude_replies_since error: {e}')
+    return out
+
+
+def claude_subject(kind: str, slug: str, topic: str) -> str:
+    """Canonical Claude→Theresa outbound subject format.
+
+    Matches the slug-extraction regex in claude_reply_poller so replies
+    to this subject are routable. Use this instead of manual formatting.
+
+    kind: 'Approval', 'Question', 'Blocker', 'Update', or 'Decision'.
+    """
+    return f'[Claude] {kind}: {slug} — {topic}'
+
+
+def create_inbox_rule(user_email: str, rule_name: str,
+                       subject_contains: list[str],
+                       move_to_folder_id: str,
+                       sequence: int = 1) -> dict | None:
+    """Create an Outlook inbox rule that auto-moves messages whose subject
+    contains any of the given strings to the destination folder.
+
+    Idempotent-safe wrapper: caller should check for existing rule first
+    (via list_inbox_rules) to avoid duplicates.
+    """
+    payload = {
+        'displayName': rule_name,
+        'sequence': sequence,
+        'isEnabled': True,
+        'conditions': {
+            'subjectContains': subject_contains,
+        },
+        'actions': {
+            'moveToFolder': move_to_folder_id,
+            'stopProcessingRules': True,
+        },
+    }
+    try:
+        result = _graph_post(
+            f'/users/{urllib.parse.quote(user_email)}/mailFolders/inbox/messageRules',
+            payload,
+        )
+        return {
+            'id': result.get('id', ''),
+            'name': result.get('displayName', rule_name),
+            'enabled': result.get('isEnabled', False),
+        }
+    except Exception as e:
+        print(f'[Graph] create_inbox_rule error: {e}')
+        return None
+
+
+def list_inbox_rules(user_email: str) -> list[dict]:
+    """List inbox rules for the user's mailbox."""
+    try:
+        result = _graph(f'/users/{urllib.parse.quote(user_email)}/mailFolders/inbox/messageRules')
+        return [{'id': r.get('id', ''),
+                 'name': r.get('displayName', ''),
+                 'enabled': r.get('isEnabled', False),
+                 'conditions': r.get('conditions', {}),
+                 'actions': r.get('actions', {})}
+                for r in result.get('value', [])]
+    except Exception as e:
+        print(f'[Graph] list_inbox_rules error: {e}')
+        return []
