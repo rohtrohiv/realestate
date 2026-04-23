@@ -14,7 +14,7 @@ django.setup()
 
 from django.conf import settings  # noqa: E402
 
-APPROVED = Path(r"Z:\app\Approved\yardi-asset-file-standardization-pipeline")
+APPROVED = Path(r"Z:\app\Approved\Done\yardi-asset-file-standardization-pipeline")
 REPORT_PATH = APPROVED / "notes" / "validation_report.md"
 COMMAND_PATH = Path(settings.BASE_DIR) / "dashboard" / "management" / "commands" / "transform_yardi_assets.py"
 
@@ -22,6 +22,8 @@ COMMAND_PATH = Path(settings.BASE_DIR) / "dashboard" / "management" / "commands"
 def build_prompt():
     report = REPORT_PATH.read_text(encoding="utf-8")
     command = COMMAND_PATH.read_text(encoding="utf-8")
+    # Dynamically count output files so the prompt doesn't go stale
+    output_count = len(list(Path(r"Z:\Assets for Yardi\Output").glob("Asset Search_*.xls")))
     # Read a snippet of one actual output file to give the reviewer real data
     import xlrd
     wb = xlrd.open_workbook(r"Z:\Assets for Yardi\Output\Asset Search_Olympus Midtown.xls")
@@ -44,8 +46,13 @@ OnesiteId and not Olympus's internal property_code. The lookup chain is
 filename onesite_id → ManagementFeeCollected → internal property_code →
 RMPI.xlsm → Yardi OnsiteID.
 
+**What's being delivered:** {output_count} output files (2 source files were empty —
+report headers only, no data rows — and were skipped; Tacara at Westover Hills
+IS INCLUDED per user's confirmation). Trust the numbers in the validation
+report below over any expectation from prior runs.
+
 **Your job:** read the validation report below and the command source,
-decide whether the 39 produced output files are correct for delivery,
+decide whether the {output_count} produced output files are correct for delivery,
 and flag any risk or gap. Be specific: cite filenames or row numbers
 when you flag something.
 

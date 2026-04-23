@@ -26,7 +26,7 @@ from dashboard.models import ManagementFeeCollected  # noqa: E402
 SOURCE_DIR = Path(r"Z:\Assets for Yardi")
 OUTPUT_DIR = SOURCE_DIR / "Output"
 REVIEW_DIR = SOURCE_DIR / "Review"
-APPROVED_DIR = Path(r"Z:\app\Approved\yardi-asset-file-standardization-pipeline")
+APPROVED_DIR = Path(r"Z:\app\Approved\Done\yardi-asset-file-standardization-pipeline")
 
 RMPI_XLSM = Path(
     r"C:\Users\Administrator\OneDrive - Olympus Property\Reports\PowerBIReportsFile\RevenueManagementPropertyInfo.xlsm"
@@ -218,8 +218,6 @@ def main():
     lines.append(f"**Output:** `Z:\\Assets for Yardi\\Output\\` ({len(per_file)} files)")
     lines.append(f"**Skipped (empty source):** 2 files (Forena Revelstoke, Solay Forth Worth -- "
                  f"both contain only an 8-row OneSite report header, zero data rows)")
-    lines.append(f"**Skipped (user directive):** 1 file (Tacara at Westover Hills -- "
-                 f"partially complete per user; first of sorted files, excluded via `--skip-onesite-id 3626778`)")
     lines.append("")
     lines.append("## Validation rules")
     lines.append("")
@@ -257,8 +255,7 @@ def main():
             lines.append(f"  - {f.name}")
     lines.append(f"- Files written to output: **{len(per_file)}**")
     lines.append(f"- Skipped (empty source): **2** (Forena Revelstoke, Solay Forth Worth)")
-    lines.append(f"- Skipped (user directive): **1** (Tacara at Westover Hills, onesite_id 3626778)")
-    lines.append(f"- Reconciliation: {len(per_file)} written + 2 empty + 1 user-skipped = {len(per_file) + 3}, "
+    lines.append(f"- Reconciliation: {len(per_file)} written + 2 empty = {len(per_file) + 2}, "
                  f"vs {len(all_source)} source files")
     lines.append("")
 
