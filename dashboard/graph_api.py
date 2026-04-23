@@ -1425,9 +1425,13 @@ def claude_subject(kind: str, slug: str, topic: str) -> str:
     Matches the slug-extraction regex in claude_reply_poller so replies
     to this subject are routable. Use this instead of manual formatting.
 
+    Token `[Claude Pipeline]` is distinctive enough for Theresa's Outlook
+    auto-move rule to target pipeline emails specifically without false
+    positives from incidental `[Claude]` mentions (changed 2026-04-23).
+
     kind: 'Approval', 'Question', 'Blocker', 'Update', or 'Decision'.
     """
-    return f'[Claude] {kind}: {slug} — {topic}'
+    return f'[Claude Pipeline] {kind}: {slug} — {topic}'
 
 
 def create_inbox_rule(user_email: str, rule_name: str,
