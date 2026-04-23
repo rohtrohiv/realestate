@@ -16,6 +16,6 @@ urlpatterns = [
     path("approve/<str:slug>/", views.approve_item, name="approve_item"),
     path("reject/<str:slug>/",  views.reject_item,  name="reject_item"),
     path("reorder/", views.reorder_un_researched, name="reorder"),
-    path("delete/<str:slug>/", views.delete_un_researched, name="delete_un_researched"),
+    path("delete/<str:stage>/<str:slug>/", views.delete_item, name="delete_item"),
     path("hold/<str:slug>/", views.toggle_hold, name="toggle_hold"),
 ]

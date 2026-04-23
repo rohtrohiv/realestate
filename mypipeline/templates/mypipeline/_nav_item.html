@@ -5,10 +5,18 @@
     {% if reorderable and not is_locked %}draggable="true" class="mp-draggable"{% elif is_locked %}class="mp-locked"{% endif %}>
   {% if reorderable %}
     <span class="mp-handle" title="{% if is_locked %}Locked — currently researching{% else %}Drag to reorder{% endif %}">{% if is_locked %}🔒{% else %}⋮⋮{% endif %}</span>
-    <button type="button" class="mp-delete-btn" title="Delete this item"
-            data-slug="{{ it.slug }}" data-title="{{ it.title }}"
-            data-delete-url="{% url 'mypipeline:delete_un_researched' it.slug %}">✕</button>
+    {% if not is_locked %}
+      <button type="button" class="mp-reorder-btn mp-reorder-up"
+              data-slug="{{ it.slug }}" title="Move up">▲</button>
+      <button type="button" class="mp-reorder-btn mp-reorder-down"
+              data-slug="{{ it.slug }}" title="Move down">▼</button>
+    {% endif %}
   {% endif %}
+  {# Delete button — visible on every nav row regardless of stage. #}
+  <button type="button" class="mp-delete-btn" title="Delete this item"
+          data-slug="{{ it.slug }}" data-stage="{{ stage_url }}" data-title="{{ it.title }}"
+          data-status="{{ it.status }}"
+          data-delete-url="{% url 'mypipeline:delete_item' stage_url it.slug %}">✕</button>
   {% comment %}Hold/resume button — visible on un-researched, in-review, and on-hold rows. Not shown on proposals, approved, or closed.{% endcomment %}
   {% if it.status == "research" or it.status == "on_hold" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" %}
     <button type="button" class="mp-hold-btn"

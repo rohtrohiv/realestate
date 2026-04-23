@@ -57,6 +57,16 @@
   .mp-nav li:hover .mp-delete-btn { opacity: 1; }
   .mp-nav .mp-delete-btn:hover { background: #FEE2E2; color: #DC2626;
                                  border-color: #FCA5A5; }
+  .mp-nav .mp-reorder-btn { display: inline-block; width: 18px; height: 16px;
+                            padding: 0; background: transparent; color: #9AA0A6;
+                            border: 1px solid transparent; border-radius: 3px;
+                            font-size: 9px; line-height: 14px; cursor: pointer;
+                            margin: 0 1px; vertical-align: top; opacity: 0;
+                            transition: all .12s; }
+  .mp-nav li:hover .mp-reorder-btn { opacity: 1; }
+  .mp-nav .mp-reorder-btn:hover { background: #EEF2FF; color: #1E3A5F;
+                                  border-color: #C7D2FE; }
+  .mp-nav .mp-reorder-btn:disabled { opacity: 0.3; cursor: not-allowed; }
   .mp-nav .mp-hold-btn { position: absolute; top: 6px; right: 34px;
                          padding: 2px 8px; background: transparent;
                          color: #6D6A63; border: 1px solid transparent;
@@ -248,13 +258,18 @@
       <li data-title="{{ it.title|lower }}" data-summary="{{ it.summary|lower }}"
           data-slug="{{ it.slug }}" data-stage="done"
           data-detail-url="{% url 'mypipeline:item_detail' 'done' it.slug %}"
-          style="cursor: pointer;">
+          style="cursor: pointer; position: relative;">
         <div class="mp-nav-title">{{ it.title }}</div>
         {% if it.summary %}<div class="mp-nav-summary">{{ it.summary }}</div>{% endif %}
         <div class="mp-nav-meta">
           <span>Closed {{ it.completed|default:it.created|slice:":10" }}</span>
           {% if it.notes %}<span>{{ it.notes|length }} file{{ it.notes|length|pluralize }}</span>{% endif %}
         </div>
+        <button type="button" class="mp-delete-btn" title="Delete this item"
+                data-slug="{{ it.slug }}" data-stage="done" data-title="{{ it.title }}"
+                data-status="{{ it.status }}"
+                data-delete-url="{% url 'mypipeline:delete_item' 'done' it.slug %}"
+                style="position:absolute; top:6px; right:6px; width:22px; height:22px; padding:0; background:transparent; color:#9AA0A6; border:1px solid transparent; border-radius:50%; font-size:12px; font-weight:600; cursor:pointer; line-height:1;">✕</button>
       </li>
       {% empty %}
       <li class="mp-empty">No closed items yet.</li>
@@ -701,7 +716,7 @@
     li.addEventListener('click', (e) => {
       // Don't trigger on clicks on controls inside the item (buttons, drag
       // handle, thumbnails, inputs, delete X).
-      if (e.target.closest('button, a, input, textarea, .mp-handle, .mp-delete-btn, .mp-hold-btn')) return;
+      if (e.target.closest('button, a, input, textarea, .mp-handle, .mp-delete-btn, .mp-hold-btn, .mp-reorder-btn')) return;
       const url = li.dataset.detailUrl;
       if (!url) return;
       openDetailModal(url, li.dataset.slug, li.dataset.stage);
@@ -743,10 +758,32 @@
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const slug = btn.dataset.slug;
+      const stage = btn.dataset.stage || 'research';
+      const status = btn.dataset.status || '';
       const title = btn.dataset.title || slug;
       const url = btn.dataset.deleteUrl;
       if (!url) return;
-      if (!confirm('Delete "' + title + '"?\n\nThis removes Z:\\app\\Research\\' + slug + '\\ permanently. This cannot be undone.')) return;
+
+      // Stage-aware confirmation to protect against accidental deletes of
+      // items with review / approval / execution history.
+      const stageLabel = {
+        research: 'Research',
+        proposals: 'Proposals (awaiting approval)',
+        approved: 'Approved (in-progress execution)',
+        done: 'Done (closed)',
+      }[stage] || stage;
+      let warn = '';
+      if (stage === 'proposals') {
+        warn = '\n\n⚠ This item is in Proposals and has completed AI review. Deleting discards the review history.';
+      } else if (stage === 'approved') {
+        warn = '\n\n⚠ This item is APPROVED and in-progress. Deleting discards the approval record (ledger rows in PipelineApprovalEvent are preserved).';
+      } else if (stage === 'done') {
+        warn = '\n\n⚠ This is a CLOSED item. Deleting removes the completed record from Z:\\app\\Approved\\Done\\.';
+      } else if (status && status !== 'research') {
+        warn = '\n\n⚠ Current status: ' + status + ' (AI review history will be lost).';
+      }
+
+      if (!confirm('Delete "' + title + '" from ' + stageLabel + '?' + warn + '\n\nThis is permanent.')) return;
       btn.disabled = true;
       try {
         const r = await fetch(url, { method: 'POST', headers: JSON_HEAD(), body: '{}' });
@@ -775,11 +812,45 @@
   });
 
   // ═══════════════════════════════════════════════════════════════════
-  // Navigator: drag-to-reorder on Un-researched
+  // Navigator: reorder Un-researched (drag-and-drop + up/down buttons)
   // ═══════════════════════════════════════════════════════════════════
 
   const sortableList = document.getElementById('mp-un-researched-list');
+
+  // Persist the current DOM order of sortableList to the server.
+  async function persistOrder() {
+    if (!sortableList) return true;
+    const order = Array.from(sortableList.querySelectorAll('li[data-slug]'))
+      .map(n => n.dataset.slug);
+    // Locked (top) must stay at position 0 — the server also enforces this.
+    const lockedLi = sortableList.querySelector('li.mp-locked');
+    if (lockedLi && order[0] !== lockedLi.dataset.slug) {
+      // Put locked back at top and bail
+      sortableList.insertBefore(lockedLi, sortableList.firstChild);
+      alert('The top item is locked (currently-researching) and cannot be moved.');
+      return false;
+    }
+    try {
+      const r = await fetch('/my-pipeline/reorder/', {
+        method: 'POST', headers: JSON_HEAD(),
+        body: JSON.stringify({ order }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        alert(d.error || 'Reorder failed');
+        window.location.reload();
+        return false;
+      }
+      return true;
+    } catch (err) {
+      alert('Reorder failed: ' + err);
+      window.location.reload();
+      return false;
+    }
+  }
+
   if (sortableList) {
+    // ---- Drag-and-drop ----
     let dragSrc = null;
 
     sortableList.querySelectorAll('li.mp-draggable').forEach(li => {
@@ -803,43 +874,45 @@
         e.preventDefault();
         li.classList.remove('mp-drag-over');
         if (!dragSrc || dragSrc === li) return;
-        // Don't allow dropping BEFORE the locked item (always at position 0)
-        const lockedLi = sortableList.querySelector('li.mp-locked');
-        const isDropBeforeLocked = lockedLi && (
-          li === lockedLi || li.compareDocumentPosition(lockedLi) & Node.DOCUMENT_POSITION_PRECEDING === 0
-        );
-        if (isDropBeforeLocked && li === lockedLi) {
+
+        // Use mouse Y vs target's midpoint to decide before/after:
+        // - top half  → insert BEFORE target  (dragged item lands above)
+        // - bottom half → insert AFTER target (dragged item lands below)
+        const rect = li.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+        if (e.clientY < midY) {
+          sortableList.insertBefore(dragSrc, li);
+        } else {
+          sortableList.insertBefore(dragSrc, li.nextSibling);
+        }
+        await persistOrder();
+      });
+    });
+
+    // ---- Up/Down button handlers (fallback + touch-friendly) ----
+    sortableList.querySelectorAll('.mp-reorder-up').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const li = btn.closest('li');
+        const prev = li.previousElementSibling;
+        // Can't move above locked
+        if (!prev || prev.classList.contains('mp-locked')) {
           alert('Cannot move above the locked (currently-researching) item.');
           return;
         }
-        // Visually move: insert dragSrc before `li`
-        sortableList.insertBefore(dragSrc, li);
-        // Collect new order (skip non-draggable rows like .mp-empty)
-        const order = Array.from(sortableList.querySelectorAll('li[data-slug]')).map(n => n.dataset.slug);
-        // Validate: locked must still be first
-        if (lockedLi && order[0] !== lockedLi.dataset.slug) {
-          // Rollback: put locked back at position 0
-          sortableList.insertBefore(lockedLi, sortableList.firstChild);
-          alert('The top item is locked (currently-researching) and cannot be moved.');
-          return;
-        }
-        // Persist
-        try {
-          const r = await fetch('/my-pipeline/reorder/', {
-            method: 'POST', headers: JSON_HEAD(),
-            body: JSON.stringify({ order }),
-          });
-          const d = await r.json();
-          if (!r.ok) {
-            alert(d.error || 'Reorder failed');
-            window.location.reload();
-            return;
-          }
-          // Success — no reload needed; DOM already shows new order.
-        } catch (err) {
-          alert('Reorder failed: ' + err);
-          window.location.reload();
-        }
+        sortableList.insertBefore(li, prev);
+        await persistOrder();
+      });
+    });
+
+    sortableList.querySelectorAll('.mp-reorder-down').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const li = btn.closest('li');
+        const next = li.nextElementSibling;
+        if (!next || !next.dataset.slug) return;  // at bottom or next is .mp-empty
+        sortableList.insertBefore(next, li);  // swap: move next above li
+        await persistOrder();
       });
     });
   }

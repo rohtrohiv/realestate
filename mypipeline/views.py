@@ -188,14 +188,18 @@ def _scan_stages() -> dict:
     approved  = _read_stage_folder("approved",  _STAGE_TO_DIR["approved"])
     closed    = _read_stage_folder("done",      _STAGE_TO_DIR["done"])
 
-    # Un-researched uses user-driven sort_key (fallback: created desc).
-    # Everything else: created desc (closed uses completed desc).
+    # Un-researched priority:
+    #   1. User-pinned items (have a PipelineItemOrder.sort_key) come first,
+    #      ordered by sort_key ascending (smaller = higher priority).
+    #   2. Everything else defaults to OLDEST-FIRST (FIFO by created date).
+    # To pin an item to the top, drag it up in the UI (writes a sort_key).
+    # Items with no explicit sort_key naturally sort by age.
     order_map = dict(PipelineItemOrder.objects.values_list("slug", "sort_key"))
-    DEFAULT_SORT_KEY = 1e12  # items with no explicit sort_key go to the bottom
+    DEFAULT_SORT_KEY = 1e12
     for it in un_researched:
         it["sort_key"] = order_map.get(it["slug"], DEFAULT_SORT_KEY)
     un_researched.sort(
-        key=lambda it: (it["sort_key"], -_sort_key_created(it["created"]).timestamp())
+        key=lambda it: (it["sort_key"], _sort_key_created(it["created"]).timestamp())
     )
 
     for bucket in (in_review, on_hold, proposals, approved):
@@ -873,24 +877,27 @@ def toggle_hold(request, slug):
 
 @login_required
 @require_http_methods(["POST"])
-def delete_un_researched(request, slug):
-    """Permanently delete an un-researched item (Research\\<slug>\\).
+def delete_item(request, stage, slug):
+    """Permanently delete a pipeline item from any stage.
 
-    Owner-gated; only allowed for items in Research/ with status=research
-    (i.e., un-researched — not yet submitted for review). Safer than
-    allowing delete on in-review / proposal / approved items which may
-    have AI review history attached.
+    Owner-gated. Deletes the item folder (including its notes/ and reviews/
+    subfolders) from whichever stage directory it lives in, plus the
+    PipelineItemOrder row if present.
 
-    Cleans up:
-      - Z:\\app\\Research\\<slug>\\ (rmtree)
-      - PipelineItemOrder(slug=slug) row
-      - Stage cache
+    PipelineApprovalEvent ledger rows for the slug are PRESERVED (audit
+    history; they don't occupy disk space and they don't reference the
+    item dir after deletion).
+
+    Stages accepted: {research, proposals, approved, done}. The caller
+    must match the actual location; passing the wrong stage yields 404.
     """
     _require_owner(request)
+    if stage not in _ALLOWED_STAGES:
+        return JsonResponse({"error": f"unknown stage {stage!r}"}, status=400)
     if not SLUG_RE.match(slug):
         return JsonResponse({"error": "invalid slug"}, status=400)
 
-    base = _STAGE_TO_DIR["research"].resolve()
+    base = _STAGE_TO_DIR[stage].resolve()
     item_dir = (base / slug).resolve()
     try:
         item_dir.relative_to(base)
@@ -899,16 +906,15 @@ def delete_un_researched(request, slug):
     if not item_dir.is_dir():
         return JsonResponse({"error": "not found"}, status=404)
 
-    # Confirm the item is actually un-researched
+    # Record a summary for the log before we delete
+    title_for_log = slug
+    status_for_log = ""
     try:
         data = json.loads((item_dir / "item.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
-    if data.get("status") != "research":
-        return JsonResponse(
-            {"error": f"can only delete un-researched items; this item is {data.get('status')!r}"},
-            status=409,
-        )
+        title_for_log = data.get("title") or slug
+        status_for_log = data.get("status") or ""
+    except (OSError, json.JSONDecodeError):
+        pass
 
     try:
         shutil.rmtree(str(item_dir))
@@ -917,8 +923,14 @@ def delete_un_researched(request, slug):
 
     PipelineItemOrder.objects.filter(slug=slug).delete()
     _invalidate_stage_cache()
-    log.info("mypipeline.delete_un_researched slug=%s title=%r", slug, data.get("title"))
-    return JsonResponse({"ok": True, "slug": slug, "title": data.get("title", slug)})
+    log.info(
+        "mypipeline.delete_item stage=%s slug=%s status_was=%s title=%r",
+        stage, slug, status_for_log, title_for_log,
+    )
+    return JsonResponse({
+        "ok": True, "slug": slug, "stage": stage,
+        "title": title_for_log, "status_was": status_for_log,
+    })
 
 
 @login_required
