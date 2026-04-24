@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Service Disruption — Olympus Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{
+      min-height:100vh;display:flex;align-items:center;justify-content:center;
+      background:#FDFCFA;color:#1D1B18;
+      font-family:'DM Sans',system-ui,sans-serif;font-size:14px;line-height:1.5;
+      -webkit-font-smoothing:antialiased;padding:2rem;
+    }
+    .panel{max-width:540px;width:100%}
+
+    /* ── Status banner ── */
+    .status-banner{
+      display:flex;align-items:center;gap:10px;
+      background:#1C2C4A;color:#F7FAFC;
+      padding:10px 16px;border-radius:8px 8px 0 0;
+      font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+    }
+    .status-banner .dot{
+      width:9px;height:9px;border-radius:50%;background:#D47820;
+      flex-shrink:0;animation:pulse 2s infinite;
+    }
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+    /* ── Main card ── */
+    .card{
+      background:#fff;border:1px solid #ECEAE5;border-top:none;
+      border-radius:0 0 14px 14px;
+      padding:2rem 2rem 1.75rem;
+      box-shadow:0 2px 8px rgba(0,0,0,.04);
+    }
+    h1{font-size:1.35rem;font-weight:700;color:#1C2C4A;margin-bottom:.35rem}
+    .subtitle{color:#6D6A63;margin-bottom:1.25rem;font-size:14.5px}
+
+    /* ── Detail rows ── */
+    .details{display:flex;flex-direction:column;gap:10px;margin-bottom:1.5rem}
+    .detail-row{
+      display:flex;align-items:flex-start;gap:10px;
+      background:#F9F8F5;border:1px solid #ECEAE5;border-radius:8px;
+      padding:12px 14px;
+    }
+    .detail-row .label{
+      flex-shrink:0;font-size:11px;font-weight:700;text-transform:uppercase;
+      letter-spacing:.06em;color:#1C2C4A;min-width:72px;padding-top:1px;
+    }
+    .detail-row .value{color:#6D6A63;font-size:13.5px}
+
+    /* ── Actions ── */
+    .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+    .btn{
+      display:inline-flex;align-items:center;gap:6px;
+      padding:9px 20px;border-radius:8px;font-weight:600;
+      font-size:13.5px;text-decoration:none;cursor:pointer;border:none;
+      font-family:inherit;transition:background .15s;
+    }
+    .btn-primary{background:#1C2C4A;color:#fff}
+    .btn-primary:hover{background:#273B56}
+    .auto-note{color:#A8A49D;font-size:12.5px;margin-left:auto}
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="status-banner">
+      <span class="dot"></span>
+      Unplanned Service Disruption
+    </div>
+    <div class="card">
+      <h1>We're experiencing database issues</h1>
+      <p class="subtitle">This is causing slowdowns and logins to fail. Our team is investigating.</p>
+
+      <div class="details">
+        <div class="detail-row">
+          <span class="label">Impact</span>
+          <span class="value">Dashboard pages may not load. Login attempts may time out.</span>
+        </div>
+        <div class="detail-row">
+          <span class="label">Status</span>
+          <span class="value">Investigating — the team has been notified and is working on a fix.</span>
+        </div>
+        <div class="detail-row">
+          <span class="label">Next step</span>
+          <span class="value">This page will automatically retry. No action is needed on your end.</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" onclick="location.reload()">Retry Now</button>
+        <span class="auto-note">Auto-retries in <span id="countdown">30</span>s</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    var remaining = 30;
+    var el = document.getElementById('countdown');
+    setInterval(function(){
+      remaining--;
+      if (remaining <= 0) { location.reload(); return; }
+      el.textContent = remaining;
+    }, 1000);
+  </script>
+</body>
+</html>

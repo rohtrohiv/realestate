@@ -1148,6 +1148,36 @@
       if (elapsed < IDLE_MS) { ping(); }
     }, HEARTBEAT_MS);
 
+    // ── Tab / browser close → server-side logout ─────────────────────────
+    // Uses a sessionStorage flag to distinguish navigation from tab close.
+    // sessionStorage is per-tab and survives same-origin navigations but is
+    // destroyed when the tab is closed — exactly the signal we need.
+    var TAB_ALIVE_KEY = 'oly_tab_alive';
+    var isNavigation = false;
+
+    // Mark this tab as alive on every page load
+    sessionStorage.setItem(TAB_ALIVE_KEY, '1');
+
+    // Flag in-app navigations so beforeunload knows not to log out
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest('a');
+      if (a && a.href && a.href.indexOf(location.origin) === 0) {
+        isNavigation = true;
+      }
+    });
+    document.addEventListener('submit', function () { isNavigation = true; });
+
+    window.addEventListener('beforeunload', function () {
+      if (isNavigation) {
+        // Same-site link click or form submit — not a tab close
+        isNavigation = false;
+        return;
+      }
+      // Actual tab / browser close — log out server-side
+      navigator.sendBeacon('/api/beacon-logout/');
+      localStorage.removeItem(LS_KEY);
+    });
+
   }());
   </script>
   {% endif %}
