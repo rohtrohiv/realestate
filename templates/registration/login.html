@@ -497,6 +497,11 @@
 </div>
 
 <script>
+  /* ── 0. Strip 'required' from hidden Django form fields ── */
+  document.querySelectorAll('.django-form-hidden [required]').forEach(function(el) {
+    el.removeAttribute('required');
+  });
+
   /* ── 1. Mouse parallax on orbs ── */
   (function() {
     var panel = document.getElementById('brand-panel');
@@ -531,7 +536,7 @@
 
   /* ── 3. Ctrl+Alt+D to toggle dev form with smooth slide ── */
   document.addEventListener('keydown', function(e) {
-    if (e.ctrlKey && e.altKey && (e.key === 'd' || e.key === 'D')) {
+    if (e.ctrlKey && e.altKey && e.code === 'KeyD') {
       e.preventDefault();
       var el = document.getElementById('dev-login');
       if (!el) return;
