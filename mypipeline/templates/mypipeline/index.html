@@ -233,6 +233,15 @@
     <label for="mp-problem">Problem</label>
     <textarea id="mp-problem" placeholder="Describe the problem. Olly can help — just ask.">{{ draft.problem }}</textarea>
 
+    <label for="mp-tester-name" style="margin-top:16px;">Tester (who QAs this after deploy-to-test)</label>
+    <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:8px;">
+      <input id="mp-tester-name" type="text" maxlength="120" placeholder="Name (e.g. Pratiksha Walgude)" />
+      <input id="mp-tester-email" type="email" maxlength="120" placeholder="email@olympusproperty.com" />
+    </div>
+    <div style="font-size:11px;color:#6D6A63;margin-top:4px;">
+      Optional at intake — their address gets auto-added to the reply-poller allowlist on promote so their QA email flows back in. If blank, Claude will ask before emailing the tester at handoff.
+    </div>
+
     <label>Attachments</label>
     <div id="mp-drop" class="mp-drop">Drop or paste (Ctrl+V) images / text / PDF here, or click to select. 10 MB each, 20 files max.</div>
     <div id="mp-files">
@@ -438,6 +447,10 @@
     const r = await fetch('/my-pipeline/promote/' + draftId + '/', {
       method: 'POST',
       headers: JSON_HEAD(),
+      body: JSON.stringify({
+        tester_name:  document.getElementById('mp-tester-name').value || '',
+        tester_email: document.getElementById('mp-tester-email').value || '',
+      }),
     });
     const d = await r.json();
     if (!r.ok) return alert(d.error || 'Promote failed');

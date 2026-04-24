@@ -49,7 +49,7 @@
     {% if it.status %}<span>{{ it.status }}</span>{% endif %}
   </div>
   {% if proposals_buttons %}
-    {# Branch preview (2026-04-24) — Theresa sees the planned branch BEFORE approving. #}
+    {# Branch preview + tester (2026-04-24) — Theresa sees planned branch AND QA owner BEFORE approving. #}
     {% if it.target_branch %}
       <div class="mp-branch-preview" style="margin-top:6px;padding:6px 10px;background:#F0F9FF;border-left:3px solid #3B7DD8;border-radius:4px;font-size:11px;color:#1E3A5F;">
         <span style="font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Branch:</span>
@@ -57,6 +57,14 @@
         {% if it.base_branch %}<span style="color:#6D6A63;"> · from </span><code style="font-size:11px;color:#1E3A5F;">{{ it.base_branch }}</code>{% endif %}
       </div>
     {% endif %}
+    <div class="mp-branch-preview" style="margin-top:4px;padding:6px 10px;border-left:3px solid {% if it.tester_email %}#22915A{% else %}#D47820{% endif %};background:{% if it.tester_email %}#F0FDF4{% else %}#FFFBEB{% endif %};border-radius:4px;font-size:11px;color:#1E3A5F;">
+      <span style="font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Tester:</span>
+      {% if it.tester_email %}
+        {{ it.tester_name|default:it.tester_email }} <code style="font-size:11px;color:#6D6A63;">&lt;{{ it.tester_email }}&gt;</code>
+      {% else %}
+        <span style="color:#B45309;">not set — Claude will ask before QA handoff</span>
+      {% endif %}
+    </div>
     <div class="mp-actions-row">
       <button type="button" class="mp-approve"
               data-slug="{{ it.slug }}" data-title="{{ it.title }}"

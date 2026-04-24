@@ -14,6 +14,11 @@ class PipelineDraft(models.Model):
     title = models.CharField(max_length=200, blank=True, default="")
     job_type = models.CharField(max_length=20, choices=JOB_TYPE_CHOICES, default="fix")
     problem = models.TextField(blank=True, default="")
+    # Tester (name + email) captured at promote-time rather than as DB
+    # columns — adding columns here would require a shared-schema DDL the
+    # app lacks permissions for. The intake form posts the tester fields
+    # into the promote() endpoint, which writes them straight to item.json
+    # (see feedback_per_item_tester memory, 2026-04-24).
     created_ts = models.DateTimeField(auto_now_add=True)
     updated_ts = models.DateTimeField(auto_now=True)
     promoted_to_slug = models.CharField(max_length=80, null=True, blank=True, db_index=True)

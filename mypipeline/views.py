@@ -152,6 +152,11 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             # if item.json doesn't pin them yet (older items).
             "target_branch":     data.get("target_branch") or f"feature/{data.get('slug') or entry.name}",
             "base_branch":       data.get("base_branch") or "feature/ui-improvements",
+            # Per-item tester (name + email) — populated from intake or
+            # asked by Claude before handoff. Visible on Proposals +
+            # Approved cards so Theresa always sees who'll QA the work.
+            "tester_name":       (data.get("tester") or {}).get("name", ""),
+            "tester_email":      (data.get("tester") or {}).get("email", ""),
         })
     return items
 
@@ -476,6 +481,16 @@ def promote(request, draft_id):
             {"error": "Title and problem are required before promoting."}, status=400
         )
 
+    # Tester fields ride the promote body (form asks for them at intake per
+    # feedback_per_item_tester memory, 2026-04-24). Optional — empty strings
+    # are acceptable; Claude will ask before handoff if still blank.
+    try:
+        payload = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        payload = {}
+    tester_name  = (payload.get("tester_name") or "").strip()[:120]
+    tester_email = (payload.get("tester_email") or "").strip()[:120]
+
     # Write to a temporary staging subfolder first; atomic rename to the final
     # slug only after every file lands. Minimises the partial-failure window.
     research_dir = WORKFLOW_ROOT / "Research"
@@ -500,6 +515,12 @@ def promote(request, draft_id):
         "created": now_iso,
         "status": "research",
         "owner": "claude",
+        "target_branch": f"feature/{slug}",
+        "base_branch":   "feature/ui-improvements",
+        "tester": {
+            "name":  tester_name,
+            "email": tester_email,
+        },
         "reviewers": {
             "gpt":    {"verdict": None, "ts": None, "model": None},
             "claude": {"verdict": None, "ts": None, "model": None},
