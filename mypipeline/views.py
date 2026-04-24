@@ -146,6 +146,12 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "notes":             notes,
             "image_count":       image_count,
             "extra_image_count": max(0, image_count - 3),
+            # Branch-preview fields (2026-04-24): Theresa needs to see
+            # what branch the work will land on BEFORE approving.
+            # Default to feature/<slug> cut from feature/ui-improvements
+            # if item.json doesn't pin them yet (older items).
+            "target_branch":     data.get("target_branch") or f"feature/{data.get('slug') or entry.name}",
+            "base_branch":       data.get("base_branch") or "feature/ui-improvements",
         })
     return items
 

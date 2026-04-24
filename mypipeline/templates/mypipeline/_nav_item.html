@@ -49,6 +49,14 @@
     {% if it.status %}<span>{{ it.status }}</span>{% endif %}
   </div>
   {% if proposals_buttons %}
+    {# Branch preview (2026-04-24) — Theresa sees the planned branch BEFORE approving. #}
+    {% if it.target_branch %}
+      <div class="mp-branch-preview" style="margin-top:6px;padding:6px 10px;background:#F0F9FF;border-left:3px solid #3B7DD8;border-radius:4px;font-size:11px;color:#1E3A5F;">
+        <span style="font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.06em;">Branch:</span>
+        <code style="font-size:11px;color:#1E3A5F;">{{ it.target_branch }}</code>
+        {% if it.base_branch %}<span style="color:#6D6A63;"> · from </span><code style="font-size:11px;color:#1E3A5F;">{{ it.base_branch }}</code>{% endif %}
+      </div>
+    {% endif %}
     <div class="mp-actions-row">
       <button type="button" class="mp-approve"
               data-slug="{{ it.slug }}" data-title="{{ it.title }}"
