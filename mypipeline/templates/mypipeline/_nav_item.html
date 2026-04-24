@@ -66,6 +66,11 @@
       {% endif %}
     </div>
     <div class="mp-actions-row">
+      <button type="button" class="mp-view-readme"
+              style="background:#1E3A5F;color:#fff;border:0;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;"
+              data-slug="{{ it.slug }}" data-stage="{{ stage_url }}"
+              data-detail-url="{% url 'mypipeline:item_detail' stage_url it.slug %}"
+              title="Open full README in a modal">📄 View</button>
       <button type="button" class="mp-approve"
               data-slug="{{ it.slug }}" data-title="{{ it.title }}"
               data-approve-url="{% url 'mypipeline:approve_item' it.slug %}">Approve</button>

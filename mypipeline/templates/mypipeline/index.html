@@ -725,7 +725,7 @@
   }
 
   // Click handler on all nav items with a data-detail-url
-  document.querySelectorAll('[data-detail-url]').forEach(li => {
+  document.querySelectorAll('li[data-detail-url]').forEach(li => {
     li.addEventListener('click', (e) => {
       // Don't trigger on clicks on controls inside the item (buttons, drag
       // handle, thumbnails, inputs, delete X).
@@ -733,6 +733,14 @@
       const url = li.dataset.detailUrl;
       if (!url) return;
       openDetailModal(url, li.dataset.slug, li.dataset.stage);
+    });
+  });
+
+  // Explicit "View" button on Proposals rows — same modal, discoverable entry point.
+  document.querySelectorAll('button.mp-view-readme[data-detail-url]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openDetailModal(btn.dataset.detailUrl, btn.dataset.slug, btn.dataset.stage);
     });
   });
 
