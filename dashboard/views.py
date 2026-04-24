@@ -30534,8 +30534,8 @@ def _build_revenue_occupancy_forecast(as_of_date=None):
 				return {}
 			total_units = int(row[0])
 			occupied_now = int(row[1])
-			avg_eff_rent = float(row[2])
-			avg_mkt_rent = float(row[3])
+			avg_eff_rent = float(row[2]) if row[2] is not None else 0.0
+			avg_mkt_rent = float(row[3]) if row[3] is not None else avg_eff_rent
 		first_of_next = date(today.year, today.month + 1, 1) if today.month < 12 else date(today.year + 1, 1, 1)
 		_end_m = first_of_next.month + 6
 		_end_y = first_of_next.year
