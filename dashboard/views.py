@@ -32,6 +32,8 @@ from .page_registry import register_page
 
 GRAPH_GROUP_CACHE_PREFIX = "graph_group_name:"
 GRAPH_GROUP_CACHE_SECONDS = 3600
+GRAPH_GROUP_NEGATIVE_CACHE_SECONDS = 86400  # Cache 404 (deleted) groups for 24 hours
+GRAPH_GROUP_NEGATIVE_SENTINEL = "__NOT_FOUND__"
 GRAPH_BATCH_ENDPOINT = "https://graph.microsoft.com/v1.0/$batch"
 GRAPH_BATCH_MAX = 20  # Microsoft Graph $batch limit per request
 
@@ -127,6 +129,8 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache:
 			cache_key = f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}"
 			cached = _local_cache.get(cache_key)
 			if cached is not None:
+				if cached == GRAPH_GROUP_NEGATIVE_SENTINEL:
+					continue  # Known 404 — skip without adding to resolved
 				resolved[group_id] = cached
 				continue
 		remaining.append(group_id)
@@ -188,15 +192,24 @@ def _fetch_graph_group_names(graph_token: str, group_ids: List[str], skip_cache:
 			group_id = response.get("id")
 			if not group_id:
 				continue
-			if response.get("status") == 200:
+			status = response.get("status")
+			if status == 200:
 				display_name = response.get("body", {}).get("displayName")
 				if display_name:
 					resolved[group_id] = display_name
 					_local_cache.set(f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}", display_name, GRAPH_GROUP_CACHE_SECONDS)
+			elif status == 404:
+				# Deleted/orphaned group — cache negative result to avoid re-querying
+				_local_cache.set(
+					f"{GRAPH_GROUP_CACHE_PREFIX}{group_id}",
+					GRAPH_GROUP_NEGATIVE_SENTINEL,
+					GRAPH_GROUP_NEGATIVE_CACHE_SECONDS,
+				)
+				logger.info("Graph group %s returned 404 — negative-cached for 24h", group_id)
 			else:
 				logger.warning(
 					"Graph batch item failed for %s | status=%s",
-					group_id, response.get("status"),
+					group_id, status,
 				)
 
 	# ── Persist newly resolved names to DB cache ──
@@ -575,72 +588,51 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
     request.sso_groups = sso_groups
     request.sso_profile = sso_profile
 
-    group_display_names: Dict[str, str] = {}
+    # ── Group name resolution ──
+    # Names are resolved ONCE at login (see signals.py) and stored in
+    # session['sso_group_names'].  Normal page loads just read the session.
+    # Only an explicit refresh_graph=True re-calls the Graph API.
+
     session_group_names: Dict[str, str] = {}
     if session:
         session_group_names = session.get('sso_group_names') or {}
-        for group_id in sso_groups:
-            cached_name = session_group_names.get(group_id)
-            if cached_name:
-                group_display_names[group_id] = cached_name
 
-    session_tokens = session.get('sso_adfs') if session else {}
-    access_token = (session_tokens or {}).get('access_token')
+    group_display_names: Dict[str, str] = {
+        g: session_group_names.get(g, g) for g in sso_groups if g
+    }
 
-    unresolved_groups = [g for g in sso_groups if g and g not in group_display_names]
+    if refresh_graph:
+        # Explicit refresh requested — call Graph API to re-resolve all groups
+        session_tokens = session.get('sso_adfs') if session else {}
+        access_token = (session_tokens or {}).get('access_token')
+        if AdfsBaseBackend and access_token:
+            try:
+                backend = AdfsBaseBackend()
+                from django_auth_adfs.config import provider_config
+                if not getattr(provider_config, 'token_endpoint', None):
+                    logger.warning("ADFS provider config not ready — skipping OBO token exchange")
+                    raise RuntimeError("provider_config.token_endpoint is None")
+                graph_token = backend.get_obo_access_token(access_token)
+                if graph_token:
+                    resolved = _fetch_graph_group_names(graph_token, [g for g in sso_groups if g], skip_cache=True)
+                    if resolved:
+                        logger.info("Refreshed %s group display names via Microsoft Graph", len(resolved))
+                        group_display_names.update(resolved)
+            except PermissionDenied:
+                logger.warning(
+                    "Graph access denied for user %s when refreshing groups",
+                    getattr(getattr(request, 'user', None), 'username', None),
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected error refreshing Graph group names for user %s",
+                    getattr(getattr(request, 'user', None), 'username', None),
+                )
 
-    # If session already has ALL groups resolved, skip the Graph API call entirely.
-    # The names were resolved during SSO login and cached in the session — no need
-    # to hit Graph on every page load.
-    all_cached = all(
-        session_group_names.get(g) and session_group_names[g] != g
-        for g in sso_groups if g
-    )
-    if all_cached and not refresh_graph:
-        # All group names already resolved in session — use them directly
-        group_display_names = {g: session_group_names[g] for g in sso_groups if g}
-        unresolved_groups = []
-    elif refresh_graph:
-        unresolved_groups = [g for g in sso_groups if g]
-        # Keep session_group_names as fallback; only clear if Graph succeeds
-        group_display_names = {}
+        if session is not None:
+            session['sso_group_names'] = group_display_names
 
-    graph_succeeded = False
-    if AdfsBaseBackend and access_token and unresolved_groups:
-        try:
-            backend = AdfsBaseBackend()
-            graph_token = backend.get_obo_access_token(access_token)
-            if graph_token:
-                resolved = _fetch_graph_group_names(graph_token, unresolved_groups, skip_cache=refresh_graph)
-                if resolved:
-                    print(f"Resolved group names for user {getattr(request, 'user', None)}: {resolved}")
-                    logger.info("Resolved %s group display names via Microsoft Graph", len(resolved))
-                    group_display_names.update(resolved)
-                    graph_succeeded = True
-        except PermissionDenied:
-            logger.warning(
-                "Graph access denied for user %s when resolving groups",
-                getattr(getattr(request, 'user', None), 'username', None),
-            )
-        except Exception:
-            logger.exception(
-                "Unexpected error resolving Graph group names for user %s",
-                getattr(getattr(request, 'user', None), 'username', None),
-            )
-
-    # If Graph failed during a refresh, fall back to session-cached names
-    # so we never lose previously resolved group names.
-    if refresh_graph and not graph_succeeded and session_group_names:
-        for gid in sso_groups:
-            if gid not in group_display_names and gid in session_group_names:
-                group_display_names[gid] = session_group_names[gid]
-
-    if session is not None:
-        combined_group_names = dict(session_group_names)
-        combined_group_names.update(group_display_names)
-        session['sso_group_names'] = combined_group_names
-
-    request.sso_group_names = {g: group_display_names.get(g) or g for g in sso_groups}
+    request.sso_group_names = group_display_names
     request._sso_context_resolved = True
 
     return {
@@ -46114,6 +46106,20 @@ def session_keepalive(request):
 	request.session['last_activity'] = now_ts
 	timeout = getattr(_settings, 'IDLE_SESSION_TIMEOUT', 1800)
 	return JsonResponse({'status': 'ok', 'timeout': timeout})
+
+
+@csrf_exempt
+def beacon_logout(request):
+	"""
+	CSRF-exempt logout endpoint called by navigator.sendBeacon() when the
+	browser tab or window is closed.  sendBeacon fires a keep-alive POST
+	that cannot carry the CSRF token header, so we exempt it.
+	Only acts when there is an existing authenticated session.
+	"""
+	if request.method == 'POST' and request.user.is_authenticated:
+		from django.contrib.auth import logout
+		logout(request)
+	return HttpResponse(status=204)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
