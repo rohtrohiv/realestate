@@ -31021,54 +31021,76 @@ def overview_page(request):
 			print(f'[OVERVIEW] Current month revenue from ISA failed: {_rev_exc}')
 	total_revenue_m = round(total_revenue / 1_000_000, 2) if total_revenue else 0
 
-	# ── YoY Revenue: use the same property set shown on the page vs prior year ──
-	# Uses recap mapping so recapped properties compare correctly (old code → new code)
+	# ── YoY Revenue: KPI-snapshot methodology on BOTH sides (2026-04-24).
+	# Headline `total_revenue` is unchanged (may still use ISA when MTD) — but
+	# the YoY pill is powered by KPI totals at a single resolved effective month
+	# so methodology matches across current/prior. MTD fallback: last complete
+	# KPI month on both sides. Stale guard: suppress YoY if effective month is
+	# >62 days behind the reference date (pipeline stale).
+	# Uses recap mapping so recapped properties compare correctly (old code → new code).
 	_rev_yoy = None
 	try:
-		if latest_kpi_date and total_revenue:
-			_rev_py_date_target = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
-			# Find actual prior year KPI month
-			_rev_py_date = (
+		if latest_kpi_date:
+			# Resolve effective KPI month for revenue (handles MTD before BI refresh).
+			_rev_eff_curr = (
 				kpi_qs.filter(
-					enddateofmonth__year=_rev_py_date_target.year,
-					enddateofmonth__month=_rev_py_date_target.month,
+					enddateofmonth__lte=latest_kpi_date,
 					total_rental_income__isnull=False,
 				).aggregate(latest=Max('enddateofmonth'))
 			)['latest']
-			if _rev_py_date:
-				# Use the SAME property set as the page: current_kpi properties
-				_rev_curr_props = set(
-					current_kpi.values_list('property_number', flat=True).distinct()
-				)
-				# Build lookup including recap-mapped old codes → current codes
-				_rev_reverse_recap = {}
-				for _old, _new in _recap_map.items():
-					_rev_reverse_recap[_new] = _old
-				# For prior year query, include both current codes and their old recap codes
-				_rev_py_codes = set(_rev_curr_props)
-				for _cp in _rev_curr_props:
-					if _cp in _rev_reverse_recap:
-						_rev_py_codes.add(_rev_reverse_recap[_cp])
-				if _rev_py_codes:
-					_rev_py_total = (
-						kpi_qs.filter(
-							enddateofmonth=_rev_py_date,
-							property_number__in=_rev_py_codes,
-							total_rental_income__isnull=False,
-						).aggregate(total=Sum('total_rental_income'))
-					)['total'] or 0
-					if _rev_py_total > 0:
-						_rev_yoy_pct = round((total_revenue - _rev_py_total) / _rev_py_total * 100, 1)
-						_rev_curr_str = f"${total_revenue_m}M"
-						_rev_py_m = round(_rev_py_total / 1_000_000, 2)
-						_rev_py_str = f"${_rev_py_m}M"
-						_rev_yoy = {
-							'pct': abs(_rev_yoy_pct),
-							'up': _rev_yoy_pct >= 0,
-							'curr': _rev_curr_str,
-							'prior': _rev_py_str,
-							'curr_props': total_properties,
-						}
+			# Stale-pipeline guard — 62 days ≈ 2 months per README §2d policy.
+			if _rev_eff_curr is not None and (latest_kpi_date - _rev_eff_curr).days <= 62:
+				_rev_py_target = _rev_eff_curr.replace(year=_rev_eff_curr.year - 1)
+				_rev_py_date = (
+					kpi_qs.filter(
+						enddateofmonth__year=_rev_py_target.year,
+						enddateofmonth__month=_rev_py_target.month,
+						total_rental_income__isnull=False,
+					).aggregate(latest=Max('enddateofmonth'))
+				)['latest']
+				if _rev_py_date:
+					# Use the SAME property set as the page: current_kpi properties
+					_rev_curr_props = set(
+						current_kpi.values_list('property_number', flat=True).distinct()
+					)
+					# Build lookup including recap-mapped old codes → current codes
+					_rev_reverse_recap = {}
+					for _old, _new in _recap_map.items():
+						_rev_reverse_recap[_new] = _old
+					# For prior year query, include both current codes and their old recap codes
+					_rev_py_codes = set(_rev_curr_props)
+					for _cp in _rev_curr_props:
+						if _cp in _rev_reverse_recap:
+							_rev_py_codes.add(_rev_reverse_recap[_cp])
+					if _rev_py_codes:
+						# KPI-snapshot CURRENT-side total — what drives the YoY numerator.
+						# (Different from total_revenue, which may use ISA for MTD headlines.)
+						_rev_curr_kpi_total = (
+							kpi_qs.filter(
+								enddateofmonth=_rev_eff_curr,
+								property_number__in=_rev_py_codes,
+								total_rental_income__isnull=False,
+							).aggregate(total=Sum('total_rental_income'))
+						)['total'] or 0
+						_rev_py_total = (
+							kpi_qs.filter(
+								enddateofmonth=_rev_py_date,
+								property_number__in=_rev_py_codes,
+								total_rental_income__isnull=False,
+							).aggregate(total=Sum('total_rental_income'))
+						)['total'] or 0
+						if _rev_py_total > 0 and _rev_curr_kpi_total > 0:
+							_rev_yoy_pct = round((float(_rev_curr_kpi_total) - float(_rev_py_total)) / float(_rev_py_total) * 100, 1)
+							# Display "Current/Prior" tooltip using KPI values (what YoY is actually comparing).
+							_rev_curr_m = round(float(_rev_curr_kpi_total) / 1_000_000, 2)
+							_rev_py_m = round(float(_rev_py_total) / 1_000_000, 2)
+							_rev_yoy = {
+								'pct': abs(_rev_yoy_pct),
+								'up': _rev_yoy_pct >= 0,
+								'curr': f"${_rev_curr_m}M",
+								'prior': f"${_rev_py_m}M",
+								'curr_props': total_properties,
+							}
 	except Exception as _rev_yoy_exc:
 		print(f'[OVERVIEW] YoY revenue failed: {_rev_yoy_exc}')
 
@@ -31119,46 +31141,61 @@ def overview_page(request):
 				print(f'[OVERVIEW] Current month expense from ISA failed: {_exp_exc}')
 		total_expense_m = round(total_expense / 1_000_000, 2) if total_expense else 0
 
-		if latest_kpi_date and total_expense:
-			_exp_py_date_target = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
-			_exp_py_date = (
+		# YoY Expense uses KPI-snapshot methodology on BOTH sides (2026-04-24).
+		# Same pattern as YoY Revenue — resolve effective month, guard 62-day stale.
+		if latest_kpi_date:
+			_exp_eff_curr = (
 				kpi_qs.filter(
-					enddateofmonth__year=_exp_py_date_target.year,
-					enddateofmonth__month=_exp_py_date_target.month,
+					enddateofmonth__lte=latest_kpi_date,
 					total_operating_expense__isnull=False,
 				).aggregate(latest=Max('enddateofmonth'))
 			)['latest']
-			if _exp_py_date:
-				_exp_curr_props = set(
-					current_kpi.values_list('property_number', flat=True).distinct()
-				)
-				_exp_reverse_recap = {}
-				for _old, _new in _recap_map.items():
-					_exp_reverse_recap[_new] = _old
-				_exp_py_codes = set(_exp_curr_props)
-				for _cp in _exp_curr_props:
-					if _cp in _exp_reverse_recap:
-						_exp_py_codes.add(_exp_reverse_recap[_cp])
-				if _exp_py_codes:
-					_exp_py_total = (
-						kpi_qs.filter(
-							enddateofmonth=_exp_py_date,
-							property_number__in=_exp_py_codes,
-							total_operating_expense__isnull=False,
-						).aggregate(total=Sum('total_operating_expense'))
-					)['total'] or 0
-					if _exp_py_total > 0:
-						_exp_yoy_pct = round((total_expense - _exp_py_total) / _exp_py_total * 100, 1)
-						_exp_curr_str = f"${total_expense_m}M"
-						_exp_py_m = round(_exp_py_total / 1_000_000, 2)
-						_exp_py_str = f"${_exp_py_m}M"
-						_exp_yoy = {
-							'pct': abs(_exp_yoy_pct),
-							'up': _exp_yoy_pct >= 0,
-							'curr': _exp_curr_str,
-							'prior': _exp_py_str,
-							'curr_props': total_properties,
-						}
+			if _exp_eff_curr is not None and (latest_kpi_date - _exp_eff_curr).days <= 62:
+				_exp_py_target = _exp_eff_curr.replace(year=_exp_eff_curr.year - 1)
+				_exp_py_date = (
+					kpi_qs.filter(
+						enddateofmonth__year=_exp_py_target.year,
+						enddateofmonth__month=_exp_py_target.month,
+						total_operating_expense__isnull=False,
+					).aggregate(latest=Max('enddateofmonth'))
+				)['latest']
+				if _exp_py_date:
+					_exp_curr_props = set(
+						current_kpi.values_list('property_number', flat=True).distinct()
+					)
+					_exp_reverse_recap = {}
+					for _old, _new in _recap_map.items():
+						_exp_reverse_recap[_new] = _old
+					_exp_py_codes = set(_exp_curr_props)
+					for _cp in _exp_curr_props:
+						if _cp in _exp_reverse_recap:
+							_exp_py_codes.add(_exp_reverse_recap[_cp])
+					if _exp_py_codes:
+						_exp_curr_kpi_total = (
+							kpi_qs.filter(
+								enddateofmonth=_exp_eff_curr,
+								property_number__in=_exp_py_codes,
+								total_operating_expense__isnull=False,
+							).aggregate(total=Sum('total_operating_expense'))
+						)['total'] or 0
+						_exp_py_total = (
+							kpi_qs.filter(
+								enddateofmonth=_exp_py_date,
+								property_number__in=_exp_py_codes,
+								total_operating_expense__isnull=False,
+							).aggregate(total=Sum('total_operating_expense'))
+						)['total'] or 0
+						if _exp_py_total > 0 and _exp_curr_kpi_total > 0:
+							_exp_yoy_pct = round((float(_exp_curr_kpi_total) - float(_exp_py_total)) / float(_exp_py_total) * 100, 1)
+							_exp_curr_m = round(float(_exp_curr_kpi_total) / 1_000_000, 2)
+							_exp_py_m = round(float(_exp_py_total) / 1_000_000, 2)
+							_exp_yoy = {
+								'pct': abs(_exp_yoy_pct),
+								'up': _exp_yoy_pct >= 0,
+								'curr': f"${_exp_curr_m}M",
+								'prior': f"${_exp_py_m}M",
+								'curr_props': total_properties,
+							}
 	except Exception as _exp_yoy_exc:
 		total_expense_m = 0
 		print(f'[OVERVIEW] YoY expense failed: {_exp_yoy_exc}')
@@ -31176,6 +31213,10 @@ def overview_page(request):
 	).aggregate(avg_delinquency=Avg('delinquency'))
 	avg_exposure    = round((health_agg.get('avg_exposure') or 0) * 100, 2)
 	avg_delinquency = round((del_agg.get('avg_delinquency') or 0) * 100, 2)
+	# Parallel KPI-only delinquency (same as avg_delinquency at this point, but
+	# preserved before the collections override below so YoY has a consistent
+	# methodology on both sides — 2026-04-24 per overview-yoy-correctness).
+	_del_curr_kpi_pct = avg_delinquency
 	_delinquency_source = 'kpi_model'
 	_delinquency_balance_raw = None  # populated by enrichment block below
 	total_service   = int(health_agg.get('total_service_req') or 0)
@@ -31602,8 +31643,10 @@ def overview_page(request):
 	trade_out_renewal_avg = None
 	trade_out_new_count  = 0
 	trade_out_renewal_count = 0
-	trade_out_py_avg     = None
-	trade_out_yoy_diff   = None
+	trade_out_py_avg       = None
+	trade_out_yoy_diff     = None      # legacy pp diff of weighted % (tooltip)
+	trade_out_yoy_dollar   = None      # primary $ YoY (card pill) — 2026-04-24
+	trade_out_py_wtd_dollar = None     # prior-year $ value (reference — "last year: +$4")
 	trade_out_pct_positive = None
 	trade_out_wtd_pct      = None
 	try:
@@ -31713,10 +31756,12 @@ def overview_page(request):
 		_yoy_date_clause = '"Current_lease_Lease_Start"::date >= %s AND "Current_lease_Lease_Start"::date < %s'
 		_yoy_w_py   = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause])
 		_yoy_code_params = list(_to_active_codes)
-		# Prior year weighted %
+		# Prior year weighted % + weighted $ (per-community average spread).
+		# Count(*) captures community count so we can compute the $ YoY
+		# against today's avg_trade_out (Σ(new-old)/num_communities).
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT SUM(avg_prev), SUM(avg_curr) FROM ('
+				f'SELECT SUM(avg_prev), SUM(avg_curr), COUNT(*) FROM ('
 				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
 				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
 				f'  FROM {_TO_TABLE}{_yoy_w_py}'
@@ -31728,12 +31773,23 @@ def overview_page(request):
 			if _r and _r[0] is not None and _r[1] is not None:
 				_py_prev = float(_r[0])
 				_py_curr = float(_r[1])
+				_py_num_communities = int(_r[2] or 0)
 				_py_wtd_pct = round((_py_curr - _py_prev) / _py_prev * 100, 2) if _py_prev > 0 else None
+				trade_out_py_wtd_dollar = (
+					round((_py_curr - _py_prev) / _py_num_communities, 0)
+					if _py_num_communities > 0 else None
+				)
 			else:
 				_py_wtd_pct = None
+		# Legacy pp diff of weighted % (now tooltip-only per 2026-04-24 README)
 		if trade_out_wtd_pct is not None and _py_wtd_pct is not None:
 			trade_out_py_avg   = _py_wtd_pct
 			trade_out_yoy_diff = round(trade_out_wtd_pct - _py_wtd_pct, 2)
+		# Primary $ YoY pill — aligns with the card's headline dollar value.
+		# Null-guard: if prior-year weighted $ is None (insufficient trades or
+		# empty sample), suppress the pill rather than crashing on None arithmetic.
+		if avg_trade_out is not None and trade_out_py_wtd_dollar is not None:
+			trade_out_yoy_dollar = round(avg_trade_out - trade_out_py_wtd_dollar, 0)
 	except Exception:
 		pass
 
@@ -32397,87 +32453,43 @@ def overview_page(request):
 	except Exception as _rv_exc:
 		print(f'[OVERVIEW] Revenue override failed: {_rv_exc}')
 
-	# Exposure card = same source as popup module.
-	# See Z:\app\kpi_card_calculations.md — DO NOT replace with a simpler calculation.
-	# Current month: live drill-through (total_unit_occupancy_drill_through).
-	# Historical month: PIT reconstruction (unit_level_details × vw_fact_lease).
-	# Active-property gate: SOT via _active_props (same set the popup uses), not
-	# KPI-row presence — the current month's KPI rows lag real-time and drop
-	# real active properties whose April row hasn't landed yet.
-	live_exposure = avg_exposure  # fallback
-	live_exposure_no_exp = None  # current-month only; excludes Expiring bucket (matches BI)
-	exposure_unit_count_no_exp = None
+	# Exposure card — unified KPI-snapshot methodology (2026-04-24, approved item
+	# overview-yoy-correctness-and-consistency). Both current MTD and historical
+	# months use the same unit-weighted aggregation of k.exposure (decimal fraction
+	# from BI pipeline), weighted by per-property total_units from the latest
+	# trend-analysis snapshot on-or-before the effective month.
+	# Effective-month resolver: MAX(k.enddateofmonth) <= as_of with non-null exposure.
+	# Handles MTD before BI refresh by falling back to the last complete KPI month.
+	# Prior-year (YoY) side uses the same resolver anchored one year back, so both
+	# sides of the YoY pill come from the same table with the same formula.
+	# Active-property gate: _active_props.codes (by code), with RLS applied upstream.
+	exp_curr_rate = None            # KPI-weighted current exposure pct; headline + YoY numerator
+	exposure_unit_count = 0
 	exposure_total_units = 0
+	# Legacy no-expiring variant — retained as None so the downstream context key
+	# (exposure_no_exp) stays stable. Under KPI-weighted methodology there is no
+	# separate "no-expiring" split; the template skips rendering when None.
+	live_exposure_no_exp = None
+	exposure_unit_count_no_exp = None
+	_exp_effective_month = None     # resolved KPI month actually used
 	try:
-		if _is_current_month_selected:
-			# Current month: live drill-through (matches popup).
-			# Include all Vacant types, all NTV types, and Expiring
-			# (occupied units whose lease ends within 8-week window).
-			from datetime import timedelta as _exp_td
-			_exp_cutoff = (date.today() + _exp_td(days=56)).strftime('%Y-%m-%d')
-			_exp_today = date.today().strftime('%Y-%m-%d')
-			_active_prop_names = set(_active_props.names.values()) if _active_props else set()
+		_ov_exp_as_of = _selected_as_of or latest_kpi_date or _today
+		_ov_exp_active_codes = list(_active_props.codes) if _active_props else []
+		if _ov_exp_active_codes:
 			with connection.cursor() as _ov_exp_cur:
+				# Resolve effective KPI month (handles MTD null-row case).
 				_ov_exp_cur.execute("""
-					SELECT community_name,
-					       COUNT(*) AS total_units,
-					       COUNT(*) FILTER (
-					           WHERE type IN (%s, %s)
-					       ) AS vacant,
-					       COUNT(*) FILTER (
-					           WHERE type = %s
-					           AND "Lease End"::date <= %s
-					       ) AS ntv,
-					       COUNT(*) FILTER (
-					           WHERE type IS NULL
-					           AND "Lease End"::date > %s
-					           AND "Lease End"::date <= %s
-					           AND NOT EXISTS (
-					               SELECT 1 FROM web_ai.vw_fact_lease _fl
-					               WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
-					                 AND _fl.lease_end_date > dt."Lease End"::date
-					                 AND _fl.lease_start_date BETWEEN dt."Lease End"::date - INTERVAL '30 days'
-					                                             AND dt."Lease End"::date + INTERVAL '30 days'
-					           )
-					       ) AS expiring
-					FROM web_ai.total_unit_occupancy_drill_through dt
-					WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'
-					GROUP BY community_name
-				""", ['Vacant Not Leased Not Ready', 'Vacant Not Leased Ready',
-				      'NTV Not Leased', _exp_cutoff,
-				      _exp_today, _exp_cutoff])
-				_exp_total = 0
-				_exp_exposed = 0
-				_exp_exposed_ne = 0  # Vacant + NTV only (BI definition)
-				for _name, _units, _vac, _ntv, _expiring in _ov_exp_cur.fetchall():
-					if not _name or not _units:
-						continue
-					if _active_prop_names and _name not in _active_prop_names:
-						continue
-					_exp_total += _units
-					_vn = (_vac or 0) + (_ntv or 0)
-					_exp_exposed += _vn + (_expiring or 0)
-					_exp_exposed_ne += _vn
-				if _exp_total > 0:
-					live_exposure = round(_exp_exposed / _exp_total * 100, 2)
-					exposure_unit_count = _exp_exposed
-					exposure_total_units = _exp_total
-					live_exposure_no_exp = round(_exp_exposed_ne / _exp_total * 100, 2)
-					exposure_unit_count_no_exp = _exp_exposed_ne
-		else:
-			# Historical month: unit-weighted aggregation of the KPI monthly
-			# table. Uses stored k.exposure (decimal fraction from BI pipeline),
-			# weighted by per-property total_units from the latest trend-analysis
-			# snapshot on-or-before the selected month. Replaces prior PIT
-			# reconstruction (2026-04-19) — PIT retroactively filtered follow-on
-			# leases and systematically under-counted historical exposure.
-			# See Z:\app\kpi_card_calculations.md for rationale.
-			# Active-property gate: SOT (_active_props.codes) still applied so
-			# retail/Livcor/sold properties stay out.
-			_ov_exp_date = _selected_as_of or latest_kpi_date or _today
-			_ov_exp_active_codes = list(_active_props.codes) if _active_props else []
-			if _ov_exp_active_codes:
-				with connection.cursor() as _ov_exp_cur:
+					SELECT MAX(enddateofmonth)
+					FROM web_ai.olympus_lease_kpis_trend_monthly
+					WHERE enddateofmonth <= %s
+					  AND property_code = ANY(%s)
+					  AND exposure IS NOT NULL
+				""", [_ov_exp_as_of, _ov_exp_active_codes])
+				_resolved = _ov_exp_cur.fetchone()
+				_exp_effective_month = _resolved[0] if _resolved else None
+				# Null-guard: skip aggregation if no KPI row is available
+				# (empty DB, brand-new portfolio, upstream outage).
+				if _exp_effective_month is not None:
 					_ov_exp_cur.execute("""
 						SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
 						       SUM(t.total_units)::numeric                           AS total
@@ -32494,50 +32506,66 @@ def overview_page(request):
 						  AND k.exposure IS NOT NULL
 						  AND (k.equity_partner IS NULL
 						       OR LOWER(k.equity_partner) NOT LIKE %s)
-					""", [_ov_exp_date, _ov_exp_date, _ov_exp_active_codes, '%livcor%'])
+					""", [_exp_effective_month, _exp_effective_month, _ov_exp_active_codes, '%livcor%'])
 					_ov_exp_r = _ov_exp_cur.fetchone()
 					if _ov_exp_r and _ov_exp_r[1] and float(_ov_exp_r[1]) > 0:
-						live_exposure = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
+						exp_curr_rate = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
 						exposure_unit_count = int(round(float(_ov_exp_r[0])))
 						exposure_total_units = int(float(_ov_exp_r[1]))
 	except Exception as _ov_exp_exc:
 		print(f'Portfolio exposure calc failed: {_ov_exp_exc}')
 
-	# Prior-year exposure — same unit-weighted KPI-table aggregation the card's
-	# historical branch now uses, evaluated at ref-1yr. Same-store semantics:
-	# active-property set is today's _active_props.codes so YoY compares against
-	# today's portfolio. Cache key bumped to v3 — prior _v2 held PIT values.
+	# Prior-year exposure — anchored to (_exp_effective_month - 1 year) so both
+	# sides of the YoY pill resolve to the same calendar position via the same
+	# MAX(enddateofmonth) resolver used for current. Same-store semantics: active
+	# set is today's _active_props.codes. Cache key bumped to v4 (v3 used raw
+	# latest_kpi_date, which drifted from the resolver when MTD rows were missing).
 	exp_py_rate = None
+	_exp_py_effective_month = None
 	try:
-		if latest_kpi_date:
-			_exp_py_cache_key = f'overview_exp_py_v3_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+		if _exp_effective_month is not None:
+			_exp_py_cache_key = (
+				f'overview_exp_py_v4_{_rls_key}_{_state_filter_raw}_'
+				f'{_exp_effective_month.year}_{_exp_effective_month.month:02d}'
+			)
 			exp_py_rate = _ov_cache.get(_exp_py_cache_key)
 			if exp_py_rate is None:
-				_exp_py_date = latest_kpi_date.replace(year=latest_kpi_date.year - 1)
+				_exp_py_target = _exp_effective_month.replace(year=_exp_effective_month.year - 1)
 				_exp_py_active_codes = list(_active_props.codes) if _active_props else []
 				if _exp_py_active_codes:
 					with connection.cursor() as _exp_py_cur:
+						# Resolve prior-year effective month via same MAX() rule.
 						_exp_py_cur.execute("""
-							SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
-							       SUM(t.total_units)::numeric                           AS total
-							FROM web_ai.olympus_lease_kpis_trend_monthly k
-							JOIN web_ai.olympus_lease_trend_analysis t
-							     ON t.property_code = k.property_code
-							    AND t.snapshot_date = (
-							        SELECT MAX(snapshot_date)
-							        FROM web_ai.olympus_lease_trend_analysis
-							        WHERE snapshot_date <= %s
-							    )
-							WHERE k.enddateofmonth = %s
-							  AND k.property_code  = ANY(%s)
-							  AND k.exposure IS NOT NULL
-							  AND (k.equity_partner IS NULL
-							       OR LOWER(k.equity_partner) NOT LIKE %s)
-						""", [_exp_py_date, _exp_py_date, _exp_py_active_codes, '%livcor%'])
-						_exp_py_row = _exp_py_cur.fetchone()
-						if _exp_py_row and _exp_py_row[1] and float(_exp_py_row[1]) > 0:
-							exp_py_rate = round(float(_exp_py_row[0]) / float(_exp_py_row[1]) * 100, 2)
-							_ov_cache.set(_exp_py_cache_key, exp_py_rate, None)
+							SELECT MAX(enddateofmonth)
+							FROM web_ai.olympus_lease_kpis_trend_monthly
+							WHERE enddateofmonth <= %s
+							  AND property_code = ANY(%s)
+							  AND exposure IS NOT NULL
+						""", [_exp_py_target, _exp_py_active_codes])
+						_resolved_py = _exp_py_cur.fetchone()
+						_exp_py_effective_month = _resolved_py[0] if _resolved_py else None
+						if _exp_py_effective_month is not None:
+							_exp_py_cur.execute("""
+								SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
+								       SUM(t.total_units)::numeric                           AS total
+								FROM web_ai.olympus_lease_kpis_trend_monthly k
+								JOIN web_ai.olympus_lease_trend_analysis t
+								     ON t.property_code = k.property_code
+								    AND t.snapshot_date = (
+								        SELECT MAX(snapshot_date)
+								        FROM web_ai.olympus_lease_trend_analysis
+								        WHERE snapshot_date <= %s
+								    )
+								WHERE k.enddateofmonth = %s
+								  AND k.property_code  = ANY(%s)
+								  AND k.exposure IS NOT NULL
+								  AND (k.equity_partner IS NULL
+								       OR LOWER(k.equity_partner) NOT LIKE %s)
+							""", [_exp_py_effective_month, _exp_py_effective_month, _exp_py_active_codes, '%livcor%'])
+							_exp_py_row = _exp_py_cur.fetchone()
+							if _exp_py_row and _exp_py_row[1] and float(_exp_py_row[1]) > 0:
+								exp_py_rate = round(float(_exp_py_row[0]) / float(_exp_py_row[1]) * 100, 2)
+								_ov_cache.set(_exp_py_cache_key, exp_py_rate, None)
 	except Exception as _exp_py_exc:
 		print(f'[OVERVIEW] Prior-year exposure failed: {_exp_py_exc}')
 
@@ -32605,18 +32633,42 @@ def overview_page(request):
 					except Exception:
 						return None
 
-				# Exposure: use live_exposure for current (pp diff, up = bad)
-				health_yoy['exposure'] = _pp_yoy(live_exposure, exp_py_rate) if exp_py_rate is not None else _pp_yoy(live_exposure, py_exposure_pct)
-				# Delinquency: suppress YoY when current uses collections but prior uses KPI
-				# (mixing methodologies would show a delta that's partly methodology change)
-				if _delinquency_source == 'collections':
-					health_yoy['delinquency'] = None
-				else:
-					health_yoy['delinquency'] = _pp_yoy(avg_delinquency, py_delinquency_pct)
+				def _days_yoy(curr, prior):
+					"""Absolute day-difference for day-count metrics (Turn Time).
+					Returns the same dict shape as _pp_yoy/_pct_yoy plus a 'delta'
+					field carrying the absolute signed difference in days, so the
+					template can render e.g. '1.2 d YoY' instead of a percent."""
+					try:
+						c, p = float(curr), float(prior)
+						diff = round(c - p, 1)
+						return {'pct': abs(diff), 'delta': abs(diff),
+						        'up': diff > 0,
+						        'curr': f"{c:.1f}", 'prior': f"{p:.1f}"}
+					except Exception:
+						return None
+
+				# Exposure: pp diff, up = bad. Both sides come from the same
+				# KPI-snapshot query (see exposure compute block above), so YoY
+				# reconciles methodologically. Drop old py_exposure_pct fallback —
+				# it used kpi_qs.aggregate() which weighted differently.
+				health_yoy['exposure'] = (
+					_pp_yoy(exp_curr_rate, exp_py_rate)
+					if exp_curr_rate is not None and exp_py_rate is not None
+					else None
+				)
+				# Delinquency YoY always uses KPI-snapshot current-side value
+				# (_del_curr_kpi_pct, preserved before the collections override) so
+				# methodology matches prior-side py_delinquency_pct. Headline card
+				# display continues to show avg_delinquency (which may be the
+				# collections-based override). Updated 2026-04-24.
+				health_yoy['delinquency'] = _pp_yoy(_del_curr_kpi_pct, py_delinquency_pct)
 				# Service requests: relative % change, up = bad
 				health_yoy['service_requests'] = _pct_yoy(total_service, py_service)
-				# Avg turn time: relative % change, up = bad
-				health_yoy['avg_turn_time'] = _pct_yoy(avg_turn, py_turn, 'dec')
+				# Avg turn time: absolute day diff (not relative %), up = bad
+				# (longer turns = worse operations). Changed 2026-04-24 per
+				# overview-yoy-correctness-and-consistency Step 2 — a "+4%" YoY
+				# on a 12-day metric is meaningless; an absolute "+0.5 d" is.
+				health_yoy['avg_turn_time'] = _days_yoy(avg_turn, py_turn)
 				health_yoy['renewal_conversion'] = _pp_yoy(avg_renewal_conversion, rc_py_rate) if rc_py_rate is not None else _pp_yoy(avg_renewal_conversion, py_rc)
 				health_yoy['py_label'] = py_kpi_date.strftime('%b %Y')
 	except Exception as _yoy_exc:
@@ -32961,7 +33013,7 @@ def overview_page(request):
 		'avg_occupancy':     avg_occ,
 		'total_revenue_m':   total_revenue_m,
 		'total_expense_m':   total_expense_m,
-		'avg_exposure':      live_exposure,
+		'avg_exposure':      exp_curr_rate,
 		'avg_delinquency':   avg_delinquency,
 		'delinquency_source': _delinquency_source,
 		'total_service':     total_service,
@@ -32981,6 +33033,9 @@ def overview_page(request):
 		'trade_out_renewal_count':  trade_out_renewal_count,
 		'trade_out_py_avg':         trade_out_py_avg,
 		'trade_out_yoy_diff':       trade_out_yoy_diff,
+		'trade_out_yoy_dollar':     trade_out_yoy_dollar,     # primary YoY pill ($ diff)
+		'trade_out_py_wtd_dollar':  trade_out_py_wtd_dollar,  # "last year: +$X" reference
+		'trade_out_up_is_good':     True,                     # positive delta = green ▲ (rents up)
 		'exposure_unit_count':       exposure_unit_count,
 		'exposure_total_units':      exposure_total_units,
 		'exposure_no_exp':           live_exposure_no_exp,

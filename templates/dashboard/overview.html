@@ -579,7 +579,7 @@
         <div id="hcRenewal" style="font-size:24px;font-weight:700;color:{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_renewal_conversion }}%</div>
         {% if health_yoy.renewal_conversion %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.renewal_conversion.up %}#22915A{% else %}#D44040{% endif %};">{% if health_yoy.renewal_conversion.up %}▲{% else %}▼{% endif %} {{ health_yoy.renewal_conversion.pct }}% YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.renewal_conversion.up %}#22915A{% else %}#D44040{% endif %};">{% if health_yoy.renewal_conversion.up %}▲{% else %}▼{% endif %} {{ health_yoy.renewal_conversion.pct }} pp YoY</div>
           {% if health_yoy.renewal_conversion.curr and health_yoy.renewal_conversion.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.renewal_conversion.curr }} · Prior: {{ health_yoy.renewal_conversion.prior }}</div>{% endif %}
         </div>
         {% endif %}
@@ -624,13 +624,15 @@
           <div id="hcTradeOutWtdPct" style="font-size:14px;font-weight:600;color:#94A3B8;font-family:'DM Sans',system-ui,sans-serif;">--</div>
         </div>
         {% endif %}
-        {% if trade_out_yoy_diff is not None %}
+        {% if trade_out_yoy_dollar is not None %}
         <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div id="hcTradeOutYoyInner" style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if trade_out_yoy_diff >= 0 %}#22915A{% else %}#D44040{% endif %};">
-            {% if trade_out_yoy_diff >= 0 %}&#9650;{% else %}&#9660;{% endif %}
-            {% if trade_out_yoy_diff >= 0 %}+{% endif %}{{ trade_out_yoy_diff|floatformat:2 }}% YoY
+          {# $ YoY is primary per 2026-04-24. Trade Out is up=good (positive delta = stronger rents). #}
+          <div id="hcTradeOutYoyInner" style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if trade_out_yoy_dollar >= 0 %}#22915A{% else %}#D44040{% endif %};">
+            {% if trade_out_yoy_dollar >= 0 %}&#9650;{% else %}&#9660;{% endif %}
+            {% if trade_out_yoy_dollar >= 0 %}+${{ trade_out_yoy_dollar|floatformat:0 }}{% else %}&minus;${{ trade_out_yoy_dollar|floatformat:0|cut:"-" }}{% endif %} YoY
           </div>
-          {% if trade_out_py_avg is not None %}<div class="yoy-tip-ov">Current: {% if trade_out_wtd_pct >= 0 %}+{% endif %}{{ trade_out_wtd_pct|floatformat:2 }}% · Prior: {% if trade_out_py_avg >= 0 %}+{% endif %}{{ trade_out_py_avg|floatformat:2 }}%</div>{% endif %}
+          {# Tooltip shows dollar reference + legacy pp spread diff for power users. #}
+          <div class="yoy-tip-ov">{% if trade_out_py_wtd_dollar is not None %}Last year: {% if trade_out_py_wtd_dollar >= 0 %}+{% endif %}${{ trade_out_py_wtd_dollar|floatformat:0 }}{% endif %}{% if trade_out_yoy_diff is not None %}{% if trade_out_py_wtd_dollar is not None %} &middot; {% endif %}Spread Δ: {% if trade_out_yoy_diff >= 0 %}+{% endif %}{{ trade_out_yoy_diff|floatformat:2 }}pp{% endif %}</div>
         </div>
         {% else %}
         <div id="hcTradeOutYoy" class="yoy-tip-wrap-ov" style="margin-top:8px;display:none;">
@@ -661,7 +663,7 @@
           Exposure (8 Wks)
           <span class="kpi-tip-wrap" style="display:inline-flex;align-items:center;cursor:help;text-transform:none;letter-spacing:0;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            <span class="kpi-tip tip-up"><strong>Current month:</strong> live drill-through &mdash; Vacant Not Leased + NTV Not Leased (move-out &le; 8 wks) + Expiring leases (lease-end &le; 8 wks with no renewal signed).<br><br><strong>Historical months:</strong> unit-weighted average of <code>olympus_lease_kpis_trend_monthly.exposure</code> &mdash; BI's weekly-snapshotted value (Vacant + NTV only; no Expiring bucket). Weighted by <code>olympus_lease_trend_analysis.total_units</code> at the latest snapshot &le; selected month.<br><br>Both branches exclude LivCor and gate by today's SOT active-property set. Use <em>Exclude Expiring</em> below to align the current-month card with BI's definition.</span>
+            <span class="kpi-tip tip-up"><strong>Current &amp; historical (unified 2026-04-24):</strong> unit-weighted average of <code>olympus_lease_kpis_trend_monthly.exposure</code> &mdash; BI's weekly-snapshotted value (Vacant + NTV only; no Expiring bucket). Weighted by <code>olympus_lease_trend_analysis.total_units</code> at the latest snapshot &le; selected month.<br><br>For MTD where the current-month KPI row hasn't landed yet, both sides of the YoY pill fall back to the last complete KPI month so methodology stays consistent.<br><br>Excludes LivCor and gates by today's SOT active-property set. Differs from Olly's live drill-through answer, which still includes the 8-week forward-expiring bucket.</span>
           </span>
         </div>
         <div class="hc-action-row">
@@ -679,7 +681,7 @@
         <div id="hcExposure" data-exp-full="{{ avg_exposure|floatformat:2 }}"{% if exposure_no_exp is not None %} data-exp-noexp="{{ exposure_no_exp|floatformat:2 }}"{% endif %} style="font-size:24px;font-weight:700;color:{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_exposure|floatformat:2 }}%</div>
         {% if health_yoy.exposure %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }}% YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.exposure.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.exposure.up %}▲{% else %}▼{% endif %} {{ health_yoy.exposure.pct }} pp YoY</div>
           {% if health_yoy.exposure.curr and health_yoy.exposure.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.exposure.curr }} · Prior: {{ health_yoy.exposure.prior }}</div>{% endif %}
         </div>
         {% endif %}
@@ -713,7 +715,7 @@
         <div id="hcDelinquency" style="font-size:24px;font-weight:700;color:{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_delinquency }}%</div>
         {% if health_yoy.delinquency %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }}% YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.delinquency.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.delinquency.up %}▲{% else %}▼{% endif %} {{ health_yoy.delinquency.pct }} pp YoY</div>
           {% if health_yoy.delinquency.curr and health_yoy.delinquency.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.delinquency.curr }} · Prior: {{ health_yoy.delinquency.prior }}</div>{% endif %}
         </div>
         {% endif %}
@@ -775,7 +777,7 @@
         <div id="hcTurnTime" style="font-size:24px;font-weight:700;color:{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %};font-family:'DM Sans',system-ui,sans-serif;line-height:1;">{{ avg_turn }}<span style="font-size:13px;font-weight:500;color:#94A3B8;font-family:'DM Sans',sans-serif;"> days</span>{% if turn_is_mtd %}<span style="font-size:9px;font-weight:600;color:#E8B74A;background:rgba(232,183,74,.12);padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">MTD</span>{% endif %}</div>
         {% if health_yoy.avg_turn_time and not turn_is_mtd %}
         <div class="yoy-tip-wrap-ov" style="margin-top:8px;">
-          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.pct }}% YoY</div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:{% if health_yoy.avg_turn_time.up %}#D44040{% else %}#22915A{% endif %};">{% if health_yoy.avg_turn_time.up %}▲{% else %}▼{% endif %} {{ health_yoy.avg_turn_time.delta }} d YoY</div>
           {% if health_yoy.avg_turn_time.curr and health_yoy.avg_turn_time.prior %}<div class="yoy-tip-ov">Current: {{ health_yoy.avg_turn_time.curr }} days · Prior: {{ health_yoy.avg_turn_time.prior }} days</div>{% endif %}
         </div>
         {% endif %}
@@ -7000,7 +7002,7 @@ var _SC_LIVE = {
     val: function() { return (document.getElementById('hcRenewal')||{}).textContent || _allKpis.avg_renewal_conversion; },
     color: '{% if avg_renewal_conversion >= 65 %}#22915A{% elif avg_renewal_conversion >= 50 %}#D47820{% else %}#D44040{% endif %}',
     sub: '{% if rc_expirations %}{{ rc_renewed|intcomma }} of {{ rc_expirations|intcomma }} leases renewed — {{ kpi_period_display }}{% endif %}',
-    yoy: { pct: '{{ health_yoy.renewal_conversion.pct|default:"" }}', up: {% if health_yoy.renewal_conversion.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.renewal_conversion.curr|default:"" }}', prior: '{{ health_yoy.renewal_conversion.prior|default:"" }}', lowerBad: false },
+    yoy: { pct: '{{ health_yoy.renewal_conversion.pct|default:"" }}', up: {% if health_yoy.renewal_conversion.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.renewal_conversion.curr|default:"" }}', prior: '{{ health_yoy.renewal_conversion.prior|default:"" }}', lowerBad: false, unit: ' pp' },
   },
   trade_out: {
     val: function() { return _allKpis.avg_trade_out; },
@@ -7011,13 +7013,13 @@ var _SC_LIVE = {
     val: function() { return (document.getElementById('hcExposure')||{}).textContent || _allKpis.avg_exposure; },
     color: '{% if avg_exposure > 10 %}#D44040{% elif avg_exposure > 7 %}#D47820{% else %}#22915A{% endif %}',
     sub: '{% if exposure_unit_count %}{{ exposure_unit_count|intcomma }} exposed units (vacant or NTV within 8 weeks){% endif %}',
-    yoy: { pct: '{{ health_yoy.exposure.pct|default:"" }}', up: {% if health_yoy.exposure.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.exposure.curr|default:"" }}', prior: '{{ health_yoy.exposure.prior|default:"" }}', lowerBad: true },
+    yoy: { pct: '{{ health_yoy.exposure.pct|default:"" }}', up: {% if health_yoy.exposure.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.exposure.curr|default:"" }}', prior: '{{ health_yoy.exposure.prior|default:"" }}', lowerBad: true, unit: ' pp' },
   },
   delinquency: {
     val: function() { return (document.getElementById('hcDelinquency')||{}).textContent || _allKpis.avg_delinquency; },
     color: '{% if avg_delinquency > 5 %}#D44040{% elif avg_delinquency > 2 %}#D47820{% else %}#22915A{% endif %}',
     sub: '{% if delinquency_total_dollars %}{{ delinquency_total_dollars }} total rent past due — {{ kpi_period_display }}{% endif %}',
-    yoy: { pct: '{{ health_yoy.delinquency.pct|default:"" }}', up: {% if health_yoy.delinquency.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.delinquency.curr|default:"" }}', prior: '{{ health_yoy.delinquency.prior|default:"" }}', lowerBad: true },
+    yoy: { pct: '{{ health_yoy.delinquency.pct|default:"" }}', up: {% if health_yoy.delinquency.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.delinquency.curr|default:"" }}', prior: '{{ health_yoy.delinquency.prior|default:"" }}', lowerBad: true, unit: ' pp' },
   },
   service_requests: {
     val: function() { return (document.getElementById('hcService')||{}).textContent || _allKpis.total_service; },
@@ -7033,7 +7035,7 @@ var _SC_LIVE = {
     },
     color: '{% if avg_turn > 14 %}#D44040{% elif avg_turn > 10 %}#D47820{% else %}#22915A{% endif %}',
     sub: '{% if turn_is_mtd %}{{ turn_unit_count_mtd }} unit{{ turn_unit_count_mtd|pluralize }} turned MTD — live data{% elif turn_unit_count %}{{ turn_unit_count|intcomma }} units in progress — {{ kpi_period_display }}{% endif %}',
-    yoy: {% if health_yoy.avg_turn_time and not turn_is_mtd %}{ pct: '{{ health_yoy.avg_turn_time.pct|default:"" }}', up: {% if health_yoy.avg_turn_time.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.avg_turn_time.curr|default:"" }} days', prior: '{{ health_yoy.avg_turn_time.prior|default:"" }} days', lowerBad: true }{% else %}null{% endif %},
+    yoy: {% if health_yoy.avg_turn_time and not turn_is_mtd %}{ pct: '{{ health_yoy.avg_turn_time.delta|default:"" }}', up: {% if health_yoy.avg_turn_time.up %}true{% else %}false{% endif %}, curr: '{{ health_yoy.avg_turn_time.curr|default:"" }} days', prior: '{{ health_yoy.avg_turn_time.prior|default:"" }} days', lowerBad: true, unit: ' d' }{% else %}null{% endif %},
   },
 };
 
@@ -7072,7 +7074,8 @@ function _scRenderSnapshot(key) {
     var yoySign = yoy.up ? '+' : '\u2212';
     h += '<div style="flex:1;min-width:160px;background:#F8FAFC;border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;">';
     h += '<div style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6B7280;margin-bottom:6px;">Year-over-Year Change</div>';
-    h += '<div style="font-size:22px;font-weight:800;color:' + yoyColor + ';line-height:1.1;">' + yoyArrow + ' ' + yoySign + yoy.pct + '%</div>';
+    var yoyUnit = yoy.unit || '%';
+    h += '<div style="font-size:22px;font-weight:800;color:' + yoyColor + ';line-height:1.1;">' + yoyArrow + ' ' + yoySign + yoy.pct + yoyUnit + '</div>';
     if (yoy.curr && yoy.prior) {
       h += '<div style="font-size:11px;color:#6B7280;margin-top:5px;">Current: <strong>' + yoy.curr + '</strong> &nbsp;·&nbsp; Prior yr: <strong>' + yoy.prior + '</strong></div>';
     }
