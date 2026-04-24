@@ -674,6 +674,43 @@ def list_mail_folders(user_email: str) -> list[dict]:
         return []
 
 
+def get_mail_folder_id_by_name(user_email: str, folder_name: str) -> str | None:
+    """Return the ID of a top-level mail folder by displayName, or None."""
+    try:
+        escaped = folder_name.replace("'", "''")
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/mailFolders',
+            {'$filter': f"displayName eq '{escaped}'", '$select': 'id,displayName', '$top': 1}
+        )
+        values = result.get('value', [])
+        return values[0]['id'] if values else None
+    except Exception as e:
+        print(f'[Graph] get_mail_folder_id_by_name error: {e}')
+        return None
+
+
+def list_messages_by_subject(user_email: str, folder_id: str,
+                             subject_substring: str, count: int = 100) -> list[dict]:
+    """List messages in a folder whose subject contains the given substring."""
+    try:
+        escaped = subject_substring.replace("'", "''")
+        result = _graph(
+            f'/users/{urllib.parse.quote(user_email)}/mailFolders/{folder_id}/messages',
+            {
+                '$filter': f"contains(subject, '{escaped}')",
+                '$select': 'id,subject,receivedDateTime',
+                '$top': count,
+            },
+        )
+        return [
+            {'id': m['id'], 'subject': m.get('subject', ''), 'received': m.get('receivedDateTime', '')}
+            for m in result.get('value', [])
+        ]
+    except Exception as e:
+        print(f'[Graph] list_messages_by_subject error: {e}')
+        return []
+
+
 def create_mail_folder(user_email: str, folder_name: str, parent_folder_id: str = None) -> dict | None:
     """Create a new mail folder, optionally as a child of another folder."""
     try:
