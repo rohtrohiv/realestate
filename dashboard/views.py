@@ -24412,6 +24412,27 @@ def kpi_trends_api(request):
 		if _tc_cached is not None:
 			return JsonResponse(_tc_cached)
 
+	# ── Phase-2 DB cache (24h freshness, refreshed daily by ──
+	# ── refresh_trend_cache management command).  Same RLS/state/as_of/  ──
+	# ── months key shape; bypass on rebuild=1.                            ──
+	from .trend_query import (
+		KPI_METRIC, build_as_of_mode, cache_anchor_month_end,
+		cache_read_payload, cache_write_payload,
+	)
+	_tc_anchor = cache_anchor_month_end(_tc_as_of)
+	_tc_as_of_mode = build_as_of_mode(_tc_as_of, _tc_months)
+	if request.GET.get('rebuild') != '1':
+		_tc_db_cached = cache_read_payload(
+			KPI_METRIC, _rls_hash, _tc_state, _tc_as_of_mode,
+			_tc_anchor, max_age_seconds=86400,
+		)
+		if _tc_db_cached is not None:
+			try:
+				_trend_cache.set(_tc_key, _tc_db_cached, 300)
+			except Exception:
+				pass
+			return JsonResponse(_tc_db_cached)
+
 	qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 	snap_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='Livcor')
 	if allowed_property_numbers is not None:
@@ -24698,6 +24719,19 @@ def kpi_trends_api(request):
 	}
 	try:
 		_trend_cache.set(_tc_key, _tc_payload, 300)
+	except Exception:
+		pass
+	# Phase-2 DB cache write — best-effort. Closed months get is_final=True
+	# (refresh_trend_cache will skip them); current partial month stays
+	# is_final=False so the daily refresh keeps it fresh.
+	try:
+		cache_write_payload(
+			KPI_METRIC, _rls_hash, _tc_state, _tc_as_of_mode, _tc_anchor,
+			payload=_tc_payload,
+			property_numbers=allowed_property_numbers,
+			property_names=allowed_property_names,
+			is_final=(not _is_partial_month),
+		)
 	except Exception:
 		pass
 	return JsonResponse(_tc_payload)
@@ -44662,6 +44696,26 @@ def overview_trends_api(request):
 		if _tc_cached is not None:
 			return JsonResponse(_tc_cached)
 
+	# ── Phase-2 DB cache (24h freshness, refreshed daily by ──
+	# ── refresh_trend_cache management command).                          ──
+	from .trend_query import (
+		OVERVIEW_METRIC, build_as_of_mode, cache_anchor_month_end,
+		cache_read_payload, cache_write_payload,
+	)
+	_tc_anchor = cache_anchor_month_end(_tc_as_of)
+	_tc_as_of_mode = build_as_of_mode(_tc_as_of, str(months))
+	if request.GET.get('rebuild') != '1':
+		_tc_db_cached = cache_read_payload(
+			OVERVIEW_METRIC, _rls_hash, _tc_state, _tc_as_of_mode,
+			_tc_anchor, max_age_seconds=86400,
+		)
+		if _tc_db_cached is not None:
+			try:
+				_trend_cache.set(_tc_key, _tc_db_cached, 300)
+			except Exception:
+				pass
+			return JsonResponse(_tc_db_cached)
+
 	kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(investor__iexact='Livcor')
 
 	# State filter
@@ -44829,6 +44883,22 @@ def overview_trends_api(request):
 	}
 	try:
 		_trend_cache.set(_tc_key, _tc_payload, 300)
+	except Exception:
+		pass
+	# Phase-2 DB cache write — best-effort. Anchor is the latest month
+	# in the response; partial-current-month rows stay is_final=False.
+	try:
+		_anchor_is_partial = bool(
+			_month_ends and _month_ends[-1].year == date.today().year
+			and _month_ends[-1].month == date.today().month
+		)
+		cache_write_payload(
+			OVERVIEW_METRIC, _rls_hash, _tc_state, _tc_as_of_mode, _tc_anchor,
+			payload=_tc_payload,
+			property_numbers=allowed_property_numbers,
+			property_names=allowed_property_names,
+			is_final=(not _anchor_is_partial),
+		)
 	except Exception:
 		pass
 	return JsonResponse(_tc_payload)

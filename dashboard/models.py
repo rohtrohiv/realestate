@@ -2379,3 +2379,40 @@ class OllyReminder(models.Model):
 
     def __str__(self):
         return f"Reminder #{self.pk} -> {self.user_email} @ {self.send_at} ({self.status})"
+
+
+class TrendChartCache(models.Model):
+    """Per-(metric, month_end, RLS context) cache backing /api/kpi-trends/
+    and /api/overview-trends/. Populated on endpoint cache-miss and by the
+    refresh_trend_cache management command. See Approved/slow-trend-charts/."""
+    metric = models.CharField(max_length=40, db_index=True)
+    month_end = models.DateField(db_index=True)
+    rls_hash = models.CharField(max_length=64, db_index=True)
+    state_filter = models.CharField(max_length=2, blank=True, default="")
+    as_of_mode = models.CharField(max_length=40, default="current")
+
+    property_numbers = models.JSONField(default=list)
+    property_names = models.JSONField(default=list)
+
+    value = models.JSONField()
+
+    built_ts = models.DateTimeField(auto_now_add=True)
+    refreshed_ts = models.DateTimeField(auto_now=True)
+    is_final = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = '"web_ai"."trend_chart_cache"'
+        unique_together = [("metric", "month_end", "rls_hash", "state_filter", "as_of_mode")]
+        indexes = [
+            models.Index(
+                fields=["metric", "rls_hash", "state_filter", "as_of_mode", "month_end"],
+                name="tcc_lookup_idx",
+            ),
+            models.Index(
+                fields=["metric", "month_end"],
+                name="tcc_metric_month_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.metric}@{self.month_end} rls={self.rls_hash}"
