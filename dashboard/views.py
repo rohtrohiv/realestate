@@ -46093,7 +46093,20 @@ def site_visit_properties_api(request):
 # Session keepalive
 # ─────────────────────────────────────────────────────────────────────────────
 
-@login_required
+def health_check(request):
+	"""DB connectivity check for load balancers and monitoring."""
+	from django.db import connection
+	try:
+		with connection.cursor() as cursor:
+			cursor.execute("SELECT 1")
+		return JsonResponse({'status': 'ok', 'database': 'connected'})
+	except Exception as exc:
+		return JsonResponse(
+			{'status': 'error', 'database': 'unreachable', 'detail': str(exc)},
+			status=503,
+		)
+
+
 def session_keepalive(request):
 	"""
 	Reset the server-side idle timeout by refreshing last_activity in the session.

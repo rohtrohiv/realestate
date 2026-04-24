@@ -1,8 +1,9 @@
 """
-AccessControlMiddleware
------------------------
-Enforces page-level access based on GroupAccessPolicy and UserAccessOverride
-DB records, read directly on every request.
+Dashboard Middleware
+--------------------
+DatabaseHealthMiddleware — catches DB connectivity errors and shows a 503 page.
+IdleTimeoutMiddleware    — expires idle sessions.
+AccessControlMiddleware  — enforces page-level access via GroupAccessPolicy / UserAccessOverride.
 
 Access rules:
   spdeveloper  — always full access; DB rows exist but are never checked.
@@ -17,8 +18,46 @@ UserAccessOverride (per-user grant/deny) is also respected.
 """
 import logging
 import time
+from pathlib import Path
+
+from django.db import OperationalError, DatabaseError
+from django.http import HttpResponse
 
 logger = logging.getLogger(__name__)
+
+# ── Pre-load the 503 template once at import time ──────────────────────────
+_503_TEMPLATE_PATH = Path(__file__).resolve().parent.parent / 'templates' / '503.html'
+try:
+    _503_HTML = _503_TEMPLATE_PATH.read_text(encoding='utf-8')
+except Exception:
+    _503_HTML = (
+        '<html><body style="font-family:sans-serif;text-align:center;padding:4rem">'
+        '<h1>Service Temporarily Unavailable</h1>'
+        '<p>The database is currently unreachable. Please try again in a few minutes.</p>'
+        '</body></html>'
+    )
+
+
+class DatabaseHealthMiddleware:
+    """Return a 503 page when the database is unreachable.
+
+    Catches OperationalError / DatabaseError raised by any downstream
+    middleware or view (session reads, auth lookups, etc.) and renders
+    a self-contained 503 page that doesn't depend on the DB.
+
+    Must be placed early in the MIDDLEWARE stack — right after
+    SecurityMiddleware / WhiteNoiseMiddleware so static files still work.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        try:
+            return self.get_response(request)
+        except (OperationalError, DatabaseError) as exc:
+            logger.error("Database unreachable — returning 503: %s", exc)
+            return HttpResponse(_503_HTML, status=503, content_type='text/html')
 
 
 def invalidate_policy_cache():
@@ -88,6 +127,7 @@ _SYSTEM_PREFIXES = (
     '/logout/',
     '/oauth2/',
     '/sso/',
+    '/health/',
     '/api/property-snapshots/',
     '/api/activity-feed/',
 )
@@ -160,7 +200,7 @@ class IdleTimeoutMiddleware:
     - Normal requests are redirected to /auth/login/.
     """
 
-    _EXEMPT_PREFIXES = ('/static/', '/staticfiles/', '/auth/', '/login/', '/logout/', '/admin/')
+    _EXEMPT_PREFIXES = ('/static/', '/staticfiles/', '/auth/', '/login/', '/logout/', '/admin/', '/health/')
 
     def __init__(self, get_response):
         self.get_response = get_response
