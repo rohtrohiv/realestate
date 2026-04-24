@@ -217,7 +217,14 @@ urlpatterns = [
     path('api/project/advance/', views.project_advance_api, name='project_advance_api'),
     # Legal
     path('terms/', views.terms_page, name='terms_page'),
-    # Revenue Management — Investor KPIs (Rolling 13)
+    # Revenue Management
+    path('revenue-management/', views.revenue_management_page, name='revenue_management_page'),
+    path('revenue-management/mmr/', views.mmr_page, name='mmr_page'),
+    path('revenue-management/ops/', views.ops_page, name='ops_page'),
+    path('revenue-management/rental-income/', views.rental_income_page, name='rental_income_page'),
+    path('revenue-management/private-rental-income/', views.private_rental_income_page, name='private_rental_income_page'),
+    path('revenue-management/mmr-boxscore/', views.mmr_boxscore_page, name='mmr_boxscore_page'),
+    path('revenue-management/moveout-reasons/', views.moveout_reasons_page, name='moveout_reasons_page'),
     path('revenue-management/investor-kpis/', views.investor_kpis_page, name='investor_kpis_page'),
     path('revenue-management/investor-kpis/export/', views.investor_kpis_export, name='investor_kpis_export'),
 ]
