@@ -101,6 +101,11 @@ SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
 SESSION_SAVE_EVERY_REQUEST = False       # IdleTimeoutMiddleware explicitly sets session['last_activity'] when needed
 IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
 
+# Auto-executor kill switch -- flip to False (env var or this default) to
+# disable claude_approval_executor.py on the next Task Scheduler tick
+# without redeploying. See Approved/pipeline-auto-executor-phase-1/.
+PIPELINE_AUTO_EXECUTOR_ENABLED = os.getenv('PIPELINE_AUTO_EXECUTOR_ENABLED', '1') not in ('0', 'false', 'False', '')
+
 ROOT_URLCONF = 'olympusproperty.urls'
 
 TEMPLATES = [

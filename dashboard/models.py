@@ -2416,3 +2416,42 @@ class TrendChartCache(models.Model):
 
     def __str__(self):
         return f"{self.metric}@{self.month_end} rls={self.rls_hash}"
+
+
+class PipelineExecution(models.Model):
+    """One row per auto-executor invocation. Doubles as the global lock
+    (via partial unique index on status='running') AND the per-run audit
+    record. See Z:\\app\\Approved\\pipeline-auto-executor-phase-1\\."""
+    STATUS_CHOICES = [
+        ('running', 'Running'),
+        ('success', 'Success'),
+        ('failed', 'Failed'),
+        ('aborted', 'Aborted'),
+    ]
+    item_slug = models.CharField(max_length=120, db_index=True)
+    owner = models.CharField(max_length=60, default='theresa')
+    approver = models.CharField(max_length=60, blank=True, default='')
+    hostname = models.CharField(max_length=120, blank=True, default='')
+    pid = models.IntegerField(null=True, blank=True)
+    started_ts = models.DateTimeField(auto_now_add=True)
+    completed_ts = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='running')
+    last_step = models.CharField(max_length=120, blank=True, default='')
+    error = models.TextField(blank=True, default='')
+    agent_session_id = models.CharField(max_length=120, blank=True, default='')
+    commit_refs = models.JSONField(default=list)
+    command_trace = models.JSONField(default=list)
+
+    class Meta:
+        db_table = '"web_ai"."pipeline_execution"'
+        indexes = [models.Index(fields=['item_slug', 'started_ts'])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['status'],
+                condition=models.Q(status='running'),
+                name='pipeline_execution_running_unique',
+            ),
+        ]
+
+    def __str__(self):
+        return f"PipelineExecution#{self.pk} {self.item_slug}@{self.started_ts} status={self.status}"
