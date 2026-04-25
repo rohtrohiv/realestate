@@ -30,10 +30,15 @@ KPI_PARAM_SETS = (
     {},  # default
 )
 OVERVIEW_PARAM_SETS = (
+    # Match the UI's actual lookback selector options (3/6/12/24 months)
+    # per templates/dashboard/overview.html:935-939. Kamal's QA email said
+    # "12, 6, 9, and 24" but inspection of the <select> shows there's no 9
+    # option -- it's 3, 6, 12, 24. Other values still work via lazy-cache
+    # on cold-load; these four are pre-warmed.
+    {"months": "3"},
+    {"months": "6"},
     {"months": "12"},
     {"months": "24"},
-    {"months": "36"},
-    {"months": "60"},
 )
 
 
