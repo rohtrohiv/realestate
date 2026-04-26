@@ -198,12 +198,21 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Olympus Expenses <noreply@
 # CACHING
 # ======================
 CACHES = {
+    # TEMP 2026-04-20: swapped default from DatabaseCache → LocMemCache because
+    # olympus_ai lacks perms on django_cache table. To revert: uncomment the
+    # DatabaseCache block below and delete this LocMemCache block.
     'default': {
-        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
-        'LOCATION': 'django_cache',
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'default-locmem-cache',
         'OPTIONS': {'MAX_ENTRIES': 2000},
         'TIMEOUT': 1800,
     },
+    # 'default': {
+    #     'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+    #     'LOCATION': 'django_cache',
+    #     'OPTIONS': {'MAX_ENTRIES': 2000},
+    #     'TIMEOUT': 1800,
+    # },
     # Fast process-local cache for hot-path lookups (Graph group names, etc.)
     'locmem': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',

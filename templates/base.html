@@ -592,7 +592,7 @@
               {% endif %}
 
               <!-- 5. Insights & Analytics -->
-              {% if nav_full_access or '/demographics/' in nav_allowed_prefixes or '/market-rent/' in nav_allowed_prefixes or '/insights/move-out-analysis/' in nav_allowed_prefixes or '/insights/reputation/' in nav_allowed_prefixes or '/insights/revenue/' in nav_allowed_prefixes or '/insights/market-benchmarking/' in nav_allowed_prefixes or '/insights/renewal-pipeline/' in nav_allowed_prefixes or '/insights/capex/' in nav_allowed_prefixes or '/insights/property-tax/' in nav_allowed_prefixes or '/insights/payroll/' in nav_allowed_prefixes or '/insights/investor/' in nav_allowed_prefixes or '/insights/lease-audit/' in nav_allowed_prefixes %}
+              {% if nav_full_access or '/demographics/' in nav_allowed_prefixes or '/market-rent/' in nav_allowed_prefixes or '/insights/move-out-analysis/' in nav_allowed_prefixes or '/insights/reputation/' in nav_allowed_prefixes or '/insights/revenue/' in nav_allowed_prefixes or '/insights/market-benchmarking/' in nav_allowed_prefixes or '/insights/renewal-pipeline/' in nav_allowed_prefixes or '/insights/capex/' in nav_allowed_prefixes or '/insights/concessions/' in nav_allowed_prefixes or '/insights/property-tax/' in nav_allowed_prefixes or '/insights/payroll/' in nav_allowed_prefixes or '/insights/investor/' in nav_allowed_prefixes or '/insights/lease-audit/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-insights">
                 <span class="topbar-link">Insights &amp; Analytics <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
@@ -605,6 +605,7 @@
                     {% if nav_full_access or '/insights/market-benchmarking/' in nav_allowed_prefixes %}<a href="/insights/market-benchmarking/">Market Benchmarking</a>{% endif %}
                     {% if nav_full_access or '/insights/renewal-pipeline/' in nav_allowed_prefixes %}<a href="/insights/renewal-pipeline/">Renewal Pipeline</a>{% endif %}
                     {% if nav_full_access or '/insights/capex/' in nav_allowed_prefixes %}<a href="/insights/capex/">Capital Expenditures</a>{% endif %}
+                    {% if nav_full_access or '/insights/concessions/' in nav_allowed_prefixes %}<a href="/insights/concessions/">Concessions</a>{% endif %}
                     {% if nav_full_access or '/insights/property-tax/' in nav_allowed_prefixes %}<a href="/insights/property-tax/">Property Tax</a>{% endif %}
                     {% if nav_full_access or '/insights/payroll/' in nav_allowed_prefixes %}<a href="/insights/payroll/">Payroll & Staffing</a>{% endif %}
                     {% if nav_full_access or '/insights/investor/' in nav_allowed_prefixes %}<a href="/insights/investor/">Investor Summary</a>{% endif %}

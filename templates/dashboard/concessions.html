@@ -1,0 +1,715 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Concessions | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+/* ── Layout ── */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.cc-root { font-family: 'DM Sans', system-ui, sans-serif; color: #1D1B18; }
+
+/* ── Page header ── */
+.cc-header {
+  background: #fff; border-bottom: 1px solid var(--bdr);
+  padding: 10px 32px; margin: 0 -24px 28px;
+  position: sticky; top: 0; z-index: 50;
+}
+.page-crumb { font-size: 11px; font-weight: 500; color: var(--t3); letter-spacing: .04em; }
+.page-crumb a { color: var(--t2); text-decoration: none; }
+.page-crumb a:hover { color: var(--gold); }
+.page-crumb-sep { color: var(--bdr2); margin: 0 4px; }
+.page-title-text { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; margin-top: 2px; }
+
+/* ── Headline narrative strip ── */
+.cc-headline {
+  background: linear-gradient(135deg, #1C2C4A 0%, #273B56 100%);
+  color: #FDFCFA; border-radius: 14px; padding: 18px 24px;
+  margin-bottom: 24px; box-shadow: 0 2px 8px rgba(28,44,74,.15);
+}
+.cc-headline .hl-eyebrow {
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em;
+  color: #59E6F6; margin-bottom: 6px;
+}
+.cc-headline .hl-text { font-size: 16px; line-height: 1.55; font-weight: 400; }
+.cc-headline .hl-text strong { color: #59E6F6; font-weight: 700; }
+.cc-headline .hl-asof { font-size: 11px; color: rgba(253,252,250,.55); margin-top: 8px; letter-spacing: .04em; }
+
+/* ── Cards ── */
+.card-dark {
+  background: #FFFFFF; border: 1px solid #ECEAE5;
+  border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  transition: box-shadow .2s, transform .15s, background .25s;
+}
+.card-dark:hover { background: color-mix(in srgb, #273B56 6%, #fff); box-shadow: 0 6px 20px rgba(39,59,86,.08); transform: translateY(-2px); }
+
+/* ── KPI grid — 5 columns ── */
+.metrics-grid { display: grid; grid-template-columns: repeat(5, 1fr) !important; gap: 12px; margin: 0 0 24px; }
+.kpi-card { padding: 14px 16px; border-top: 3px solid var(--accent, #273B56) !important; }
+.kpi-card .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #6D6A63; margin-bottom: 8px; }
+.kpi-card .kpi-value { font-size: 24px; font-weight: 700; color: #1D1B18; line-height: 1; margin-bottom: 6px; }
+.kpi-card .kpi-sub { font-size: 11px; color: #94A3B8; }
+
+/* ── Section headers ── */
+.section-hdr { margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--bdr); }
+.section-title { font-size: 20px; font-weight: 700; color: var(--t1); letter-spacing: .01em; }
+.section-sub { font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .08em; margin-top: 3px; }
+
+/* ── Health cards row ── */
+.health-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.health-card { padding: 16px 18px; border-radius: 14px; background: #FFFFFF; border: 1px solid #ECEAE5; border-left-width: 4px; }
+.health-card.health-amber { border-left-color: #D47820; }
+.health-card.health-red   { border-left-color: #D44040; }
+.health-card.health-ok    { border-left-color: #22915A; }
+.health-card .h-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: #6D6A63; margin-bottom: 6px; font-weight: 600; }
+.health-card .h-value { font-size: 22px; font-weight: 700; color: #1D1B18; font-family: 'DM Sans', system-ui, sans-serif; line-height: 1.1; margin-bottom: 6px; }
+.health-card .h-note  { font-size: 12px; color: #6D6A63; line-height: 1.5; }
+
+/* ── Roll-off action cards (dark navy w/ aqua accent) ── */
+.rolloff-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+.rolloff-card {
+  padding: 14px 18px; border-radius: 14px;
+  background: #FFFFFF; border: 1px solid #ECEAE5; border-top: 3px solid #59E6F6;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.rolloff-card .rc-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #6D6A63; }
+.rolloff-card .rc-headline { font-size: 22px; font-weight: 700; color: #1D1B18; line-height: 1; }
+.rolloff-card .rc-headline em { color: #94A3B8; font-style: normal; font-weight: 500; font-size: 14px; }
+.rolloff-card .rc-sub { font-size: 11px; color: #94A3B8; }
+
+/* ── Charts row ── */
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.charts-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.chart-card { padding: 24px; }
+.chart-title { font-size: 15px; font-weight: 600; color: #1D1B18; }
+.chart-sub { font-size: 11px; color: #6D6A63; letter-spacing: .08em; margin-top: 2px; }
+.chart-wrap { position: relative; height: 280px; margin-top: 16px; }
+.chart-wrap-tall { position: relative; height: 340px; margin-top: 16px; }
+
+/* ── Trend pill (TTM change badge) ── */
+.trend-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  letter-spacing: .03em; margin-left: 8px;
+}
+.trend-pill.up   { background: rgba(212,64,64,.10);   color: #B23737; }
+.trend-pill.down { background: rgba(34,145,90,.12);   color: #1F7A4D; }
+.trend-pill.flat { background: rgba(148,163,184,.15); color: #475569; }
+
+/* ── Table ── */
+.cc-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cc-table th {
+  text-align: left; padding: 8px 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .1em; color: #6D6A63;
+  border-bottom: 1px solid #ECEAE5;
+  position: sticky; top: 0; background: #fff; z-index: 1;
+  cursor: pointer; user-select: none; white-space: nowrap;
+}
+.cc-table th:not(.left-col) { text-align: right; }
+.cc-table td { padding: 6px 8px; border-bottom: 1px solid #F9F8F5; color: #1D1B18; }
+.cc-table td:not(.left-col) { text-align: right; }
+.cc-table td.left-col, .cc-table th.left-col { text-align: left; }
+.cc-table tr:hover td { background: #FDFCFA; }
+.cc-table tr:last-child td { border-bottom: none; }
+
+/* Density-bar inline visualization inside a table cell */
+.density-bar-wrap { display: inline-block; width: 80px; height: 6px; background: #F1F5F9; border-radius: 3px; vertical-align: middle; margin-right: 8px; }
+.density-bar { height: 100%; border-radius: 3px; background: linear-gradient(90deg, #59E6F6 0%, #273B56 100%); }
+
+/* ── Filter bar ── */
+.filter-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.filter-bar .f-input {
+  padding: 7px 12px; border-radius: 8px; border: 1px solid #ECEAE5;
+  background: #fff; font-size: 12px; color: #1D1B18; font-family: inherit;
+  outline: none; min-width: 220px;
+}
+.filter-bar .f-input:focus { border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,.12); }
+.filter-bar .f-count { font-size: 11.5px; color: #6D6A63; }
+
+.sort-arrow { opacity: .45; margin-left: 3px; }
+.sort-arrow.active { opacity: 1; }
+
+/* ── Employee footer (de-emphasized) ── */
+.emp-footer {
+  margin-top: 36px; padding: 20px 22px;
+  background: #F9F8F5; border: 1px dashed #ECEAE5; border-radius: 14px;
+}
+.emp-footer .emp-title { font-size: 13px; font-weight: 700; color: #6D6A63; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }
+.emp-footer .emp-sub { font-size: 11px; color: #94A3B8; margin-bottom: 14px; }
+.emp-footer .emp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.emp-footer .emp-cell { background: #fff; border: 1px solid #ECEAE5; border-radius: 10px; padding: 12px 14px; }
+.emp-footer .ec-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #6D6A63; margin-bottom: 5px; }
+.emp-footer .ec-value { font-size: 18px; font-weight: 700; color: #1D1B18; line-height: 1; }
+.emp-footer .ec-sub { font-size: 10.5px; color: #94A3B8; margin-top: 4px; }
+
+/* ── No-data state ── */
+.no-data-msg {
+  text-align: center; padding: 80px 24px; color: #6D6A63; font-size: 14px;
+}
+
+/* ── Responsive ── */
+@media (max-width: 1200px) {
+  .metrics-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  .charts-row-3 { grid-template-columns: 1fr 1fr; }
+  .emp-footer .emp-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 900px) {
+  .metrics-grid { grid-template-columns: repeat(2, 1fr) !important; }
+  .charts-row, .charts-row-3, .health-grid, .rolloff-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .metrics-grid { grid-template-columns: 1fr !important; }
+  .emp-footer .emp-grid { grid-template-columns: 1fr; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="cc-root">
+
+  <!-- ── Header ── -->
+  <div class="cc-header">
+    <div class="page-crumb">
+      <a href="/overview/">Dashboard</a>
+      <span class="page-crumb-sep">/</span>
+      Insights &amp; Analytics
+      <span class="page-crumb-sep">/</span>
+      Concessions
+    </div>
+    <div class="page-title-text">Concessions</div>
+    {% include 'dashboard/partials/_insights_subheader.html' %}
+  </div>
+
+  {% if no_access %}
+  <div class="no-data-msg">You do not have access to any properties. Contact your administrator.</div>
+  {% elif no_data %}
+  <div class="no-data-msg">No concession data available.</div>
+  {% else %}
+
+  <!-- ═══ HEADLINE NARRATIVE ═══ -->
+  <div class="cc-headline">
+    <div class="hl-eyebrow">Concession Story &mdash; At a Glance</div>
+    <div class="hl-text">
+      Resident concessions total <strong>${{ res_remaining|floatformat:0|intcomma }}</strong>
+      across <strong>{{ res_prop_count }}{% if portfolio_prop_count %} of {{ portfolio_prop_count }}{% endif %} communities</strong>
+      ({{ res_unit_count|intcomma }} units).
+      Over the next 12 months <strong>${{ trend_total|floatformat:0|intcomma }}</strong> burns off,
+      restoring an estimated <strong>${{ terminal_runrate|floatformat:0|intcomma }}/yr</strong>
+      of revenue run-rate as the schedule unwinds.
+    </div>
+    <div class="hl-asof">As of {{ as_of|date:"M j, Y" }}</div>
+  </div>
+
+  <!-- ═══ RESIDENT KPI SNAPSHOT ═══ -->
+  <div class="section-hdr" style="margin-top:0;">
+    <div class="section-title">Resident Concession Snapshot</div>
+    <div class="section-sub">Market-rate concessions that burn off over the lease term</div>
+  </div>
+  <div class="metrics-grid">
+    <div class="card-dark kpi-card" style="--accent:#273B56;">
+      <div class="kpi-label">Total Granted</div>
+      <div class="kpi-value">${{ res_granted|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Lifetime on active leases</div>
+    </div>
+    <div class="card-dark kpi-card" style="--accent:#D44040;">
+      <div class="kpi-label">Remaining Liability</div>
+      <div class="kpi-value">${{ res_remaining|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Still to burn off</div>
+    </div>
+    <div class="card-dark kpi-card" style="--accent:#D47820;">
+      <div class="kpi-label">Current-Month Burn</div>
+      <div class="kpi-value">${{ res_curr_month|floatformat:0|intcomma }}</div>
+      <div class="kpi-sub">Applied this month</div>
+    </div>
+    <div class="card-dark kpi-card" style="--accent:#6366F1;">
+      <div class="kpi-label">Properties w/ Concessions</div>
+      <div class="kpi-value">
+        {{ res_prop_count }}{% if portfolio_prop_count %} <span style="color:#94A3B8;font-weight:500;font-size:18px;">/ {{ portfolio_prop_count }}</span>{% endif %}
+      </div>
+      <div class="kpi-sub">{{ res_unit_count|intcomma }} units on concession</div>
+    </div>
+    <div class="card-dark kpi-card" style="--accent:#22915A;">
+      <div class="kpi-label">Loss to Lease</div>
+      <div class="kpi-value">{{ loss_to_lease_pct|floatformat:1 }}%</div>
+      <div class="kpi-sub">Market vs effective lease rent</div>
+    </div>
+  </div>
+
+  <!-- ═══ Lease-up flag ═══ -->
+  <div class="health-grid" style="grid-template-columns:1fr;">
+    <div class="health-card {% if leaseup_share_pct >= 40 %}health-red{% elif leaseup_share_pct >= 20 %}health-amber{% else %}health-ok{% endif %}">
+      <div class="h-label">Lease-Up Concentration</div>
+      <div class="h-value">{{ leaseup_count }} communit{{ leaseup_count|pluralize:"y,ies" }} &middot; {{ leaseup_share_pct|floatformat:0 }}% of resident liability</div>
+      <div class="h-note">Communities carrying &ge; $5,000 remaining concession per unit account for ${{ leaseup_rem|floatformat:0|intcomma }} of resident remaining liability. Typically active lease-ups or heavy move-in concession programs.</div>
+    </div>
+  </div>
+
+  <!-- ═══ ROLL-OFF ACTION ROW ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Renewal Pipeline Overlap</div>
+    <div class="section-sub">Resident concessions ending soon &mdash; renewals can be priced without re-creating drag</div>
+  </div>
+  <div class="rolloff-grid">
+    <div class="rolloff-card">
+      <div class="rc-label">Ending in 30 Days</div>
+      <div class="rc-headline">{{ rolloff_30_units|intcomma }} <em>unit{{ rolloff_30_units|pluralize }}</em></div>
+      <div class="rc-sub">${{ rolloff_30_rem|floatformat:0|intcomma }} of remaining liability rolls off</div>
+    </div>
+    <div class="rolloff-card">
+      <div class="rc-label">Ending in 60 Days</div>
+      <div class="rc-headline">{{ rolloff_60_units|intcomma }} <em>unit{{ rolloff_60_units|pluralize }}</em></div>
+      <div class="rc-sub">${{ rolloff_60_rem|floatformat:0|intcomma }} of remaining liability rolls off</div>
+    </div>
+    <div class="rolloff-card">
+      <div class="rc-label">Ending in 90 Days</div>
+      <div class="rc-headline">{{ rolloff_90_units|intcomma }} <em>unit{{ rolloff_90_units|pluralize }}</em></div>
+      <div class="rc-sub">${{ rolloff_90_rem|floatformat:0|intcomma }} of remaining liability rolls off</div>
+    </div>
+  </div>
+
+  <!-- ═══ FORWARD STORY: snowball + monthly burn vs uplift ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">How the Liability Burns Off</div>
+    <div class="section-sub">
+      Cumulative balance collapses as monthly burn unwinds.
+      By month 12: <strong>${{ terminal_uplift|floatformat:0|intcomma }}/mo</strong> uplift
+      (<strong>${{ terminal_runrate|floatformat:0|intcomma }}/yr</strong> annualized).
+    </div>
+  </div>
+  <div class="charts-row">
+    <div class="card-dark chart-card">
+      <div class="chart-title">Remaining Liability Burn-Down</div>
+      <div class="chart-sub">SNOWBALL &mdash; CUMULATIVE $ STILL ON THE BOOKS</div>
+      <div class="chart-wrap" style="height:300px;">
+        <canvas id="snowballChart"></canvas>
+      </div>
+    </div>
+    <div class="card-dark chart-card">
+      <div class="chart-title">Monthly Burn vs Revenue Uplift</div>
+      <div class="chart-sub">CONCESSION DRAG (BARS) &middot; UPLIFT VS TODAY (LINE)</div>
+      <div class="chart-wrap" style="height:300px;">
+        <canvas id="burnVsUpliftChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ HISTORICAL FLOW: 24-month actual vs budget ═══ -->
+  {% if hist_has_data %}
+  <div class="section-hdr">
+    <div class="section-title">
+      Concession Spend &mdash; 24-Month History
+      {% if hist_ttm_prior %}
+        {% if hist_ttm_change_pct > 5 %}
+          <span class="trend-pill up">&#9650; {{ hist_ttm_change_pct|floatformat:0 }}% TTM</span>
+        {% elif hist_ttm_change_pct < -5 %}
+          <span class="trend-pill down">&#9660; {{ hist_ttm_change_pct|floatformat:0 }}% TTM</span>
+        {% else %}
+          <span class="trend-pill flat">{{ hist_ttm_change_pct|floatformat:0 }}% TTM</span>
+        {% endif %}
+      {% endif %}
+    </div>
+    <div class="section-sub">
+      Actual GL booking by month
+      {% if hist_ttm_actual %}&mdash; trailing 12 months: <strong>${{ hist_ttm_actual|floatformat:0|intcomma }}</strong>{% endif %}
+      {% if hist_ttm_prior %}&middot; prior 12 months: ${{ hist_ttm_prior|floatformat:0|intcomma }}{% endif %}
+    </div>
+  </div>
+  <div class="card-dark chart-card" style="margin-bottom:16px;">
+    <div class="chart-wrap" style="height:300px;">
+      <canvas id="historyChart"></canvas>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ═══ FLOORPLAN + REGION CUTS ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Where Is the Stress?</div>
+    <div class="section-sub">Concentration of remaining liability by floorplan and by region</div>
+  </div>
+  <div class="charts-row">
+    <div class="card-dark chart-card">
+      <div class="chart-title">By Floorplan</div>
+      <div class="chart-sub">REMAINING $ &mdash; TOP 12 FLOORPLANS</div>
+      <div class="chart-wrap-tall">
+        <canvas id="floorplanChart"></canvas>
+      </div>
+    </div>
+    <div class="card-dark chart-card">
+      <div class="chart-title">By Region</div>
+      <div class="chart-sub">REMAINING $ &mdash; REGIONAL ROLL-UP (OLTA)</div>
+      <div class="chart-wrap-tall">
+        <canvas id="regionChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ DENSITY: % of property's units on concession ═══ -->
+  {% if density_top %}
+  <div class="section-hdr">
+    <div class="section-title">Concession Density</div>
+    <div class="section-sub">Share of each community's total units carrying an active concession</div>
+  </div>
+  <div class="card-dark" style="padding: 20px;">
+    <div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
+      <table class="cc-table">
+        <thead>
+          <tr>
+            <th class="left-col">Property</th>
+            <th class="left-col">Region</th>
+            <th>Units on Conc.</th>
+            <th>Total Units</th>
+            <th>Density %</th>
+            <th>Remaining $</th>
+            <th>Curr-Month $</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in density_top %}
+          <tr>
+            <td class="left-col">{{ d.property }}</td>
+            <td class="left-col">{{ d.region }}</td>
+            <td>{{ d.units_on_conc|intcomma }}</td>
+            <td>{{ d.total_units|intcomma }}</td>
+            <td>
+              <span class="density-bar-wrap">
+                <span class="density-bar" style="width: {% if d.density_pct > 100 %}100{% else %}{{ d.density_pct|floatformat:0 }}{% endif %}%;"></span>
+              </span>
+              {{ d.density_pct|floatformat:1 }}%
+            </td>
+            <td>${{ d.remaining|floatformat:0|intcomma }}</td>
+            <td>${{ d.curr_month|floatformat:0|intcomma }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ═══ Property rankings ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Property Rankings</div>
+    <div class="section-sub">Where the concession dollars are concentrated</div>
+  </div>
+  <div class="charts-row-3">
+    <div class="card-dark chart-card">
+      <div class="chart-title">Top 10 &mdash; Remaining Liability</div>
+      <div class="chart-sub">LARGEST REMAINING $ TOTAL</div>
+      <div class="chart-wrap-tall">
+        <canvas id="rankRemChart"></canvas>
+      </div>
+    </div>
+    <div class="card-dark chart-card">
+      <div class="chart-title">Top 10 &mdash; Remaining / Unit</div>
+      <div class="chart-sub">LEASE-UP INTENSITY &mdash; MIN 5 UNITS</div>
+      <div class="chart-wrap-tall">
+        <canvas id="rankRpuChart"></canvas>
+      </div>
+    </div>
+    <div class="card-dark chart-card">
+      <div class="chart-title">Top 10 &mdash; Current-Month Burn</div>
+      <div class="chart-sub">HIGHEST SPEND THIS MONTH</div>
+      <div class="chart-wrap-tall">
+        <canvas id="rankCmChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Unit-level drill-down ═══ -->
+  <div class="section-hdr">
+    <div class="section-title">Unit Detail</div>
+    <div class="section-sub">{{ unit_row_count|intcomma }} units on concession &mdash; filter by lease type, property, or search resident</div>
+  </div>
+  <div class="card-dark" style="padding: 20px;">
+    <div class="filter-bar">
+      <select id="leaseTypeFilter" class="f-input" onchange="filterUnits()" style="min-width:150px;">
+        <option value="resident">Resident only</option>
+        <option value="employee">Employee only</option>
+        <option value="">All lease types</option>
+      </select>
+      <select id="propertyFilter" class="f-input" onchange="filterUnits()">
+        <option value="">All properties</option>
+        {% for p in filter_properties %}
+        <option value="{{ p }}">{{ p }}</option>
+        {% endfor %}
+      </select>
+      <input id="residentSearch" type="text" class="f-input" placeholder="Search resident name..." oninput="filterUnits()" />
+      <span class="f-count" id="visibleCount">{{ unit_row_count|intcomma }} units</span>
+    </div>
+    <div style="overflow-x:auto;max-height:600px;overflow-y:auto;">
+      <table class="cc-table" id="unitTable">
+        <thead>
+          <tr>
+            <th class="left-col" onclick="sortTable(0,'str')">Type <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(1,'str')">Property <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(2,'str')">Unit <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(3,'str')">Floorplan <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(4,'str')">Resident <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(5,'date')">Lease Start <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(6,'date')">Conc. End <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(7,'num')">Granted <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(8,'num')">Remaining <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(9,'num')">Curr. Month <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(10,'num')">Market <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(11,'num')">Lease <span class="sort-arrow">&#8597;</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in unit_details %}
+          <tr data-property="{{ u.property }}" data-resident="{{ u.resident|lower }}" data-lease-type="{{ u.lease_type }}">
+            <td class="left-col"><span class="risk-badge risk-{% if u.lease_type == 'employee' %}watch{% else %}ok{% endif %}">{{ u.lease_type }}</span></td>
+            <td class="left-col">{{ u.property }}</td>
+            <td class="left-col">{{ u.unit }}</td>
+            <td class="left-col">{{ u.floorplan }}</td>
+            <td class="left-col">{{ u.resident }}</td>
+            <td class="left-col">{{ u.lease_start }}</td>
+            <td class="left-col">{{ u.conc_end }}</td>
+            <td data-v="{{ u.granted }}">${{ u.granted|floatformat:0|intcomma }}</td>
+            <td data-v="{{ u.remaining }}">${{ u.remaining|floatformat:0|intcomma }}</td>
+            <td data-v="{{ u.curr_month }}">${{ u.curr_month|floatformat:2|intcomma }}</td>
+            <td data-v="{{ u.market }}">${{ u.market|floatformat:0|intcomma }}</td>
+            <td data-v="{{ u.lease }}">${{ u.lease|floatformat:0|intcomma }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══ EMPLOYEE LEASES (footer / reference) ═══ -->
+  <div class="emp-footer">
+    <div class="emp-title">Employee Lease Discounts &mdash; Reference Only</div>
+    <div class="emp-sub">Ongoing benefit, not a market concession. Does not burn off. Reported separately to keep drag/uplift math clean.</div>
+    <div class="emp-grid">
+      <div class="emp-cell">
+        <div class="ec-label">Employee Units</div>
+        <div class="ec-value">{{ emp_unit_count|intcomma }}</div>
+        <div class="ec-sub">Across {{ emp_prop_count }} communit{{ emp_prop_count|pluralize:"y,ies" }}</div>
+      </div>
+      <div class="emp-cell">
+        <div class="ec-label">Remaining Benefit</div>
+        <div class="ec-value">${{ emp_remaining|floatformat:0|intcomma }}</div>
+        <div class="ec-sub">Lifetime balance (no burn-off)</div>
+      </div>
+      <div class="emp-cell">
+        <div class="ec-label">Current-Month Discount</div>
+        <div class="ec-value">${{ emp_curr_month|floatformat:0|intcomma }}</div>
+        <div class="ec-sub">Applied this month</div>
+      </div>
+      <div class="emp-cell">
+        <div class="ec-label">Annualized Cost</div>
+        <div class="ec-value">${{ emp_annualized_cost|floatformat:0|intcomma }}</div>
+        <div class="ec-sub">12 &times; current-month discount</div>
+      </div>
+    </div>
+  </div>
+
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+{% if not no_access and not no_data %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const fmt = v => '$' + Math.round(v).toLocaleString();
+  const fmtPct = v => v.toFixed(1) + '%';
+  const chartFont = { family: "'DM Sans', system-ui, sans-serif" };
+
+  // Server-rendered data (declared inside DOMContentLoaded so other scripts on
+  // the page can't race the JSON decode)
+  const trendLabels   = {{ trend_labels|safe }};
+  const trendValues   = {{ trend_values|safe }};
+  const upliftValues  = {{ uplift_values|safe }};
+  const snowballVals  = {{ snowball_values|safe }};
+  const histLabels    = {{ hist_labels|safe }};
+  const histActual    = {{ hist_actual|safe }};
+  const histBudget    = {{ hist_budget|safe }};
+  const fpLabels      = {{ fp_labels|safe }};
+  const fpValues      = {{ fp_values|safe }};
+  const regionLabels  = {{ region_labels|safe }};
+  const regionValues  = {{ region_values|safe }};
+  const rankRemLabels = {{ rank_rem_labels|safe }};
+  const rankRemValues = {{ rank_rem_values|safe }};
+  const rankRpuLabels = {{ rank_rpu_labels|safe }};
+  const rankRpuValues = {{ rank_rpu_values|safe }};
+  const rankCmLabels  = {{ rank_cm_labels|safe }};
+  const rankCmValues  = {{ rank_cm_values|safe }};
+
+  // ── Snowball: cumulative remaining liability burn-down ──
+  new Chart(document.getElementById('snowballChart').getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: trendLabels,
+      datasets: [{
+        label: 'Remaining Liability',
+        data: snowballVals,
+        borderColor: '#1C2C4A',
+        backgroundColor: 'rgba(89, 230, 246, 0.18)',
+        borderWidth: 2.5,
+        pointRadius: 3,
+        pointBackgroundColor: '#1C2C4A',
+        fill: true,
+        tension: 0.25,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => 'Remaining: ' + fmt(ctx.parsed.y) } }
+      },
+      scales: {
+        y: { beginAtZero: true, ticks: { callback: v => fmt(v), font: chartFont }, grid: { color: '#F1F5F9' } },
+        x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
+      }
+    }
+  });
+
+  // ── Burn vs Uplift: monthly drag (bars) + uplift line ──
+  new Chart(document.getElementById('burnVsUpliftChart').getContext('2d'), {
+    data: {
+      labels: trendLabels,
+      datasets: [
+        {
+          type: 'bar', label: 'Concession Burn', data: trendValues,
+          backgroundColor: 'rgba(212, 64, 64, 0.78)', borderRadius: 4,
+          barPercentage: 0.6, order: 2,
+        },
+        {
+          type: 'line', label: 'Revenue Uplift vs Today', data: upliftValues,
+          borderColor: '#22915A', backgroundColor: 'rgba(34, 145, 90, 0.10)',
+          borderWidth: 2.5, pointRadius: 3, pointBackgroundColor: '#22915A',
+          fill: false, tension: 0.25, order: 1,
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom', labels: { font: chartFont, boxWidth: 12 } },
+        tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + fmt(ctx.parsed.y) } }
+      },
+      scales: {
+        y: { beginAtZero: true, ticks: { callback: v => fmt(v), font: chartFont }, grid: { color: '#F1F5F9' } },
+        x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
+      }
+    }
+  });
+
+  // ── 24-month historical actual vs budget ──
+  if (histLabels.length) {
+    new Chart(document.getElementById('historyChart').getContext('2d'), {
+      data: {
+        labels: histLabels,
+        datasets: [
+          {
+            type: 'bar', label: 'Concession Actual', data: histActual,
+            backgroundColor: 'rgba(39, 59, 86, 0.82)', borderRadius: 3,
+            barPercentage: 0.7, order: 2,
+          },
+          {
+            type: 'line', label: 'Budget', data: histBudget,
+            borderColor: '#D47820', backgroundColor: 'rgba(212, 120, 32, 0.08)',
+            borderWidth: 2, borderDash: [6, 4], pointRadius: 0,
+            fill: false, tension: 0.2, order: 1,
+          }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { font: chartFont, boxWidth: 12 } },
+          tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + fmt(ctx.parsed.y) } }
+        },
+        scales: {
+          y: { beginAtZero: true, ticks: { callback: v => fmt(v), font: chartFont }, grid: { color: '#F1F5F9' } },
+          x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
+        }
+      }
+    });
+  }
+
+  // ── Shared horizontal-bar chart factory ──
+  const palette = [
+    'rgba(39, 59, 86, 0.85)', 'rgba(99, 102, 241, 0.8)',
+    'rgba(212, 120, 32, 0.8)', 'rgba(34, 145, 90, 0.8)',
+    'rgba(148, 163, 184, 0.8)', 'rgba(168, 85, 247, 0.8)',
+    'rgba(236, 72, 153, 0.8)', 'rgba(14, 165, 233, 0.8)',
+    'rgba(245, 158, 11, 0.8)', 'rgba(107, 114, 128, 0.8)',
+    'rgba(20, 184, 166, 0.8)', 'rgba(244, 114, 182, 0.8)',
+  ];
+  function hbar(canvasId, labels, values, formatter) {
+    const el = document.getElementById(canvasId);
+    if (!el || !labels.length) return;
+    const fmtFn = formatter || (v => fmt(v));
+    new Chart(el.getContext('2d'), {
+      type: 'bar',
+      data: { labels: labels, datasets: [{ data: values, backgroundColor: palette, borderRadius: 3, barPercentage: 0.75 }] },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => fmtFn(ctx.parsed.x) } } },
+        scales: {
+          x: { ticks: { callback: fmtFn, font: chartFont }, grid: { color: '#F1F5F9' } },
+          y: { ticks: { font: { ...chartFont, size: 11 } }, grid: { display: false } }
+        }
+      }
+    });
+  }
+
+  hbar('floorplanChart', fpLabels,      fpValues);
+  hbar('regionChart',    regionLabels,  regionValues);
+  hbar('rankRemChart',   rankRemLabels, rankRemValues);
+  hbar('rankRpuChart',   rankRpuLabels, rankRpuValues);
+  hbar('rankCmChart',    rankCmLabels,  rankCmValues);
+
+  // ── Unit table: filter ──
+  window.filterUnits = function() {
+    const ltype = document.getElementById('leaseTypeFilter').value;
+    const prop  = document.getElementById('propertyFilter').value;
+    const q     = document.getElementById('residentSearch').value.trim().toLowerCase();
+    const rows  = document.querySelectorAll('#unitTable tbody tr');
+    let shown = 0;
+    rows.forEach(r => {
+      const tmatch = !ltype || r.dataset.leaseType === ltype;
+      const pmatch = !prop || r.dataset.property === prop;
+      const qmatch = !q || (r.dataset.resident || '').indexOf(q) !== -1;
+      const show = tmatch && pmatch && qmatch;
+      r.style.display = show ? '' : 'none';
+      if (show) shown++;
+    });
+    document.getElementById('visibleCount').textContent = shown.toLocaleString() + ' unit' + (shown === 1 ? '' : 's');
+  };
+  filterUnits();  // apply default ("Resident only")
+
+  // ── Unit table: sort ──
+  let sortState = { col: null, asc: true };
+  window.sortTable = function(col, type) {
+    if (sortState.col === col) sortState.asc = !sortState.asc;
+    else { sortState.col = col; sortState.asc = true; }
+    const tbody = document.querySelector('#unitTable tbody');
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    rows.sort((a, b) => {
+      let va, vb;
+      if (type === 'num') {
+        va = parseFloat(a.children[col].dataset.v || '0');
+        vb = parseFloat(b.children[col].dataset.v || '0');
+      } else {
+        va = (a.children[col].textContent || '').trim().toLowerCase();
+        vb = (b.children[col].textContent || '').trim().toLowerCase();
+        if (type === 'date') { va = va || '9999-99-99'; vb = vb || '9999-99-99'; }
+      }
+      if (va < vb) return sortState.asc ? -1 : 1;
+      if (va > vb) return sortState.asc ? 1 : -1;
+      return 0;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+    document.querySelectorAll('#unitTable th .sort-arrow').forEach((el, i) => {
+      el.classList.toggle('active', i === col);
+      el.innerHTML = i === col ? (sortState.asc ? '&#9650;' : '&#9660;') : '&#8597;';
+    });
+  };
+});
+</script>
+{% endif %}
+{% endblock %}

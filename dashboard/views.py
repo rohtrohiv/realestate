@@ -49681,3 +49681,485 @@ def scheduler_notify(request):
         'task': task_name,
         'status': status,
     })
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Concessions Dashboard
+# ─────────────────────────────────────────────────────────────────────────────
+
+@register_page('concessions_dashboard', 'Concessions', url_prefix='/insights/concessions/')
+@login_required
+def concessions_dashboard(request):
+	"""Concessions – Insights & Analytics page.
+
+	Tells the concession story across three lenses:
+	  * STOCK   — current resident/employee remaining liability
+	              (web_ai.concession_by_unit, is_current = true)
+	  * FLOW (forward) — projected monthly burn over next 12 months
+	              (web_ai.concession_projection_by_unit) + cumulative snowball
+	  * FLOW (history) — actual concession dollars booked monthly, last 24mo
+	              (web_ai.private_rental_income_property.concession_actual)
+
+	Plus action-lens cuts: 30/60/90-day roll-off, density per property
+	(needs OLTA join for total units), and floorplan/region rollups.
+
+	Livcor properties are naturally absent from concession_by_unit (OneSite data
+	is pulled only for Olympus-managed non-Livcor portfolio), so no investor
+	filter is needed — the universe already matches Portfolio Overview.
+	"""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names: list = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	rls_clause = ''
+	rls_params: list = []
+	if rls_active and allowed_names:
+		rls_clause = ' AND property_name = ANY(%s)'
+		rls_params = [list(allowed_names)]
+	elif rls_active and not allowed_names:
+		return render(request, 'dashboard/concessions.html', {'no_access': True})
+
+	# ── Data-freshness / empty-state guard ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT MAX(report_date)
+			FROM web_ai.concession_by_unit
+			WHERE is_current = true {rls_clause}
+		""", rls_params)
+		latest_row = cur.fetchone()
+		latest_date = latest_row[0] if latest_row else None
+
+	if not latest_date:
+		return render(request, 'dashboard/concessions.html', {'no_data': True})
+
+	# Employee vs resident classifier — units with conc_end_date in 2099+ are
+	# employee benefits, not market concessions. Coalesce so rows with NULL
+	# conc_end_date classify as resident (false), not NULL.
+	EMP_EXPR = "COALESCE(EXTRACT(YEAR FROM conc_end_date) >= 2099, false)"
+	RES_EXPR = f"NOT {EMP_EXPR}"
+	base_where_res = f"WHERE is_current = true AND {RES_EXPR} {rls_clause}"
+
+	# ── Resident vs Employee KPI snapshot (one query, both cohorts) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT
+				{EMP_EXPR} AS is_employee,
+				COALESCE(SUM(total_conc_amount), 0),
+				COALESCE(SUM(total_conc_remaining), 0),
+				COALESCE(SUM(current_month_conc), 0),
+				COUNT(DISTINCT property_name),
+				COUNT(*),
+				COALESCE(AVG(NULLIF(market_rent, 0)), 0),
+				COALESCE(AVG(NULLIF(lease_rent,  0)), 0)
+			FROM web_ai.concession_by_unit
+			WHERE is_current = true {rls_clause}
+			GROUP BY 1
+		""", rls_params)
+		groups = {bool(r[0]): r for r in cur.fetchall()}
+
+	def _grp(is_emp):
+		r = groups.get(is_emp)
+		return {
+			'granted':   float((r or [0,0,0,0,0,0,0,0])[1] or 0),
+			'remaining': float((r or [0,0,0,0,0,0,0,0])[2] or 0),
+			'curr_mo':   float((r or [0,0,0,0,0,0,0,0])[3] or 0),
+			'prop_ct':   int((r or [0,0,0,0,0,0,0,0])[4] or 0),
+			'unit_ct':   int((r or [0,0,0,0,0,0,0,0])[5] or 0),
+			'avg_mkt':   float((r or [0,0,0,0,0,0,0,0])[6] or 0),
+			'avg_lse':   float((r or [0,0,0,0,0,0,0,0])[7] or 0),
+		}
+	res = _grp(False)
+	emp = _grp(True)
+	loss_to_lease_pct = ((res['avg_mkt'] - res['avg_lse']) / res['avg_mkt'] * 100.0) if res['avg_mkt'] else 0.0
+
+	# ── Resident monthly burn projection (next 12 months, excluding undated) ──
+	# Join projection to concession_by_unit so we can filter out employee rows.
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT p.projection_year, p.projection_month, COALESCE(SUM(p.amount), 0)
+			FROM web_ai.concession_projection_by_unit p
+			JOIN web_ai.concession_by_unit c
+			  ON c.pms_id = p.pms_id AND c.bldg_unit = p.bldg_unit AND c.is_current = true
+			WHERE p.is_future = false AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')} {rls_clause.replace('property_name','p.property_name')}
+			GROUP BY p.projection_year, p.projection_month
+			ORDER BY p.projection_year, p.projection_month
+		""", rls_params)
+		proj_rows = cur.fetchall()
+
+	import calendar as _cal
+	trend_labels = [f"{_cal.month_abbr[int(r[1])]} {int(r[0]) % 100:02d}" for r in proj_rows]
+	trend_values = [float(r[2] or 0) for r in proj_rows]
+
+	# Revenue uplift vs resident current-month drag
+	uplift_values    = [max(res['curr_mo'] - v, 0.0) for v in trend_values]
+	terminal_uplift  = uplift_values[-1] if uplift_values else 0.0
+	terminal_runrate = terminal_uplift * 12.0
+
+	# Cumulative burn-down (snowball) — starts at total remaining and declines
+	# each month by that month's burn. Shape of this curve IS the story:
+	# how fast the $X liability collapses. Floor at 0 in case projections
+	# overshoot remaining (data drift between snapshots).
+	snowball_values: list = []
+	_running = res['remaining']
+	for v in trend_values:
+		_running = max(_running - v, 0.0)
+		snowball_values.append(_running)
+	# Total burn during the projection window (typically ~12 months) —
+	# this is what we can promise will roll off, separate from any tail past
+	# the projection horizon.
+	trend_total = sum(trend_values)
+
+	# ── Historical concession actuals (trailing 24 months) ─────────────────
+	# Source: web_ai.private_rental_income_property — GL booking of concession
+	# dollars actually applied each month. This is the FLOW counterpart to the
+	# current STOCK in concession_by_unit and tells us whether the portfolio is
+	# bleeding more or less concession now than a year ago.
+	# concession_actual is stored as a negative number (revenue offset); ABS
+	# normalizes it to positive dollars-given-up. RLS column is asset_name.
+	hist_rls = ''
+	hist_params: list = []
+	if rls_active and allowed_names:
+		hist_rls = ' AND asset_name = ANY(%s)'
+		hist_params = [list(allowed_names)]
+	hist_labels: list = []
+	hist_actual: list = []
+	hist_budget: list = []
+	hist_ttm_actual = 0.0
+	hist_ttm_prior = 0.0
+	try:
+		with connection.cursor() as cur:
+			cur.execute(f"""
+				SELECT period,
+				       COALESCE(SUM(ABS(concession_actual)), 0) AS actual,
+				       COALESCE(SUM(ABS(concession_budget)), 0) AS budget
+				FROM web_ai.private_rental_income_property
+				WHERE period IS NOT NULL
+				  AND concession_actual IS NOT NULL
+				  {hist_rls}
+				GROUP BY period
+				ORDER BY period DESC
+				LIMIT 24
+			""", hist_params)
+			hist_rows = list(cur.fetchall())
+		hist_rows.reverse()  # oldest → newest
+		for r in hist_rows:
+			try:
+				lbl = r[0].strftime('%b %y') if hasattr(r[0], 'strftime') else str(r[0])
+			except Exception:
+				lbl = str(r[0])
+			hist_labels.append(lbl)
+			hist_actual.append(float(r[1] or 0))
+			hist_budget.append(float(r[2] or 0))
+		if len(hist_actual) >= 12:
+			hist_ttm_actual = sum(hist_actual[-12:])
+		if len(hist_actual) >= 24:
+			hist_ttm_prior = sum(hist_actual[-24:-12])
+	except Exception as _hex:
+		print(f'concessions: history query failed: {_hex}')
+	hist_ttm_change_pct = (
+		((hist_ttm_actual - hist_ttm_prior) / hist_ttm_prior * 100.0)
+		if hist_ttm_prior else 0.0
+	)
+
+	# ── Active portfolio count (denominator for "X of Y communities") ──
+	try:
+		from .property_utils import get_active_properties_for_period
+		active = get_active_properties_for_period(
+			period_date=latest_date,
+			allowed_property_numbers=raw_allowed_numbers,
+			allowed_property_names=raw_allowed_names,
+			exclude_livcor=True,
+		)
+		portfolio_prop_count = len(active)
+	except Exception:
+		portfolio_prop_count = 0
+
+	# ── 30 / 60 / 90-day roll-off cohorts (resident only) ──
+	# Concessions ending soon = renewal-pipeline overlap. The renewals team
+	# needs to know which units come off concession in the next 90 days so
+	# they can set renewal offers without re-creating drag.
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT
+				COUNT(*) FILTER (WHERE conc_end_date >= CURRENT_DATE AND conc_end_date <= (CURRENT_DATE + INTERVAL '30 days')),
+				COALESCE(SUM(total_conc_remaining) FILTER (WHERE conc_end_date >= CURRENT_DATE AND conc_end_date <= (CURRENT_DATE + INTERVAL '30 days')), 0),
+				COUNT(*) FILTER (WHERE conc_end_date >= CURRENT_DATE AND conc_end_date <= (CURRENT_DATE + INTERVAL '60 days')),
+				COALESCE(SUM(total_conc_remaining) FILTER (WHERE conc_end_date >= CURRENT_DATE AND conc_end_date <= (CURRENT_DATE + INTERVAL '60 days')), 0),
+				COUNT(*) FILTER (WHERE conc_end_date >= CURRENT_DATE AND conc_end_date <= (CURRENT_DATE + INTERVAL '90 days')),
+				COALESCE(SUM(total_conc_remaining) FILTER (WHERE conc_end_date >= CURRENT_DATE AND conc_end_date <= (CURRENT_DATE + INTERVAL '90 days')), 0)
+			FROM web_ai.concession_by_unit
+			{base_where_res}
+		""", rls_params)
+		ro = cur.fetchone() or (0, 0, 0, 0, 0, 0)
+	rolloff_30_units, rolloff_30_rem = int(ro[0] or 0), float(ro[1] or 0)
+	rolloff_60_units, rolloff_60_rem = int(ro[2] or 0), float(ro[3] or 0)
+	rolloff_90_units, rolloff_90_rem = int(ro[4] or 0), float(ro[5] or 0)
+
+	# ── Concession density per property + region rollup ──
+	# Density = units-on-concession / total-units. Total-units comes from the
+	# latest OLTA snapshot per community (canonical occupancy/units source).
+	# Same query also exposes regional_area_manager so we can roll up by region
+	# for the geographic-stress chart below.
+	density_rows: list = []
+	region_agg: dict = {}
+	try:
+		with connection.cursor() as cur:
+			cur.execute(f"""
+				WITH conc AS (
+					SELECT property_name,
+					       COUNT(*) AS units_on_conc,
+					       COALESCE(SUM(total_conc_remaining), 0) AS rem,
+					       COALESCE(SUM(current_month_conc), 0) AS cm
+					FROM web_ai.concession_by_unit
+					{base_where_res}
+					GROUP BY property_name
+				), ol AS (
+					SELECT DISTINCT ON (community_name)
+					       community_name, total_units, regional_area_manager
+					FROM web_ai.olympus_lease_trend_analysis
+					WHERE total_units IS NOT NULL
+					ORDER BY community_name, snapshot_date DESC
+				)
+				SELECT c.property_name,
+				       c.units_on_conc,
+				       c.rem,
+				       c.cm,
+				       COALESCE(ol.total_units, 0) AS total_units,
+				       COALESCE(NULLIF(TRIM(ol.regional_area_manager), ''), 'Unassigned') AS region,
+				       CASE WHEN ol.total_units > 0
+				            THEN ROUND((c.units_on_conc::numeric / ol.total_units * 100), 1)
+				            ELSE NULL END AS density_pct
+				FROM conc c
+				LEFT JOIN ol ON LOWER(TRIM(ol.community_name)) = LOWER(TRIM(c.property_name))
+				ORDER BY density_pct DESC NULLS LAST, c.rem DESC
+			""", rls_params)
+			for r in cur.fetchall():
+				rec = {
+					'property':      r[0] or '',
+					'units_on_conc': int(r[1] or 0),
+					'remaining':     float(r[2] or 0),
+					'curr_month':    float(r[3] or 0),
+					'total_units':   int(r[4] or 0),
+					'region':        r[5] or 'Unassigned',
+					'density_pct':   float(r[6]) if r[6] is not None else None,
+				}
+				density_rows.append(rec)
+				key = rec['region']
+				rg = region_agg.setdefault(key, {'rem': 0.0, 'units': 0})
+				rg['rem'] += rec['remaining']
+				rg['units'] += rec['units_on_conc']
+	except Exception as _de:
+		print(f'concessions: density query failed: {_de}')
+
+	density_top_full = [d for d in density_rows if d['density_pct'] is not None][:10]
+	density_labels = [d['property'] for d in density_top_full]
+	density_values = [d['density_pct'] for d in density_top_full]
+
+	region_sorted = sorted(region_agg.items(), key=lambda kv: kv[1]['rem'], reverse=True)
+	region_labels = [k for k, _ in region_sorted]
+	region_values = [v['rem'] for _, v in region_sorted]
+
+	# ── Floorplan rollup (resident only) ──
+	floorplan_agg: list = []
+	try:
+		with connection.cursor() as cur:
+			cur.execute(f"""
+				SELECT COALESCE(NULLIF(TRIM(floorplan), ''), 'Unspecified') AS fp,
+				       COUNT(*) AS units,
+				       COALESCE(SUM(total_conc_remaining), 0) AS rem
+				FROM web_ai.concession_by_unit
+				{base_where_res}
+				GROUP BY 1
+				ORDER BY rem DESC
+				LIMIT 12
+			""", rls_params)
+			floorplan_agg = [
+				{'fp': r[0], 'units': int(r[1] or 0), 'rem': float(r[2] or 0)}
+				for r in cur.fetchall()
+			]
+	except Exception as _fe:
+		print(f'concessions: floorplan query failed: {_fe}')
+	fp_labels = [f['fp'] for f in floorplan_agg]
+	fp_values = [f['rem'] for f in floorplan_agg]
+
+	# ── Resident rankings (top 10 by remaining, by $/unit, by current-month) ──
+	def _rank(order_sql, having='', limit=10):
+		with connection.cursor() as cur:
+			cur.execute(f"""
+				SELECT property_name,
+				       COALESCE(SUM(total_conc_remaining), 0) AS rem,
+				       COUNT(*) AS units,
+				       COALESCE(SUM(current_month_conc), 0) AS cm,
+				       CASE WHEN COUNT(*) > 0
+				            THEN ROUND((SUM(total_conc_remaining) / COUNT(*))::numeric, 0)
+				            ELSE 0 END AS rpu
+				FROM web_ai.concession_by_unit
+				{base_where_res}
+				GROUP BY property_name
+				{having}
+				ORDER BY {order_sql} DESC
+				LIMIT {limit}
+			""", rls_params)
+			return cur.fetchall()
+
+	top_rem = _rank('rem')
+	top_rpu = _rank('rpu', having='HAVING COUNT(*) >= 5')
+	top_cm  = _rank('cm')
+	rank_rem_labels = [r[0] for r in top_rem]; rank_rem_values = [float(r[1] or 0) for r in top_rem]
+	rank_rpu_labels = [r[0] for r in top_rpu]; rank_rpu_values = [float(r[4] or 0) for r in top_rpu]
+	rank_cm_labels  = [r[0] for r in top_cm];  rank_cm_values  = [float(r[3] or 0) for r in top_cm]
+
+	# ── Lease-up concentration flag (resident only) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			WITH p AS (
+				SELECT property_name,
+				       SUM(total_conc_remaining) AS rem,
+				       COUNT(*) AS units
+				FROM web_ai.concession_by_unit
+				{base_where_res}
+				GROUP BY property_name
+			)
+			SELECT COUNT(*) FILTER (WHERE rem / NULLIF(units, 0) >= 5000),
+			       COALESCE(SUM(rem) FILTER (WHERE rem / NULLIF(units, 0) >= 5000), 0),
+			       COALESCE(SUM(rem), 0)
+			FROM p
+		""", rls_params)
+		lu = cur.fetchone()
+	leaseup_count     = int(lu[0] or 0)
+	leaseup_rem       = float(lu[1] or 0)
+	leaseup_share_pct = (leaseup_rem / float(lu[2]) * 100.0) if lu[2] else 0.0
+
+	# ── Unit-level drill-down (resident + employee together, with type tag) ──
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT property_name, bldg_unit, floorplan, resident_name,
+			       lease_start_date, conc_end_date,
+			       COALESCE(total_conc_amount, 0),
+			       COALESCE(total_conc_remaining, 0),
+			       COALESCE(current_month_conc, 0),
+			       COALESCE(market_rent, 0),
+			       COALESCE(lease_rent, 0),
+			       CASE WHEN {EMP_EXPR} THEN 'employee' ELSE 'resident' END AS lease_type
+			FROM web_ai.concession_by_unit
+			WHERE is_current = true {rls_clause}
+			ORDER BY total_conc_remaining DESC NULLS LAST
+		""", rls_params)
+		unit_rows = cur.fetchall()
+
+	unit_details = [{
+		'property':    r[0] or '',
+		'unit':        r[1] or '',
+		'floorplan':   r[2] or '',
+		'resident':    r[3] or '',
+		'lease_start': r[4].strftime('%Y-%m-%d') if r[4] else '',
+		'conc_end':    r[5].strftime('%Y-%m-%d') if r[5] else '',
+		'granted':     float(r[6] or 0),
+		'remaining':   float(r[7] or 0),
+		'curr_month':  float(r[8] or 0),
+		'market':      float(r[9] or 0),
+		'lease':       float(r[10] or 0),
+		'lease_type':  r[11],
+	} for r in unit_rows]
+	filter_properties = sorted({u['property'] for u in unit_details if u['property']})
+
+	# Headline-strip narrative numbers (precomputed for template clarity)
+	res_prop_pct = (res['prop_ct'] / portfolio_prop_count * 100.0) if portfolio_prop_count else 0.0
+
+	context = {
+		'as_of':              latest_date,
+		# Resident (market concession) cohort — drives page KPIs/charts
+		'res_granted':        res['granted'],
+		'res_remaining':      res['remaining'],
+		'res_curr_month':     res['curr_mo'],
+		'res_prop_count':     res['prop_ct'],
+		'res_unit_count':     res['unit_ct'],
+		'res_prop_pct':       res_prop_pct,
+		# Employee lease cohort — reported separately, footer-style
+		'emp_granted':        emp['granted'],
+		'emp_remaining':      emp['remaining'],
+		'emp_curr_month':     emp['curr_mo'],
+		'emp_prop_count':     emp['prop_ct'],
+		'emp_unit_count':     emp['unit_ct'],
+		'emp_annualized_cost': emp['curr_mo'] * 12.0,
+		'portfolio_prop_count': portfolio_prop_count,
+		'loss_to_lease_pct':  loss_to_lease_pct,
+		'leaseup_count':      leaseup_count,
+		'leaseup_rem':        leaseup_rem,
+		'leaseup_share_pct':  leaseup_share_pct,
+		# Roll-off cohorts
+		'rolloff_30_units':   rolloff_30_units,
+		'rolloff_30_rem':     rolloff_30_rem,
+		'rolloff_60_units':   rolloff_60_units,
+		'rolloff_60_rem':     rolloff_60_rem,
+		'rolloff_90_units':   rolloff_90_units,
+		'rolloff_90_rem':     rolloff_90_rem,
+		# Forward burn / uplift / snowball
+		'trend_labels':       json.dumps(trend_labels),
+		'trend_values':       json.dumps(trend_values),
+		'uplift_values':      json.dumps(uplift_values),
+		'snowball_values':    json.dumps(snowball_values),
+		'trend_total':        trend_total,
+		'terminal_uplift':    terminal_uplift,
+		'terminal_runrate':   terminal_runrate,
+		# Historical actuals (24-month flow)
+		'hist_labels':        json.dumps(hist_labels),
+		'hist_actual':        json.dumps(hist_actual),
+		'hist_budget':        json.dumps(hist_budget),
+		'hist_has_data':      bool(hist_labels),
+		'hist_ttm_actual':    hist_ttm_actual,
+		'hist_ttm_prior':     hist_ttm_prior,
+		'hist_ttm_change_pct': hist_ttm_change_pct,
+		# Density + cuts
+		'density_top':        density_top_full,
+		'density_labels':     json.dumps(density_labels),
+		'density_values':     json.dumps(density_values),
+		'region_labels':      json.dumps(region_labels),
+		'region_values':      json.dumps(region_values),
+		'fp_labels':          json.dumps(fp_labels),
+		'fp_values':          json.dumps(fp_values),
+		# Rankings
+		'rank_rem_labels':    json.dumps(rank_rem_labels),
+		'rank_rem_values':    json.dumps(rank_rem_values),
+		'rank_rpu_labels':    json.dumps(rank_rpu_labels),
+		'rank_rpu_values':    json.dumps(rank_rpu_values),
+		'rank_cm_labels':     json.dumps(rank_cm_labels),
+		'rank_cm_values':     json.dumps(rank_cm_values),
+		# Drilldown
+		'unit_details':       unit_details,
+		'unit_row_count':     len(unit_details),
+		'filter_properties':  filter_properties,
+	}
+	context.update(_get_insights_subheader(request))
+	# Concessions is a point-in-time current-state ledger, not period-dependent:
+	# override "As of" to match the concession report_date and drop the month
+	# picker (changing it wouldn't filter any data on this page).
+	context['insights_as_of'] = latest_date.strftime('%b %Y')
+	context['insights_as_of_options'] = []
+	context['insights_selected_as_of'] = None
+	context['insights_period_from_filter'] = ''
+	context['dashboard_as_of_display'] = None
+	return render(request, 'dashboard/concessions.html', context)
+

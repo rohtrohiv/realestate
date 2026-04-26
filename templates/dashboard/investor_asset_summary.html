@@ -88,9 +88,9 @@ table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:v
 
 /* Print */
 @media print {
-  @page { size:landscape;margin:10mm 12mm; }
+  @page { size:landscape;margin:0; }
   * { -webkit-print-color-adjust:exact!important;print-color-adjust:exact!important; }
-  body { padding:0!important;font-size:9px!important;background:#fff!important;line-height:1.3!important;font-family:'Inter','Helvetica Neue',Arial,sans-serif!important; }
+  body { padding:10mm 12mm!important;font-size:9px!important;background:#fff!important;line-height:1.3!important;font-family:'Inter','Helvetica Neue',Arial,sans-serif!important; }
   .container { padding:0!important;max-width:none!important; }
   .topbar,nav,.rpt-print,.rpt-search,#rptPropModal,.rpt-hdr { display:none!important; }
 
