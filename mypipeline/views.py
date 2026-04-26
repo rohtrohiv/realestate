@@ -536,7 +536,17 @@ def promote(request, draft_id):
             return JsonResponse(
                 {"error": "Slug conflict during finalisation; please retry."}, status=409
             )
-        staging_target.rename(final_target)
+        # On Z:\ (network share) the rename can race AV/indexer holding handles
+        # on freshly-written files inside staging_target — retry briefly.
+        for attempt, delay in enumerate((0, 0.5, 1.0, 2.0)):
+            if delay:
+                time.sleep(delay)
+            try:
+                staging_target.rename(final_target)
+                break
+            except PermissionError:
+                if attempt == 3:
+                    raise
 
         with transaction.atomic():
             draft.promoted_to_slug = slug
