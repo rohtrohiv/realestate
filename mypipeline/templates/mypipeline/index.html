@@ -210,6 +210,69 @@
                                                    cursor: not-allowed; }
   .mp-detail-panel .mp-feedback-status { display: inline-block; margin-left: 10px;
                                          font-size: 11px; color: #6D6A63; }
+
+  /* ── Claude-question badge + answer modal ───────────────────────── */
+  .mp-cqm-badge { position: absolute; top: 6px; right: 64px;
+                  padding: 2px 8px; background: #F59E0B; color: #fff;
+                  border: 0; border-radius: 10px; font-size: 11px;
+                  font-weight: 700; cursor: pointer; line-height: 1.4;
+                  white-space: nowrap; opacity: 1;
+                  box-shadow: 0 1px 2px rgba(0,0,0,.12);
+                  animation: mp-cqm-pulse 2.4s ease-in-out infinite; }
+  .mp-cqm-badge:hover { background: #D97706; }
+  @keyframes mp-cqm-pulse {
+    0%, 100% { box-shadow: 0 1px 2px rgba(245,158,11,.30); }
+    50%      { box-shadow: 0 1px 8px rgba(245,158,11,.85); }
+  }
+  .mp-cqm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+                    display: none; z-index: 1000; align-items: center;
+                    justify-content: center; padding: 20px; }
+  .mp-cqm-overlay.open { display: flex; }
+  .mp-cqm-panel { background: #fff; border-radius: 10px; max-width: 640px;
+                  width: 100%; max-height: 92vh; overflow-y: auto;
+                  padding: 24px 28px; box-shadow: 0 12px 40px rgba(0,0,0,.25);
+                  font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+                  color: #1E3A5F; }
+  .mp-cqm-panel h3 { margin: 0 0 4px; font-size: 18px; }
+  .mp-cqm-panel .mp-cqm-slug { font-size: 11px; color: #6D6A63;
+                               margin-bottom: 18px; font-family: Consolas, monospace; }
+  .mp-cqm-q { padding: 14px 0; border-top: 1px solid #E5E7EB; }
+  .mp-cqm-q:first-child { border-top: 0; padding-top: 0; }
+  .mp-cqm-q-subj { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  .mp-cqm-q-asked { font-size: 11px; color: #9AA0A6; margin-bottom: 8px; }
+  .mp-cqm-q-summary { font-size: 13px; line-height: 1.5; color: #374151;
+                      margin-bottom: 12px; white-space: pre-wrap; }
+  .mp-cqm-choice { display: block; width: 100%; text-align: left;
+                   padding: 10px 14px; margin: 6px 0; min-height: 44px;
+                   background: #F9FAFB; color: #1E3A5F;
+                   border: 1px solid #E5E7EB; border-radius: 6px;
+                   font-size: 13px; font-family: inherit; cursor: pointer;
+                   font-weight: 500; }
+  .mp-cqm-choice:hover { background: #EEF2FF; border-color: #C7D2FE; }
+  .mp-cqm-choice.selected { background: #1E3A5F; color: #fff;
+                            border-color: #1E3A5F; }
+  .mp-cqm-text-label { display: block; font-size: 11px; text-transform: uppercase;
+                       letter-spacing: .5px; color: #6D6A63;
+                       margin: 12px 0 4px; }
+  .mp-cqm-text { width: 100%; min-height: 80px; padding: 8px 10px;
+                 border: 1px solid #cfd8dc; border-radius: 6px;
+                 font-size: 13px; font-family: inherit;
+                 box-sizing: border-box; }
+  .mp-cqm-actions { margin-top: 14px; display: flex; gap: 10px;
+                    justify-content: flex-end; align-items: center; }
+  .mp-cqm-status { font-size: 11px; color: #6D6A63; margin-right: auto; }
+  .mp-cqm-submit { background: #1E3A5F; color: #fff; border: 0;
+                   border-radius: 6px; padding: 8px 18px; font-size: 13px;
+                   font-weight: 600; cursor: pointer; }
+  .mp-cqm-submit:disabled { opacity: 0.5; cursor: not-allowed; }
+  .mp-cqm-cancel { background: transparent; color: #6D6A63;
+                   border: 1px solid #E5E7EB; border-radius: 6px;
+                   padding: 8px 14px; font-size: 13px; cursor: pointer; }
+  @media (max-width: 480px) {
+    .mp-cqm-panel { padding: 18px 16px; max-height: 100vh;
+                    border-radius: 0; }
+    .mp-cqm-choice { min-height: 48px; font-size: 14px; }
+  }
 </style>
 
 <div class="mp-layout">
@@ -282,6 +345,18 @@
   <div class="mp-detail-panel" id="mp-detail-panel">
     <button type="button" class="mp-detail-close" id="mp-detail-close" aria-label="Close">×</button>
     <div id="mp-detail-content"><div class="mp-detail-loading">Loading…</div></div>
+  </div>
+</div>
+
+{# Registry of unanswered Claude-questions for items shown on this page. #}
+{# Map of { slug: [question_dict, ...] }. Read once on first badge click. #}
+<script type="application/json" id="claudeQuestionsRegistry">{{ claude_questions_registry_json|default:"{}"|safe }}</script>
+
+<div class="mp-cqm-overlay" id="mp-cqm-overlay" aria-hidden="true">
+  <div class="mp-cqm-panel" role="dialog" aria-modal="true" aria-labelledby="mp-cqm-title">
+    <h3 id="mp-cqm-title">Questions from Claude</h3>
+    <div class="mp-cqm-slug" id="mp-cqm-slug"></div>
+    <div id="mp-cqm-questions"></div>
   </div>
 </div>
 
@@ -916,6 +991,191 @@
       });
     });
   }
+})();
+
+// ── Claude-question modal ─────────────────────────────────────────────
+(function() {
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+    return m ? decodeURIComponent(m[2]) : '';
+  }
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  let registry = {};
+  try {
+    const node = document.getElementById('claudeQuestionsRegistry');
+    if (node && node.textContent.trim()) registry = JSON.parse(node.textContent);
+  } catch (e) {
+    console.warn('claude-questions registry parse failed:', e);
+    registry = {};
+  }
+
+  const overlay      = document.getElementById('mp-cqm-overlay');
+  const slugLabel    = document.getElementById('mp-cqm-slug');
+  const questionsEl  = document.getElementById('mp-cqm-questions');
+
+  // Per-question selection state — keyed by question.id, value is the chosen
+  // choice key. Cleared when the modal closes so re-opens start fresh.
+  const selections  = new Map();
+  // Per-question free-text state — keyed by question.id, value is current text.
+  const textValues  = new Map();
+  let activeSlug = null;
+
+  function closeModal() {
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+    questionsEl.innerHTML = '';
+    selections.clear();
+    textValues.clear();
+    activeSlug = null;
+  }
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && overlay.classList.contains('open')) closeModal();
+  });
+
+  function renderQuestions(slug) {
+    activeSlug = slug;
+    const questions = registry[slug] || [];
+    slugLabel.textContent = slug;
+    if (questions.length === 0) {
+      questionsEl.innerHTML = '<p style="color:#6D6A63;font-size:13px">No outstanding questions on this item.</p>';
+      return;
+    }
+    let html = '';
+    questions.forEach((q) => {
+      const qid = q.id;
+      const subj = escapeHtml(q.subject || '');
+      const summary = escapeHtml(q.summary || '');
+      const asked = q.asked_ts ? escapeHtml(q.asked_ts.slice(0, 19).replace('T', ' ')) : '';
+      let choicesHtml = '';
+      (q.choices || []).forEach((c) => {
+        choicesHtml += '<button type="button" class="mp-cqm-choice" '
+          + 'data-qid="' + escapeHtml(qid) + '" '
+          + 'data-key="' + escapeHtml(c.key) + '">'
+          + escapeHtml(c.label || c.key) + '</button>';
+      });
+      let textHtml = '';
+      if (q.free_text_allowed) {
+        textHtml =
+          '<label class="mp-cqm-text-label" for="mp-cqm-text-' + escapeHtml(qid) + '">'
+          + 'Free text (optional)</label>'
+          + '<textarea id="mp-cqm-text-' + escapeHtml(qid) + '" class="mp-cqm-text" '
+          + 'data-qid="' + escapeHtml(qid) + '" '
+          + 'placeholder="Add a note or answer here…"></textarea>';
+      }
+      html +=
+        '<div class="mp-cqm-q" data-qid="' + escapeHtml(qid) + '">'
+        + '<div class="mp-cqm-q-subj">' + subj + '</div>'
+        + (asked ? '<div class="mp-cqm-q-asked">Asked ' + asked + '</div>' : '')
+        + '<div class="mp-cqm-q-summary">' + summary + '</div>'
+        + choicesHtml
+        + textHtml
+        + '<div class="mp-cqm-actions">'
+        +   '<span class="mp-cqm-status" id="mp-cqm-status-' + escapeHtml(qid) + '"></span>'
+        +   '<button type="button" class="mp-cqm-cancel">Close</button>'
+        +   '<button type="button" class="mp-cqm-submit" data-qid="' + escapeHtml(qid) + '">Submit answer</button>'
+        + '</div>'
+        + '</div>';
+    });
+    questionsEl.innerHTML = html;
+
+    questionsEl.querySelectorAll('.mp-cqm-choice').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qid = btn.dataset.qid;
+        const key = btn.dataset.key;
+        selections.set(qid, key);
+        questionsEl.querySelectorAll('.mp-cqm-choice[data-qid="' + qid + '"]').forEach((b) => {
+          b.classList.toggle('selected', b.dataset.key === key);
+        });
+      });
+    });
+    questionsEl.querySelectorAll('.mp-cqm-text').forEach((ta) => {
+      ta.addEventListener('input', () => {
+        textValues.set(ta.dataset.qid, ta.value);
+      });
+    });
+    questionsEl.querySelectorAll('.mp-cqm-cancel').forEach((btn) => {
+      btn.addEventListener('click', closeModal);
+    });
+    questionsEl.querySelectorAll('.mp-cqm-submit').forEach((btn) => {
+      btn.addEventListener('click', () => submitAnswer(btn));
+    });
+  }
+
+  async function submitAnswer(btn) {
+    const qid = btn.dataset.qid;
+    const choice = selections.get(qid) || '';
+    const text = (textValues.get(qid) || '').trim();
+    if (!choice && !text) {
+      const s = document.getElementById('mp-cqm-status-' + qid);
+      if (s) s.textContent = 'Pick a choice or type an answer.';
+      return;
+    }
+    btn.disabled = true;
+    const status = document.getElementById('mp-cqm-status-' + qid);
+    if (status) status.textContent = 'Sending…';
+    try {
+      const r = await fetch(
+        '/my-pipeline/api/answer-question/' + encodeURIComponent(activeSlug) + '/' + encodeURIComponent(qid) + '/',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken'),
+          },
+          body: JSON.stringify({ choice: choice, text: text }),
+        }
+      );
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.error || ('HTTP ' + r.status));
+      }
+      const data = await r.json();
+      // Drop the answered question from the registry + from the rendered list.
+      registry[activeSlug] = (registry[activeSlug] || []).filter((q) => q.id !== qid);
+      const card = questionsEl.querySelector('.mp-cqm-q[data-qid="' + qid + '"]');
+      if (card) card.remove();
+      // Update the badge on the corresponding nav row.
+      updateBadgeForSlug(activeSlug, data.remaining_unanswered);
+      if (data.remaining_unanswered === 0) {
+        closeModal();
+      }
+    } catch (e) {
+      btn.disabled = false;
+      if (status) status.textContent = 'Failed: ' + (e.message || 'unknown');
+    }
+  }
+
+  function updateBadgeForSlug(slug, remaining) {
+    document.querySelectorAll('.mp-cqm-badge[data-slug="' + slug + '"]').forEach((badge) => {
+      if (!remaining || remaining <= 0) {
+        badge.remove();
+      } else {
+        badge.textContent = '💬 ' + remaining;
+        badge.title = remaining + ' question' + (remaining === 1 ? '' : 's') + ' from Claude — click to answer';
+      }
+    });
+  }
+
+  // Delegate badge clicks (badges may live anywhere in the nav tree).
+  document.addEventListener('click', (e) => {
+    const badge = e.target.closest && e.target.closest('.mp-cqm-badge');
+    if (!badge) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const slug = badge.dataset.slug;
+    if (!slug) return;
+    renderQuestions(slug);
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden', 'false');
+  });
 })();
 </script>
 {% endblock %}

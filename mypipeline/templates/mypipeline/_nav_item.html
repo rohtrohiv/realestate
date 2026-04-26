@@ -25,6 +25,13 @@
             data-hold-url="{% url 'mypipeline:toggle_hold' it.slug %}"
             title="{% if it.status == 'on_hold' %}Resume research{% else %}Put on hold{% endif %}">{% if it.status == 'on_hold' %}▶ Resume{% else %}⏸ Hold{% endif %}</button>
   {% endif %}
+  {% if it.unanswered_questions_count %}
+    <button type="button" class="mp-cqm-badge"
+            data-slug="{{ it.slug }}"
+            title="{{ it.unanswered_questions_count }} question{{ it.unanswered_questions_count|pluralize }} from Claude — click to answer">
+      💬 {{ it.unanswered_questions_count }}
+    </button>
+  {% endif %}
   <div class="mp-nav-title">{{ it.title }}</div>
   {% if it.summary %}
     <div class="mp-nav-summary">{{ it.summary }}</div>
