@@ -364,11 +364,35 @@ def _get_insights_subheader(request=None):
 				)
 				if _sot_active:
 					_sot_names = set(_sot_active.names.values())
-					# Apply dashboard filters
-					if request:
-						_comm_filter_sot = [c for c in request.GET.getlist('community') if c] if hasattr(request.GET, 'getlist') else []
+					# Apply dashboard filters: community is straight intersection;
+					# investor + regional_manager require an SOT lookup to map
+					# back to community names.
+					if request and hasattr(request.GET, 'getlist'):
+						_comm_filter_sot = [c for c in request.GET.getlist('community') if c]
+						_inv_filter_sot  = [v for v in request.GET.getlist('investor') if v]
+						_mgr_filter_sot  = [v for v in request.GET.getlist('regional_manager') if v]
 						if _comm_filter_sot:
 							_sot_names = _sot_names & set(_comm_filter_sot)
+						if _inv_filter_sot or _mgr_filter_sot:
+							_sot_filter_where = ["is_current_flag = 'Y'"]
+							_sot_filter_params = []
+							if _inv_filter_sot:
+								_sot_filter_where.append("equity_partner = ANY(%s)")
+								_sot_filter_params.append(list(_inv_filter_sot))
+							if _mgr_filter_sot:
+								_sot_filter_where.append("regional_area_manager = ANY(%s)")
+								_sot_filter_params.append(list(_mgr_filter_sot))
+							try:
+								with connection.cursor() as _sf_cur:
+									_sf_cur.execute(
+										"SELECT community_name FROM web_ai.vw_property_source_of_truth "
+										"WHERE " + " AND ".join(_sot_filter_where),
+										_sot_filter_params,
+									)
+									_sot_filter_names = {r[0].strip() for r in _sf_cur.fetchall() if r[0]}
+								_sot_names = _sot_names & _sot_filter_names
+							except Exception as _sf_exc:
+								print(f'[SUBHEADER] investor/RM SOT lookup failed: {_sf_exc}')
 					# Filter snap community_list to SOT active set
 					_sot_community_list = [c for c in community_list if c.get('property_name') in _sot_names]
 					# Fill in SOT-active properties missing from lease-trend
@@ -16305,28 +16329,32 @@ def dashboard(request):
 
 		if _dashboard_is_current_month:
 			# ── CURRENT MONTH: live drill-through + fact_lease (per-property avg) ──
+			# psycopg3 doesn't expand tuples passed via `IN %s` the way psycopg2
+			# did — it treats the tuple as a composite/record literal, which
+			# yields a SyntaxError at execute time. Use `= ANY(%s)` with a list
+			# parameter instead — works identically across psycopg2 and 3.
 			_rsq_where = ["d.\"Effective Rent\" IS NOT NULL", "COALESCE(d.type, 'Current Resident') = 'Current Resident'"]
 			_rsq_params = []
 			# RLS: scope to user's allowed properties.
 			#   None → full access; []  → no access (1=0); list → restrict
 			if allowed_property_names is not None:
 				if allowed_property_names:
-					_rsq_where.append("d.community_name IN %s")
-					_rsq_params.append(tuple(allowed_property_names))
+					_rsq_where.append("d.community_name = ANY(%s)")
+					_rsq_params.append(list(allowed_property_names))
 				else:
 					_rsq_where.append("1=0")
 			if _rsq_comm:
-				_rsq_where.append("d.community_name IN %s")
-				_rsq_params.append(tuple(_rsq_comm))
+				_rsq_where.append("d.community_name = ANY(%s)")
+				_rsq_params.append(list(_rsq_comm))
 			elif _rsq_inv or _rsq_mgr:
 				_rsq_sot_where = []
 				_rsq_sot_params = []
 				if _rsq_inv:
-					_rsq_sot_where.append("equity_partner IN %s")
-					_rsq_sot_params.append(tuple(_rsq_inv))
+					_rsq_sot_where.append("equity_partner = ANY(%s)")
+					_rsq_sot_params.append(list(_rsq_inv))
 				if _rsq_mgr:
-					_rsq_sot_where.append("regional_area_manager IN %s")
-					_rsq_sot_params.append(tuple(_rsq_mgr))
+					_rsq_sot_where.append("regional_area_manager = ANY(%s)")
+					_rsq_sot_params.append(list(_rsq_mgr))
 				with connection.cursor() as _rsq_c:
 					_rsq_c.execute(
 						"SELECT community_name FROM web_ai.vw_property_source_of_truth WHERE is_current_flag = 'Y' AND " + " AND ".join(_rsq_sot_where),
@@ -16334,8 +16362,8 @@ def dashboard(request):
 					)
 					_rsq_filtered_names = [r[0] for r in _rsq_c.fetchall()]
 				if _rsq_filtered_names:
-					_rsq_where.append("d.community_name IN %s")
-					_rsq_params.append(tuple(_rsq_filtered_names))
+					_rsq_where.append("d.community_name = ANY(%s)")
+					_rsq_params.append(list(_rsq_filtered_names))
 
 			_rsq_where_sql = " AND ".join(_rsq_where)
 			with connection.cursor() as _rsq_cur:
@@ -16405,8 +16433,8 @@ def dashboard(request):
 				elif _rsq_comm:
 					_rsq_hist_effective_comm = list(_rsq_comm)
 				if _rsq_hist_effective_comm:
-					_rsq_hist_comm_filter = "AND d.community_name IN %s"
-					_rsq_hist_params.append(tuple(_rsq_hist_effective_comm))
+					_rsq_hist_comm_filter = "AND d.community_name = ANY(%s)"
+					_rsq_hist_params.append(list(_rsq_hist_effective_comm))
 				try:
 					with connection.cursor() as _rsq_hc:
 						_rsq_hc.execute(f"""
@@ -16493,10 +16521,10 @@ def dashboard(request):
 				_rsq_gpy_curr_params = []
 				_rsq_gpy_params = [_rsq_gpy_target, _rsq_gpy_target]
 				if _rsq_gpy_effective_comm:
-					_rsq_gpy_comm_filter = "AND d.community_name IN %s"
-					_rsq_gpy_curr_filter = "AND d.community_name IN %s"
-					_rsq_gpy_curr_params.append(tuple(_rsq_gpy_effective_comm))
-					_rsq_gpy_params.append(tuple(_rsq_gpy_effective_comm))
+					_rsq_gpy_comm_filter = "AND d.community_name = ANY(%s)"
+					_rsq_gpy_curr_filter = "AND d.community_name = ANY(%s)"
+					_rsq_gpy_curr_params.append(list(_rsq_gpy_effective_comm))
+					_rsq_gpy_params.append(list(_rsq_gpy_effective_comm))
 				with connection.cursor() as _gpy_cur:
 					# Current period: per-property avg gross/sqft
 					_gpy_curr_sql = f"""
@@ -19166,8 +19194,14 @@ def dashboard(request):
 				if not _db_active_codes:
 					_oa_row = (0, 0)
 				else:
+					# total_unit_occupancy_drill_through stores the property
+					# identifier as `property_code` (NOT `property_number`).
+					# Pre-fix the filter referenced d.property_number which does
+					# not exist on this table — the SQL crashed silently and
+					# kpi['total_units'] kept the unfiltered baseline, masking
+					# investor/RM/community filters at the headline level.
 					_oa_ph_curmo = ','.join(['%s'] * len(_db_active_codes))
-					_oa_filter_sql_curmo = f" AND d.property_number IN ({_oa_ph_curmo})"
+					_oa_filter_sql_curmo = f" AND d.property_code IN ({_oa_ph_curmo})"
 					_oa_filter_params_curmo = list(_db_active_codes)
 			if _oa_row is None:
 				with connection.cursor() as _oa_cur:
