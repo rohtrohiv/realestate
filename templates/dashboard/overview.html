@@ -2830,6 +2830,10 @@ var _kpiTrendCfg = {
 };
 
 var _kpiTrendCacheAsOf = null;
+// True while the cache holds only the foreground (single-metric) response;
+// flipped false once the background full-9-metric fetch resolves. Tabs whose
+// data hasn't arrived yet show a "Loading..." placeholder while this is true.
+var _kpiTrendCachePartial = false;
 var _kpiTrendActiveKey = null;
 var _kpiTrendSelectedKeys = [];  // multi-select: ordered list of active keys
 
@@ -2909,24 +2913,42 @@ function openKpiTrend(key, btnEl) {
   document.getElementById('kpiTrendTabs').innerHTML = tabsHtml;
   modal.style.display = 'flex';
   var asOf = _getAsOfParam() || '';
-  if (_kpiTrendCache && _kpiTrendCacheAsOf === asOf) {
+  if (_kpiTrendCache && _kpiTrendCacheAsOf === asOf && !_kpiTrendCachePartial) {
+    // Full cache from a prior open \u2014 render immediately.
     _kpiTrendSetAsOf(_kpiTrendCache.as_of || '');
     _renderKpiTrendMulti();
   } else {
     _kpiTrendCache = null;
+    _kpiTrendCachePartial = false;
     document.getElementById('kpiTrendSub').textContent = 'Loading\u2026';
     document.getElementById('kpiTrendSummary').innerHTML = '';
-    fetch('/api/kpi-trends/?as_of=' + asOf + _stateQS())
+    var fgUrl = '/api/kpi-trends/?metric=' + encodeURIComponent(key) + '&as_of=' + asOf + _stateQS();
+    var bgUrl = '/api/kpi-trends/?as_of=' + asOf + _stateQS();
+    // Foreground: render the clicked metric ASAP (~1/9th of full cold compute).
+    fetch(fgUrl)
       .then(function(r) { return r.json(); })
       .then(function(data) {
         _kpiTrendCache = data;
         _kpiTrendCacheAsOf = asOf;
+        _kpiTrendCachePartial = true;
         _kpiTrendSetAsOf(data.as_of || '');
         _renderKpiTrendMulti();
       })
       .catch(function() {
         modal.style.display = 'none';
       });
+    // Background: full 9-metric response fills in the other tabs. Re-render
+    // unconditionally on resolve \u2014 if the user switched to a still-loading
+    // tab, that tab is in placeholder state and needs the chart drawn now.
+    fetch(bgUrl)
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        _kpiTrendCache = data;
+        _kpiTrendCacheAsOf = asOf;
+        _kpiTrendCachePartial = false;
+        _renderKpiTrendMulti();
+      })
+      .catch(function() {});  // foreground already rendered; silent on bg fail
   }
 }
 
@@ -2945,7 +2967,27 @@ function switchKpiTrend(key) {
   _kpiTrendActiveKey = _kpiTrendSelectedKeys[0];
   _updateKpiTrendTitle();
   _updateKpiTabStyles();
-  if (_kpiTrendCache) _renderKpiTrendMulti();
+  // Two-phase guard: if the cache is still partial AND none of the currently
+  // selected metrics has data yet, show a placeholder until the background
+  // fetch completes. _renderKpiTrendMulti() would otherwise draw an empty
+  // chart and clobber the foreground render.
+  if (_kpiTrendCache) {
+    if (_kpiTrendCachePartial) {
+      var anyHasData = _kpiTrendSelectedKeys.some(function(k) {
+        var s = (_kpiTrendCache.series || {})[k] || [];
+        return s.some(function(v) { return v !== null && v !== undefined; });
+      });
+      if (!anyHasData) {
+        var labels = _kpiTrendSelectedKeys.map(function(k) {
+          return (_kpiTrendCfg[k] && _kpiTrendCfg[k].label) || k;
+        });
+        document.getElementById('kpiTrendSub').textContent =
+          'Loading ' + labels.join(', ') + '…';
+        return;
+      }
+    }
+    _renderKpiTrendMulti();
+  }
 }
 
 function _renderKpiTrendMulti() {

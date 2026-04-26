@@ -24406,7 +24406,21 @@ def kpi_trends_api(request):
 	_tc_state  = request.GET.get('state', '').strip().upper()
 	_tc_as_of  = request.GET.get('as_of', '').strip()
 	_tc_months = request.GET.get('months', '').strip()
+	# Optional per-metric mode: when set, only that metric's per-month helpers
+	# run; the other 8 series are returned as null arrays so the response shape
+	# is stable. Cuts cold compute by ~9× for the foreground modal-open fetch.
+	# Keys MUST match the series dict + the JS tabKeys list at overview.html.
+	_tc_metric = request.GET.get('metric', '').strip().lower()
+	_VALID_METRICS = {
+		'occupancy', 'revenue', 'expense', 'renewal_conversion',
+		'trade_out', 'exposure', 'delinquency',
+		'service_requests', 'avg_turn_time',
+	}
+	if _tc_metric and _tc_metric not in _VALID_METRICS:
+		return JsonResponse({'error': f'unknown metric: {_tc_metric!r}'}, status=400)
 	_tc_key = f'kpi_trends_api__{_rls_hash}__s={_tc_state}__a={_tc_as_of}__m={_tc_months}'
+	if _tc_metric:
+		_tc_key += f'__k={_tc_metric}'
 	if request.GET.get('rebuild') != '1':
 		_tc_cached = _trend_cache.get(_tc_key)
 		if _tc_cached is not None:
@@ -24420,7 +24434,7 @@ def kpi_trends_api(request):
 		cache_read_payload, cache_write_payload,
 	)
 	_tc_anchor = cache_anchor_month_end(_tc_as_of)
-	_tc_as_of_mode = build_as_of_mode(_tc_as_of, _tc_months)
+	_tc_as_of_mode = build_as_of_mode(_tc_as_of, _tc_months, _tc_metric)
 	if request.GET.get('rebuild') != '1':
 		_tc_db_cached = cache_read_payload(
 			KPI_METRIC, _rls_hash, _tc_state, _tc_as_of_mode,
@@ -24501,30 +24515,32 @@ def kpi_trends_api(request):
 	# current partial month uses ISA "Total Operating Revenue" to mirror the
 	# card's current-month branch (overview_page:30567-30587).
 	rev_by_month = {}
-	for rr in (
-		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref,
-		          total_rental_income__isnull=False)
-		.values('enddateofmonth')
-		.annotate(total_revenue=Sum('total_rental_income'))
-	):
-		rev_by_month[rr['enddateofmonth']] = rr['total_revenue']
-	if _is_partial_month and not rev_by_month.get(ref):
-		try:
-			_tor = _trend_card_revenue_current_month_tor(ref)
-			if _tor and _tor > 0:
-				rev_by_month[ref] = _tor
-		except Exception as _rev_exc:
-			print(f'[kpi_trends_api] TOR current-month override failed: {_rev_exc}')
+	if not _tc_metric or _tc_metric == 'revenue':
+		for rr in (
+			qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref,
+			          total_rental_income__isnull=False)
+			.values('enddateofmonth')
+			.annotate(total_revenue=Sum('total_rental_income'))
+		):
+			rev_by_month[rr['enddateofmonth']] = rr['total_revenue']
+		if _is_partial_month and not rev_by_month.get(ref):
+			try:
+				_tor = _trend_card_revenue_current_month_tor(ref)
+				if _tor and _tor > 0:
+					rev_by_month[ref] = _tor
+			except Exception as _rev_exc:
+				print(f'[kpi_trends_api] TOR current-month override failed: {_rev_exc}')
 
 	# Expense — unchanged (KPI SUM, historical-only).
 	exp_by_month = {}
-	for er in (
-		qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref,
-		          total_operating_expense__isnull=False)
-		.values('enddateofmonth')
-		.annotate(total_expense=Sum('total_operating_expense'))
-	):
-		exp_by_month[er['enddateofmonth']] = er['total_expense']
+	if not _tc_metric or _tc_metric == 'expense':
+		for er in (
+			qs.filter(enddateofmonth__gte=start, enddateofmonth__lte=ref,
+			          total_operating_expense__isnull=False)
+			.values('enddateofmonth')
+			.annotate(total_expense=Sum('total_operating_expense'))
+		):
+			exp_by_month[er['enddateofmonth']] = er['total_expense']
 
 	# Resolve active-property set per month (matches card semantics: each trend
 	# point equals the card value for as_of=that_month).  Same RLS/state filters
@@ -24572,6 +24588,10 @@ def kpi_trends_api(request):
 		_today_s = _today_cur.strftime('%Y-%m-%d')
 		with connection.cursor() as _exp_cur:
 			for _me in _month_ends:
+				# Per-metric mode: skip exposure compute when caller wants
+				# a different metric. dict-miss → None at series build time.
+				if _tc_metric and _tc_metric != 'exposure':
+					continue
 				_me_codes = _per_month_codes.get(_me, [])
 				if not _me_codes:
 					exp_by_month_uw[_me] = None
@@ -24650,30 +24670,36 @@ def kpi_trends_api(request):
 		_me_kpi_codes = _per_month_kpi_codes.get(_me, [])
 		_me_names = _per_month_names.get(_me, [])
 		_is_curmo = (_me.year == _today_cur2.year and _me.month == _today_cur2.month)
-		try:
-			occ_by_month[_me] = _trend_card_occupancy(_me_kpi_codes, _me, _is_curmo)
-		except Exception as _e:
-			print(f'[kpi_trends_api] occupancy helper failed for {_me}: {_e}')
-		try:
-			rc_by_month[_me] = _trend_card_renewal_conversion(request, _me)
-		except Exception as _e:
-			print(f'[kpi_trends_api] renewal helper failed for {_me}: {_e}')
-		try:
-			del_by_month[_me] = _trend_card_delinquency(_me_names, _me)
-		except Exception as _e:
-			print(f'[kpi_trends_api] delinquency helper failed for {_me}: {_e}')
-		try:
-			sr_by_month[_me] = _trend_card_service_requests(_me_kpi_codes, _me)
-		except Exception as _e:
-			print(f'[kpi_trends_api] service_requests helper failed for {_me}: {_e}')
-		try:
-			turn_by_month[_me] = _trend_card_turn_time(request, _me)
-		except Exception as _e:
-			print(f'[kpi_trends_api] turn_time helper failed for {_me}: {_e}')
-		try:
-			to_by_month[_me] = _trend_card_trade_out(_me_kpi_codes, _me)
-		except Exception as _e:
-			print(f'[kpi_trends_api] trade_out helper failed for {_me}: {_e}')
+		if not _tc_metric or _tc_metric == 'occupancy':
+			try:
+				occ_by_month[_me] = _trend_card_occupancy(_me_kpi_codes, _me, _is_curmo)
+			except Exception as _e:
+				print(f'[kpi_trends_api] occupancy helper failed for {_me}: {_e}')
+		if not _tc_metric or _tc_metric == 'renewal_conversion':
+			try:
+				rc_by_month[_me] = _trend_card_renewal_conversion(request, _me)
+			except Exception as _e:
+				print(f'[kpi_trends_api] renewal helper failed for {_me}: {_e}')
+		if not _tc_metric or _tc_metric == 'delinquency':
+			try:
+				del_by_month[_me] = _trend_card_delinquency(_me_names, _me)
+			except Exception as _e:
+				print(f'[kpi_trends_api] delinquency helper failed for {_me}: {_e}')
+		if not _tc_metric or _tc_metric == 'service_requests':
+			try:
+				sr_by_month[_me] = _trend_card_service_requests(_me_kpi_codes, _me)
+			except Exception as _e:
+				print(f'[kpi_trends_api] service_requests helper failed for {_me}: {_e}')
+		if not _tc_metric or _tc_metric == 'avg_turn_time':
+			try:
+				turn_by_month[_me] = _trend_card_turn_time(request, _me)
+			except Exception as _e:
+				print(f'[kpi_trends_api] turn_time helper failed for {_me}: {_e}')
+		if not _tc_metric or _tc_metric == 'trade_out':
+			try:
+				to_by_month[_me] = _trend_card_trade_out(_me_kpi_codes, _me)
+			except Exception as _e:
+				print(f'[kpi_trends_api] trade_out helper failed for {_me}: {_e}')
 
 	labels = []
 	series = {
