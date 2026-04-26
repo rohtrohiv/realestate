@@ -19806,6 +19806,46 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
 
+	# Narrow allowed_property_names by the dashboard's investor / RM /
+	# community selection BEFORE the per-section logic runs. Every section
+	# downstream already gates queries on `allowed_property_names`; piggy-backing
+	# on that single chokepoint means each KPI card popup automatically returns
+	# only the filtered subset without each section re-implementing the lookup.
+	# Mirrors _narrow_active_codes_by_filters() (used by the dashboard view) but
+	# narrows by property NAME rather than property NUMBER, since this API uses
+	# names throughout.
+	if inv_list or mgr_list or comm_list:
+		try:
+			_snap_filter_qs = OlympusLeaseTrendAnalysis.objects.all()
+			if inv_list:
+				_snap_filter_qs = _snap_filter_qs.filter(investor__in=inv_list)
+			if mgr_list:
+				_snap_filter_qs = _snap_filter_qs.filter(regional_area_manager__in=mgr_list)
+			if comm_list:
+				_snap_filter_qs = _snap_filter_qs.filter(property_name__in=comm_list)
+			_snap_matching_names = {
+				_n for _n in _snap_filter_qs.values_list('property_name', flat=True).distinct()
+				if _n
+			}
+			if allowed_property_names is None:
+				# Admin user — narrow to the filter selection.
+				allowed_property_names = sorted(_snap_matching_names)
+			else:
+				# RLS-scoped user — intersect their scope with the filter selection.
+				allowed_property_names = sorted(set(allowed_property_names) & _snap_matching_names)
+			# Keep allowed_property_numbers in sync — some sections gate on
+			# numbers rather than names. Same intersection logic.
+			_snap_matching_numbers = {
+				int(_pn) for _pn in _snap_filter_qs.values_list('property_number', flat=True).distinct()
+				if _pn is not None
+			}
+			if allowed_property_numbers is None:
+				allowed_property_numbers = sorted(_snap_matching_numbers)
+			else:
+				allowed_property_numbers = sorted(set(allowed_property_numbers) & _snap_matching_numbers)
+		except Exception as _snap_filter_exc:
+			print(f'[SNAPSHOT_API] filter narrowing failed: {_snap_filter_exc}')
+
 	# Parse period filter (month/quarter/year) so snapshot KPIs respect the selected period
 	_period_month_labels = [v for v in request.GET.getlist('period_month') if v]
 	_period_quarter_labels = [v for v in request.GET.getlist('period_quarter') if v]
@@ -20393,6 +20433,14 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						pass
 				if not _att_filter:
 					_att_filter = _name_to_code
+				# Backfill source above is built without honoring user filters;
+				# narrow to _snap_active.names (active-this-period set already
+				# intersected with the dashboard's user filters at the top of
+				# this function). Keeps popup counts consistent with the other
+				# KPI cards.
+				if _att_filter and _snap_active and _snap_active.names:
+					_att_active_set = set(_snap_active.names.values())
+					_att_filter = {n: c for n, c in _att_filter.items() if n in _att_active_set}
 				_att_rows = []
 				_att_seen = set()
 				for _pn, _avg, _att_code in _cur.fetchall():
@@ -20506,6 +20554,14 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					except Exception:
 						_sr_active_names = None
 				_sr_filter = _sr_active_names if _viewing_current_month and _sr_active_names else _name_to_code
+				# Backfill source above is built without honoring user filters;
+				# narrow to _snap_active.names (the active-this-period set already
+				# intersected with the user's investor / RM / community filters
+				# at the top of this function). Without this, the popup lists
+				# all 78 portfolio properties even when the dashboard is filtered.
+				if _sr_filter and _snap_active and _snap_active.names:
+					_sr_active_set = set(_snap_active.names.values())
+					_sr_filter = {n: c for n, c in _sr_filter.items() if n in _sr_active_set}
 				_sr_rows = []
 				_sr_seen_names = set()
 				for _pn, _opened, _closed, _avg in _sr_cur.fetchall():
@@ -20908,6 +20964,14 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					_occ_params.extend(_state_prop_nums)
 				else:
 					_occ_sql += " AND 1=0"
+			# Narrowed active codes from the top-of-function intersection cover
+			# investor + regional_manager + community filters. Without this gate
+			# the occupancy popup returns all 78 portfolio properties even when
+			# the user has filtered the dashboard down to one investor.
+			if _occ_active_codes:
+				_occ_ac_ph = ','.join(['%s'] * len(_occ_active_codes))
+				_occ_sql += f" AND d.property_code IN ({_occ_ac_ph})"
+				_occ_params.extend(_occ_active_codes)
 			_occ_sql += " GROUP BY d.community_name"
 			with connection.cursor() as _occ_cur:
 				_occ_cur.execute(_occ_sql, _occ_params)
