@@ -21542,8 +21542,11 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				# Quality filter: exclude extreme outliers (same as card query)
 				_noi_where.append('"noi_as_%%_of_revenue" BETWEEN -100 AND 100')
 				if comm_list:
-					_noi_where.append("community_name IN %s")
-					_noi_params.append(tuple(comm_list))
+					# psycopg3-safe ANY() pattern; same fix as the property
+					# page subheader (psycopg3 treats `IN %s` + tuple as a
+					# record cast and fails with a syntax error).
+					_noi_where.append("community_name = ANY(%s)")
+					_noi_params.append(list(comm_list))
 				with connection.cursor() as cur:
 					cur.execute(
 						'SELECT community_name, "noi_as_%%_of_revenue", property_code FROM web_ai.finance_kpi_scorecard WHERE '
