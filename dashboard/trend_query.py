@@ -82,12 +82,20 @@ def cache_anchor_month_end(as_of: str | None) -> date:
     return date(today.year, today.month, monthrange(today.year, today.month)[1])
 
 
-def build_as_of_mode(as_of: str | None, months_param: str | None) -> str:
-    """Stable cache-key fragment encoding both the as_of and months params."""
+def build_as_of_mode(
+    as_of: str | None,
+    months_param: str | None,
+    metric: str | None = None,
+) -> str:
+    """Stable cache-key fragment encoding the as_of, months, and (optional)
+    metric params. Backward-compatible: when `metric` is empty/None the output
+    matches the pre-metric implementation, so existing cache rows continue to
+    serve full-mode reads.
+    """
     months = (months_param or "").strip() or "_default"
-    if as_of:
-        return f"asof-{as_of}__m={months}"
-    return f"current__m={months}"
+    base = f"asof-{as_of}__m={months}" if as_of else f"current__m={months}"
+    metric = (metric or "").strip().lower()
+    return f"{base}__metric={metric}" if metric else base
 
 
 # ── Cache I/O ────────────────────────────────────────────────────────
