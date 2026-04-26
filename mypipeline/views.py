@@ -134,18 +134,26 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             continue
         notes = _list_note_files(entry)
         image_count = sum(1 for n in notes if n["is_image"])
+        # Carry full unanswered-question objects so the index view can build
+        # the per-page registry without re-loading item.json from disk.
+        unanswered = [
+            q for q in (data.get("claude_questions") or [])
+            if not q.get("answered_ts")
+        ]
         items.append({
-            "slug":              data.get("slug") or entry.name,
-            "title":             data.get("title") or entry.name,
-            "created":           data.get("created") or "",
-            "completed":         (data.get("execution") or {}).get("completed_ts") or "",
-            "status":            data.get("status") or "",
-            "tags":              data.get("tags") or [],
-            "stage_dir":         stage_key,
-            "summary":           _extract_problem_summary(entry / "README.md"),
-            "notes":             notes,
-            "image_count":       image_count,
-            "extra_image_count": max(0, image_count - 3),
+            "slug":                       data.get("slug") or entry.name,
+            "title":                      data.get("title") or entry.name,
+            "created":                    data.get("created") or "",
+            "completed":                  (data.get("execution") or {}).get("completed_ts") or "",
+            "status":                     data.get("status") or "",
+            "tags":                       data.get("tags") or [],
+            "stage_dir":                  stage_key,
+            "summary":                    _extract_problem_summary(entry / "README.md"),
+            "notes":                      notes,
+            "image_count":                image_count,
+            "extra_image_count":          max(0, image_count - 3),
+            "unanswered_questions":       unanswered,
+            "unanswered_questions_count": len(unanswered),
         })
     return items
 
@@ -318,12 +326,25 @@ def index(request):
 
     # GET
     draft = _current_draft_or_new(email)
+    stages = _scan_stages_safe()
+    # Build the questions registry: { slug: [unanswered_question_dict, ...] }.
+    # The badge HTML reads only the count from the per-item dict; the modal JS
+    # reads the full list from this registry on click.
+    registry = {}
+    for bucket_name, bucket in stages.items():
+        if not isinstance(bucket, list):
+            continue
+        for it in bucket:
+            qs = it.get("unanswered_questions") or []
+            if qs:
+                registry[it["slug"]] = qs
     return render(request, "mypipeline/index.html", {
         "page": "my-pipeline",
         "draft": draft,
         "files": _list_attachments(draft.id),
         "job_type_choices": PipelineDraft.JOB_TYPE_CHOICES,
-        "stages": _scan_stages_safe(),
+        "stages": stages,
+        "claude_questions_registry_json": json.dumps(registry),
     })
 
 
@@ -1004,3 +1025,113 @@ def reorder_un_researched(request):
     _invalidate_stage_cache()
     log.info("mypipeline.reorder order=%s", new_order)
     return JsonResponse({"ok": True, "order": new_order})
+
+
+def _find_item_dir_any_stage(slug: str) -> Path | None:
+    """Locate an item folder across the four pipeline stage dirs."""
+    if not SLUG_RE.match(slug):
+        return None
+    for base_dir in (
+        _STAGE_TO_DIR["research"],
+        _STAGE_TO_DIR["proposals"],
+        _STAGE_TO_DIR["approved"],
+        _STAGE_TO_DIR["done"],
+    ):
+        try:
+            base = base_dir.resolve()
+        except OSError:
+            continue
+        candidate = (base_dir / slug).resolve()
+        try:
+            candidate.relative_to(base)
+        except ValueError:
+            continue
+        if candidate.is_dir() and (candidate / "item.json").is_file():
+            return candidate
+    return None
+
+
+@login_required
+@require_http_methods(["POST"])
+def answer_question(request, slug, question_id):
+    """Record Theresa's answer to a Claude question on the item's item.json.
+
+    Auth: owner-only (same gate as every other my-pipeline endpoint).
+    CSRF: enforced by Django's global CsrfViewMiddleware. The index view
+    already sets the CSRF cookie via ``@ensure_csrf_cookie`` so the modal
+    JS can read it before POSTing.
+
+    No reply email is fired — Claude reads ``answered_*`` fields from
+    item.json on next session start. See README §2 "No reply email".
+    """
+    email = _require_owner(request)
+
+    # Validate question_id shape: ask_theresa() generates "q-<12-hex>".
+    if not (isinstance(question_id, str) and 6 < len(question_id) <= 64):
+        return JsonResponse({"error": "invalid question_id"}, status=400)
+
+    item_dir = _find_item_dir_any_stage(slug)
+    if item_dir is None:
+        return JsonResponse({"error": "item not found"}, status=404)
+
+    item_path = item_dir / "item.json"
+    try:
+        data = json.loads(item_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+
+    questions = data.get("claude_questions") or []
+    target = next((q for q in questions if q.get("id") == question_id), None)
+    if target is None:
+        return JsonResponse({"error": "question not found"}, status=404)
+    if target.get("answered_ts"):
+        return JsonResponse({"error": "already answered"}, status=409)
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    choice = (body.get("choice") or "").strip()
+    text = (body.get("text") or "").strip()
+
+    # At least one of choice / text must be provided.
+    if not choice and not text:
+        return JsonResponse({"error": "choice or text required"}, status=400)
+
+    # Defense in depth: validate against the question's own constraints,
+    # even though the modal UI restricts to legal values.
+    if choice:
+        valid_keys = {c.get("key") for c in (target.get("choices") or [])}
+        if choice not in valid_keys:
+            return JsonResponse({"error": "invalid choice"}, status=400)
+    if text and not target.get("free_text_allowed", True):
+        return JsonResponse(
+            {"error": "free text not permitted on this question"}, status=400,
+        )
+
+    target["answered_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    target["answered_choice"] = choice or None
+    target["answered_text"] = text or None
+    target["answered_by"] = email
+
+    tmp = item_path.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.replace(item_path)
+    except OSError as e:
+        return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
+
+    remaining = sum(
+        1 for q in (data.get("claude_questions") or [])
+        if not q.get("answered_ts")
+    )
+    _invalidate_stage_cache()
+    log.info(
+        "mypipeline.answer_question slug=%s qid=%s by=%s remaining=%d",
+        slug, question_id, email, remaining,
+    )
+    return JsonResponse({
+        "ok": True,
+        "answered_ts": target["answered_ts"],
+        "remaining_unanswered": remaining,
+    })
