@@ -501,26 +501,32 @@ def search_user_emails(user_email: str, query: str, count: int = 10) -> list[dic
 def _normalize_outbound_html(body_html: str) -> str:
     """Defensive normalisation for HTML bodies sent via Graph.
 
-    Two classes of bugs surfaced in the wild (2026-04-26):
+    Three classes of bugs surfaced in the wild (2026-04-26):
 
     1. Mojibake — when the body contains non-ASCII characters (·, —, →,
        emoji) and Outlook is configured with a non-UTF-8 default codepage,
        the bytes get re-decoded as Latin-1 / Windows-1252 and the user
        sees ``Â·`` for ``·``, ``â€"`` for ``—``, ``ðŸ'¬`` for ``💬``.
-       Fix: ensure the document carries an explicit ``<meta charset="utf-8">``
-       declaration so the renderer doesn't guess.
+       The ``<meta charset>`` tag is one signal but not authoritative —
+       Outlook may still mis-decode emoji upstream of the renderer. The
+       bulletproof fix is to escape every non-ASCII codepoint to a numeric
+       HTML entity (``&#NNN;``) so the bytes leaving the app are pure
+       ASCII and there is no charset interpretation step left to fail.
 
     2. Stray BEL / control bytes — a Windows path like ``Z:\\app\\foo`` that
        was unintentionally written as ``Z:\\app\\foo`` (single backslashes)
        contains a literal ``\\a`` (BEL, 0x07) which Outlook silently strips.
        Result: ``Z:pp\\foo``. Strip C0 control characters from the body
-       (other than \\t/\\n/\\r) on the way out so the user always sees what
-       was intended. This is a purely defensive normalisation; well-formed
-       HTML never contains C0 controls anyway.
+       (other than \\t/\\n/\\r) so the user always sees what was intended.
+
+    3. Belt-and-suspenders charset declaration — even though we now escape
+       non-ASCII, also inject a ``<meta charset="utf-8">`` so that any
+       pasted-in fragment (e.g. a signature, a quoted reply) that the
+       sender already encoded as UTF-8 still renders correctly.
     """
     if body_html is None:
         return ''
-    # Drop C0 control characters except TAB / LF / CR.
+    # Drop C0 control characters (except TAB / LF / CR) and DEL.
     cleaned_chars = []
     for ch in body_html:
         cp = ord(ch)
@@ -530,12 +536,26 @@ def _normalize_outbound_html(body_html: str) -> str:
             continue
         cleaned_chars.append(ch)
     cleaned = ''.join(cleaned_chars)
-    # Inject a UTF-8 charset declaration if the body doesn't already carry one.
+
+    # Escape every non-ASCII codepoint to a numeric HTML entity. This makes
+    # the body 7-bit ASCII regardless of any upstream/downstream codepage
+    # mismatch. Skip codepoints that are already inside an existing entity
+    # (the entity itself is ASCII, so this is a no-op for them).
+    escaped = []
+    for ch in cleaned:
+        cp = ord(ch)
+        if cp > 0x7F:
+            escaped.append(f'&#{cp};')
+        else:
+            escaped.append(ch)
+    cleaned = ''.join(escaped)
+
+    # Belt-and-suspenders: inject a UTF-8 charset declaration if the body
+    # doesn't already carry one.
     lower = cleaned.lower()
     if 'charset' not in lower:
         meta = '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">'
         if '<head' in lower:
-            # Inject inside existing <head>.
             idx = lower.find('<head')
             close = cleaned.find('>', idx)
             if close != -1:
