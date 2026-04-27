@@ -3905,25 +3905,14 @@ def format_finance_kpi_values(raw_values, request=None, params=None, svc_ctx=Non
 			return '--'
 		return f"${val:,.2f}"
 
-	# Determine whether NOI should be displayed as 'N/A' per DAX rule.
+	# NOI rule: N/A only when the underlying value is actually missing.
+	# The popup's "Partial month" banner (templates/dashboard/dashboard.html
+	# ~line 6090) already warns the user that mid-month NOI is inflated
+	# because expenses post later than revenue.  Suppressing the value
+	# entirely on the card was vestigial Power BI DAX behavior; show the
+	# value when we have one.
 	noi_raw = raw_values.get('noi_percent_revenue')
-	noi_na = False
-	if noi_raw is None:
-		noi_na = True
-	else:
-		# If caller passed enough context, check whether selected period
-		# includes the current month. If so, return 'N/A'.
-		try:
-			if request is not None and (params is not None or svc_ctx is not None):
-				month_starts = _resolve_selected_month_starts(request, params, svc_ctx)
-				if month_starts:
-					today_month_start = date.today().replace(day=1)
-					# If any selected month equals current month, hide NOI
-					if any(ms == today_month_start for ms in month_starts):
-						noi_na = True
-		except Exception:
-			# Be conservative: do not fail the whole formatting if resolution fails
-			noi_na = noi_na or False
+	noi_na = noi_raw is None
 
 	return {
 		'in_place_rent_per_sqft': fmt_currency(raw_values.get('in_place_rent_per_sqft')),
@@ -22654,51 +22643,68 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	# Level 2 of the NOI drill. Target month is driven by the same shared resolver
 	# that the Level 1 card override and the Level 3 GL API use — this is what
 	# keeps the modal footer, card %, and per-property GL breakdown tied.
+	#
+	# Two-pass design (replaces a single bare try/except block that was hiding
+	# silent failures):
+	#   Pass 1 — enrich existing rows in snap['noi_percent_revenue']['rows'].
+	#   Pass 2 — for any active property in scope that has ISA rev+exp but is
+	#            missing or null-valued in the snapshot rows, add/upgrade the row.
+	# Per-row exception handling so one bad row can't suppress the rest, and
+	# print() lines so silent failures become visible in server logs.
 	try:
-		if snap.get('noi_percent_revenue', {}).get('rows'):
-			from dashboard.models import IncomeStatementActual as _ISA
-			_noi_l2_period = _resolve_noi_drill_period(request) if request is not None else None
-			if _noi_l2_period:
-				_isa_y, _isa_m = _noi_l2_period['year'], _noi_l2_period['month']
-			elif fin_latest:
-				_isa_y, _isa_m = fin_latest.year, fin_latest.month
-			else:
-				_isa_agg = _ISA.objects.filter(is_mtd=False).aggregate(latest_y=Max('year'), latest_m=Max('month'))
-				_isa_y, _isa_m = _isa_agg['latest_y'], _isa_agg['latest_m']
-			if _isa_y and _isa_m:
-				_isa_qs = _ISA.objects.filter(is_mtd=False, year=_isa_y, month=_isa_m)
-				if allowed_property_names is not None:
-					if allowed_property_names:
-						_isa_qs = _isa_qs.filter(property_name__in=allowed_property_names)
-					else:
-						_isa_qs = _isa_qs.none()
-				# Key maps by BOTH name and property_code — KPI and ISA don't always
-				# use the same property_name (e.g. KPI 'Alleia Luxury' vs ISA
-				# 'Alleia Luxury Apartments'), but property_code is reliable.
-				# Also build a code -> canonical name map from ISA so display names
-				# match the official P&L name when they diverge from KPI.
-				_isa_name_by_code = {}
-				def _isa_bucket(acct):
-					by_name, by_code = {}, {}
-					for r in _isa_qs.filter(account_name=acct).values('property_name', 'property_code', 'amount'):
-						if r['amount'] is None:
-							continue
-						_amt = float(r['amount'])
-						if r['property_name']:
-							by_name[r['property_name']] = _amt
-						if r['property_code']:
-							try:
-								_c = int(r['property_code'])
-								by_code[_c] = _amt
-								if r['property_name'] and _c not in _isa_name_by_code:
-									_isa_name_by_code[_c] = r['property_name']
-							except (ValueError, TypeError):
-								pass
-					return by_name, by_code
-				_rev_map, _rev_by_code = _isa_bucket('Total Operating Revenue')
-				_exp_map, _exp_by_code = _isa_bucket('Total Operating Expense')
-				_noi_map, _noi_by_code = _isa_bucket('Net Operating Income')
-				for row in snap['noi_percent_revenue']['rows']:
+		# Max is already imported at the top of views.py (line 17), but we
+		# re-import locally so this block is self-contained and a future
+		# reorganization of the top-level imports cannot silently break it.
+		from django.db.models import Max as _NOI_Max
+		from dashboard.models import IncomeStatementActual as _ISA
+		_noi_l2_period = _resolve_noi_drill_period(request) if request is not None else None
+		if _noi_l2_period:
+			_isa_y, _isa_m = _noi_l2_period['year'], _noi_l2_period['month']
+		elif fin_latest:
+			_isa_y, _isa_m = fin_latest.year, fin_latest.month
+		else:
+			_isa_agg = _ISA.objects.filter(is_mtd=False).aggregate(latest_y=_NOI_Max('year'), latest_m=_NOI_Max('month'))
+			_isa_y, _isa_m = _isa_agg['latest_y'], _isa_agg['latest_m']
+		if _isa_y and _isa_m:
+			_isa_qs = _ISA.objects.filter(is_mtd=False, year=_isa_y, month=_isa_m)
+			if allowed_property_names is not None:
+				if allowed_property_names:
+					_isa_qs = _isa_qs.filter(property_name__in=allowed_property_names)
+				else:
+					_isa_qs = _isa_qs.none()
+			# Key maps by BOTH name and property_code — KPI and ISA don't always
+			# use the same property_name (e.g. KPI 'Alleia Luxury' vs ISA
+			# 'Alleia Luxury Apartments'), but property_code is reliable.
+			# Also build a code -> canonical name map from ISA so display names
+			# match the official P&L name when they diverge from KPI.
+			_isa_name_by_code = {}
+			def _isa_bucket(acct):
+				by_name, by_code = {}, {}
+				for r in _isa_qs.filter(account_name=acct).values('property_name', 'property_code', 'amount'):
+					if r['amount'] is None:
+						continue
+					_amt = float(r['amount'])
+					if r['property_name']:
+						by_name[r['property_name']] = _amt
+					if r['property_code']:
+						try:
+							_c = int(r['property_code'])
+							by_code[_c] = _amt
+							if r['property_name'] and _c not in _isa_name_by_code:
+								_isa_name_by_code[_c] = r['property_name']
+						except (ValueError, TypeError):
+							pass
+				return by_name, by_code
+			_rev_map, _rev_by_code = _isa_bucket('Total Operating Revenue')
+			_exp_map, _exp_by_code = _isa_bucket('Total Operating Expense')
+			_noi_map, _noi_by_code = _isa_bucket('Net Operating Income')
+
+			# ── Pass 1: enrich existing rows ──
+			snap.setdefault('noi_percent_revenue', {'label': 'NOI as % of Revenue', 'unit': '%', 'rows': []})
+			_noi_section = snap['noi_percent_revenue']
+			_noi_section.setdefault('rows', [])
+			for row in _noi_section['rows']:
+				try:
 					_rcode = None
 					try:
 						_rcode = int(row.get('code')) if row.get('code') else None
@@ -22723,10 +22729,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					if noi is not None:
 						row['implied_noi'] = round(noi, 0)
 					# Recompute NOI % from ISA so Level 2 reconciles exactly to
-					# Level 1 (card) and Level 3 (GL drill). Without this, the
-					# row 'value' comes from the KPI fallback using
-					# total_rental_income as the denominator, which does not
-					# match the ISA-sourced Revenue/Expense columns.
+					# Level 1 (card) and Level 3 (GL drill).
 					if rev is not None and exp is not None and rev > 0:
 						row['value'] = round(((rev - exp) / rev) * 100, 2)
 					# If we had to fall back to property_code (name mismatch), use
@@ -22736,8 +22739,58 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						_isa_name = _isa_name_by_code.get(_rcode)
 						if _isa_name and _isa_name != row['name']:
 							row['name'] = _isa_name
-	except Exception:
-		pass
+				except Exception as _row_exc:
+					print(f'[NOI_ENRICH] row enrichment failed for {row.get("name")}: {_row_exc}')
+
+			# ── Pass 2: add ISA-derived rows for in-scope properties missing from the snapshot ──
+			# Use _snap_active (the SOT for in-scope active properties at this period)
+			# so we don't accidentally include LivCor / BX / Development / disposed.
+			_existing_names = {r.get('name') for r in _noi_section['rows'] if r.get('name')}
+			_existing_codes = set()
+			for _r in _noi_section['rows']:
+				_rc_raw = _r.get('code')
+				if _rc_raw not in (None, ''):
+					try:
+						_existing_codes.add(int(_rc_raw))
+					except (ValueError, TypeError):
+						pass
+			_active_pairs = list((_snap_active.names if _snap_active else {}).items())  # [(code, name), ...]
+			_added = 0
+			for _ac, _an in _active_pairs:
+				if _an in _existing_names or _ac in _existing_codes:
+					continue
+				try:
+					rev = _rev_map.get(_an)
+					if rev is None:
+						rev = _rev_by_code.get(_ac)
+					exp = _exp_map.get(_an)
+					if exp is None:
+						exp = _exp_by_code.get(_ac)
+					noi_val = _noi_map.get(_an)
+					if noi_val is None:
+						noi_val = _noi_by_code.get(_ac)
+					if rev is None or exp is None or rev <= 0:
+						continue
+					_pct = round(((rev - exp) / rev) * 100, 2)
+					_new_row = {
+						'name': _an,
+						'code': str(_ac),
+						'value': _pct,
+						'revenue': round(rev, 0),
+						'expense': round(exp, 0),
+					}
+					if noi_val is not None:
+						_new_row['implied_noi'] = round(noi_val, 0)
+					_noi_section['rows'].append(_new_row)
+					_added += 1
+				except Exception as _add_exc:
+					print(f'[NOI_ENRICH] row add failed for {_an} ({_ac}): {_add_exc}')
+			if _added:
+				print(f'[NOI_ENRICH] pass-2 added {_added} ISA-derived rows for {_isa_y}-{_isa_m:02d}')
+	except Exception as _noi_outer_exc:
+		print(f'[NOI_ENRICH] outer block failed: {_noi_outer_exc}')
+		import traceback as _noi_tb
+		_noi_tb.print_exc()
 
 	# Fill defaults for any missing keys
 	defaults = [
