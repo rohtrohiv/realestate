@@ -27013,7 +27013,11 @@ def trade_out_snapshot_data(request):
 		exclude_livcor=True,
 		state_filter=_state_filter,
 	)
-	_to_code_set = set(_active_props.codes) if _active_props else set()
+	# Canonical NEW-code active set (SOT-aligned). Build the with-old-aliases
+	# set separately for queries against fact_lease_trade_out / kpi_monthly
+	# (those tables carry rows under recap-old codes for some properties).
+	_active_new_codes = set(_active_props.codes) if _active_props else set()
+	_to_code_set = set(_active_new_codes)
 	for _new_c in list(_to_code_set):
 		_old_c = _active_props.recap_reverse.get(_new_c)
 		if _old_c:
@@ -27025,22 +27029,35 @@ def trade_out_snapshot_data(request):
 	_rm_filter   = [v for v in request.GET.getlist('regional_manager') if v]
 	_comm_filter = [v for v in request.GET.getlist('community') if v]
 	if _inv_filter or _rm_filter or _comm_filter:
-		_page_qs = OlympusLeaseKpisTrendMonthly.objects.filter(enddateofmonth=_kpi_month_end)
+		# Use OlympusLeaseTrendAnalysis (daily snapshot, every active property
+		# has a row) instead of OlympusLeaseKpisTrendMonthly (one row per
+		# property per month — properties without kpi-data for the current
+		# month silently drop out). Apply the recap_map (old → new) to coerce
+		# every code to its canonical NEW form, then intersect with the
+		# active-period set. Fixes (a) "of 78" denominator not narrowing and
+		# (b) recap properties (Sundance, Coronado, Fenwick, Carrington, Ocio,
+		# 142↔143) being dropped on the Olympus filter.
+		_filter_qs = OlympusLeaseTrendAnalysis.objects.all()
 		if _inv_filter:
-			_page_qs = _page_qs.filter(investor__in=_inv_filter)
+			_filter_qs = _filter_qs.filter(investor__in=_inv_filter)
 		if _rm_filter:
-			_page_qs = _page_qs.filter(regional_area_manager__in=_rm_filter)
+			_filter_qs = _filter_qs.filter(regional_area_manager__in=_rm_filter)
 		if _comm_filter:
-			_page_qs = _page_qs.filter(property_name__in=_comm_filter)
-		_page_codes = set(_page_qs.values_list('property_number', flat=True))
-		if _page_codes:
-			_to_code_set &= _page_codes
-			for _new_c in list(_page_codes):
-				_old_c = _active_props.recap_reverse.get(_new_c)
-				if _old_c:
-					_to_code_set.add(_old_c)
-		else:
-			_to_code_set = set()
+			_filter_qs = _filter_qs.filter(property_name__in=_comm_filter)
+		_match_codes_raw = {
+			int(_c) for _c in _filter_qs.values_list('property_number', flat=True).distinct()
+			if _c is not None
+		}
+		_match_codes = {
+			_active_props.recap_map.get(_c, _c) for _c in _match_codes_raw
+		}
+		_active_new_codes = _active_new_codes & _match_codes
+		# Rebuild the with-old-aliases set from the now-narrowed active set.
+		_to_code_set = set(_active_new_codes)
+		for _new_c in list(_active_new_codes):
+			_old_c = _active_props.recap_reverse.get(_new_c)
+			if _old_c:
+				_to_code_set.add(_old_c)
 	_active_codes = sorted(_to_code_set)
 
 	filter_clauses, filter_params = _trade_out_filter_clauses(request)
@@ -27160,7 +27177,11 @@ def trade_out_snapshot_data(request):
 					'kpi_names': [m['kpi_name'] for m in _sot_matches],
 					'codes': [m['code'] for m in _sot_matches],
 				})
-		_sot_count = len(_active_props) if _active_props else len(rows)
+		# `kpi_count` is the denominator shown in the popup as "X of Y".
+		# Use the narrowed canonical NEW-code count — NOT len(_active_props),
+		# which is the unfiltered active set and shows "of 78" even when the
+		# user has filtered to one investor.
+		_sot_count = len(_active_new_codes) if _active_new_codes else len(rows)
 		_recon = {
 			'kpi_count': _sot_count,
 			'to_count': len(rows),
