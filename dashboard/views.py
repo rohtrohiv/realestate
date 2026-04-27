@@ -17087,6 +17087,11 @@ def dashboard(request):
 							_yr_curr += _c; _yr_prior += _p; _yr_count += 1
 					if _yr_curr > 0 and _yr_prior > 0:
 						_rev_pct = round((_yr_curr - _yr_prior) / _yr_prior * 100, 2)
+						# yoy_change_operating_revenue is the BIG card display
+						# value (read by template via kpi.yoy_revenue). Without
+						# this override the big % stays on the older ISA-based
+						# calc and diverges from the sub-line we set below.
+						finance_kpi_display['yoy_change_operating_revenue'] = f'{_rev_pct:+.2f}%'
 						finance_kpi_display['fin_revenue'] = _fkpi_fmt(_yr_curr)
 						finance_kpi_display['fin_py_revenue'] = _fkpi_fmt(_yr_prior)
 						finance_kpi_display['fin_rev_yoy_pct'] = f'{_rev_pct:+.2f}'
