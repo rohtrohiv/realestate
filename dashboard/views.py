@@ -16268,6 +16268,23 @@ def dashboard(request):
 	# (both gate their queries on self.active_property_codes).
 	_db_active_codes = _narrow_active_codes_by_filters(request.GET, _db_active_codes)
 
+	# Re-narrow `_db_active_props` (the full ActiveProperties object that
+	# downstream blocks consume — Trade Out card at ~19380, Occupancy
+	# override, Renewal Conv, Avg Turn Time backfill, etc.) so its `.codes`,
+	# `.names`, and `.recap_reverse` reflect the user's filter selection.
+	# Pre-fix `_db_active_props.codes` was the FULL portfolio (78) regardless
+	# of filter — so the Trade Out card showed "604 of 1,382 leases positive"
+	# even after filtering down to a single community of 360 units.
+	if _db_active_codes is not None and _db_period_dates:
+		try:
+			_db_active_props = get_active_properties_for_periods(
+				_db_period_dates,
+				allowed_property_numbers=_db_active_codes,
+				exclude_livcor=True,
+			)
+		except Exception as _db_narrow_exc:
+			print(f'[DASHBOARD] _db_active_props narrowing failed: {_db_narrow_exc}')
+
 	svc = DashboardPageService(
 		params,
 		allowed_property_numbers=allowed_property_numbers,
@@ -21716,8 +21733,27 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 		if comm_list:
 			ert_qs = ert_qs.filter(property_name__in=comm_list)
 
-		# Determine current snapshot date (respects as_of / period_month filters)
-		_ert_base = ert_qs.filter(snapshotdate__lte=_as_of_date) if _as_of_date else ert_qs
+		# Determine current snapshot date. Anchor to the latest KPI month-end
+		# with revenue data when no as_of_date is given — same anchor the
+		# Executed Rent YoY card uses (views.py:_fkpi_kpi_date in dashboard
+		# view). Without this alignment, the card pins to the last complete
+		# KPI month while this API pins to whichever daily snapshot is freshest,
+		# so their same-store calcs disagree by 0.02-0.03 pp on the same
+		# property set. Aligning them eliminates the residual mismatch.
+		_ert_anchor_date = _as_of_date
+		if not _ert_anchor_date:
+			try:
+				_kpi_anchor = (
+					OlympusLeaseKpisTrendMonthly.objects
+					.exclude(investor__iexact='Livcor')
+					.filter(total_rental_income__isnull=False)
+					.aggregate(latest=Max('enddateofmonth'))
+				)['latest']
+				if _kpi_anchor:
+					_ert_anchor_date = _kpi_anchor
+			except Exception:
+				pass
+		_ert_base = ert_qs.filter(snapshotdate__lte=_ert_anchor_date) if _ert_anchor_date else ert_qs
 		curr_latest = _ert_base.aggregate(latest=Max('snapshotdate'))['latest']
 
 		if curr_latest:
