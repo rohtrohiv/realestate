@@ -1656,7 +1656,7 @@ function _renderConcessionsDrill(data, body) {
 
 // ── Regional bar chart (metric-switchable) ──
 const regionalMetricCfg = {
-  units:      { label: 'Units',        getter: r => r.units,      fmt: v => v.toLocaleString() + ' units', yFmt: v => v.toLocaleString(),       color: '13,118,110',  title: 'Units by State',      sub: 'Unit count per state' },
+  units:      { label: 'Units',        getter: r => r.units,      fmt: v => v.toLocaleString(),            yFmt: v => v.toLocaleString(),       color: '13,118,110',  title: 'Units by State',      sub: 'Unit count per state' },
   properties: { label: 'Properties',   getter: r => r.properties, fmt: v => v + (v===1?' prop':' props'),  yFmt: v => v,                         color: '46,134,193',  title: 'Properties by State', sub: 'Property count per state' },
   occupancy:  { label: 'Occupancy %',  getter: r => r.occupancy,  fmt: v => v.toFixed(1) + '%',            yFmt: v => v + '%',                   color: '72,201,176',  title: 'Occupancy by State',  sub: 'Average occupancy % per state' },
   revenue:    { label: 'Revenue ($M)', getter: r => r.revenue,    fmt: v => '$' + v.toFixed(2) + 'M',      yFmt: v => '$' + v + 'M',             color: '109,40,217',  title: 'Revenue by State',    sub: 'Total revenue ($M) per state' },
