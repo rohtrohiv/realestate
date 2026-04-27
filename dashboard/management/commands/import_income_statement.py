@@ -1,12 +1,24 @@
 """
 Import the per-property Income Statement Trend CSV into IncomeStatementActual.
 
-Trailing-12-month actual P&L report, per property.
-Updated daily — each import replaces all existing data.
+Per-property actual P&L. Each CSV typically covers a trailing 12 months from
+its "As Of" date. The import is an UPSERT keyed on
+(property_code, year, month, account_code, is_mtd) — running it does NOT
+delete prior data, so older CSVs can be replayed to backfill historical
+months without disturbing the current data already loaded.
 
 Usage:
+    # Daily refresh (today's trailing-12 CSV):
     python manage.py import_income_statement "path/to/NP - Power BI - Income Statement Trend.csv"
+
+    # Dry-run a parse without writing to the DB:
     python manage.py import_income_statement "path/to/file.csv" --dry-run
+
+    # Historical backfill — replay older trailing-12 CSVs in any order; each
+    # adds the months it covers (gaps from the current data) and harmlessly
+    # re-asserts overlapping months via UPSERT:
+    python manage.py import_income_statement "path/to/2025-Q1-trend.csv"
+    python manage.py import_income_statement "path/to/2024-Q4-trend.csv"
 """
 
 import csv

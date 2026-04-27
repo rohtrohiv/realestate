@@ -1235,8 +1235,12 @@ class BudgetLineItem(models.Model):
 
 class IncomeStatementActual(models.Model):
 	"""
-	Actual (not budget) income statement data from the trailing-12-month
-	P&L report. Per-property, updated daily.
+	Actual (not budget) income statement data, per property + month.
+	Sourced from the trailing-12-month P&L CSV; loaded daily by
+	import_income_statement, which upserts on
+	(property_code, year, month, account_code, is_mtd) so historical
+	CSVs can be replayed to backfill months without disturbing existing
+	data.
 	"""
 	property_code = models.CharField(max_length=20, db_index=True)
 	property_name = models.CharField(max_length=200, blank=True, default='')
