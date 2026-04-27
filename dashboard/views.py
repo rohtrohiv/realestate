@@ -19834,10 +19834,26 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				# RLS-scoped user — intersect their scope with the filter selection.
 				allowed_property_names = sorted(set(allowed_property_names) & _snap_matching_names)
 			# Keep allowed_property_numbers in sync — some sections gate on
-			# numbers rather than names. Same intersection logic.
-			_snap_matching_numbers = {
+			# numbers rather than names. The lease trend table carries data
+			# under BOTH old and new codes for recapped properties (Sundance
+			# 131→140, Coronado 711→139, Fenwick 328→348, etc.). The SOT
+			# view only has the NEW code, so passing a raw mix of new+old
+			# codes to get_active_properties_for_period drops the 6
+			# recap-aliased Olympus properties (75 → 69 in the popup). Apply
+			# the recap_map (old → new) to coerce every code to its NEW form
+			# before the active-period lookup, so all 75 distinct properties
+			# survive the SOT filter.
+			from .property_utils import _load_recap_map
+			try:
+				_snap_pre_recap_map, _, _ = _load_recap_map()
+			except Exception:
+				_snap_pre_recap_map = {}
+			_snap_matching_numbers_raw = {
 				int(_pn) for _pn in _snap_filter_qs.values_list('property_number', flat=True).distinct()
 				if _pn is not None
+			}
+			_snap_matching_numbers = {
+				_snap_pre_recap_map.get(_c, _c) for _c in _snap_matching_numbers_raw
 			}
 			if allowed_property_numbers is None:
 				allowed_property_numbers = sorted(_snap_matching_numbers)
