@@ -2035,18 +2035,41 @@ function fetchTrendData(months) {
     .then(function(r) { return r.json(); })
     .then(function(data) {
       if (_chartCombined) {
-        if (data.revenue_trend) {
-          _chartCombined.data.labels = data.revenue_trend.labels;
-          _chartCombined.data.datasets[0].data = data.revenue_trend.data;
-          // Update revenue value
+        if (data.revenue_trend && data.occupancy_trend) {
+          // Rebuild merged labels + per-dataset arrays so the forecast tail
+          // (datasets[2] and [3]) lines up with the new actuals length. The
+          // original code only swapped datasets[0]/[1] which left the forecast
+          // datasets at their page-load 12+6 length — at lookback != 12 the
+          // dashed forecast lines drew on top of historical months.
+          var newRev   = data.revenue_trend.data.slice();
+          var newOcc   = data.occupancy_trend.data.slice();
+          var newLbls  = data.revenue_trend.labels.slice();
+          var newRevFc = new Array(newLbls.length).fill(null);
+          var newOccFc = new Array(newLbls.length).fill(null);
+          var hasForecast = forecast && forecast.labels && forecast.labels.length;
+          if (hasForecast && newRev.length) {
+            // Bridge: last actual repeated as first forecast point.
+            newRevFc[newRevFc.length - 1] = newRev[newRev.length - 1];
+            newOccFc[newOccFc.length - 1] = newOcc[newOcc.length - 1];
+            forecast.labels.forEach(function(lbl, i) {
+              newLbls.push(lbl);
+              newRev.push(null);
+              newOcc.push(null);
+              newRevFc.push(forecast.revenue[i]);
+              newOccFc.push(forecast.occupancy[i]);
+            });
+          }
+          _chartCombined.data.labels = newLbls;
+          _chartCombined.data.datasets[0].data = newRev;
+          _chartCombined.data.datasets[1].data = newOcc;
+          _chartCombined.data.datasets[2].data = newRevFc;
+          _chartCombined.data.datasets[3].data = newOccFc;
+          // Gauges show the actuals (not forecast) — use raw data, not the
+          // null-padded arrays we just built.
           var rd = data.revenue_trend.data;
           if (rd.length) {
             document.getElementById('revGaugeVal').textContent = '$' + rd[rd.length - 1].toFixed(1) + 'M';
           }
-        }
-        if (data.occupancy_trend) {
-          _chartCombined.data.datasets[1].data = data.occupancy_trend.data;
-          // Update occupancy value
           var od = data.occupancy_trend.data;
           if (od.length) {
             var avgO = od.reduce(function(s,v){return s+v;},0) / od.length;
@@ -2054,7 +2077,11 @@ function fetchTrendData(months) {
           }
         }
         _chartCombined.update();
-        document.getElementById('combinedChartSub').textContent = 'Monthly gross rental income ($M) & portfolio-wide average (%) – trailing ' + months + ' months';
+        var subText = 'Monthly gross rental income ($M) & portfolio-wide average (%) – trailing ' + months + ' months';
+        if (forecast && forecast.labels && forecast.labels.length) {
+          subText += ' + ' + forecast.labels.length + '-month forecast';
+        }
+        document.getElementById('combinedChartSub').textContent = subText;
       }
       // Update rent analysis chart
       if (_chartRentAnalysis && data.rent_analysis) {
