@@ -19634,11 +19634,18 @@ def dashboard(request):
 			kpi['delinquency'] = round((_dq_balance / _dq_coll) * 100, 2)
 
 		# Sub-line display: "$X.YM total past due" (matches Portfolio format).
+		def _dq_fmt(amt):
+			if amt is None:
+				return None
+			if amt >= 1_000_000:
+				return f'${amt/1_000_000:.1f}M'
+			return f'${amt/1_000:.1f}K'
 		if _dq_balance is not None:
-			kpi['delinquency_total'] = (
-				f'${_dq_balance/1_000_000:.1f}M' if _dq_balance >= 1_000_000
-				else f'${_dq_balance/1_000:.1f}K'
-			)
+			kpi['delinquency_total'] = _dq_fmt(_dq_balance)
+		# Collections denominator — Theresa wants the divisor visible on the
+		# card so users see the math behind the % (rent collected this period).
+		if _dq_coll:
+			kpi['delinquency_collected'] = _dq_fmt(_dq_coll)
 		context['kpi'] = kpi
 	except Exception as _dq_uni_exc:
 		print(f'[Dashboard] Delinquency Portfolio-parity block failed: {_dq_uni_exc}')

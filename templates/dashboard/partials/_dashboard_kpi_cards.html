@@ -200,7 +200,7 @@
     </div>
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.delinquency|floatformat:2 }}%{% endif %}</div>
     {% if not no_property_access and kpi.delinquency_yoy %}<div class="db-yoy {% if kpi.delinquency_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.delinquency_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.delinquency_yoy }}% YoY</div>{% endif %}
-    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.delinquency_total %}{{ kpi.delinquency_total }} total past due{% else %}Portfolio delinquency{% endif %}</div>
+    <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.delinquency_total %}{{ kpi.delinquency_total }} past due {% if kpi.delinquency_collected %}of {{ kpi.delinquency_collected }} collected{% endif %}{% else %}Portfolio delinquency{% endif %}</div>
     {% if kpi.delinquency_at_risk %}<div class="db-alert">{{ kpi.delinquency_at_risk }} properties above 3%</div>{% endif %}
   </div>
 
