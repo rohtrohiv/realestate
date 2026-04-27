@@ -1956,7 +1956,10 @@ class DashboardPageService:
 
         Result is cached per RLS identity for 30 minutes.
         """
-        cache_key = f'dashboard_filter_options_v1_{self._rls_hash()}'
+        # Cache key bumped to v2 (2026-04-27): manager list now excludes RMs
+        # whose properties are entirely LivCor / Blackstone-LivCor. Old v1
+        # cached entries are stale and would still surface the excluded RMs.
+        cache_key = f'dashboard_filter_options_v2_{self._rls_hash()}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
@@ -1971,6 +1974,7 @@ class DashboardPageService:
         investor_properties: dict = {}
         investor_managers: dict = {}
         property_managers: dict = {}
+        manager_investors: dict = {}  # rm → set(investor lowercased)
         for row in distinct_rows:
             inv  = (row.get('investor') or '').strip()
             rm   = (row.get('regional_area_manager') or '').strip()
@@ -1983,6 +1987,21 @@ class DashboardPageService:
                 investor_managers.setdefault(inv, set()).add(rm)
             if prop:
                 property_managers.setdefault(prop, set()).add(rm)
+            if rm:
+                manager_investors.setdefault(rm, set()).add(inv.lower())
+
+        # Drop RMs whose entire property book is LivCor/Blackstone — Property
+        # Overview hides those properties so the RM has no rows to manage in
+        # the user's view, and surfacing them in the filter dropdown is
+        # confusing (selection appears to do nothing). Theresa flagged
+        # 2026-04-27 with Arnold Nevarez as an example.
+        def _is_livcor(inv_lower: str) -> bool:
+            # Catches both 'livcor' and 'blackstone/livcor' (BX) variants.
+            return ('livcor' in inv_lower) if inv_lower else True
+        mgr_set = {
+            rm for rm in mgr_set
+            if any(not _is_livcor(inv) for inv in manager_investors.get(rm, ()))
+        }
 
         result = {
             'properties':          sorted(p for p in prop_set if p),

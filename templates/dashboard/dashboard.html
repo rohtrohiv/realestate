@@ -1190,7 +1190,10 @@ a.card.kpi:hover, div.card.kpi:hover {
           });
           // Enrich YoY Expense with template data
           {% if kpi.exp_yoy_dollar %}
-          if (_SC_LIVE.yoy_change_expense) _SC_LIVE.yoy_change_expense.yoy = { pct: '{{ kpi.yoy_expense|default:""|escapejs }}', up: {{ kpi.exp_yoy_up|yesno:"true,false" }}, curr: '{{ kpi.current_expense|default:""|escapejs }}', prior: '{{ kpi.prior_expense|default:""|escapejs }}', lowerBad: true, raw: true };
+          if (_SC_LIVE.yoy_change_expense) {
+            _SC_LIVE.yoy_change_expense.yoy = { pct: '{{ kpi.yoy_expense|default:""|escapejs }}', up: {{ kpi.exp_yoy_up|yesno:"true,false" }}, curr: '{{ kpi.current_expense|default:""|escapejs }}', prior: '{{ kpi.prior_expense|default:""|escapejs }}', lowerBad: true, raw: true };
+            _SC_LIVE.yoy_change_expense.sub = '{{ kpi.current_expense|default:""|escapejs }} current{% if kpi.prior_expense %} · {{ kpi.prior_expense|escapejs }} prior yr{% endif %}{% if kpi.exp_yoy_prop_count %} ({{ kpi.exp_yoy_prop_count }} properties){% endif %}';
+          }
           {% endif %}
           // Enrich YoY Revenue with template data
           {% if kpi.rev_yoy_pct %}

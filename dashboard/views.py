@@ -16938,25 +16938,51 @@ def dashboard(request):
 							_kpi_exp_qs.filter(enddateofmonth=_yoy_exp_date)
 							.values_list('property_number', flat=True).distinct()
 						)
-						_fkpi_exp_py_codes = set(_fkpi_exp_active)
+						_fkpi_exp_py_codes_all = set(_fkpi_exp_active)
 						for _nc in _fkpi_exp_active:
 							if _nc in _fkpi_recap_reverse:
-								_fkpi_exp_py_codes.add(_fkpi_recap_reverse[_nc])
+								_fkpi_exp_py_codes_all.add(_fkpi_recap_reverse[_nc])
 						_fkpi_exp_py_date = date(
 							_yoy_exp_date.year - 1, _yoy_exp_date.month,
 							_fkpi_cal.monthrange(_yoy_exp_date.year - 1, _yoy_exp_date.month)[1]
 						)
+						# Same-store: only properties with expense in BOTH periods.
+						# Mirrors the revenue fix from 2026-04-27 — without this,
+						# newly-acquired properties (current expense, $0 prior)
+						# inflate the card while the popup correctly shows the
+						# smaller same-store total.
+						_py_codes_with_exp = set(
+							_kpi_exp_qs.filter(
+								enddateofmonth=_fkpi_exp_py_date,
+								property_number__in=_fkpi_exp_py_codes_all,
+								total_operating_expense__isnull=False,
+								total_operating_expense__gt=0,
+							).values_list('property_number', flat=True).distinct()
+						)
+						# Map any old recap codes back to canonical NEW codes
+						# so we can intersect with _fkpi_exp_active.
+						_py_codes_canonical_exp = set()
+						for _pc in _py_codes_with_exp:
+							_new_c = next((nc for nc, oc in _fkpi_recap_reverse.items() if oc == _pc), _pc)
+							_py_codes_canonical_exp.add(_new_c)
+						_same_store_exp_codes = _fkpi_exp_active & _py_codes_canonical_exp
+						# Prior-period code set (canonical + old aliases since
+						# prior-year data may live under either).
+						_same_store_exp_py_codes = set(_same_store_exp_codes)
+						for _nc in _same_store_exp_codes:
+							if _nc in _fkpi_recap_reverse:
+								_same_store_exp_py_codes.add(_fkpi_recap_reverse[_nc])
 						_yoy_curr_exp = float(
 							_kpi_exp_qs.filter(
 								enddateofmonth=_yoy_exp_date,
-								property_number__in=_fkpi_exp_active,
+								property_number__in=_same_store_exp_codes,
 								total_operating_expense__isnull=False,
 							).aggregate(t=_FKPI_Sum('total_operating_expense'))['t'] or 0
 						)
 						_kpi_py_exp = float(
 							_kpi_exp_qs.filter(
 								enddateofmonth=_fkpi_exp_py_date,
-								property_number__in=_fkpi_exp_py_codes,
+								property_number__in=_same_store_exp_py_codes,
 								total_operating_expense__isnull=False,
 							).aggregate(t=_FKPI_Sum('total_operating_expense'))['t'] or 0
 						)
@@ -16968,6 +16994,7 @@ def dashboard(request):
 							_exp_dollar_change = _yoy_curr_exp - _kpi_py_exp
 							finance_kpi_display['fin_exp_yoy_dollar'] = (f'+{_fkpi_fmt(_exp_dollar_change)}' if _exp_dollar_change >= 0 else f'-{_fkpi_fmt(abs(_exp_dollar_change))}')
 							finance_kpi_display['fin_exp_yoy_up'] = _exp_dollar_change >= 0
+							finance_kpi_display['fin_exp_prop_count'] = len(_same_store_exp_codes)
 			except Exception as _kpi_yoy_exp_exc:
 				print(f'[DASHBOARD] KPI YoY expense failed: {_kpi_yoy_exp_exc}')
 		_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
@@ -18856,6 +18883,7 @@ def dashboard(request):
 				'rev_yoy_up': 'fin_rev_yoy_up',
 				'rev_yoy_pct': 'fin_rev_yoy_pct',
 				'rev_yoy_prop_count': 'fin_rev_prop_count',
+				'exp_yoy_prop_count': 'fin_exp_prop_count',
 				'prior_revenue': 'fin_py_revenue',
 				'rev_yoy_label': 'fin_rev_yoy_label',
 			}

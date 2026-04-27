@@ -192,7 +192,7 @@
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-        <span class="kpi-tip">The percentage of total scheduled rent that is past due and uncollected, indicating the share of residents who have not paid rent on time. Lower is better.</span>
+        <span class="kpi-tip">Past due as a percentage of rent collected this period. Lower is better.{% if kpi.delinquency_total_exact and kpi.delinquency_collected_exact %}<br><br><strong>Calculation:</strong><br>{{ kpi.delinquency_total_exact }} past due<br>&divide; {{ kpi.delinquency_collected_exact }} collected<br>&times; 100 = {{ kpi.delinquency|floatformat:2 }}%{% endif %}</span>
       </div>
       <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('delinquency');" title="View by property">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -291,6 +291,7 @@
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% elif kpi.yoy_expense %}{{ kpi.yoy_expense }}{% else %}&mdash;{% endif %}</div>
     <div style="font-size:11px;color:#6D6A63;">
       {% if no_property_access %}No data &mdash; no property access{% elif kpi.current_expense and kpi.prior_expense %}{{ kpi.current_expense }} current · {{ kpi.prior_expense }} prior yr{% elif kpi.current_expense %}{{ kpi.current_expense }} current{% else %}Expense change{% endif %}
+      {% if not no_property_access and kpi.exp_yoy_prop_count %}<span style="color:#94A3B8;"> ({{ kpi.exp_yoy_prop_count }} properties)</span>{% endif %}
     </div>
     {% if not no_property_access and kpi.exp_yoy_dollar %}
     <div style="font-size:10px;color:#94A3B8;margin-top:4px;">{{ kpi.exp_yoy_dollar }} change</div>
