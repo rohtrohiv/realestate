@@ -165,13 +165,31 @@ class Command(BaseCommand):
         data_dir = options['data_dir']
         year = options['year'] or date.today().year
 
-        budget_file = os.path.join(data_dir, f'0 - Budget Report {year} (Oly.ai).csv')
-        trend_file = os.path.join(data_dir, 'NP - Power BI - Income Statement Trend (Oly.ai) - 12 Month Offset.csv')
+        # Budget file: try the Budget Reports subfolder, then the data_dir root.
+        budget_candidates = [
+            os.path.join(data_dir, 'Budget Reports', f'0 - Budget Report {year} (Oly.ai).csv'),
+            os.path.join(data_dir, f'0 - Budget Report {year} (Oly.ai).csv'),
+        ]
+        budget_file = next((p for p in budget_candidates if os.path.isfile(p)), None)
 
-        if not os.path.isfile(budget_file):
-            raise CommandError(f'Budget file not found: {budget_file}')
-        if not os.path.isfile(trend_file):
-            raise CommandError(f'IS Trend file not found: {trend_file}')
+        # Trend file: prefer the newest dated file in Income Statement Trend/,
+        # fall back to the un-dated legacy filename.
+        import glob
+        trend_dir = os.path.join(data_dir, 'Income Statement Trend')
+        trend_file = None
+        if os.path.isdir(trend_dir):
+            trend_files = sorted(glob.glob(os.path.join(trend_dir, '*.csv')), reverse=True)
+            if trend_files:
+                trend_file = trend_files[0]
+        if trend_file is None:
+            legacy = os.path.join(data_dir, 'NP - Power BI - Income Statement Trend (Oly.ai) - 12 Month Offset.csv')
+            if os.path.isfile(legacy):
+                trend_file = legacy
+
+        if budget_file is None:
+            raise CommandError(f'Budget file not found in any of: {budget_candidates}')
+        if trend_file is None:
+            raise CommandError(f'IS Trend file not found in {trend_dir} or data_dir root')
 
         self.stdout.write(f'Parsing budget file: {budget_file}')
         budget_blocks = _parse_csv_blocks(budget_file)

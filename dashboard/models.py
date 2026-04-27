@@ -2420,3 +2420,171 @@ class TrendChartCache(models.Model):
 
     def __str__(self):
         return f"{self.metric}@{self.month_end} rls={self.rls_hash}"
+
+
+class OpsPropertyAudit(models.Model):
+    """Monthly OPS property audit metrics imported from Z:/Charlotte/OPS/*.xlsm.
+    
+    One row per property per month. Managed=True so Django creates/owns the table.
+    """
+    property_name               = models.CharField(max_length=200)
+    period                      = models.DateField(help_text="First day of the month this row covers")
+    online_invoice_pct          = models.FloatField(null=True, blank=True, help_text="Goal ≥ 90%")
+    paper_invoice_pct           = models.FloatField(null=True, blank=True, help_text="Goal ≤ 10%")
+    rog_approval_cycle_time_avg = models.FloatField(null=True, blank=True, help_text="Goal ≤ 2 days")
+    invoices_on_order_count     = models.IntegerField(null=True, blank=True)
+    orders_after_invoice_count  = models.IntegerField(null=True, blank=True)
+    orders_after_invoice_pct    = models.FloatField(null=True, blank=True, help_text="Goal ≤ 5%")
+    orders_older_30_days        = models.IntegerField(null=True, blank=True, help_text="Goal = 0")
+    imported_at                 = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table        = 'ops_property_audit'
+        unique_together = ('property_name', 'period')
+        ordering        = ['property_name', 'period']
+
+    def __str__(self):
+        return f"{self.property_name} – {self.period.strftime('%Y-%m')}"
+
+
+class RentalIncomePivot(models.Model):
+    """Market-level pivot data from the PIVOTS tab of the Monthly Rental Income Review."""
+    period  = models.DateField(help_text="First day of the report month")
+    market  = models.CharField(max_length=100)
+
+    gross_income_actual     = models.FloatField(null=True, blank=True)
+    gross_income_budget     = models.FloatField(null=True, blank=True)
+    gross_income_delta      = models.FloatField(null=True, blank=True)
+    gross_income_pct_delta  = models.FloatField(null=True, blank=True)
+
+    vacancy_actual          = models.FloatField(null=True, blank=True)
+    vacancy_budget          = models.FloatField(null=True, blank=True)
+    vacancy_delta           = models.FloatField(null=True, blank=True)
+    vacancy_pct_delta       = models.FloatField(null=True, blank=True)
+
+    concession_actual       = models.FloatField(null=True, blank=True)
+    concession_budget       = models.FloatField(null=True, blank=True)
+    concession_delta        = models.FloatField(null=True, blank=True)
+    concession_pct_delta    = models.FloatField(null=True, blank=True)
+
+    total_rental_actual     = models.FloatField(null=True, blank=True)
+    total_rental_budget     = models.FloatField(null=True, blank=True)
+    total_rental_delta      = models.FloatField(null=True, blank=True)
+    total_rental_pct_delta  = models.FloatField(null=True, blank=True)
+
+    imported_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table        = 'rental_income_pivot'
+        unique_together = ('period', 'market')
+        ordering        = ['period', 'market']
+
+    def __str__(self):
+        return f"{self.market} – {self.period.strftime('%Y-%m')}"
+
+
+class RentalIncomeProperty(models.Model):
+    """Property-level data from the Rental Income tab of the Monthly Rental Income Review."""
+    period      = models.DateField(help_text="First day of the report month")
+    asset_name  = models.CharField(max_length=255)
+    market      = models.CharField(max_length=100, blank=True)
+
+    gross_income_actual     = models.FloatField(null=True, blank=True)
+    gross_income_budget     = models.FloatField(null=True, blank=True)
+    gross_income_delta      = models.FloatField(null=True, blank=True)
+    gross_income_pct_delta  = models.FloatField(null=True, blank=True)
+
+    concession_actual       = models.FloatField(null=True, blank=True)
+    concession_budget       = models.FloatField(null=True, blank=True)
+    concession_delta        = models.FloatField(null=True, blank=True)
+    concession_pct_delta    = models.FloatField(null=True, blank=True)
+
+    vacancy_actual          = models.FloatField(null=True, blank=True)
+    vacancy_budget          = models.FloatField(null=True, blank=True)
+    vacancy_delta           = models.FloatField(null=True, blank=True)
+    vacancy_pct_delta       = models.FloatField(null=True, blank=True)
+
+    last_mo_rental          = models.FloatField(null=True, blank=True)
+
+    total_rental_actual     = models.FloatField(null=True, blank=True)
+    total_rental_budget     = models.FloatField(null=True, blank=True)
+    total_rental_delta      = models.FloatField(null=True, blank=True)
+    total_rental_pct_delta  = models.FloatField(null=True, blank=True)
+    total_rental_delta_12   = models.FloatField(null=True, blank=True, help_text="Annualised delta")
+
+    tradeout_new_leases     = models.FloatField(null=True, blank=True)
+    tradeout_renewals       = models.FloatField(null=True, blank=True)
+    tradeout_combined       = models.FloatField(null=True, blank=True)
+
+    economic_occupancy      = models.FloatField(null=True, blank=True)
+    department              = models.CharField(max_length=100, blank=True)
+    status                  = models.CharField(max_length=20, blank=True, help_text="Red/Yellow/Green")
+
+    imported_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table        = 'rental_income_property'
+        unique_together = ('period', 'asset_name')
+        ordering        = ['period', 'market', 'asset_name']
+
+    def __str__(self):
+        return f"{self.asset_name} – {self.period.strftime('%Y-%m')}"
+
+
+class PrivateRentalIncomeProperty(models.Model):
+    """Property-level data for the Private Portfolio Monthly Rental Income Review.
+    Sourced from Z:/BI_Reports/Financial Data/ Budget Report (budget) and
+    Income Statement Trend (actuals)."""
+    period      = models.DateField(help_text="First day of the report month")
+    asset_name  = models.CharField(max_length=255)
+    property_number = models.IntegerField(null=True, blank=True)
+
+    gross_income_actual     = models.FloatField(null=True, blank=True)
+    gross_income_budget     = models.FloatField(null=True, blank=True)
+    gross_income_delta      = models.FloatField(null=True, blank=True)
+    gross_income_pct_delta  = models.FloatField(null=True, blank=True)
+
+    concession_actual       = models.FloatField(null=True, blank=True)
+    concession_budget       = models.FloatField(null=True, blank=True)
+    concession_delta        = models.FloatField(null=True, blank=True)
+    concession_pct_delta    = models.FloatField(null=True, blank=True)
+
+    vacancy_actual          = models.FloatField(null=True, blank=True)
+    vacancy_budget          = models.FloatField(null=True, blank=True)
+    vacancy_delta           = models.FloatField(null=True, blank=True)
+    vacancy_pct_delta       = models.FloatField(null=True, blank=True)
+
+    total_rental_actual     = models.FloatField(null=True, blank=True)
+    total_rental_budget     = models.FloatField(null=True, blank=True)
+    total_rental_delta      = models.FloatField(null=True, blank=True)
+    total_rental_pct_delta  = models.FloatField(null=True, blank=True)
+
+    imported_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table        = 'private_rental_income_property'
+        unique_together = ('period', 'asset_name')
+        ordering        = ['period', 'asset_name']
+
+    def __str__(self):
+        return f"{self.asset_name} – {self.period.strftime('%Y-%m')}"
+
+
+class PropertyMarketSubmarket(models.Model):
+    """Per-property Market / Submarket classification.
+
+    Seeded from Comp Averages.xlsx 'Unique' tab as an interim source until
+    the RealPage Market Analytics scraper lands. Once the scraper is wired
+    up it will write to this same table — consumers don't need to change.
+    """
+    asset_name  = models.CharField(max_length=128, primary_key=True)
+    market      = models.CharField(max_length=200, blank=True, null=True)
+    submarket   = models.CharField(max_length=200, blank=True, null=True)
+    imported_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'property_market_submarket'
+        ordering = ['asset_name']
+
+    def __str__(self):
+        return f"{self.asset_name}: {self.market} / {self.submarket}"

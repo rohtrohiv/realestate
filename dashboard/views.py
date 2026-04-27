@@ -51446,20 +51446,20 @@ def mmr_page(request):
 	with connection.cursor() as _cur:
 		_cur.execute("""
 			SELECT
-				community,
+				community_name,
 				SUM("0-30 Days"::numeric)      AS d_0_30,
 				SUM("30-60 Days"::numeric)     AS d_30_60,
 				SUM("60-90 Days"::numeric)     AS d_60_90,
 				SUM("90 plus days"::numeric)   AS d_90_plus,
 				SUM(total_delinquent::numeric) AS total_delinquent
 			FROM "web_ai"."delinquency_drill_through"
-			WHERE community IS NOT NULL
-			GROUP BY community
+			WHERE community_name IS NOT NULL
+			GROUP BY community_name
 		""")
 		_cols = [c.name for c in _cur.description]
 		for _row in _cur.fetchall():
 			_r = dict(zip(_cols, _row))
-			delinq_map[_r['community']] = _r
+			delinq_map[_r['community_name']] = _r
 
 	# Build per-property rows
 	rows = []
@@ -51756,18 +51756,49 @@ def ops_page(request):
 	return render(request, 'dashboard/ops.html', context)
 
 
+def _quarter_first_month_key(qlabel):
+	"""Convert 'YYYY-QN' -> 'YYYY-MM' (first month of that quarter)."""
+	try:
+		yr, qn = qlabel.split('-Q')
+		return f"{int(yr)}-{((int(qn) - 1) * 3 + 1):02d}"
+	except Exception:
+		return qlabel
+
+
 @login_required
 def rental_income_page(request):
-	"""Monthly Rental Income Review – PIVOTS + Rental Income tabs."""
+	"""Monthly Rental Income Review – PIVOTS + Rental Income tabs.
+
+	Data source (DB-only, no file imports):
+	  • Actuals: web_ai.income_statement_actual (account codes GROSS_INCOME,
+	    4301 Vacancy Loss, 4310/30/32/33/35 Concessions, Total Rental Income
+	    summary line)
+	  • Budget: web_ai.budget_line_item (same schema + codes)
+	  • Market / city: web_ai.vw_property_source_of_truth
+	  • Per-month property scope: property_utils.get_active_properties_for_period()
+	    against vw_property_timeline (excludes BX/LivCor, disposed, dev)
+
+	Economic occupancy is computed per-property as:
+	    (gross_income + vacancy_loss + concessions) / gross_income * 100
+	where vacancy_loss and concessions are negative, so the numerator is
+	effective gross income.
+	"""
 	import json as _json
 	from types import SimpleNamespace
-	from dashboard.models import RentalIncomeProperty
+	from datetime import date as _date
+	from dashboard.property_utils import get_active_properties_for_period, month_end
 
-	# ── All available periods ──────────────────────────────────────────────────
-	all_periods = sorted(
-		RentalIncomeProperty.objects.values_list('period', flat=True).distinct(),
-		reverse=True,
-	)
+	_CONCESSION_CODES = ('4310', '4330', '4332', '4333', '4335')
+
+	# ── All available periods (union of actuals + budget months) ──────────────
+	with connection.cursor() as _cur:
+		_cur.execute("""
+			SELECT DISTINCT year, month FROM web_ai.income_statement_actual
+			UNION
+			SELECT DISTINCT year, month FROM web_ai.budget_line_item
+			ORDER BY 1 DESC, 2 DESC
+		""")
+		all_periods = [_date(y, m, 1) for y, m in _cur.fetchall()]
 	period_options = list(dict.fromkeys(p.strftime('%Y-%m') for p in all_periods))
 
 	# Quarter options: "YYYY-QN" deduplicated, descending
@@ -51789,9 +51820,32 @@ def rental_income_page(request):
 	view_by = (request.GET.get('view_by') or 'month').strip()
 	selected_market = (request.GET.get('market') or '').strip()
 
-	selected_period_str = (request.GET.get('period') or (period_options[0] if period_options else '')).strip()
-	selected_quarter    = (request.GET.get('quarter') or (quarter_options[0] if quarter_options else '')).strip()
-	selected_year       = int(request.GET.get('year') or (year_options[0] if year_options else 0))
+	# Default to the most recently FINALIZED month — i.e., the last period <=
+	# the end of the previous calendar month (current month is still in progress).
+	from datetime import date as _today_date
+	_today = _today_date.today()
+	if _today.month == 1:
+		_finalized_cutoff = _today_date(_today.year - 1, 12, 1)
+	else:
+		_finalized_cutoff = _today_date(_today.year, _today.month - 1, 1)
+	_default_period = next(
+		(p for p in period_options
+		 if p <= _finalized_cutoff.strftime('%Y-%m')),
+		period_options[0] if period_options else ''
+	)
+	_default_quarter = next(
+		(q for q in quarter_options
+		 if _quarter_first_month_key(q) <= _finalized_cutoff.strftime('%Y-%m')),
+		quarter_options[0] if quarter_options else ''
+	)
+	_default_year = next(
+		(y for y in year_options if y <= _finalized_cutoff.year),
+		year_options[0] if year_options else 0
+	)
+
+	selected_period_str = (request.GET.get('period') or _default_period).strip()
+	selected_quarter    = (request.GET.get('quarter') or _default_quarter).strip()
+	selected_year       = int(request.GET.get('year') or _default_year)
 
 	# Determine which monthly periods to include
 	if view_by == 'quarter' and selected_quarter:
@@ -51821,11 +51875,156 @@ def rental_income_page(request):
 				pass
 		periods_in_range = [period_date] if period_date else []
 
-	# ── Fetch all property rows for the selected range ─────────────────────────
-	all_prop_rows = list(
-		RentalIncomeProperty.objects.filter(period__in=periods_in_range)
-		if periods_in_range else RentalIncomeProperty.objects.none()
-	)
+	# ── Build per-period active property scope (excludes BX/LivCor, disposed) ─
+	_active_by_period = {}   # period_date -> set(int property_codes)
+	_market_by_code   = {}   # int property_code -> city
+	for p in periods_in_range:
+		if not p:
+			continue
+		as_of = month_end(p.year, p.month)
+		_active = get_active_properties_for_period(
+			as_of, exclude_livcor=True, include_sold_after=True,
+		)
+		_active_by_period[p] = set(_active.code_list())
+		# Keep city lookup consistent (names come back with the set)
+		for code, city in getattr(_active, 'states', {}).items():
+			pass  # (states is US state, not city — city lookup below)
+
+	# Batch lookup: code -> community_name, city, state (fallback) from SOT
+	_all_codes = {c for codes in _active_by_period.values() for c in codes}
+	_name_by_code     = {}
+	_city_state_by_code = {}  # SOT "City, ST" — fallback if no PMS match
+	_submarket_by_code = {}
+	if _all_codes:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT property_code, city, state, community_name FROM web_ai.vw_property_source_of_truth "
+				"WHERE property_code = ANY(%s)",
+				[list(_all_codes)],
+			)
+			for pc, city, state, cname in _cur.fetchall():
+				city = (city or '').strip()
+				state = (state or '').strip()
+				_city_state_by_code[pc] = f"{city}, {state}" if city and state else city
+				_name_by_code[pc] = (cname or '').strip()
+
+	# Pull Market / Submarket from property_market_submarket (Comp Averages
+	# source, interim until RealPage scraper lands). Lookup by community_name.
+	import re as _re
+	def _norm_pms(s):
+		return _re.sub(r'[^a-z0-9]', '', (s or '').lower())
+	_pms_by_norm_name = {}
+	with connection.cursor() as _cur:
+		_cur.execute("SELECT asset_name, market, submarket FROM web_ai.property_market_submarket")
+		for an, mk, sm in _cur.fetchall():
+			_pms_by_norm_name[_norm_pms(an)] = ((mk or '').strip(), (sm or '').strip())
+
+	# Compose final market per property:
+	#   1. PMS market (if present, non-empty, non-'#N/A')
+	#   2. SOT "City, ST" (fallback)
+	#   3. empty
+	for pc, cname in _name_by_code.items():
+		mk, sm = _pms_by_norm_name.get(_norm_pms(cname), ('', ''))
+		if not mk or mk.upper() == '#N/A':
+			mk = _city_state_by_code.get(pc, '')
+		_market_by_code[pc] = mk
+		_submarket_by_code[pc] = sm
+
+	# ── Query actuals + budget aggregates per property per period ─────────────
+	# Single SQL pass: for each (code, year, month) return gross/vacancy/
+	# concession/total-rental amounts from actuals and budget separately.
+	def _ym(d):
+		return d.year * 100 + d.month
+
+	ym_list = [_ym(p) for p in periods_in_range if p]
+	all_prop_rows = []
+	if ym_list and _all_codes:
+		_sql = """
+			WITH periods AS (
+				SELECT unnest(%s::int[]) AS ym
+			),
+			codes AS (
+				SELECT unnest(%s::int[]) AS pcode
+			),
+			actuals AS (
+				SELECT
+					(year*100 + month) AS ym,
+					(property_code)::int AS pcode,
+					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
+					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
+					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
+					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
+						AS total_rental
+				FROM web_ai.income_statement_actual
+				WHERE property_code ~ '^[0-9]+$'
+				  AND (year*100 + month) IN (SELECT ym FROM periods)
+				  AND (property_code)::int IN (SELECT pcode FROM codes)
+				GROUP BY year, month, property_code
+			),
+			budget AS (
+				SELECT
+					(year*100 + month) AS ym,
+					(property_code)::int AS pcode,
+					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
+					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
+					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
+					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
+						AS total_rental
+				FROM web_ai.budget_line_item
+				WHERE property_code ~ '^[0-9]+$'
+				  AND (year*100 + month) IN (SELECT ym FROM periods)
+				  AND (property_code)::int IN (SELECT pcode FROM codes)
+				GROUP BY year, month, property_code
+			)
+			SELECT
+				COALESCE(a.ym, b.ym) AS ym,
+				COALESCE(a.pcode, b.pcode) AS pcode,
+				a.gross, a.vacancy, a.concession, a.total_rental,
+				b.gross, b.vacancy, b.concession, b.total_rental
+			FROM actuals a FULL OUTER JOIN budget b USING (ym, pcode)
+		"""
+		_params = [
+			ym_list, list(_all_codes),
+			list(_CONCESSION_CODES), list(_CONCESSION_CODES),
+		]
+		with connection.cursor() as _cur:
+			_cur.execute(_sql, _params)
+			for ym, pcode, a_g, a_v, a_c, a_t, b_g, b_v, b_c, b_t in _cur.fetchall():
+				yr, mo = divmod(ym, 100)
+				period = _date(yr, mo, 1)
+				# Per-period SOT filter (code must be active that month)
+				if pcode not in _active_by_period.get(period, set()):
+					continue
+				a_g = float(a_g or 0); a_v = float(a_v or 0)
+				a_c = float(a_c or 0); a_t = float(a_t or 0)
+				b_g = float(b_g or 0); b_v = float(b_v or 0)
+				b_c = float(b_c or 0); b_t = float(b_t or 0)
+				# Drop properties with no budget at all for this period (gross
+				# and total rental budget both zero = unbudgeted / not on plan).
+				if b_g == 0 and b_t == 0:
+					continue
+				# Economic occupancy (actuals): (gross + vacancy + concession) / gross * 100
+				# vacancy and concession are negative, so the numerator is effective gross
+				if a_g:
+					econ = round((a_g + a_v + a_c) / a_g * 100, 1)
+				else:
+					econ = None
+				all_prop_rows.append(SimpleNamespace(
+					period              = period,
+					asset_name          = _name_by_code.get(pcode, str(pcode)),
+					property_number     = pcode,
+					market              = _market_by_code.get(pcode, '') or '',
+					submarket           = _submarket_by_code.get(pcode, '') or '',
+					gross_income_actual = a_g,
+					gross_income_budget = b_g,
+					vacancy_actual      = a_v,
+					vacancy_budget      = b_v,
+					concession_actual   = a_c,
+					concession_budget   = b_c,
+					total_rental_actual = a_t,
+					total_rental_budget = b_t,
+					economic_occupancy  = econ,
+				))
 
 	# ── Helper ─────────────────────────────────────────────────────────────────
 	def _pct(delta, budget):
@@ -51881,11 +52080,13 @@ def rental_income_page(request):
 	# ── Aggregate property rows ────────────────────────────────────────────────
 	prop_agg = {}
 	prop_mkt  = {}
+	prop_sub  = {}
 	econ_sum  = {}
 	econ_cnt  = {}
 	for r in all_prop_rows:
 		key = r.asset_name
 		prop_mkt[key] = r.market or ''
+		prop_sub[key] = getattr(r, 'submarket', '') or ''
 		if key not in prop_agg:
 			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
 				vacancy_actual=0, vacancy_budget=0,
@@ -51910,6 +52111,7 @@ def rental_income_page(request):
 		SimpleNamespace(
 			asset_name=key,
 			market=prop_mkt[key],
+			submarket=prop_sub.get(key, ''),
 			gross_income_actual=d['gross_actual'],
 			gross_income_budget=d['gross_budget'],
 			gross_income_delta=d['gross_actual'] - d['gross_budget'],
