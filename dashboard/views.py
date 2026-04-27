@@ -33738,6 +33738,20 @@ def overview_page(request):
 		'exposure_no_exp':           live_exposure_no_exp,
 		'exposure_unit_count_no_exp': exposure_unit_count_no_exp,
 		'delinquency_total_dollars': delinquency_total_dollars,
+		# Collected denominator + raw values for the on-card calc breakdown
+		# (Theresa 2026-04-27: Portfolio Overview Delinquency card needs the
+		# "$X past due of $Y collected" denominator AND the calc shown on
+		# the card itself, not in a hover tooltip).
+		'delinquency_collected_dollars': (
+			(lambda v: f'${v/1_000_000:.1f}M' if v >= 1_000_000 else f'${v/1_000:.1f}K')(_collections_total)
+			if _collections_total else None
+		),
+		'delinquency_balance_exact': (
+			(lambda v: f'${v:,.0f}')(_delinquency_balance_raw) if _delinquency_balance_raw else None
+		),
+		'delinquency_collected_exact': (
+			(lambda v: f'${v:,.0f}')(_collections_total) if _collections_total else None
+		),
 		'service_avg_days':          service_avg_days,
 		'turn_unit_count':           turn_unit_count,
 		'revenue_trend_json':   json.dumps({'labels': rev_labels, 'data': rev_data}),

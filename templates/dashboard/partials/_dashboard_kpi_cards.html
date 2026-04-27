@@ -102,7 +102,7 @@
     <div class="hc-action-row">
       <div class="kpi-tip-wrap hc-action-icon" style="background:{% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#F0FDF4{% elif kpi.avg_trade_out != None %}#FEF2F2{% else %}#F8FAFC{% endif %};">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{% if kpi.avg_trade_out != None and kpi.avg_trade_out >= 0 %}#22915A{% elif kpi.avg_trade_out != None %}#D44040{% else %}#94A3B8{% endif %}" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
-        <span class="kpi-tip">Average effective rent difference between a new lease and the prior lease for the same unit. Positive means rents are growing. Higher is better.</span>
+        <span class="kpi-tip">Average effective rent difference between a new lease and the prior lease for the same unit. Positive means rents are growing. Higher is better.<br><br><em>Note: this value may differ slightly from the Portfolio Overview Trade Out card &mdash; the Property Overview displays the unrounded community average, while Portfolio Overview rounds at each step. The drill-through totals on both pages tie.</em></span>
       </div>
       <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('trade_out');" title="View by community">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -192,7 +192,7 @@
     <div class="hc-action-row">
       <div class="hc-action-icon kpi-tip-wrap" style="background:color-mix(in srgb, var(--card-accent) 12%, #fff);color:var(--card-accent);">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-        <span class="kpi-tip">Past due as a percentage of rent collected this period. Lower is better.{% if kpi.delinquency_total_exact and kpi.delinquency_collected_exact %}<br><br><strong>Calculation:</strong><br>{{ kpi.delinquency_total_exact }} past due<br>&divide; {{ kpi.delinquency_collected_exact }} collected<br>&times; 100 = {{ kpi.delinquency|floatformat:2 }}%{% endif %}</span>
+        <span class="kpi-tip">Past due as a percentage of rent collected this period. Lower is better.</span>
       </div>
       <button class="kpi-prop-btn" onclick="event.preventDefault();event.stopPropagation();openPropertySnapshot('delinquency');" title="View by property">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg>
@@ -201,6 +201,7 @@
     <div style="font-size:24px;font-weight:700;color:var(--card-accent);line-height:1;margin-bottom:8px;">{% if no_property_access %}&mdash;{% else %}{{ kpi.delinquency|floatformat:2 }}%{% endif %}</div>
     {% if not no_property_access and kpi.delinquency_yoy %}<div class="db-yoy {% if kpi.delinquency_yoy_dir == 'down' %}down-good{% else %}up-bad{% endif %}">{% if kpi.delinquency_yoy_dir == 'down' %}&#9660;{% else %}&#9650;{% endif %} {{ kpi.delinquency_yoy }}% YoY</div>{% endif %}
     <div style="font-size:11px;color:#6D6A63;">{% if no_property_access %}No data &mdash; no property access{% elif kpi.delinquency_total %}{{ kpi.delinquency_total }} past due {% if kpi.delinquency_collected %}of {{ kpi.delinquency_collected }} collected{% endif %}{% else %}Portfolio delinquency{% endif %}</div>
+    {% if kpi.delinquency_total_exact and kpi.delinquency_collected_exact %}<div style="font-size:10px;color:#6D6A63;margin-top:4px;line-height:1.4;"><span style="color:#94A3B8;">Calc:</span> {{ kpi.delinquency_total_exact }} &divide; {{ kpi.delinquency_collected_exact }} &times; 100 = {{ kpi.delinquency|floatformat:2 }}%</div>{% endif %}
     {% if kpi.delinquency_at_risk %}<div class="db-alert">{{ kpi.delinquency_at_risk }} properties above 3%</div>{% endif %}
   </div>
 
