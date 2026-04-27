@@ -1554,7 +1554,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                 <div class="chart-card-hdr">
                     <div>
                         <div class="chart-card-title">Rent Comparison
-                          <span class="kpi-tip-wrap" style="display:inline-flex;vertical-align:middle;margin-left:6px;width:14px;height:14px;border-radius:50%;background:#ECEAE5;color:#6D6A63;align-items:center;justify-content:center;font-size:10px;font-weight:700;font-style:italic;font-family:Georgia,serif;">i<span class="kpi-tip" style="width:280px;left:auto;right:0;">Card values are <strong>property-level averages</strong> from the snapshot table (one pre-computed value per property). The In-Place Rent/SqFt drill-through averages <strong>per-unit values</strong>, so totals can differ &mdash; Market Rent typically has the larger gap because vacant units count differently between the two sources.</span></span>
+                          <span class="kpi-tip-wrap" style="display:inline-flex;vertical-align:middle;margin-left:6px;width:14px;height:14px;border-radius:50%;background:#ECEAE5;color:#6D6A63;align-items:center;justify-content:center;font-size:10px;font-weight:700;font-style:italic;font-family:Georgia,serif;">i<span class="kpi-tip" style="width:280px;">Card values are <strong>property-level averages</strong> from the snapshot table (one pre-computed value per property). The In-Place Rent/SqFt drill-through averages <strong>per-unit values</strong>, so totals can differ &mdash; Market Rent typically has the larger gap because vacant units count differently between the two sources.</span></span>
                         </div>
                         <div class="chart-card-sub">Market Rent vs Effective Rent</div>
                     </div>
@@ -6956,6 +6956,28 @@ function exportSnapshotExcel() {
     var hasExposure = _snapCurrentKey === 'exposure' && exportRows[0] && exportRows[0].vacant !== undefined;
     var hasTradeOut = _snapCurrentKey === 'trade_out' && exportRows[0] && exportRows[0].avg_prev_rent !== undefined;
     var hasNoiExport = _snapCurrentKey === 'noi_percent_revenue';
+    var hasYoyRevExport = _snapCurrentKey === 'yoy_operating_revenue';
+    var hasYoyExpExport = _snapCurrentKey === 'yoy_expense';
+
+    // Match the popup's current sort so export rows appear in the same order
+    // the user sees on screen. Falls back to the unsorted source if the popup
+    // sort globals aren't available.
+    try {
+        if (typeof _snapSortKey !== 'undefined') {
+            var _sk = _snapSortKey, _sa = _snapSortAsc;
+            exportRows = exportRows.slice().sort(function(a, b) {
+                var va = a[_sk], vb = b[_sk];
+                if (_sk === 'name') {
+                    va = (va || '').toLowerCase(); vb = (vb || '').toLowerCase();
+                    return _sa ? (va < vb ? -1 : va > vb ? 1 : 0) : (va > vb ? -1 : va < vb ? 1 : 0);
+                }
+                if (_sk === 'code') { va = parseInt(va) || 0; vb = parseInt(vb) || 0; return _sa ? va - vb : vb - va; }
+                va = (va == null) ? -Infinity : (typeof va === 'number' ? va : parseFloat(va) || 0);
+                vb = (vb == null) ? -Infinity : (typeof vb === 'number' ? vb : parseFloat(vb) || 0);
+                return _sa ? va - vb : vb - va;
+            });
+        }
+    } catch(_se) { /* keep default order on sort error */ }
 
     // Build header
     var hdr = ['Code', 'Community'];
@@ -6967,6 +6989,8 @@ function exportSnapshotExcel() {
     else if (hasSR) { hdr.push('Opened', 'Closed', 'Avg Days'); }
     else if (hasRent) { hdr.push('Eff Rent', 'Gross Rent', 'Eff/SqFt', 'Gross/SqFt'); }
     else if (hasNoiExport) { hdr.push('Revenue', 'Expenses', 'NOI $', 'NOI %'); }
+    else if (hasYoyRevExport) { hdr.push('Current Year $', 'Prior Year $', '%'); }
+    else if (hasYoyExpExport) { hdr.push('Current Year $', 'Prior Year $', '%'); }
     else { hdr.push('Value'); }
 
     var params = new URLSearchParams(window.location.search);
@@ -6992,6 +7016,16 @@ function exportSnapshotExcel() {
         else if (hasNoiExport) {
             var _xNoiD = (r.revenue != null && r.expense != null) ? (r.revenue - r.expense) : (r.implied_noi != null ? r.implied_noi : '');
             row.push(r.revenue != null ? r.revenue : '', r.expense != null ? r.expense : '', _xNoiD, r.value);
+        }
+        else if (hasYoyRevExport) {
+            row.push(r.revenue != null ? r.revenue : '',
+                     r.prior_revenue != null ? r.prior_revenue : '',
+                     r.value != null ? (typeof r.value === 'number' ? r.value.toFixed(2) + '%' : r.value) : '');
+        }
+        else if (hasYoyExpExport) {
+            row.push(r.expense != null ? r.expense : '',
+                     r.prior_expense != null ? r.prior_expense : '',
+                     r.value != null ? (typeof r.value === 'number' ? r.value.toFixed(2) + '%' : r.value) : '');
         }
         else { row.push(r.value); }
         data.push(row);
