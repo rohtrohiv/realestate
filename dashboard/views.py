@@ -16844,28 +16844,57 @@ def dashboard(request):
 						.values_list('property_number', flat=True).distinct()
 					)
 					# Build prior-year code set (current codes + old recap codes)
-					_fkpi_py_codes = set(_fkpi_active_codes)
+					_fkpi_py_codes_all = set(_fkpi_active_codes)
 					for _nc in _fkpi_active_codes:
 						if _nc in _fkpi_recap_reverse:
-							_fkpi_py_codes.add(_fkpi_recap_reverse[_nc])
+							_fkpi_py_codes_all.add(_fkpi_recap_reverse[_nc])
 					# Prior year month-end
 					_fkpi_py_date = date(
 						_yoy_kpi_date.year - 1, _yoy_kpi_date.month,
 						_fkpi_cal.monthrange(_yoy_kpi_date.year - 1, _yoy_kpi_date.month)[1]
 					)
-					# Current period revenue (full month from KPI)
+					# Same-store: only properties with revenue in BOTH periods.
+					# Pre-fix the YoY % included properties with no prior-year
+					# revenue (newly-acquired) on the curr side only — making
+					# the YoY artificially high. Theresa flagged this 2026-04-27
+					# (PACLIFE filter showed +30.96% because Olympus at Arroyo
+					# Verde had $226k current but $0 prior; same-store = -6.86%).
+					_py_codes_with_rev = set(
+						_kpi_rev_qs.filter(
+							enddateofmonth=_fkpi_py_date,
+							property_number__in=_fkpi_py_codes_all,
+							total_rental_income__isnull=False,
+							total_rental_income__gt=0,
+						).values_list('property_number', flat=True).distinct()
+					)
+					# Map any old recap codes back to their canonical NEW codes
+					# so we can intersect with _fkpi_active_codes.
+					_fkpi_recap_map = {v: k for k, v in _fkpi_recap_reverse.items()} if _fkpi_recap_reverse else {}
+					_py_codes_canonical = set()
+					for _pc in _py_codes_with_rev:
+						# If _pc is an old code, find the NEW code that maps to it.
+						_new_c = next((nc for nc, oc in _fkpi_recap_reverse.items() if oc == _pc), _pc)
+						_py_codes_canonical.add(_new_c)
+					_same_store_codes = _fkpi_active_codes & _py_codes_canonical
+					# Build the prior-period code set for the SUM query (canonical
+					# + old aliases since prior-year data may live under either).
+					_same_store_py_codes = set(_same_store_codes)
+					for _nc in _same_store_codes:
+						if _nc in _fkpi_recap_reverse:
+							_same_store_py_codes.add(_fkpi_recap_reverse[_nc])
+					# Current period revenue (same-store only)
 					_yoy_curr_rev = float(
 						_kpi_rev_qs.filter(
 							enddateofmonth=_yoy_kpi_date,
-							property_number__in=_fkpi_active_codes,
+							property_number__in=_same_store_codes,
 							total_rental_income__isnull=False,
 						).aggregate(t=_FKPI_Sum('total_rental_income'))['t'] or 0
 					)
-					# Prior year revenue (include recap old codes)
+					# Prior year revenue (same-store, expanded with old aliases)
 					_kpi_py_rev = float(
 						_kpi_rev_qs.filter(
 							enddateofmonth=_fkpi_py_date,
-							property_number__in=_fkpi_py_codes,
+							property_number__in=_same_store_py_codes,
 							total_rental_income__isnull=False,
 						).aggregate(t=_FKPI_Sum('total_rental_income'))['t'] or 0
 					)
@@ -16876,7 +16905,10 @@ def dashboard(request):
 						finance_kpi_display['yoy_change_operating_revenue'] = f'{_yoy_rev_pct:+.2f}%'
 						finance_kpi_display['fin_rev_yoy_pct'] = _yoy_rev_pct
 						finance_kpi_display['fin_rev_yoy_up'] = _yoy_rev_pct >= 0
-						finance_kpi_display['fin_rev_prop_count'] = len(_fkpi_active_codes)
+						# Property count reflects same-store, not full active.
+						# Reading "+X% (N properties)" should mean "N comparable
+						# properties drove the change" — not "N total properties".
+						finance_kpi_display['fin_rev_prop_count'] = len(_same_store_codes)
 						if _yoy_label:
 							finance_kpi_display['fin_rev_yoy_label'] = _yoy_label
 			except Exception as _kpi_yoy_exc:
