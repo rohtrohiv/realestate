@@ -16997,6 +16997,93 @@ def dashboard(request):
 							finance_kpi_display['fin_exp_prop_count'] = len(_same_store_exp_codes)
 			except Exception as _kpi_yoy_exp_exc:
 				print(f'[DASHBOARD] KPI YoY expense failed: {_kpi_yoy_exp_exc}')
+
+			# ── YoY Revenue + Expense card OVERRIDE: match popup totals exactly ──
+			# 2026-04-27: Theresa flagged that the YoY Revenue/Expense cards
+			# don't match their popup Total rows (e.g. card 56 props / -2.44%
+			# vs popup 64 same-store / -4.48%). Root cause is the card calc
+			# uses _fkpi_props (which can be narrower than the popup's
+			# _active_set) and a slightly different date-resolution path. This
+			# block recomputes both cards using the SAME source, scope, and
+			# date logic as the popup's _enrich_curr / _enrich_prior so the
+			# Total row at the bottom of each popup matches the card to the
+			# dollar.
+			try:
+				from django.db.models import Max as _PopMax, Sum as _PopSum
+				_pop_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
+					investor__icontains='livcor'
+				)
+				# Match popup _active_set: allowed names if RLS-restricted,
+				# else the full universe. NOT narrowed by community/RM/investor
+				# filters — popup applies those at the row level, not totals.
+				if allowed_property_names is not None and allowed_property_names:
+					_pop_qs = _pop_qs.filter(property_name__in=allowed_property_names)
+				elif allowed_property_numbers is not None and allowed_property_numbers:
+					_pop_qs = _pop_qs.filter(property_number__in=allowed_property_numbers)
+				# Latest enddateofmonth where ANY in-scope property has revenue.
+				_pop_curr_d = _pop_qs.filter(
+					total_rental_income__isnull=False, total_rental_income__gt=0,
+				).aggregate(m=_PopMax('enddateofmonth'))['m']
+				if _pop_curr_d:
+					import calendar as _pop_cal
+					_pop_prior_d = date(
+						_pop_curr_d.year - 1, _pop_curr_d.month,
+						_pop_cal.monthrange(_pop_curr_d.year - 1, _pop_curr_d.month)[1]
+					)
+					# Build name → (rev, exp) maps for both periods, by name
+					# (popup also keys by property_name).
+					_pop_curr = {
+						r['property_name']: r for r in _pop_qs.filter(
+							enddateofmonth=_pop_curr_d,
+						).values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					_pop_prior = {
+						r['property_name']: r for r in _pop_qs.filter(
+							enddateofmonth=_pop_prior_d,
+						).values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					# YoY Revenue same-store
+					_yr_curr, _yr_prior, _yr_count = 0.0, 0.0, 0
+					for _nm, _cr in _pop_curr.items():
+						_pr = _pop_prior.get(_nm) or {}
+						_c = float(_cr.get('total_rental_income') or 0)
+						_p = float(_pr.get('total_rental_income') or 0)
+						if _c > 0 and _p > 0:
+							_yr_curr += _c; _yr_prior += _p; _yr_count += 1
+					if _yr_curr > 0 and _yr_prior > 0:
+						_rev_pct = round((_yr_curr - _yr_prior) / _yr_prior * 100, 2)
+						finance_kpi_display['fin_revenue'] = _fkpi_fmt(_yr_curr)
+						finance_kpi_display['fin_py_revenue'] = _fkpi_fmt(_yr_prior)
+						finance_kpi_display['fin_rev_yoy_pct'] = f'{_rev_pct:+.2f}'
+						finance_kpi_display['fin_rev_yoy_up'] = _rev_pct >= 0
+						_rev_dollar = _yr_curr - _yr_prior
+						finance_kpi_display['fin_rev_yoy_dollar'] = (
+							f'+{_fkpi_fmt(_rev_dollar)}' if _rev_dollar >= 0 else f'-{_fkpi_fmt(abs(_rev_dollar))}'
+						)
+						finance_kpi_display['fin_rev_prop_count'] = _yr_count
+					# YoY Expense same-store
+					_ye_curr, _ye_prior, _ye_count = 0.0, 0.0, 0
+					for _nm, _cr in _pop_curr.items():
+						_pr = _pop_prior.get(_nm) or {}
+						_c = float(_cr.get('total_operating_expense') or 0)
+						_p = float(_pr.get('total_operating_expense') or 0)
+						if _c > 0 and _p > 0:
+							_ye_curr += _c; _ye_prior += _p; _ye_count += 1
+					if _ye_curr > 0 and _ye_prior > 0:
+						_exp_pct = round((_ye_curr - _ye_prior) / _ye_prior * 100, 2)
+						finance_kpi_display['yoy_change_expense'] = f'{_exp_pct:+.2f}%'
+						finance_kpi_display['fin_expense'] = _fkpi_fmt(_ye_curr)
+						finance_kpi_display['fin_py_expense'] = _fkpi_fmt(_ye_prior)
+						_exp_dollar = _ye_curr - _ye_prior
+						finance_kpi_display['fin_exp_yoy_dollar'] = (
+							f'+{_fkpi_fmt(_exp_dollar)}' if _exp_dollar >= 0 else f'-{_fkpi_fmt(abs(_exp_dollar))}'
+						)
+						finance_kpi_display['fin_exp_yoy_up'] = _exp_dollar >= 0
+						finance_kpi_display['fin_exp_prop_count'] = _ye_count
+			except Exception as _pop_override_exc:
+				print(f'[DASHBOARD] YoY card popup-parity override failed: {_pop_override_exc}')
 		_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
 		if _fkpi_props is not None:
 			if _fkpi_props:
@@ -18624,8 +18711,15 @@ def dashboard(request):
 					mo_qs = mo_qs.filter(q_filter)
 
 		# Pick top N categories overall to keep chart readable
-		top_n = 6
-		top_cats_qs = mo_qs.values('moveout_category').annotate(total=Sum('move_out_count')).order_by('-total')[:top_n]
+		# Show every category that has at least one move-out for the current
+		# filter (previously capped at top 6, which clipped legitimate categories
+		# like "Unknown" when the portfolio sliced down to one community).
+		top_cats_qs = (
+			mo_qs.values('moveout_category')
+			.annotate(total=Sum('move_out_count'))
+			.filter(total__gt=0)
+			.order_by('-total')
+		)
 		top_cats = [r.get('moveout_category') for r in list(top_cats_qs) if r.get('moveout_category')]
 
 		# grouped single query: bucket + category -> sum
@@ -18670,7 +18764,7 @@ def dashboard(request):
 
 		# initialize series for top categories (if none found, use any categories present)
 		if not top_cats:
-			top_cats = sorted({r.get('moveout_category') for r in rows if r.get('moveout_category')})[:top_n]
+			top_cats = sorted({r.get('moveout_category') for r in rows if r.get('moveout_category')})
 
 		series_map = {cat: [0]*len(labels) for cat in top_cats}
 
@@ -18816,7 +18910,14 @@ def dashboard(request):
 		'investors': None,
 		'regional_managers': svc_unfiltered_ctx.get('managers'),
 		# Deduplicate communities list by property_name (when multi-period, same property appears multiple times)
-		'communities': list({(p.get('property_name') or p.get('name') or p.get('community') or str(p)): p for p in (svc_ctx.get('properties_list') or [])}.values()),
+		'communities': list({
+			(p.get('property_name') or p.get('name') or p.get('community') or str(p)): p
+			for p in (svc_ctx.get('properties_list') or [])
+			# Exclude LivCor properties from the Community filter dropdown.
+			# Covers Livcor, BLACKSTONE/LIVCOR, and Blackstone-only ('BX') partners.
+			if 'livcor' not in (p.get('investor') or '').lower()
+			and 'blackstone' not in (p.get('investor') or '').lower()
+		}.values()),
 		'inv_to_regional': svc_unfiltered_ctx.get('investor_managers'),
 		'inv_reg_to_communities': inv_reg_to_communities,
 		'inv_to_regional_json': json.dumps(svc_unfiltered_ctx.get('investor_managers', {})),
