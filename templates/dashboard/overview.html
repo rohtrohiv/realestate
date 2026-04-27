@@ -720,7 +720,6 @@
         </div>
         {% endif %}
         {% if delinquency_total_dollars %}<div class="hc-sub-truncate" style="font-size:10px;color:#94A3B8;margin-top:5px;">{{ delinquency_total_dollars }} past due{% if delinquency_collected_dollars %} of {{ delinquency_collected_dollars }} collected{% endif %}</div>{% endif %}
-        {% if delinquency_balance_exact and delinquency_collected_exact %}<div style="font-size:10px;color:#6D6A63;margin-top:4px;line-height:1.4;"><span style="color:#94A3B8;">Calc:</span> {{ delinquency_balance_exact }} &divide; {{ delinquency_collected_exact }} &times; 100 = {{ avg_delinquency }}%</div>{% endif %}
         <span class="at-risk-badge" id="arDelinquency" style="display:none;"></span>
       </div>
 
