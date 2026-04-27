@@ -1553,7 +1553,9 @@ a.card.kpi:hover, div.card.kpi:hover {
             <div class="chart-card">
                 <div class="chart-card-hdr">
                     <div>
-                        <div class="chart-card-title">Rent Comparison</div>
+                        <div class="chart-card-title">Rent Comparison
+                          <span class="kpi-tip-wrap" style="display:inline-flex;vertical-align:middle;margin-left:6px;width:14px;height:14px;border-radius:50%;background:#ECEAE5;color:#6D6A63;align-items:center;justify-content:center;font-size:10px;font-weight:700;font-style:italic;font-family:Georgia,serif;">i<span class="kpi-tip" style="width:280px;left:auto;right:0;">Card values are <strong>property-level averages</strong> from the snapshot table (one pre-computed value per property). The In-Place Rent/SqFt drill-through averages <strong>per-unit values</strong>, so totals can differ &mdash; Market Rent typically has the larger gap because vacant units count differently between the two sources.</span></span>
+                        </div>
                         <div class="chart-card-sub">Market Rent vs Effective Rent</div>
                     </div>
                     {% if not no_property_access %}

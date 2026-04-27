@@ -17440,16 +17440,39 @@ def dashboard(request):
 			_sm = (_ref_date.month - 1 - 11) % 12 + 1
 			_start_date = date(_sy, _sm, 1)
 
-			_r_grouped = (renewals_chart_qs
-				.filter(enddateofmonth__gte=_start_date, enddateofmonth__lte=_ref_date)
-				.annotate(r_year=ExtractYear('enddateofmonth'), r_month=ExtractMonth('enddateofmonth'))
-				.values('r_year', 'r_month')
-				.annotate(
-					expirations_sum=Sum('expirations'),
-					renewed_sum=Sum('renewed'),
-				)
-				.order_by('r_year', 'r_month'))
-			_r_rows = list(_r_grouped)
+			# Build chart from FLER + fact_lease_report join with the early-move-out
+			# exclusion (Theresa rule, 2026-04-27, memory:
+			# feedback_expirations_exclude_early_moveouts.md). Drop leases whose
+			# actual_end is BEFORE the start of the scheduled month — those were
+			# already counted in their actual move-out month. Keep NULL actual_end
+			# (still occupied = legitimate expiration) and same-month actual_end.
+			_chart_codes = [int(c) for c in renewals_chart_qs.values_list('property_number', flat=True).distinct() if c]
+			_r_rows = []
+			if _chart_codes:
+				_ch_ph = ','.join(['%s'] * len(_chart_codes))
+				_ch_sql = f"""
+					SELECT EXTRACT(YEAR FROM ler.lease_end_date)::int AS r_year,
+						EXTRACT(MONTH FROM ler.lease_end_date)::int AS r_month,
+						COUNT(*) AS expirations_sum,
+						COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed_sum
+					FROM web_ai.fact_lease_expiration_renewal ler
+					LEFT JOIN web_ai.fact_lease_report lr
+						ON lr.site_id_property_unit_number = ler.site_id_property_unit_number
+						AND lr."ScheduledLeaseEnd"::date = ler.lease_end_date
+					WHERE ler.import_type = 'Current'
+					  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
+					  AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ch_ph})
+					  AND (lr."ActualLeaseEnd" IS NULL
+					       OR lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', ler.lease_end_date))
+					GROUP BY r_year, r_month
+					ORDER BY r_year, r_month
+				"""
+				with connection.cursor() as _ch_cur:
+					_ch_cur.execute(_ch_sql, [_start_date, _ref_date] + _chart_codes)
+					_r_rows = [
+						{'r_year': _ry, 'r_month': _rm, 'expirations_sum': _ex, 'renewed_sum': _rn}
+						for _ry, _rm, _ex, _rn in _ch_cur.fetchall()
+					]
 
 			# Separately fetch rent renewal pct via raw SQL (column name has %
 			# which breaks psycopg ORM parameterisation)
@@ -17911,7 +17934,7 @@ def dashboard(request):
 			# Only include leases where ActualLeaseEnd is valid or decision is MTM
 			rc_where.append("""(
 				(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-				OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+				OR (lr."ActualLeaseEnd" IS NULL)
 			)""")
 			_rc_use_kpi_table = False
 			_rc_latest = None
@@ -17958,16 +17981,26 @@ def dashboard(request):
 					# FLER per-property (more complete for current month)
 					_rc_fler_by_prop = {}
 					try:
+						# FLER + fact_lease_report join with early-move-out exclusion
+						# (Theresa rule, 2026-04-27, memory:
+						# feedback_expirations_exclude_early_moveouts.md). Drop only
+						# leases that moved out BEFORE the start of the scheduled
+						# month — keep NULL actual_end (still occupied).
 						_rc_fler_ph = ','.join(['%s'] * len(_prop_nums))
 						with _conn.cursor() as _fler_c:
 							_fler_c.execute(f"""
-								SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
+								SELECT SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int AS prop_code,
 									COUNT(*) AS total_exp,
-									COUNT(*) FILTER (WHERE decision = 'Renewed') AS renewed
-								FROM web_ai.fact_lease_expiration_renewal
-								WHERE lease_end_date >= %s AND lease_end_date <= %s
-								AND import_type = 'Current'
-								AND SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_rc_fler_ph})
+									COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
+								FROM web_ai.fact_lease_expiration_renewal ler
+								LEFT JOIN web_ai.fact_lease_report lr
+									ON lr.site_id_property_unit_number = ler.site_id_property_unit_number
+									AND lr."ScheduledLeaseEnd"::date = ler.lease_end_date
+								WHERE ler.lease_end_date >= %s AND ler.lease_end_date <= %s
+								AND ler.import_type = 'Current'
+								AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_rc_fler_ph})
+								AND (lr."ActualLeaseEnd" IS NULL
+								     OR lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', ler.lease_end_date))
 								GROUP BY prop_code
 							""", [_rc_latest.replace(day=1), _rc_latest] + _prop_nums)
 							for _fc, _fe, _fr in _fler_c.fetchall():
@@ -18068,7 +18101,7 @@ def dashboard(request):
 				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')",
 				               """(
 				                   (lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-				                   OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+				                   OR (lr."ActualLeaseEnd" IS NULL)
 				               )"""]
 				rc_py_params = []
 				if _prop_nums:
@@ -18177,7 +18210,7 @@ def dashboard(request):
 								AND fl.occupancy_status IN ('Current resident', 'Former resident')
 								AND (
 									(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-									OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+									OR (lr."ActualLeaseEnd" IS NULL)
 								)
 						""", [_rc_py_month2, _rc_py_year2])
 						_rc_py2 = _rc_py_cur2.fetchone()
@@ -19086,7 +19119,7 @@ def dashboard(request):
 								    AND fl.occupancy_status IN ('Current resident', 'Former resident')
 								    AND (
 								        (lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-								        OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+								        OR (lr."ActualLeaseEnd" IS NULL)
 								    )
 							"""
 							with connection.cursor() as _rc_cur:
@@ -19165,7 +19198,7 @@ def dashboard(request):
 											AND fl.occupancy_status IN ('Current resident', 'Former resident')
 											AND (
 												(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-												OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
+												OR (lr."ActualLeaseEnd" IS NULL)
 											)""" + _low_rc_rls_clause + """
 										GROUP BY prop_code
 										HAVING COUNT(*) > 0
