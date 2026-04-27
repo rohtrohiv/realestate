@@ -16630,6 +16630,8 @@ def dashboard(request):
 		from dashboard.models import IncomeStatementActual as _FKPI_ISA
 		from django.db.models import Avg as _FKPI_Avg, Max as _FKPI_Max, Sum as _FKPI_Sum
 		_fkpi_comm_vals = _extract_filter_list(request, params, 'community')
+		_fkpi_inv_vals  = _extract_filter_list(request, params, 'investor')
+		_fkpi_rm_vals   = _extract_filter_list(request, params, 'regional_manager')
 		_fkpi_props = None
 		if allowed_property_names is not None:
 			_fkpi_props = list(allowed_property_names)
@@ -16638,6 +16640,27 @@ def dashboard(request):
 				_fkpi_props = [p for p in _fkpi_props if p in _fkpi_comm_vals] or list(_fkpi_comm_vals)
 			else:
 				_fkpi_props = list(_fkpi_comm_vals)
+		# Narrow by investor / regional_manager filters too. Pre-fix _fkpi_props
+		# only honored RLS + community filter, so the financial-KPI card calcs
+		# (Executed Rent YoY, YoY Revenue, YoY Expense, NOI, etc.) ran against
+		# the FULL portfolio whenever the user filtered by investor or RM —
+		# resulting in dollar values that don't match the corresponding KPI
+		# popup which DOES filter by investor/RM. Intersect with the names
+		# returned by lease-trend filtered to those investors/RMs.
+		if _fkpi_inv_vals or _fkpi_rm_vals:
+			_fkpi_filter_qs = OlympusLeaseTrendAnalysis.objects.all()
+			if _fkpi_inv_vals:
+				_fkpi_filter_qs = _fkpi_filter_qs.filter(investor__in=_fkpi_inv_vals)
+			if _fkpi_rm_vals:
+				_fkpi_filter_qs = _fkpi_filter_qs.filter(regional_area_manager__in=_fkpi_rm_vals)
+			_fkpi_match_names = {
+				_n for _n in _fkpi_filter_qs.values_list('property_name', flat=True).distinct()
+				if _n
+			}
+			if _fkpi_props is not None:
+				_fkpi_props = [p for p in _fkpi_props if p in _fkpi_match_names]
+			else:
+				_fkpi_props = sorted(_fkpi_match_names)
 		def _fkpi_fmt(v):
 			if abs(v) >= 1_000_000:
 				return f'${v/1_000_000:.1f}M'
@@ -16932,14 +16955,21 @@ def dashboard(request):
 					# Same-store YoY: only properties present in BOTH current and prior year
 					try:
 						_er_rls_filter = ''
-						_er_rls_params = [_er_latest, _er_prior_date]
 						if _fkpi_props is not None and _fkpi_props:
 							_er_rls_filter = ' AND community_name IN (' + ','.join(['%s'] * len(_fkpi_props)) + ')'
-							_er_rls_params.extend(_fkpi_props)
-							_er_rls_params.extend(_fkpi_props)
-						_er_ss_params = [_er_latest, _er_prior_date]
+						# Param order MUST match interpolated SQL: per CTE
+						# (curr, prior) the WHERE clause is `snapshot_date = %s
+						# … community_name IN (%s,%s,…)` — so each CTE consumes
+						# 1 date + N names BEFORE the next CTE's date. Pre-fix
+						# this populated [curr_date, prior_date, *names, *names]
+						# which is the wrong shape and silently mis-bound names
+						# into the date placeholder under any filter that made
+						# _fkpi_props non-empty.
+						_er_ss_params = [_er_latest]
 						if _fkpi_props is not None and _fkpi_props:
 							_er_ss_params.extend(_fkpi_props)
+						_er_ss_params.append(_er_prior_date)
+						if _fkpi_props is not None and _fkpi_props:
 							_er_ss_params.extend(_fkpi_props)
 						with connection.cursor() as _er_cur:
 							_er_cur.execute(f'''
