@@ -86,10 +86,25 @@ def _narrow_active_codes_by_filters(req_get, active_codes):
 		qs = qs.filter(regional_area_manager__in=sel_mgr)
 	if sel_comm:
 		qs = qs.filter(property_name__in=sel_comm)
-	matching_codes = set(
+	matching_codes_raw = set(
 		int(c) for c in qs.values_list('property_number', flat=True).distinct()
 		if c is not None
 	)
+	# OlympusLeaseTrendAnalysis carries data under BOTH old and new codes for
+	# recapped properties (Sundance 131↔140, Coronado 711↔139, Fenwick 328↔348,
+	# Carrington 329↔345, Ocio 351↔369, 142↔143). `active_codes` from
+	# get_active_properties_for_period only contains NEW codes — intersecting
+	# without recap normalisation drops the 6 old-code aliases (75 → 69 for
+	# investor=Olympus). Apply the recap_map (old → new) so the intersection
+	# matches all distinct properties.
+	try:
+		from .property_utils import _load_recap_map
+		_narrow_recap_map, _, _ = _load_recap_map()
+	except Exception:
+		_narrow_recap_map = {}
+	matching_codes = {
+		_narrow_recap_map.get(_c, _c) for _c in matching_codes_raw
+	}
 	if active_codes is None:
 		return sorted(matching_codes)
 	# Intersect with pre-existing active codes so RLS / period-active filtering
