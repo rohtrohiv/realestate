@@ -22518,6 +22518,42 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						if r['property_name']
 					}
 
+				# 2y/3y prior fallback maps for properties with NULL/zero 1y prior
+				# (Theresa rule 2026-04-27 — recap/transition data gaps).
+				prior_data_2y, prior_data_3y = {}, {}
+				try:
+					_p2y_d = date(curr_month.year - 2, curr_month.month, _fb_cal.monthrange(curr_month.year - 2, curr_month.month)[1])
+					_p3y_d = date(curr_month.year - 3, curr_month.month, _fb_cal.monthrange(curr_month.year - 3, curr_month.month)[1])
+					_p2y_actual = fin_qs.filter(enddateofmonth__lte=_p2y_d).aggregate(latest=Max('enddateofmonth'))['latest']
+					_p3y_actual = fin_qs.filter(enddateofmonth__lte=_p3y_d).aggregate(latest=Max('enddateofmonth'))['latest']
+					if _p2y_actual:
+						prior_data_2y = {
+							r['property_name']: r
+							for r in fin_qs.filter(enddateofmonth=_p2y_actual).values(
+								'property_name', 'total_rental_income', 'total_operating_expense',
+							)
+							if r['property_name']
+						}
+					if _p3y_actual:
+						prior_data_3y = {
+							r['property_name']: r
+							for r in fin_qs.filter(enddateofmonth=_p3y_actual).values(
+								'property_name', 'total_rental_income', 'total_operating_expense',
+							)
+							if r['property_name']
+						}
+				except Exception as _ppy_exc:
+					print(f'[SNAPSHOT] 2y/3y prior fallback maps failed: {_ppy_exc}')
+
+				def _fb_resolve_prior(name, field):
+					"""Return non-zero prior value, falling back 2y/3y when 1y is missing."""
+					for prior_map in (prior_data, prior_data_2y, prior_data_3y):
+						row = prior_map.get(name) or {}
+						v = float(row.get(field) or 0)
+						if v > 0:
+							return v
+					return 0.0
+
 				rev_rows, exp_rows, noi_rows = [], [], []
 				_yor_curr_total = len(curr_data)
 				_yor_prior_total = len(prior_data)
@@ -22526,8 +22562,8 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					_fb_code = _fb_remap(curr.get('property_number'))
 					c_rev = float(curr.get('total_rental_income') or 0)
 					c_exp = float(curr.get('total_operating_expense') or 0)
-					p_rev = float(prior.get('total_rental_income') or 0)
-					p_exp = float(prior.get('total_operating_expense') or 0)
+					p_rev = _fb_resolve_prior(name, 'total_rental_income')
+					p_exp = _fb_resolve_prior(name, 'total_operating_expense')
 
 					if _need_rev and c_rev > 0:
 						_yoy_val = round(((c_rev - p_rev) / p_rev) * 100, 2) if p_rev > 0 else None
@@ -22582,8 +22618,31 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 										'property_name', 'total_rental_income')
 									if r['property_name']
 								}
+							# 2y/3y prior fallback for the ranking path (Theresa rule
+							# 2026-04-27 — Vive Feb-Apr 2025 NULL gap).
+							import calendar as _rr_cal2
+							_rr_p2y_d = date(_rev_rank_month.year - 2, _rev_rank_month.month, _rr_cal2.monthrange(_rev_rank_month.year - 2, _rev_rank_month.month)[1])
+							_rr_p3y_d = date(_rev_rank_month.year - 3, _rev_rank_month.month, _rr_cal2.monthrange(_rev_rank_month.year - 3, _rev_rank_month.month)[1])
+							_rr_p2y_actual = fin_qs.filter(enddateofmonth__lte=_rr_p2y_d).aggregate(latest=Max('enddateofmonth'))['latest']
+							_rr_p3y_actual = fin_qs.filter(enddateofmonth__lte=_rr_p3y_d).aggregate(latest=Max('enddateofmonth'))['latest']
+							_rr_prior_2y = {
+								r['property_name']: float(r['total_rental_income'] or 0)
+								for r in fin_qs.filter(enddateofmonth=_rr_p2y_actual).values('property_name', 'total_rental_income')
+								if r['property_name']
+							} if _rr_p2y_actual else {}
+							_rr_prior_3y = {
+								r['property_name']: float(r['total_rental_income'] or 0)
+								for r in fin_qs.filter(enddateofmonth=_rr_p3y_actual).values('property_name', 'total_rental_income')
+								if r['property_name']
+							} if _rr_p3y_actual else {}
+							def _rr_resolve(name):
+								for m in (_rr_prior, _rr_prior_2y, _rr_prior_3y):
+									v = float(m.get(name) or 0)
+									if v > 0:
+										return v
+								return 0.0
 							for _rn, _rc in _rr_curr.items():
-								_rp = _rr_prior.get(_rn, 0)
+								_rp = _rr_resolve(_rn)
 								if _rc > 0:
 									_yoy_val = round((_rc - _rp) / _rp * 100, 2) if _rp > 0 else None
 									rev_rows.append({'name': _rn, 'code': _rr_code.get(_rn, ''), 'value': _yoy_val, 'revenue': _rc, 'prior_revenue': _rp})
@@ -22636,12 +22695,34 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 									).values('property_name', 'total_operating_expense')
 									if r['property_name']
 								}
+							# 2y/3y prior fallback (Theresa rule 2026-04-27)
+							import calendar as _ee_cal2
+							_ee_p2y_d = date(_exp_rank_month.year - 2, _exp_rank_month.month, _ee_cal2.monthrange(_exp_rank_month.year - 2, _exp_rank_month.month)[1])
+							_ee_p3y_d = date(_exp_rank_month.year - 3, _exp_rank_month.month, _ee_cal2.monthrange(_exp_rank_month.year - 3, _exp_rank_month.month)[1])
+							_ee_p2y_actual = fin_qs.filter(enddateofmonth__lte=_ee_p2y_d).aggregate(latest=Max('enddateofmonth'))['latest']
+							_ee_p3y_actual = fin_qs.filter(enddateofmonth__lte=_ee_p3y_d).aggregate(latest=Max('enddateofmonth'))['latest']
+							_ee_prior_2y = {
+								r['property_name']: float(r['total_operating_expense'] or 0)
+								for r in fin_qs.filter(enddateofmonth=_ee_p2y_actual, property_name__in=_active_names).values('property_name', 'total_operating_expense')
+								if r['property_name']
+							} if _ee_p2y_actual else {}
+							_ee_prior_3y = {
+								r['property_name']: float(r['total_operating_expense'] or 0)
+								for r in fin_qs.filter(enddateofmonth=_ee_p3y_actual, property_name__in=_active_names).values('property_name', 'total_operating_expense')
+								if r['property_name']
+							} if _ee_p3y_actual else {}
+							def _ee_resolve(name):
+								for m in (_ee_prior, _ee_prior_2y, _ee_prior_3y):
+									v = float(m.get(name) or 0)
+									if v > 0:
+										return v
+								return 0.0
 							# Build code map from curr_data as fallback
 							_code_map = {n: _fb_remap(d.get('property_number')) for n, d in curr_data.items()}
 							# Iterate over ALL active properties — include those with $0 expense
 							for _en in _active_names:
 								_ec = _ee_curr.get(_en, 0)
-								_ep = _ee_prior.get(_en, 0)
+								_ep = _ee_resolve(_en)
 								_en_code_str = _ee_code.get(_en) or _code_map.get(_en, '')
 								_en_code_int = int(_en_code_str) if _en_code_str else 0
 								_is_transition = (
