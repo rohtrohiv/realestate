@@ -21052,10 +21052,23 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			# investor + regional_manager + community filters. Without this gate
 			# the occupancy popup returns all 78 portfolio properties even when
 			# the user has filtered the dashboard down to one investor.
-			if _occ_active_codes:
-				_occ_ac_ph = ','.join(['%s'] * len(_occ_active_codes))
+			# Expand with old recap aliases — drill-through carries some
+			# properties under their historical code (Fusion lives under
+			# 402, not its current code 403, in the drill-through table),
+			# so without this expansion the SQL returns 0 occupancy for
+			# every recap-aliased property and they sink to the bottom of
+			# the rankings widget. Theresa flagged Fusion at 0% in Bottom
+			# Performers / Occupancy on /overview/ 2026-04-27.
+			_occ_codes_expanded = list(_occ_active_codes) if _occ_active_codes else []
+			if _occ_codes_expanded and _snap_active and _snap_active.recap_reverse:
+				for _new_c in list(_occ_codes_expanded):
+					_old_c = _snap_active.recap_reverse.get(_new_c)
+					if _old_c and _old_c not in _occ_codes_expanded:
+						_occ_codes_expanded.append(_old_c)
+			if _occ_codes_expanded:
+				_occ_ac_ph = ','.join(['%s'] * len(_occ_codes_expanded))
 				_occ_sql += f" AND d.property_code IN ({_occ_ac_ph})"
-				_occ_params.extend(_occ_active_codes)
+				_occ_params.extend(_occ_codes_expanded)
 			_occ_sql += " GROUP BY d.community_name"
 			with connection.cursor() as _occ_cur:
 				_occ_cur.execute(_occ_sql, _occ_params)
