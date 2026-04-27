@@ -17500,12 +17500,25 @@ def dashboard(request):
 				_exp_pm_date = _month_label_to_date(_db_pm)
 				if _exp_pm_date:
 					_exp_period = _exp_pm_date
-			_exp_active = _exp_get_active(
-				_exp_period,
-				allowed_property_numbers=allowed_property_numbers,
-				allowed_property_names=allowed_property_names,
-				exclude_livcor=True,
-			)
+			# Use the already-narrowed active set from `_db_active_props` /
+			# `_db_active_codes` (re-narrowed by investor / RM / community
+			# filters at views.py:16269). Pre-fix this called
+			# get_active_properties_for_period with ONLY the RLS scope, so
+			# the denominator stayed at the full 19,017 portfolio units even
+			# when the user filtered to two communities (~556 units).
+			if _db_active_codes is not None:
+				_exp_active = _exp_get_active(
+					_exp_period,
+					allowed_property_numbers=_db_active_codes,
+					exclude_livcor=True,
+				)
+			else:
+				_exp_active = _exp_get_active(
+					_exp_period,
+					allowed_property_numbers=allowed_property_numbers,
+					allowed_property_names=allowed_property_names,
+					exclude_livcor=True,
+				)
 			if _exp_active and _exp_active.codes:
 				from datetime import timedelta as _exp_td
 				_exp_today = date.today().strftime('%Y-%m-%d')
