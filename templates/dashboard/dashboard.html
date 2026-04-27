@@ -6611,6 +6611,67 @@ function _dbRenderDetail(key, data, propName) {
         _dqTbl += '</tr></tbody></table>';
         body.innerHTML = _dqBanner + _dqTbl;
 
+    } else if (key === 'avg_turn_time') {
+        // Turn Time Detail — completed turns in the selected month
+        var _ttTurns = data.turns || [];
+        var _ttCount = data.count || 0;
+        var _ttBuckets = data.buckets || {b_0_3:0, b_4_7:0, b_8_14:0, b_15:0};
+        var _ttMonth = data.month_label || '';
+        if (!_ttTurns.length) {
+            countEl.textContent = '0 turns' + (_ttMonth ? ' · ' + _ttMonth : '');
+            body.innerHTML = '<div style="text-align:center;padding:20px;color:#6D6A63;">No completed turns in ' + (_ttMonth || 'this month') + '.</div>';
+            return;
+        }
+        countEl.textContent = _ttCount + ' turn' + (_ttCount === 1 ? '' : 's')
+            + ' · Avg ' + (Number(data.avg_turn) || 0).toFixed(1) + ' days'
+            + ' · Median ' + (Number(data.median_turn) || 0) + ' days'
+            + (_ttMonth ? ' · ' + _ttMonth : '');
+        // Avg color: green <=7, amber 8-14, red 15+ (coerce to Number so missing/string doesn't land in red)
+        var _ttAvg = Number(data.avg_turn) || 0;
+        var _ttAvgColor = _ttAvg <= 7 ? '#22915A' : _ttAvg <= 14 ? '#D47820' : '#D44040';
+        var _ttBanner = '<div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12px;line-height:1.7;">';
+        _ttBanner += '<div style="display:flex;flex-wrap:wrap;gap:4px 16px;">';
+        _ttBanner += '<span><strong>Turns:</strong> ' + _ttCount + '</span>';
+        _ttBanner += '<span><strong>Avg:</strong> <span style="color:' + _ttAvgColor + ';font-weight:700;">' + _ttAvg.toFixed(1) + ' days</span></span>';
+        _ttBanner += '<span><strong>Median:</strong> ' + (Number(data.median_turn) || 0) + ' days</span>';
+        _ttBanner += '<span style="color:#22915A;"><strong>Fastest:</strong> ' + (data.fastest || 0) + ' days</span>';
+        _ttBanner += '<span style="color:#D44040;"><strong>Slowest:</strong> ' + (data.slowest || 0) + ' days</span>';
+        _ttBanner += '</div>';
+        _ttBanner += '<div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;padding-top:6px;border-top:1px solid #E5E7EB;">';
+        _ttBanner += '<span style="color:#22915A;"><strong>0–3 days:</strong> ' + _ttBuckets.b_0_3 + '</span>';
+        _ttBanner += '<span style="color:#22915A;"><strong>4–7 days:</strong> ' + _ttBuckets.b_4_7 + '</span>';
+        _ttBanner += '<span style="color:#D47820;"><strong>8–14 days:</strong> ' + _ttBuckets.b_8_14 + '</span>';
+        _ttBanner += '<span style="color:#D44040;"><strong>15+ days:</strong> ' + _ttBuckets.b_15 + '</span>';
+        _ttBanner += '</div></div>';
+
+        var _ttTbl = '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + propName.replace(/"/g,'&quot;') + '">';
+        _ttTbl += '<thead>';
+        _ttTbl += '<tr><th colspan="7" style="text-align:left;padding:6px 8px;font-size:13px;font-weight:700;color:#1E3A5F;">' + propName + '</th></tr>';
+        _ttTbl += '<tr style="background:#F9FAFB;">';
+        _ttTbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Unit</th>';
+        _ttTbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Floor Plan</th>';
+        _ttTbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Move Out</th>';
+        _ttTbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Make Ready</th>';
+        _ttTbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Days</th>';
+        _ttTbl += '<th style="text-align:right;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">WO Count</th>';
+        _ttTbl += '<th style="text-align:left;padding:5px 8px;border-bottom:2px solid #E5E7EB;font-size:11px;">Type</th>';
+        _ttTbl += '</tr></thead><tbody>';
+        _ttTurns.forEach(function(t) {
+            var d = t.turn_days || 0;
+            var dColor = d <= 7 ? '#22915A' : d <= 14 ? '#D47820' : '#D44040';
+            _ttTbl += '<tr style="border-bottom:1px solid #F3F4F6;">';
+            _ttTbl += '<td style="padding:3px 8px;font-weight:600;">' + (t.unit || '') + '</td>';
+            _ttTbl += '<td style="padding:3px 8px;">' + (t.floor_plan || '') + '</td>';
+            _ttTbl += '<td style="padding:3px 8px;white-space:nowrap;">' + (t.move_out || '—') + '</td>';
+            _ttTbl += '<td style="padding:3px 8px;white-space:nowrap;">' + (t.ready_date || '—') + '</td>';
+            _ttTbl += '<td style="padding:3px 8px;text-align:right;font-weight:700;color:' + dColor + ';">' + d + '</td>';
+            _ttTbl += '<td style="padding:3px 8px;text-align:right;">' + (t.wo_count || 0) + '</td>';
+            _ttTbl += '<td style="padding:3px 8px;color:#6D6A63;font-size:11px;">' + (t.turn_type || '') + '</td>';
+            _ttTbl += '</tr>';
+        });
+        _ttTbl += '</tbody></table>';
+        body.innerHTML = _ttBanner + _ttTbl;
+
     } else if (key === 'executed_rent_yoy') {
         // Executed Rent YoY detail
         var units = data.units || [];

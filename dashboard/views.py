@@ -16399,31 +16399,35 @@ def dashboard(request):
 
 			_rsq_where_sql = " AND ".join(_rsq_where)
 			with connection.cursor() as _rsq_cur:
-				# Per-property averages, then portfolio avg of those
+				# Per-property averages, then portfolio avg of those.
+				# Gross-rent source must match the In-Place Rent/SqFt POPUP
+				# (property_snapshots_api enrichment at views.py:~22057):
+				# COALESCE(drill_through.lease_rent, vw_fact_lease_all_units.lease_rent)
+				# Pre-fix the card pulled from analytics.fact_lease via a
+				# different LATERAL join (current-resident filter), giving
+				# different lease values per unit and a different gross/sqft
+				# average than the popup. Theresa flagged the divergence
+				# 2026-04-27: card $2.86 vs popup $2.66 for PACLIFE filter.
 				_rsq_cur.execute(f"""
 					WITH per_prop AS (
 					    SELECT d.community_name,
 					           ROUND(AVG(CASE WHEN du.sqft > 0 AND d."Effective Rent"::numeric BETWEEN -10000 AND 10000
 					                          THEN d."Effective Rent"::numeric / du.sqft END), 2) AS eff_sqft,
-					           ROUND(AVG(CASE WHEN du.sqft > 0 AND fl.lease_rent IS NOT NULL AND fl.lease_rent::numeric BETWEEN -10000 AND 10000
-					                          THEN fl.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
+					           ROUND(AVG(CASE WHEN du.sqft > 0
+					                            AND COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) BETWEEN -10000 AND 10000
+					                          THEN COALESCE(d.lease_rent::numeric, au.lease_rent::numeric) / du.sqft END), 2) AS gross_sqft
 					    FROM web_ai.total_unit_occupancy_drill_through d
 					    LEFT JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
 					    LEFT JOIN LATERAL (
-					        SELECT f.lease_rent
-					        FROM analytics.fact_lease f
-					        WHERE f.site_id_property_unit_number = d.site_id_property_unit_number
-					          AND f.occupancy_status = 'Current resident'
-					          AND (
-					              (f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL))
-					              OR f.is_current_lease = 1
-					          )
-					        ORDER BY
-					          CASE WHEN f.lease_start_date <= CURRENT_DATE AND (f.lease_end_date >= CURRENT_DATE OR f.lease_end_date IS NULL) THEN 0 ELSE 1 END,
-					          f.lease_start_date DESC
+					        SELECT a.lease_rent
+					        FROM web_ai.vw_fact_lease_all_units a
+					        WHERE a.site_id_property_unit_number = d.site_id_property_unit_number
+					        ORDER BY a.insert_date DESC
 					        LIMIT 1
-					    ) fl ON true
+					    ) au ON true
 					    WHERE {_rsq_where_sql}
+					      AND d."Effective Rent" IS NOT NULL
+					      AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
 					    GROUP BY d.community_name
 					)
 					SELECT ROUND(AVG(eff_sqft), 2), ROUND(AVG(gross_sqft), 2)
@@ -27261,13 +27265,21 @@ def trade_out_snapshot_data(request):
 				})
 
 	# ── Backfill active properties that had no trade-out data this month ──
-	# Backfill ONLY codes that are inside the narrowed active set (respects
-	# investor/regional/community filters). Using _active_props.codes here would
-	# backfill all 78 communities with zeros regardless of the user's filter.
-	_backfill_codes = _to_code_set if _to_code_set else set(_active_props.codes)
+	# Backfill ONLY canonical NEW codes (skip old recap-aliases). Pre-fix this
+	# iterated `_to_code_set` which contained both NEW and OLD codes for
+	# recapped properties — when neither code had trade-out data, the loop
+	# would emit two zero-rows: one for the new code (named "Fusion") AND
+	# one for the old code (named "Property 402" because old codes aren't
+	# in _active_props.names). Theresa flagged 12001 (→120) and 402 (→403)
+	# leaking through that way.
+	_backfill_codes = _active_new_codes if _active_new_codes else set(_active_props.codes)
 	for code in sorted(_backfill_codes):
-		if code not in _seen_codes:
-			rows.append({
+		# Skip if either the new code OR its old alias already produced a
+		# trade-out row (keeps the dedup behavior of the original loop).
+		_old_alias = _active_props.recap_reverse.get(code) if _active_props else None
+		if code in _seen_codes or (_old_alias and _old_alias in _seen_codes):
+			continue
+		rows.append({
 				'name': _active_props.names.get(code, f'Property {code}'),
 				'code': code,
 				'value': 0,
@@ -32791,31 +32803,92 @@ def overview_page(request):
 	except Exception as _rv_exc:
 		print(f'[OVERVIEW] Revenue override failed: {_rv_exc}')
 
-	# Exposure card — unified KPI-snapshot methodology (2026-04-24, approved item
-	# overview-yoy-correctness-and-consistency). Both current MTD and historical
-	# months use the same unit-weighted aggregation of k.exposure (decimal fraction
-	# from BI pipeline), weighted by per-property total_units from the latest
-	# trend-analysis snapshot on-or-before the effective month.
-	# Effective-month resolver: MAX(k.enddateofmonth) <= as_of with non-null exposure.
-	# Handles MTD before BI refresh by falling back to the last complete KPI month.
-	# Prior-year (YoY) side uses the same resolver anchored one year back, so both
-	# sides of the YoY pill come from the same table with the same formula.
-	# Active-property gate: _active_props.codes (by code), with RLS applied upstream.
-	exp_curr_rate = None            # KPI-weighted current exposure pct; headline + YoY numerator
+	# Exposure card — current-month uses live drill-through to match the
+	# "Exposure (8 wks) by Community" popup byte-for-byte (Theresa flagged
+	# the mismatch 2026-04-27: card said 6.61% / 16,878 units pulled from
+	# kpi_monthly's March 2026 row, popup said 6.08% / 19,017 units pulled
+	# from today's drill-through). The KPI-monthly path was added in the
+	# overview-yoy-correctness-and-consistency item (2026-04-24) for
+	# unit-weighted historical accuracy; we keep it for HISTORICAL months
+	# and the YoY pill below, but for current-month we now match the popup.
+	exp_curr_rate = None            # current exposure pct; headline + YoY numerator
 	exposure_unit_count = 0
 	exposure_total_units = 0
-	# Legacy no-expiring variant — retained as None so the downstream context key
-	# (exposure_no_exp) stays stable. Under KPI-weighted methodology there is no
-	# separate "no-expiring" split; the template skips rendering when None.
+	# Legacy no-expiring variant — kept None so the template skips rendering
+	# the secondary pill (no separate "no-expiring" split under this method).
 	live_exposure_no_exp = None
 	exposure_unit_count_no_exp = None
-	_exp_effective_month = None     # resolved KPI month actually used
+	_exp_effective_month = None     # resolved KPI month actually used (PY fallback)
 	try:
 		_ov_exp_as_of = _selected_as_of or latest_kpi_date or _today
 		_ov_exp_active_codes = list(_active_props.codes) if _active_props else []
-		if _ov_exp_active_codes:
+		# Determine whether we're viewing the CURRENT month — drill-through
+		# answers reflect TODAY's unit statuses, so we use it only when the
+		# user is looking at the current month. Historical month views still
+		# go through kpi_monthly (which has month-end snapshots).
+		_ov_exp_is_curr_month = (
+			_ov_exp_as_of.year == _today.year and _ov_exp_as_of.month == _today.month
+		)
+		if _ov_exp_active_codes and _ov_exp_is_curr_month:
+			# Current-month: live drill-through (matches the popup query at
+			# views.py:exposure_drillthrough / property_snapshots_api).
+			from datetime import timedelta as _ov_exp_td
+			_ov_exp_today_str = _today.strftime('%Y-%m-%d')
+			_ov_exp_cutoff_str = (_today + _ov_exp_td(days=56)).strftime('%Y-%m-%d')
+			# Expand active codes with any old recap-aliases so the
+			# drill-through (which carries some properties under their
+			# historical code) doesn't drop them.
+			_ov_exp_codes_expanded = list(_ov_exp_active_codes)
+			if _active_props and _active_props.recap_reverse:
+				for _new_c in list(_ov_exp_active_codes):
+					_old_c = _active_props.recap_reverse.get(_new_c)
+					if _old_c and _old_c not in _ov_exp_codes_expanded:
+						_ov_exp_codes_expanded.append(_old_c)
 			with connection.cursor() as _ov_exp_cur:
-				# Resolve effective KPI month (handles MTD null-row case).
+				_ov_exp_cur.execute("""
+					SELECT
+					    COUNT(*) AS total_units,
+					    COUNT(*) FILTER (
+					        WHERE type IN ('Vacant Not Leased Not Ready',
+					                       'Vacant Not Leased Ready')
+					    ) AS vacant,
+					    COUNT(*) FILTER (
+					        WHERE type = 'NTV Not Leased'
+					          AND "Lease End"::date <= %s
+					    ) AS ntv,
+					    COUNT(*) FILTER (
+					        WHERE type IS NULL
+					          AND "Lease End"::date >  %s
+					          AND "Lease End"::date <= %s
+					          AND NOT EXISTS (
+					              SELECT 1 FROM web_ai.vw_fact_lease _fl
+					              WHERE _fl.site_id_property_unit_number = dt.site_id_property_unit_number
+					                AND _fl.lease_end_date > dt."Lease End"::date
+					                AND _fl.lease_start_date
+					                    BETWEEN dt."Lease End"::date - INTERVAL '30 days'
+					                        AND dt."Lease End"::date + INTERVAL '30 days'
+					          )
+					    ) AS expiring
+					FROM web_ai.total_unit_occupancy_drill_through dt
+					WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE %s
+					  AND property_code = ANY(%s)
+				""", [_ov_exp_cutoff_str, _ov_exp_today_str, _ov_exp_cutoff_str,
+				      '%livcor%', _ov_exp_codes_expanded])
+				_dt_r = _ov_exp_cur.fetchone() or (0, 0, 0, 0)
+				_dt_total = int(_dt_r[0] or 0)
+				# "Exposed" = vacant + ntv only — matches the
+				# Exposure (8 wks) by Community popup display, which queries
+				# `expiring` separately but does NOT include it in the
+				# Exposed column total. Including expiring here would push
+				# the card ~50% above the popup (e.g. 9.0% vs 6.1%).
+				_dt_exposed = int((_dt_r[1] or 0) + (_dt_r[2] or 0))
+				if _dt_total > 0:
+					exp_curr_rate = round(_dt_exposed / _dt_total * 100, 2)
+					exposure_unit_count = _dt_exposed
+					exposure_total_units = _dt_total
+		elif _ov_exp_active_codes:
+			# Historical month — keep the kpi_monthly unit-weighted calc.
+			with connection.cursor() as _ov_exp_cur:
 				_ov_exp_cur.execute("""
 					SELECT MAX(enddateofmonth)
 					FROM web_ai.olympus_lease_kpis_trend_monthly
@@ -32825,8 +32898,6 @@ def overview_page(request):
 				""", [_ov_exp_as_of, _ov_exp_active_codes])
 				_resolved = _ov_exp_cur.fetchone()
 				_exp_effective_month = _resolved[0] if _resolved else None
-				# Null-guard: skip aggregation if no KPI row is available
-				# (empty DB, brand-new portfolio, upstream outage).
 				if _exp_effective_month is not None:
 					_ov_exp_cur.execute("""
 						SELECT SUM(t.total_units * COALESCE(k.exposure, 0))::numeric AS exposed,
@@ -32850,6 +32921,21 @@ def overview_page(request):
 						exp_curr_rate = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
 						exposure_unit_count = int(round(float(_ov_exp_r[0])))
 						exposure_total_units = int(float(_ov_exp_r[1]))
+		# For the YoY pill below to work, ensure _exp_effective_month is
+		# set even on the current-month path (anchor PY one year before
+		# the latest available KPI month).
+		if _exp_effective_month is None and _ov_exp_active_codes:
+			with connection.cursor() as _ov_exp_pyf:
+				_ov_exp_pyf.execute("""
+					SELECT MAX(enddateofmonth)
+					FROM web_ai.olympus_lease_kpis_trend_monthly
+					WHERE enddateofmonth <= %s
+					  AND property_code = ANY(%s)
+					  AND exposure IS NOT NULL
+				""", [_ov_exp_as_of, _ov_exp_active_codes])
+				_pyf = _ov_exp_pyf.fetchone()
+				if _pyf:
+					_exp_effective_month = _pyf[0]
 	except Exception as _ov_exp_exc:
 		print(f'Portfolio exposure calc failed: {_ov_exp_exc}')
 
