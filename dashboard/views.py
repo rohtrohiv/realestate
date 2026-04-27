@@ -21776,7 +21776,61 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			except Exception:
 				pass
 
-			snap['executed_rent_yoy'] = {'label': 'Executed Rent YoY', 'unit': '%', 'rows': er_rows}
+			# Same-store totals for the popup's "Total" row — must match the
+			# Executed Rent YoY card's calc (DISTINCT ON property_code joined
+			# between curr and prior dates). Without this the popup Total
+			# averages over a different property set than the card and the
+			# numbers diverge (e.g. card $1,805 / -$31 vs popup $1,772 / -$33).
+			_er_ss_totals = None
+			try:
+				_er_ss_where = ''
+				_er_ss_params = [curr_latest, prior_date]
+				_er_filter_names = list(allowed_property_names) if allowed_property_names else None
+				if _er_filter_names:
+					_er_ss_where = ' AND community_name IN (' + ','.join(['%s'] * len(_er_filter_names)) + ')'
+					_er_ss_params = [curr_latest] + list(_er_filter_names) + [prior_date] + list(_er_filter_names)
+				with connection.cursor() as _er_ss_cur:
+					_er_ss_cur.execute(f'''
+						WITH curr AS (
+							SELECT DISTINCT ON (property_code) property_code, effective_rent
+							FROM web_ai.olympus_lease_trend_analysis
+							WHERE snapshot_date = %s AND effective_rent > 0
+							  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_ss_where}
+							ORDER BY property_code, snapshot_date DESC
+						),
+						prior AS (
+							SELECT DISTINCT ON (property_code) property_code, effective_rent
+							FROM web_ai.olympus_lease_trend_analysis
+							WHERE snapshot_date = %s AND effective_rent > 0
+							  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_ss_where}
+							ORDER BY property_code, snapshot_date DESC
+						)
+						SELECT AVG(c.effective_rent), AVG(p.effective_rent), COUNT(*)
+						FROM curr c INNER JOIN prior p ON c.property_code = p.property_code
+					''', _er_ss_params)
+					_er_ss_row = _er_ss_cur.fetchone()
+				if _er_ss_row and _er_ss_row[0] and _er_ss_row[1] and _er_ss_row[2] > 0:
+					_ss_curr_v = float(_er_ss_row[0])
+					_ss_prior_v = float(_er_ss_row[1])
+					_ss_count_v = int(_er_ss_row[2])
+					_ss_delta_v = _ss_curr_v - _ss_prior_v
+					_ss_pct_v = (_ss_delta_v / _ss_prior_v) * 100 if _ss_prior_v else None
+					_er_ss_totals = {
+						'mode': 'same_store',
+						'count': _ss_count_v,
+						'avg_curr_rent': round(_ss_curr_v, 2),
+						'avg_prior_rent': round(_ss_prior_v, 2),
+						'avg_dollar_change': round(_ss_delta_v, 2),
+						'avg_pct': round(_ss_pct_v, 2) if _ss_pct_v is not None else None,
+					}
+			except Exception as _er_ss_exc:
+				print(f'Executed Rent YoY same-store totals failed: {_er_ss_exc}')
+			snap['executed_rent_yoy'] = {
+				'label': 'Executed Rent YoY',
+				'unit': '%',
+				'rows': er_rows,
+				'totals': _er_ss_totals,
+			}
 	except Exception as exc:
 		import traceback
 		print(f'Executed Rent YoY (trend analysis) failed: {exc}')

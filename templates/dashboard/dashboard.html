@@ -5435,24 +5435,44 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
     } else if (hasExecRentYoy) {
-        // Same-store only: include properties that have BOTH prior and current rent
-        var _erSumPrior = 0, _erSumCurr = 0, _erCntSS = 0;
-        sorted.forEach(function(r) {
-            if (r.prior_rent != null && r.curr_rent != null) {
-                _erSumPrior += r.prior_rent;
-                _erSumCurr += r.curr_rent;
-                _erCntSS++;
-            }
-        });
-        var _erAvgPrior = _erCntSS > 0 ? _erSumPrior / _erCntSS : null;
-        var _erAvgCurr = _erCntSS > 0 ? _erSumCurr / _erCntSS : null;
-        var _erAvgDollar = (_erAvgPrior != null && _erAvgCurr != null) ? _erAvgCurr - _erAvgPrior : null;
-        var _erAvgPct = (_erAvgPrior != null && _erAvgPrior > 0 && _erAvgCurr != null) ? ((_erAvgCurr - _erAvgPrior) / _erAvgPrior * 100) : null;
+        // Prefer server-supplied same-store totals so the popup matches the
+        // Executed Rent YoY card exactly. Fallback to client-side avg if the
+        // totals object is missing (older API responses).
+        var _erSrvTotals = (_snapshotData && _snapshotData.executed_rent_yoy && _snapshotData.executed_rent_yoy.totals) || null;
+        var _erAvgPrior, _erAvgCurr, _erAvgDollar, _erAvgPct, _erTotalCount;
+        if (_erSrvTotals && _erSrvTotals.count > 0) {
+            _erAvgPrior = _erSrvTotals.avg_prior_rent;
+            _erAvgCurr = _erSrvTotals.avg_curr_rent;
+            _erAvgDollar = _erSrvTotals.avg_dollar_change;
+            _erAvgPct = _erSrvTotals.avg_pct;
+            _erTotalCount = _erSrvTotals.count;
+        } else {
+            var _erSumPrior = 0, _erSumCurr = 0, _erCntSS = 0;
+            sorted.forEach(function(r) {
+                if (r.prior_rent != null && r.curr_rent != null) {
+                    _erSumPrior += r.prior_rent;
+                    _erSumCurr += r.curr_rent;
+                    _erCntSS++;
+                }
+            });
+            _erAvgPrior = _erCntSS > 0 ? _erSumPrior / _erCntSS : null;
+            _erAvgCurr = _erCntSS > 0 ? _erSumCurr / _erCntSS : null;
+            _erAvgDollar = (_erAvgPrior != null && _erAvgCurr != null) ? _erAvgCurr - _erAvgPrior : null;
+            _erAvgPct = (_erAvgPrior != null && _erAvgPrior > 0 && _erAvgCurr != null) ? ((_erAvgCurr - _erAvgPrior) / _erAvgPrior * 100) : null;
+            _erTotalCount = sorted.length;
+        }
         var _erFtColor = _erAvgDollar != null ? (_erAvgDollar >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
-        html += '<td>Total (' + sorted.length + ')</td>';
+        // Sign-correct dollar string. Pre-fix the bug where `_erAvgDollar < 0`
+        // produced a sign-less '$33.56' instead of '-$33.56'.
+        var _erDollarText = '\u2014';
+        if (_erAvgDollar != null) {
+            var _erSign = _erAvgDollar >= 0 ? '+' : '-';
+            _erDollarText = _erSign + '$' + Math.abs(_erAvgDollar).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+        }
+        html += '<td>Total (' + _erTotalCount + ')</td>';
         html += '<td style="text-align:right;">' + (_erAvgPrior != null ? '$' + _erAvgPrior.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
         html += '<td style="text-align:right;">' + (_erAvgCurr != null ? '$' + _erAvgCurr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
-        html += '<td style="text-align:right;color:' + _erFtColor + ';">' + (_erAvgDollar != null ? (_erAvgDollar >= 0 ? '+' : '') + '$' + Math.abs(_erAvgDollar).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
+        html += '<td style="text-align:right;color:' + _erFtColor + ';">' + _erDollarText + '</td>';
         html += '<td style="text-align:right;color:' + _erFtColor + ';">' + (_erAvgPct != null ? (_erAvgPct >= 0 ? '+' : '') + _erAvgPct.toFixed(2) + '%' : '\u2014') + '</td>';
     } else if (hasNoi) {
         var _noiSumRev = 0, _noiSumExp = 0, _noiCntRev = 0;
@@ -5482,20 +5502,31 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;font-weight:600;color:#8E44AD;">$' + (_cGrossSq > 0 ? (_ftGrossSq/_cGrossSq).toFixed(2) : '\u2014') + '</td>';
         html += '</tr><tr><td colspan="6" style="padding:8px;font-size:10px;color:#9CA3AF;font-style:italic;border:none;">* Outliers excluded: units with rent above $10,000 or below -$10,000 are not included in averages. Occupied units only.</td></tr>';
     } else if (isTradeOut) {
-        // Portfolio Overview footer parity: Avg Prev Rent · Avg Curr Rent · Avg Trade Out $ · Trade Out %
-        var _toPrSum = 0, _toCrSum = 0, _toValSum = 0, _toValCount = 0;
+        // Lease-weighted Total — every per-property average is weighted by
+        // its lease count so the popup Total reconciles with the Trade Out
+        // card (the card uses lease-weighted aggregation across all 1,382-ish
+        // leases). Pre-fix this Total averaged property-averages unweighted,
+        // which read more negative than the card by ~$3-5 because small
+        // properties with big negative trade-outs got equal weight.
+        var _toPrWN = 0, _toCrWN = 0, _toValWN = 0;  // sum(value * count)
+        var _toLeaseTotal = 0;                          // sum(count)
         sorted.forEach(function(r) {
-            if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null && r.count > 0) {
-                _toPrSum += r.avg_prev_rent;
-                _toCrSum += r.avg_curr_rent;
+            var c = (r.count || 0);
+            if (c <= 0) return;
+            if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null) {
+                _toPrWN += r.avg_prev_rent * c;
+                _toCrWN += r.avg_curr_rent * c;
             }
-            if (r.value != null && r.count > 0) { _toValSum += r.value; _toValCount++; }
+            if (r.value != null) {
+                _toValWN += r.value * c;
+            }
+            _toLeaseTotal += c;
         });
-        var _toAvg = _toValCount > 0 ? _toValSum / _toValCount : 0;
+        var _toAvg = _toLeaseTotal > 0 ? _toValWN / _toLeaseTotal : 0;
         var _toAvgSign = _toAvg >= 0 ? '+' : '-';
-        var _toPrAvg = _toValCount > 0 ? _toPrSum / _toValCount : 0;
-        var _toCrAvg = _toValCount > 0 ? _toCrSum / _toValCount : 0;
-        var _toWtdPct = _toPrSum > 0 ? ((_toCrSum - _toPrSum) / _toPrSum * 100).toFixed(2) : '0.00';
+        var _toPrAvg = _toLeaseTotal > 0 ? _toPrWN / _toLeaseTotal : 0;
+        var _toCrAvg = _toLeaseTotal > 0 ? _toCrWN / _toLeaseTotal : 0;
+        var _toWtdPct = _toPrWN > 0 ? ((_toCrWN - _toPrWN) / _toPrWN * 100).toFixed(2) : '0.00';
         var _toWtdSign = parseFloat(_toWtdPct) >= 0 ? '+' : '';
         var _toWtdColor = parseFloat(_toWtdPct) >= 0 ? '#22915A' : '#D44040';
         var _toReconData = (_snapshotData && _snapshotData.trade_out && _snapshotData.trade_out.reconciliation) || {};
