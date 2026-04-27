@@ -1,0 +1,357 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% load custom_filters %}
+{% block title %}Investor KPIs — Rolling 13 | Olympus{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.ik-container { max-width: 1480px; margin: 0 auto; padding: 24px; }
+
+.rm-page-tabs { display:flex; gap:4px; margin-bottom:20px; flex-wrap:wrap; }
+.rm-page-tab { padding:9px 22px; background:#fff; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; transition:all .2s; }
+.rm-page-tab:hover { border-color:#0E555A; color:#0E555A; }
+.rm-page-tab.active { background:#0E555A; border-color:#0E555A; color:#fff; }
+
+.ik-header { background: linear-gradient(135deg, #1F3639 0%, #0E555A 60%, #48C9B0 100%); border-radius:16px; padding:28px 36px; margin-bottom:24px; color:#fff; box-shadow:0 4px 20px rgba(14,85,90,.3); }
+.ik-header h1 { margin:0 0 6px; font-size:26px; font-weight:700; font-family:"Playfair Display",Georgia,serif; }
+.ik-header p { margin:0; font-size:14px; opacity:.85; }
+
+/* KPI summary strip */
+.ik-kpi-strip { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); gap:12px; margin-bottom:22px; }
+.ik-kpi { background:#fff; border-radius:10px; padding:14px 18px; box-shadow:0 2px 8px rgba(0,0,0,.06); border-top:3px solid #0E555A; }
+.ik-kpi.rental    { border-top-color:#1565C0; }
+.ik-kpi.other     { border-top-color:#9AA0A6; }
+.ik-kpi.op_rev    { border-top-color:#C69A58; }
+.ik-kpi.op_exp    { border-top-color:#EF4444; }
+.ik-kpi.noi       { border-top-color:#10B981; }
+.ik-kpi.net_inc   { border-top-color:#6366F1; }
+.ik-kpi-label { font-size:10px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
+.ik-kpi-value { font-size:20px; font-weight:700; color:#0B3A3F; font-variant-numeric:tabular-nums; }
+
+/* Chart grid */
+.ik-chart-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; margin-bottom:24px; }
+@media(max-width:1100px){ .ik-chart-grid { grid-template-columns:repeat(2,1fr); } }
+@media(max-width:700px){ .ik-chart-grid { grid-template-columns:1fr; } }
+.ik-chart-card { background:#fff; border-radius:12px; padding:18px 22px 22px; box-shadow:0 2px 8px rgba(0,0,0,.06); }
+.ik-chart-title { font-size:14px; font-weight:700; color:#1F3639; margin-bottom:4px; }
+.ik-chart-sub   { font-size:11px; color:#64748B; margin-bottom:12px; font-variant-numeric:tabular-nums; }
+.ik-chart-wrap  { position:relative; height:260px; }
+
+/* Cards and tables */
+.ik-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; margin-bottom:22px; }
+.ik-card-hdr { padding:12px 18px; background:#0E555A; color:#fff; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; }
+
+/* Export-to-Excel button (lives inside .ik-card-hdr) */
+.ik-export-btn { display:inline-flex; align-items:center; padding:6px 14px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#0E555A; background:#fff; border:1.5px solid #fff; border-radius:7px; text-decoration:none; transition:all .15s ease; white-space:nowrap; }
+.ik-export-btn:hover { background:#F0FAF9; color:#0A3E42; border-color:#F0FAF9; text-decoration:none; }
+
+.ik-table { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; }
+.ik-table th { background:#1F6B75; color:#fff; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:10px 10px; text-align:right; white-space:nowrap; }
+.ik-table th:first-child { text-align:left; }
+.ik-table td { padding:8px 10px; font-size:12px; border-bottom:1px solid #F1F5F9; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; background:#fff; }
+.ik-table td:first-child { text-align:left; font-weight:600; color:#1F3639; }
+.ik-table tr:nth-child(even) td { background:#F8FCFC; }
+.ik-table tr:hover td { background:#EEF6F7; }
+.ik-table tr.total-row td { background:#D9EFF0; font-weight:700; border-top:2px solid #9EC8CB; }
+
+/* Sticky header + sticky first TWO columns (Property + Acquired) for the By-Property table */
+.ik-sticky-scroll { max-height:70vh; overflow:auto; }
+.ik-sticky-scroll table.ik-table thead th { position:sticky; top:0; z-index:3; }
+.ik-sticky-scroll table.ik-table thead th:nth-child(1) { left:0; z-index:4; min-width:220px; }
+.ik-sticky-scroll table.ik-table thead th:nth-child(2) { left:220px; z-index:4; min-width:110px; box-shadow:2px 0 0 #E2E8F0; }
+.ik-sticky-scroll table.ik-table tbody td:nth-child(1) { position:sticky; left:0;     z-index:1; background:#fff; min-width:220px; }
+.ik-sticky-scroll table.ik-table tbody td:nth-child(2) { position:sticky; left:220px; z-index:1; background:#fff; min-width:110px; box-shadow:2px 0 0 #E2E8F0; }
+.ik-sticky-scroll table.ik-table tbody tr:nth-child(even) td:nth-child(1),
+.ik-sticky-scroll table.ik-table tbody tr:nth-child(even) td:nth-child(2) { background:#F8FCFC; }
+.ik-sticky-scroll table.ik-table tbody tr:hover td:nth-child(1),
+.ik-sticky-scroll table.ik-table tbody tr:hover td:nth-child(2) { background:#EEF6F7; }
+
+.qoq-pos { color:#10B981; font-weight:700; }
+.qoq-neg { color:#EF4444; font-weight:700; }
+
+/* KPI pill selector on property table */
+.ik-selector { background:#fff; border-radius:10px; padding:14px 18px; box-shadow:0 2px 8px rgba(0,0,0,.06); margin-bottom:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.ik-selector-label { font-size:12px; font-weight:700; color:#334155; margin-right:4px; white-space:nowrap; }
+.ik-pill { padding:8px 18px; background:#fff; border:1.5px solid #CBD5E1; border-radius:999px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; transition:all .15s ease; cursor:pointer; white-space:nowrap; }
+.ik-pill:hover { border-color:#0E555A; color:#0E555A; background:#F0FAF9; }
+.ik-pill.active { background:#0E555A; border-color:#0E555A; color:#fff; box-shadow:0 2px 6px rgba(14,85,90,.25); }
+.ik-pill.active:hover { background:#0E555A; color:#fff; }
+
+.ik-scroll { overflow-x:auto; }
+
+.ik-error { background:#FFF0F0; border-left:4px solid #EF4444; padding:14px 18px; border-radius:8px; color:#7F1D1D; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ik-container">
+
+  <div class="rm-page-tabs">
+    <a href="/revenue-management/" class="rm-page-tab">Revenue Management</a>
+    <a href="/revenue-management/mmr/" class="rm-page-tab">Monday Management Report</a>
+    <a href="/revenue-management/ops/" class="rm-page-tab">Ops</a>
+    <a href="/revenue-management/rental-income/" class="rm-page-tab">Monthly Rental Income</a>
+    <a href="/revenue-management/mmr-boxscore/" class="rm-page-tab">MMR</a>
+    <a href="/revenue-management/moveout-reasons/" class="rm-page-tab">Move-Out Reasons</a>
+    <a href="/revenue-management/investor-kpis/" class="rm-page-tab active">Investor KPIs (Rolling 13)</a>
+  </div>
+
+  {% if error %}
+    <div class="ik-error">{{ error }}</div>
+  {% else %}
+
+  <div class="ik-header">
+    <h1>Investor KPIs — Rolling 13 Months</h1>
+    <p>Portfolio financial trend through {{ latest_period }}. Mirrors the <em>setKPIs</em> tab of the investor quarterly report.<br>
+    <span style="font-size:12px;opacity:.85;">Scope: active properties as-of the selected month from <code>vw_property_timeline</code> — Blackstone/LivCor, disposed, and Development properties are excluded automatically.</span></p>
+  </div>
+
+  <form method="get" class="ik-selector" style="margin-bottom:18px;">
+    <span class="ik-selector-label">Managed before:</span>
+    <select name="managed_before" onchange="this.form.submit()" style="padding:7px 12px;border:1.5px solid #CBD5E1;border-radius:7px;font-size:13px;color:#1F3639;outline:none;min-width:180px;">
+      {% for opt in managed_before_options %}
+      <option value="{{ opt.value }}" {% if selected_mb_value == opt.value %}selected{% endif %}>{{ opt.label }}</option>
+      {% endfor %}
+    </select>
+    <input type="hidden" name="kpi" value="{{ selected_kpi }}">
+    <span style="font-size:12px;color:#64748B;margin-left:8px;">
+      {{ included_count }} propert{{ included_count|pluralize:"y,ies" }} managed before {{ managed_before_label }}
+    </span>
+  </form>
+
+  <!-- Most-recent-complete-quarter KPI strip -->
+  <div style="font-size:11px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:.05em;margin:0 0 6px 4px;">
+    Totals &mdash; {{ latest_quarter_label }}
+  </div>
+  <div class="ik-kpi-strip">
+    <div class="ik-kpi rental">
+      <div class="ik-kpi-label">Total Rental Income</div>
+      <div class="ik-kpi-value">${{ current_totals|get_item:"Total Rental Income"|default:0|floatformat:0|intcomma }}</div>
+    </div>
+    <div class="ik-kpi other">
+      <div class="ik-kpi-label">Total Other Income</div>
+      <div class="ik-kpi-value">${{ current_totals|get_item:"Total Other Income"|default:0|floatformat:0|intcomma }}</div>
+    </div>
+    <div class="ik-kpi op_rev">
+      <div class="ik-kpi-label">Total Operating Revenue</div>
+      <div class="ik-kpi-value">${{ current_totals|get_item:"Total Operating Revenue"|default:0|floatformat:0|intcomma }}</div>
+    </div>
+    <div class="ik-kpi op_exp">
+      <div class="ik-kpi-label">Total Operating Expense</div>
+      <div class="ik-kpi-value">${{ current_totals|get_item:"Total Operating Expense"|default:0|floatformat:0|intcomma }}</div>
+    </div>
+    <div class="ik-kpi noi">
+      <div class="ik-kpi-label">Net Operating Income</div>
+      <div class="ik-kpi-value">${{ current_totals|get_item:"Net Operating Income"|default:0|floatformat:0|intcomma }}</div>
+    </div>
+    <div class="ik-kpi net_inc">
+      <div class="ik-kpi-label">Net Income</div>
+      <div class="ik-kpi-value">${{ current_totals|get_item:"Net Income"|default:0|floatformat:0|intcomma }}</div>
+    </div>
+  </div>
+
+  <!-- Rolling 13 charts -->
+  <div class="ik-chart-grid">
+    {% for kpi in kpi_names %}
+    <div class="ik-chart-card">
+      <div class="ik-chart-title">{{ kpi }}</div>
+      <div class="ik-chart-sub">Rolling 13 Months &middot; current ${{ current_totals|get_item:kpi|default:0|floatformat:0|intcomma }}</div>
+      <div class="ik-chart-wrap"><canvas id="chart_{{ forloop.counter }}"></canvas></div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- Quarterly comparison -->
+  <div class="ik-card">
+    <div class="ik-card-hdr">Quarterly Comparison</div>
+    <div class="ik-scroll">
+      <table class="ik-table">
+        <thead>
+          <tr>
+            <th>Metric</th>
+            {% for q in quarter_labels %}<th>{{ q }}</th>{% endfor %}
+            <th>Q/Q Δ $</th>
+            <th>Q/Q Δ %</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in quarter_rows %}
+          <tr>
+            <td>
+              {{ r.name }}
+              {% if r.is_per_unit %}<span style="font-size:10px;color:#64748B;font-weight:400;"> (per occ. unit/mo)</span>{% endif %}
+            </td>
+            {% for v in r.values %}
+              <td>{% if r.is_per_unit %}${{ v|floatformat:2|intcomma }}{% else %}${{ v|floatformat:0|intcomma }}{% endif %}</td>
+            {% endfor %}
+            <td class="{% if r.qoq >= 0 %}qoq-pos{% else %}qoq-neg{% endif %}">
+              {% if r.is_per_unit %}${{ r.qoq|floatformat:2|intcomma }}{% else %}${{ r.qoq|floatformat:0|intcomma }}{% endif %}
+            </td>
+            <td class="{% if r.qoq_pct >= 0 %}qoq-pos{% else %}qoq-neg{% endif %}">{{ r.qoq_pct|floatformat:1 }}%</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Per-property rolling 13 -->
+  <div class="ik-selector">
+    <span class="ik-selector-label">Rank by:</span>
+    {% for k in kpi_names %}
+    <a href="?kpi={{ k|urlencode }}&managed_before={{ selected_mb_value }}#by-property" class="ik-pill {% if selected_kpi == k %}active{% endif %}">{{ k }}</a>
+    {% endfor %}
+  </div>
+
+  <div class="ik-card" id="by-property">
+    <div class="ik-card-hdr" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <span>By Property — {{ selected_kpi }} (Rolling 13 Months)</span>
+      <a href="{% url 'investor_kpis_export' %}?kpi={{ selected_kpi|urlencode }}&amp;managed_before={{ selected_mb_value }}"
+         class="ik-export-btn"
+         title="Download as Excel">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        Export to Excel
+      </a>
+    </div>
+    <div class="ik-sticky-scroll">
+      <table class="ik-table">
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th style="text-align:left;" title="Acquisition date — falls back to management start date when acquisition date is missing (marked with *).">Acquired</th>
+            {% for m in month_labels|slice:"::-1" %}<th>{{ m }}</th>{% endfor %}
+            <th>13-Mo Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in property_rows %}
+          <tr>
+            <td>{{ p.name }}</td>
+            <td style="text-align:left;font-weight:500;color:#475569;"
+                {% if p.date_source == 'management' %}title="Management start date (no acquisition date on file)"{% endif %}>
+              {% if p.display_date %}{{ p.display_date|date:"M d, Y" }}{% if p.date_source == 'management' %}*{% endif %}{% else %}&mdash;{% endif %}
+            </td>
+            {% for v in p.values|slice:"::-1" %}<td>{% if v %}${{ v|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>{% endfor %}
+            <td style="font-weight:700;">${{ p.total|floatformat:0|intcomma }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+  const MONTH_LABELS = [{% for m in month_labels %}'{{ m|escapejs }}'{% if not forloop.last %},{% endif %}{% endfor %}];
+  const TREND_DATA = {
+    {% for kpi in kpi_names %}
+    '{{ kpi|escapejs }}': [{% for v in portfolio_trend|get_item:kpi %}{{ v|floatformat:0 }}{% if not forloop.last %},{% endif %}{% endfor %}]{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  };
+  const KPI_COLORS = {
+    'Total Rental Income':     '#1565C0',
+    'Total Other Income':      '#9AA0A6',
+    'Total Operating Revenue': '#C69A58',
+    'Total Operating Expense': '#EF4444',
+    'Net Operating Income':    '#10B981',
+    'Net Income':              '#6366F1',
+  };
+  // Format Y-axis based on magnitude (M / K / raw)
+  function fmtAxisDollars(v) {
+    const a = Math.abs(v);
+    if (a >= 1e6) return '$' + (v/1e6).toFixed(1) + 'M';
+    if (a >= 1e3) return '$' + Math.round(v/1e3) + 'K';
+    return '$' + v;
+  }
+
+  // Compute tight min/max around the data so small changes are visible
+  function computeYBounds(values) {
+    const nums = values.filter(v => typeof v === 'number' && !isNaN(v));
+    if (!nums.length) return { min: undefined, max: undefined };
+    const lo = Math.min(...nums);
+    const hi = Math.max(...nums);
+    const range = hi - lo;
+    // If the series is essentially flat, pad by 5% of the absolute value
+    const pad = range === 0 ? Math.max(Math.abs(hi) * 0.05, 1) : range * 0.12;
+    return { min: lo - pad, max: hi + pad };
+  }
+
+  {% for kpi in kpi_names %}
+  (function(){
+    const data = TREND_DATA['{{ kpi|escapejs }}'];
+    const bounds = computeYBounds(data);
+    new Chart(document.getElementById('chart_{{ forloop.counter }}'), {
+      type: 'line',
+      data: {
+        labels: MONTH_LABELS,
+        datasets: [{
+          label: '{{ kpi|escapejs }}',
+          data: data,
+          borderColor: KPI_COLORS['{{ kpi|escapejs }}'],
+          backgroundColor: KPI_COLORS['{{ kpi|escapejs }}'] + '22',
+          borderWidth: 2.5,
+          tension: 0.3,
+          fill: true,
+          pointRadius: 3,
+          pointHoverRadius: 6,
+          pointBackgroundColor: KPI_COLORS['{{ kpi|escapejs }}'],
+          pointBorderColor: '#fff',
+          pointBorderWidth: 1.5,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { top: 8, right: 8, bottom: 4, left: 4 } },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: 'rgba(31,54,57,.95)',
+            titleFont: { size: 12, weight: '700' },
+            bodyFont:  { size: 12 },
+            padding: 10,
+            callbacks: {
+              label: ctx => ' $' + Number(ctx.parsed.y).toLocaleString()
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              font: { size: 11 },
+              color: '#475569',
+              maxRotation: 45,
+              minRotation: 45,
+              autoSkip: false,
+            }
+          },
+          y: {
+            beginAtZero: false,
+            min: bounds.min,
+            max: bounds.max,
+            grid: { color: '#E2E8F0', drawBorder: false },
+            ticks: {
+              font: { size: 11 },
+              color: '#475569',
+              padding: 6,
+              maxTicksLimit: 6,
+              callback: fmtAxisDollars,
+            }
+          }
+        }
+      }
+    });
+  })();
+  {% endfor %}
+  </script>
+
+  {% endif %}
+</div>
+{% endblock %}

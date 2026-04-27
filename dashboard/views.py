@@ -50733,3 +50733,2266 @@ def concessions_dashboard(request):
 	context['dashboard_as_of_display'] = None
 	return render(request, 'dashboard/concessions.html', context)
 
+
+# ────────────────────────────────────────────────────────────────────────────
+# Investor KPIs — Rolling 13 Months
+# Mirrors the setKPIs tab in "KPI 2025 rolling 13 INV Q4.xlsx".
+# Uses property_utils (vw_property_timeline) for as-of-date property scope —
+# Blackstone/LivCor, disposed, and Development-type properties are excluded
+# automatically by get_active_properties_for_period(exclude_livcor=True).
+# ────────────────────────────────────────────────────────────────────────────
+@login_required
+def investor_kpis_page(request):
+    """Rolling 13-month portfolio KPIs + quarterly comparison + per-property detail."""
+    from django.db import connection
+    from datetime import date
+    import calendar as _cal
+    from .property_utils import get_active_properties_for_period, month_end
+
+    # KPI catalogue (summary-line account_name → short slug)
+    KPIS = [
+        ('Total Rental Income',     'rental'),
+        ('Total Other Income',      'other'),
+        ('Total Operating Revenue', 'op_revenue'),
+        ('Total Operating Expense', 'op_expense'),
+        ('Net Operating Income',    'noi'),
+        ('Net Income',              'net_income'),
+    ]
+    kpi_names = [k[0] for k in KPIS]
+
+    # ── Resolve the "managed before" as-of cutoff (YYYY-MM, default current month) ─
+    today = date.today()
+    mb_raw = (request.GET.get('managed_before') or '').strip()
+    managed_before = None
+    if mb_raw:
+        try:
+            y, m = mb_raw.split('-')
+            managed_before = date(int(y), int(m), 1)
+        except Exception:
+            managed_before = None
+    if managed_before is None:
+        managed_before = date(today.year, today.month, 1)
+
+    # "Managed before April 2026" => active as-of 2026-03-31 (last day of the
+    # month *prior* to the selected cutoff month).
+    if managed_before.month == 1:
+        as_of_date = date(managed_before.year - 1, 12, 31)
+    else:
+        as_of_date = month_end(managed_before.year, managed_before.month - 1)
+
+    # RLS + active property scope. `include_sold_after=False` excludes any
+    # property with *any* original_sold_date, including recap predecessors and
+    # properties sold after the as-of date. Only currently-owned, never-sold
+    # assets remain.
+    allowed_nums, allowed_names = _get_user_property_access(request)
+    active = get_active_properties_for_period(
+        as_of_date,
+        allowed_property_numbers=allowed_nums,
+        allowed_property_names=allowed_names,
+        exclude_livcor=True,
+        include_sold_after=False,
+    )
+    # Only include property_codes whose original_sold_date is still NULL as of
+    # the cutoff (property_utils handles that filter). Prior-recap codes like
+    # Sundance Creek 131 are excluded by design — we do NOT merge or roll up
+    # their historical data into the new-code row.
+    included_codes = [str(c) for c in active.code_list()]  # ISA uses varchar
+
+    # ── Latest month with data for the active set ──
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT MAX(year*100 + month) AS ym
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND property_code = ANY(%s)
+        """, [list(kpi_names), included_codes])
+        row = cur.fetchone()
+
+    latest_ym = (row[0] if row and row[0] else None)
+    if not latest_ym or not included_codes:
+        # Build empty month selector options and render gracefully.
+        _start_year = today.year - 3
+        mb_options = []
+        for yy in range(_start_year, today.year + 1):
+            for mm in range(1, 13):
+                if yy == today.year and mm > today.month:
+                    break
+                mb_options.append({'value': f"{yy}-{mm:02d}", 'label': f"{_cal.month_name[mm]} {yy}"})
+        mb_options.reverse()
+        return render(request, 'dashboard/investor_kpis.html', {
+            'error': 'No financial data available for the selected period.',
+            'managed_before_options': mb_options,
+            'selected_mb_value': f"{managed_before.year}-{managed_before.month:02d}",
+            'included_count': len(included_codes),
+            'managed_before_label': f"{_cal.month_name[managed_before.month]} {managed_before.year}",
+            'sso_profile':     getattr(request, 'sso_profile', {}),
+            'sso_group_names': getattr(request, 'sso_group_names', {}),
+        })
+    latest_year, latest_month = latest_ym // 100, latest_ym % 100
+
+    # ── Build the trailing 13 months (oldest → newest) ──
+    def _sub_month(y, m, k):
+        total = y * 12 + (m - 1) - k
+        return (total // 12, (total % 12) + 1)
+    months_13 = [_sub_month(latest_year, latest_month, k) for k in range(12, -1, -1)]
+    month_labels = [f"{_cal.month_abbr[m]}-{y}" for y, m in months_13]
+
+    portfolio_trend = {name: [0] * 13 for name in kpi_names}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT year, month, account_name, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND (year*100 + month) BETWEEN %s AND %s
+              AND property_code = ANY(%s)
+            GROUP BY year, month, account_name
+        """, [list(kpi_names), months_13[0][0]*100 + months_13[0][1], latest_ym, included_codes])
+        for y, m, acct, amt in cur.fetchall():
+            idx = next((i for i, (yy, mm) in enumerate(months_13) if yy == y and mm == m), None)
+            if idx is not None and acct in portfolio_trend:
+                portfolio_trend[acct][idx] = float(amt or 0)
+
+    # ── Quarterly comparison (last 6 COMPLETE quarters) ──
+    def _quarter_of(month):
+        return (month - 1) // 3 + 1
+    def _quarter_months(y, q):
+        start_m = (q - 1) * 3 + 1
+        return [(y, start_m), (y, start_m + 1), (y, start_m + 2)]
+
+    latest_q = _quarter_of(latest_month)
+    if latest_month < latest_q * 3:
+        latest_q -= 1
+        latest_q_year = latest_year
+        if latest_q == 0:
+            latest_q = 4
+            latest_q_year -= 1
+    else:
+        latest_q_year = latest_year
+
+    quarters = []
+    cy, cq = latest_q_year, latest_q
+    for _ in range(6):
+        quarters.append((cy, cq))
+        cq -= 1
+        if cq == 0:
+            cq = 4
+            cy -= 1
+    quarter_labels = [f"Q{q}{y}" for y, q in quarters]
+
+    oldest_q_year, oldest_q_num = quarters[-1]
+    oldest_q_start = date(oldest_q_year, (oldest_q_num - 1) * 3 + 1, 1)
+    oldest_ym = oldest_q_start.year * 100 + oldest_q_start.month
+
+    quarter_data = {name: {f"Q{q}{y}": 0 for y, q in quarters} for name in kpi_names}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT year, month, account_name, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND (year*100 + month) >= %s
+              AND property_code = ANY(%s)
+            GROUP BY year, month, account_name
+        """, [list(kpi_names), oldest_ym, included_codes])
+        for y, m, acct, amt in cur.fetchall():
+            q_label = f"Q{_quarter_of(m)}{y}"
+            if q_label in quarter_data.get(acct, {}):
+                quarter_data[acct][q_label] += float(amt or 0)
+
+    quarter_rows = []
+    for name in kpi_names:
+        vals = [quarter_data[name][lbl] for lbl in quarter_labels]
+        curr, prev = vals[0], vals[1]
+        quarter_rows.append({
+            'name':        name,
+            'values':      vals,
+            'qoq':         curr - prev,
+            'qoq_pct':     ((curr - prev) / prev * 100) if prev else 0,
+            'is_currency': True,
+        })
+
+    # ── Net Effective Rent (per occupied unit per month) ──
+    # NER = (Gross Income + Vacancy Loss 4301 + Model Units 4315) /
+    #       (3 months × Avg Occupied Units in quarter)
+    numerator_by_month = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT year, month, account_code, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE account_code IN ('GROSS_INCOME', '4301', '4315')
+              AND (year*100 + month) >= %s
+              AND property_code = ANY(%s)
+            GROUP BY year, month, account_code
+        """, [oldest_ym, included_codes])
+        for y, m, code, amt in cur.fetchall():
+            numerator_by_month.setdefault((y, m), 0.0)
+            numerator_by_month[(y, m)] += float(amt or 0)
+
+    # Avg occupied units per month (end-of-month snapshot, active codes only)
+    occ_by_month = {}
+    active_int_codes = list(active.codes)
+    if active_int_codes:
+        with connection.cursor() as cur:
+            cur.execute("""
+                WITH month_last AS (
+                    SELECT EXTRACT(YEAR  FROM snapshot_date)::int AS y,
+                           EXTRACT(MONTH FROM snapshot_date)::int AS m,
+                           property_code,
+                           MAX(snapshot_date) AS last_snap
+                    FROM web_ai.olympus_lease_trend_analysis
+                    WHERE snapshot_date >= %s
+                      AND property_code = ANY(%s)
+                    GROUP BY 1, 2, property_code
+                )
+                SELECT ml.y, ml.m, SUM(lt.occupied_units)
+                FROM month_last ml
+                JOIN web_ai.olympus_lease_trend_analysis lt
+                  ON lt.property_code = ml.property_code
+                 AND lt.snapshot_date = ml.last_snap
+                GROUP BY ml.y, ml.m
+            """, [oldest_q_start, active_int_codes])
+            for y, m, occ in cur.fetchall():
+                occ_by_month[(int(y), int(m))] = float(occ or 0)
+
+    ner_vals = []
+    for y, q in quarters:
+        q_months = _quarter_months(y, q)
+        occ_vals = [occ_by_month[mk] for mk in q_months if mk in occ_by_month]
+        num_total = sum(numerator_by_month.get(mk, 0) for mk in q_months)
+        if not occ_vals or not num_total:
+            ner_vals.append(0)
+            continue
+        avg_occupied = sum(occ_vals) / len(occ_vals)
+        ner_vals.append((num_total / 3.0) / avg_occupied if avg_occupied else 0)
+
+    curr_ner, prev_ner = ner_vals[0], ner_vals[1]
+    quarter_rows.append({
+        'name':        'Net Effective Rent',
+        'values':      ner_vals,
+        'qoq':         curr_ner - prev_ner,
+        'qoq_pct':     ((curr_ner - prev_ner) / prev_ner * 100) if prev_ner else 0,
+        'is_currency': True,
+        'is_per_unit': True,
+    })
+
+    # ── Per-property rolling 13-month detail ──
+    prop_data = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT property_name, year, month, account_name, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true
+              AND account_name = ANY(%s)
+              AND (year*100 + month) BETWEEN %s AND %s
+              AND property_code = ANY(%s)
+            GROUP BY property_name, year, month, account_name
+        """, [list(kpi_names), months_13[0][0]*100 + months_13[0][1], latest_ym, included_codes])
+        for pname, y, m, acct, amt in cur.fetchall():
+            if not pname:
+                continue
+            pname = pname.strip()
+            prop_data.setdefault(pname, {k: [0]*13 for k in kpi_names})
+            idx = next((i for i, (yy, mm) in enumerate(months_13) if yy == y and mm == m), None)
+            if idx is not None and acct in prop_data[pname]:
+                prop_data[pname][acct][idx] = float(amt or 0)
+
+    selected_kpi = request.GET.get('kpi', 'Total Rental Income')
+    if selected_kpi not in kpi_names:
+        selected_kpi = 'Total Rental Income'
+
+    # Acquisition / management dates per property (management_date is shown
+    # only when acquisition_date is NULL — same fallback rule used by
+    # property_utils.get_active_properties_for_period).
+    prop_dates = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT community_name, MAX(acquisition_date), MAX(management_date)
+            FROM web_ai.vw_property_timeline
+            WHERE property_code = ANY(%s)
+            GROUP BY community_name
+        """, [included_codes])
+        for cname, acq, mgmt in cur.fetchall():
+            if not cname:
+                continue
+            prop_dates[cname.strip()] = {
+                'display_date': acq or mgmt,
+                'date_source':  'acquisition' if acq else ('management' if mgmt else None),
+            }
+
+    property_rows = []
+    for pname in sorted(prop_data.keys()):
+        vals = prop_data[pname].get(selected_kpi, [0]*13)
+        total = sum(vals)
+        if total == 0:
+            continue
+        d = prop_dates.get(pname, {})
+        property_rows.append({
+            'name':         pname,
+            'values':       vals,
+            'total':        total,
+            'display_date': d.get('display_date'),
+            'date_source':  d.get('date_source'),
+        })
+
+    # KPI strip tiles show the most recent COMPLETE quarter totals
+    latest_q_label = quarter_labels[0] if quarter_labels else ''
+    current_totals = {name: quarter_data[name].get(latest_q_label, 0) for name in kpi_names}
+
+    # Month options for the selector (3 years back through current month)
+    _start_year = today.year - 3
+    mb_options = []
+    for yy in range(_start_year, today.year + 1):
+        for mm in range(1, 13):
+            if yy == today.year and mm > today.month:
+                break
+            mb_options.append({'value': f"{yy}-{mm:02d}", 'label': f"{_cal.month_name[mm]} {yy}"})
+    mb_options.reverse()
+
+    context = {
+        'month_labels':           month_labels,
+        'quarter_labels':         quarter_labels,
+        'kpi_names':              kpi_names,
+        'kpi_slugs':              {n: s for n, s in KPIS},
+        'portfolio_trend':        portfolio_trend,
+        'quarter_rows':           quarter_rows,
+        'property_rows':          property_rows,
+        'selected_kpi':           selected_kpi,
+        'current_totals':         current_totals,
+        'latest_period':          f"{_cal.month_name[latest_month]} {latest_year}",
+        'latest_quarter_label':   latest_q_label,
+        'managed_before_options': mb_options,
+        'selected_mb_value':      f"{managed_before.year}-{managed_before.month:02d}",
+        'included_count':         len(included_codes),
+        'managed_before_label':   f"{_cal.month_name[managed_before.month]} {managed_before.year}",
+        'sso_profile':     getattr(request, 'sso_profile', {}),
+        'sso_group_names': getattr(request, 'sso_group_names', {}),
+    }
+    return render(request, 'dashboard/investor_kpis.html', context)
+
+
+@login_required
+def investor_kpis_export(request):
+    """Export the 'By Property' table for the Investor KPIs page to Excel.
+
+    Respects the same `kpi` and `managed_before` GET params as the page.
+    """
+    from django.db import connection
+    from datetime import date
+    import calendar as _cal
+    import openpyxl
+    from openpyxl.utils import get_column_letter
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from io import BytesIO
+    from .property_utils import get_active_properties_for_period, month_end
+
+    KPIS = [
+        'Total Rental Income', 'Total Other Income', 'Total Operating Revenue',
+        'Total Operating Expense', 'Net Operating Income', 'Net Income',
+    ]
+    selected_kpi = request.GET.get('kpi', 'Total Operating Revenue')
+    if selected_kpi not in KPIS:
+        selected_kpi = 'Total Operating Revenue'
+
+    # ── Resolve managed_before cutoff (same logic as the page) ──
+    today = date.today()
+    mb_raw = (request.GET.get('managed_before') or '').strip()
+    managed_before = None
+    if mb_raw:
+        try:
+            y, m = mb_raw.split('-')
+            managed_before = date(int(y), int(m), 1)
+        except Exception:
+            managed_before = None
+    if managed_before is None:
+        managed_before = date(today.year, today.month, 1)
+
+    if managed_before.month == 1:
+        as_of_date = date(managed_before.year - 1, 12, 31)
+    else:
+        as_of_date = month_end(managed_before.year, managed_before.month - 1)
+
+    allowed_nums, allowed_names = _get_user_property_access(request)
+    active = get_active_properties_for_period(
+        as_of_date,
+        allowed_property_numbers=allowed_nums,
+        allowed_property_names=allowed_names,
+        exclude_livcor=True,
+        include_sold_after=False,
+    )
+    included_codes = [str(c) for c in active.code_list()]
+    if not included_codes:
+        return HttpResponse('No properties in scope.', status=400)
+
+    # ── Latest month with data ──
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT MAX(year*100 + month)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true AND account_name = %s
+              AND property_code = ANY(%s)
+        """, [selected_kpi, included_codes])
+        row = cur.fetchone()
+    latest_ym = row[0] if row and row[0] else None
+    if not latest_ym:
+        return HttpResponse('No data available for export.', status=400)
+    latest_year, latest_month = latest_ym // 100, latest_ym % 100
+
+    def _sub_month(y, m, k):
+        total = y * 12 + (m - 1) - k
+        return (total // 12, (total % 12) + 1)
+    months_13 = [_sub_month(latest_year, latest_month, k) for k in range(12, -1, -1)]
+    month_labels = [f"{_cal.month_abbr[m]}-{y}" for y, m in months_13]
+
+    # ── Per-property values for the selected KPI ──
+    prop_values = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT property_name, year, month, SUM(amount)
+            FROM web_ai.income_statement_actual
+            WHERE is_summary_line = true AND account_name = %s
+              AND (year*100 + month) BETWEEN %s AND %s
+              AND property_code = ANY(%s)
+            GROUP BY property_name, year, month
+        """, [selected_kpi, months_13[0][0]*100 + months_13[0][1], latest_ym, included_codes])
+        for pname, y, m, amt in cur.fetchall():
+            if not pname:
+                continue
+            pname = pname.strip()
+            prop_values.setdefault(pname, [0]*13)
+            idx = next((i for i, (yy, mm) in enumerate(months_13) if yy == y and mm == m), None)
+            if idx is not None:
+                prop_values[pname][idx] = float(amt or 0)
+
+    # ── Acquisition / management dates per property (acquisition_date, with
+    # management_date fallback). Italicized in the export when sourced from
+    # management_date so the user can tell it's a fallback.
+    prop_dates = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT community_name, MAX(acquisition_date), MAX(management_date)
+            FROM web_ai.vw_property_timeline
+            WHERE property_code = ANY(%s)
+            GROUP BY community_name
+        """, [included_codes])
+        for cname, acq, mgmt in cur.fetchall():
+            if not cname:
+                continue
+            prop_dates[cname.strip()] = {
+                'display_date': acq or mgmt,
+                'date_source':  'acquisition' if acq else ('management' if mgmt else None),
+            }
+
+    # ── Build workbook ──
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'By Property'[:31]
+
+    hdr_font = Font(bold=True, color='FFFFFF', size=11)
+    hdr_fill = PatternFill('solid', fgColor='1F6B75')
+    lbl_font = Font(bold=True)
+    total_fill = PatternFill('solid', fgColor='D9EFF0')
+    total_font = Font(bold=True)
+    center = Alignment(horizontal='center')
+    right_align = Alignment(horizontal='right')
+
+    # Title row
+    ws.cell(row=1, column=1, value=f"Investor KPIs — {selected_kpi} (Rolling 13 Months)").font = Font(bold=True, size=14)
+    mb_label = f"{_cal.month_name[managed_before.month]} {managed_before.year}"
+    ws.cell(row=2, column=1, value=f"Properties managed before {mb_label} — {len(prop_values)} communities").font = Font(size=10, italic=True)
+    ws.cell(row=3, column=1, value="Acquired = acquisition date (italicized values are management start dates — no acquisition date on file).").font = Font(size=9, italic=True, color='64748B')
+
+    # Header row — Property | Acquired | <13 months desc> | 13-Mo Total
+    header_row = 4
+    month_labels_desc = list(reversed(month_labels))
+    headers = ['Property', 'Acquired'] + month_labels_desc + ['13-Mo Total']
+    for col_idx, h in enumerate(headers, 1):
+        c = ws.cell(row=header_row, column=col_idx, value=h)
+        c.font = hdr_font
+        c.fill = hdr_fill
+        c.alignment = center if col_idx <= 2 else right_align
+
+    # Data rows
+    row_idx = header_row + 1
+    column_totals = [0.0] * 13
+    grand_total = 0.0
+    mgmt_italic_font = Font(italic=True)
+    for pname in sorted(prop_values.keys()):
+        vals = prop_values[pname]
+        prop_total = sum(vals)
+        if prop_total == 0:
+            continue
+        vals_desc = list(reversed(vals))
+        ws.cell(row=row_idx, column=1, value=pname).font = lbl_font
+
+        d = prop_dates.get(pname, {})
+        date_cell = ws.cell(row=row_idx, column=2, value=d.get('display_date'))
+        date_cell.number_format = 'mmm dd, yyyy'
+        date_cell.alignment = Alignment(horizontal='left')
+        if d.get('date_source') == 'management':
+            date_cell.font = mgmt_italic_font
+
+        for i, v in enumerate(vals_desc):
+            cell = ws.cell(row=row_idx, column=3 + i, value=v if v else None)
+            cell.number_format = '"$"#,##0'
+            column_totals[i] += v
+        total_cell = ws.cell(row=row_idx, column=3 + 13, value=prop_total)
+        total_cell.number_format = '"$"#,##0'
+        total_cell.font = lbl_font
+        grand_total += prop_total
+        row_idx += 1
+
+    # Totals footer
+    tot_row = row_idx
+    c = ws.cell(row=tot_row, column=1, value='Total')
+    c.font = total_font
+    c.fill = total_fill
+    # Column 2 (Acquired) is left blank in the totals row but still receives the fill
+    blank_acq = ws.cell(row=tot_row, column=2, value=None)
+    blank_acq.fill = total_fill
+    for i, v in enumerate(column_totals):
+        cell = ws.cell(row=tot_row, column=3 + i, value=v if v else None)
+        cell.number_format = '"$"#,##0'
+        cell.font = total_font
+        cell.fill = total_fill
+    gt_cell = ws.cell(row=tot_row, column=3 + 13, value=grand_total)
+    gt_cell.number_format = '"$"#,##0'
+    gt_cell.font = total_font
+    gt_cell.fill = total_fill
+
+    # Column widths
+    ws.column_dimensions[get_column_letter(1)].width = 38   # Property
+    ws.column_dimensions[get_column_letter(2)].width = 14   # Acquired
+    for i in range(3, 17):                                  # 13 months + 13-Mo Total
+        ws.column_dimensions[get_column_letter(i)].width = 14
+
+    # Freeze header rows + Property and Acquired columns
+    ws.freeze_panes = 'C5'
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    from django.utils import timezone as _tz
+    timestamp = _tz.now().strftime('%Y%m%d_%H%M%S')
+    kpi_slug = selected_kpi.lower().replace(' ', '_').replace('/', '_')
+    filename = f"investor_kpis_{kpi_slug}_{timestamp}.xlsx"
+
+    response = HttpResponse(
+        buf.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+@login_required
+def revenue_management_page(request):
+	"""Revenue Management page — effective rent vs market rent, occupancy, and revenue KPIs."""
+	import json as _json
+	from django.db.models import Max, Avg, Sum, F, FloatField, ExpressionWrapper
+
+	_apply_sso_context({}, request)
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+
+	# Latest snapshot date
+	snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
+
+	qs = OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
+	if allowed_property_numbers:
+		qs = qs.filter(property_number__in=allowed_property_numbers)
+	elif allowed_property_names:
+		qs = qs.filter(property_name__in=allowed_property_names)
+
+	# Filter params
+	selected_investor = request.GET.get('investor', '')
+	selected_rm = request.GET.get('regional_manager', '')
+	selected_community = request.GET.get('community', '')
+
+	if selected_investor:
+		qs = qs.filter(investor=selected_investor)
+	if selected_rm:
+		qs = qs.filter(regional_area_manager=selected_rm)
+	if selected_community:
+		qs = qs.filter(property_name__icontains=selected_community)
+
+	# Portfolio KPIs
+	agg = qs.aggregate(
+		avg_eff_rent=Avg('effective_rent'),
+		avg_mkt_rent=Avg('market_rent'),
+		total_units=Sum('total_units'),
+		occupied_units=Sum('occupied_units'),
+	)
+	avg_eff  = round(agg['avg_eff_rent'] or 0, 0)
+	avg_mkt  = round(agg['avg_mkt_rent'] or 0, 0)
+	total_units   = agg['total_units'] or 0
+	occupied_units = agg['occupied_units'] or 0
+	occupancy_pct = round(occupied_units / total_units * 100, 1) if total_units else 0
+	rent_to_market = round(avg_eff / avg_mkt * 100, 1) if avg_mkt else 0
+	monthly_revenue = round(avg_eff * occupied_units / 1000, 0)  # $k
+
+	# Property-level table rows
+	rows = list(qs.values(
+		'property_name', 'total_units', 'occupied_units',
+		'effective_rent', 'market_rent', 'percentage_occupacy',
+		'avg_amount_per_sqft', 'regional_area_manager', 'investor',
+	).order_by('property_name'))
+	for r in rows:
+		eff  = float(r['effective_rent'] or 0)
+		mkt  = float(r['market_rent'] or 0)
+		r['effective_rent']    = round(eff, 0)
+		r['market_rent']       = round(mkt, 0)
+		r['variance']          = round(eff - mkt, 0)
+		r['variance_pct']      = round((eff - mkt) / mkt * 100, 1) if mkt else 0
+		r['percentage_occupacy'] = round(float(r['percentage_occupacy'] or 0), 1)
+		r['avg_amount_per_sqft'] = round(float(r['avg_amount_per_sqft'] or 0), 2)
+
+	# Trend chart: avg effective rent + avg market rent by month (last 24 snapshots)
+	trend_qs = OlympusLeaseTrendAnalysis.objects.values('snapshotdate').annotate(
+		avg_eff=Avg('effective_rent'),
+		avg_mkt=Avg('market_rent'),
+		avg_occ=Avg('percentage_occupacy'),
+	).order_by('-snapshotdate')[:24]
+	trend_data = sorted(trend_qs, key=lambda x: x['snapshotdate'])
+	chart_labels = [r['snapshotdate'].strftime('%b %y') for r in trend_data]
+	chart_eff    = [round(float(r['avg_eff'] or 0), 0) for r in trend_data]
+	chart_mkt    = [round(float(r['avg_mkt'] or 0), 0) for r in trend_data]
+	chart_occ    = [round(float(r['avg_occ'] or 0), 1) for r in trend_data]
+
+	# Filter options
+	investors = list(OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
+		.exclude(investor__isnull=True).exclude(investor='')
+		.values_list('investor', flat=True).distinct().order_by('investor'))
+	regional_managers = list(OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
+		.exclude(regional_area_manager__isnull=True).exclude(regional_area_manager='')
+		.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager'))
+
+	context = {
+		'page_title': 'Revenue Management',
+		'snap_date': snap_latest,
+		'avg_eff_rent': avg_eff,
+		'avg_mkt_rent': avg_mkt,
+		'rent_to_market': rent_to_market,
+		'occupancy_pct': occupancy_pct,
+		'monthly_revenue': monthly_revenue,
+		'total_units': total_units,
+		'occupied_units': occupied_units,
+		'rows': rows,
+		'row_count': len(rows),
+		'chart_labels_json': _json.dumps(chart_labels),
+		'chart_eff_json': _json.dumps(chart_eff),
+		'chart_mkt_json': _json.dumps(chart_mkt),
+		'chart_occ_json': _json.dumps(chart_occ),
+		'investors': investors,
+		'regional_managers': regional_managers,
+		'selected_investor': selected_investor,
+		'selected_rm': selected_rm,
+		'selected_community': selected_community,
+		'sso_profile': getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/revenue_management.html', context)
+
+
+@login_required
+def mmr_page(request):
+	"""Monday Management Report – prior Monday through Sunday data."""
+	from dateutil.relativedelta import relativedelta
+
+	today = date.today()
+	# Prior week: Monday through Sunday
+	# weekday(): Monday=0, Sunday=6
+	days_since_monday = today.weekday()  # days since last Monday (could be 0 if today is Monday)
+	if days_since_monday == 0:
+		# Today is Monday – show the Monday-Sunday that ended yesterday
+		week_end = today - timedelta(days=1)   # last Sunday
+	else:
+		week_end = today - timedelta(days=today.weekday() + 1)  # prior Sunday
+	week_start = week_end - timedelta(days=6)  # Monday of that week
+
+	# Month keys for renewals
+	base_month = date(today.year, today.month, 1)
+	month0 = base_month
+	month1 = base_month + relativedelta(months=1)
+	month2 = base_month + relativedelta(months=2)
+
+	# Latest snapshot date
+	snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(Max('snapshotdate'))['snapshotdate__max']
+
+	# Filter support
+	selected_rm = (request.GET.get('regional_manager') or '').strip()
+	selected_community = (request.GET.get('community') or '').strip()
+
+	qs = OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
+	if selected_rm:
+		qs = qs.filter(regional_area_manager=selected_rm)
+	if selected_community:
+		qs = qs.filter(property_name__icontains=selected_community)
+
+	props = list(qs.values(
+		'property_name', 'property_number', 'business_manager', 'regional_area_manager',
+		'total_units', 'occupied_units', 'percentage_occupacy',
+		'effective_rent', 'market_rent', 'avg_amount_per_sqft',
+		'total_move_ins', 'total_move_outs', 'ntv', 'mtm',
+		'visit', 'applications', 'cancelled', 'denied',
+		'vacant_pre_leased', 'occupied_pre_leased',
+		'current_month_expiring', 'next_month_expiring', 'month_after_next_expiring',
+	).order_by('property_name'))
+
+	# Delinquency buckets by property
+	# PostgreSQL money type requires a two-step cast (money->numeric) so use raw SQL
+	delinq_map = {}
+	with connection.cursor() as _cur:
+		_cur.execute("""
+			SELECT
+				community_name,
+				SUM("0-30 Days"::numeric)      AS d_0_30,
+				SUM("30-60 Days"::numeric)     AS d_30_60,
+				SUM("60-90 Days"::numeric)     AS d_60_90,
+				SUM("90 plus days"::numeric)   AS d_90_plus,
+				SUM(total_delinquent::numeric) AS total_delinquent
+			FROM "web_ai"."delinquency_drill_through"
+			WHERE community_name IS NOT NULL
+			GROUP BY community_name
+		""")
+		_cols = [c.name for c in _cur.description]
+		for _row in _cur.fetchall():
+			_r = dict(zip(_cols, _row))
+			delinq_map[_r['community_name']] = _r
+
+	# Build per-property rows
+	rows = []
+	for p in props:
+		prop_name = p['property_name'] or ''
+		dq = delinq_map.get(prop_name, {})
+		total = p['total_units'] or 0
+		occupied = p['occupied_units'] or 0
+		occ = round(float(p['percentage_occupacy'] or 0), 1)
+		eff_rent = round(float(p['effective_rent'] or 0), 0)
+		mkt_rent = round(float(p['market_rent'] or 0), 0)
+		psf = round(float(p['avg_amount_per_sqft'] or 0), 2)
+		gross_rent = round(eff_rent * occupied, 0)
+		visits = p['visit'] or 0
+		apps = p['applications'] or 0
+		net_leases = (p['vacant_pre_leased'] or 0) + (p['occupied_pre_leased'] or 0)
+		closing_ratio = round(apps / visits * 100, 0) if visits > 0 else 0
+		rows.append({
+			'property_name': prop_name,
+			'business_manager': p['business_manager'] or '—',
+			'regional_area_manager': p['regional_area_manager'] or '—',
+			'total_units': total,
+			'occupancy_pct': occ,
+			'occupied_units': occupied,
+			'eff_rent': eff_rent,
+			'mkt_rent': mkt_rent,
+			'gross_rent_psf': psf,
+			'gross_rent': gross_rent,
+			'move_ins': p['total_move_ins'] or 0,
+			'move_outs': p['total_move_outs'] or 0,
+			'ntv': p['ntv'] or 0,
+			'mtm': p['mtm'] or 0,
+			'visits': visits,
+			'applications': apps,
+			'cancelled': p['cancelled'] or 0,
+			'denied': p['denied'] or 0,
+			'net_leases': net_leases,
+			'closing_ratio': int(closing_ratio),
+			'curr_month_exp': p['current_month_expiring'] or 0,
+			'next_month_exp': p['next_month_expiring'] or 0,
+			'month2_exp': p['month_after_next_expiring'] or 0,
+			'delinq_0_30': round(float(dq.get('d_0_30') or 0), 0),
+			'delinq_30_60': round(float(dq.get('d_30_60') or 0), 0),
+			'delinq_60_90': round(float(dq.get('d_60_90') or 0), 0),
+			'delinq_90_plus': round(float(dq.get('d_90_plus') or 0), 0),
+			'total_delinquent': round(float(dq.get('total_delinquent') or 0), 0),
+		})
+
+	# Portfolio totals / averages
+	n = len(rows)
+	avg_occ = round(sum(r['occupancy_pct'] for r in rows) / n, 1) if n else 0
+	port_total_units = sum(r['total_units'] for r in rows)
+	port_move_ins = sum(r['move_ins'] for r in rows)
+	port_move_outs = sum(r['move_outs'] for r in rows)
+	port_ntv = sum(r['ntv'] for r in rows)
+	port_delinquent = round(sum(r['total_delinquent'] for r in rows), 0)
+	port_curr_exp = sum(r['curr_month_exp'] for r in rows)
+	port_next_exp = sum(r['next_month_exp'] for r in rows)
+	port_m2_exp = sum(r['month2_exp'] for r in rows)
+
+	regional_managers = list(OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
+		.exclude(regional_area_manager__isnull=True).exclude(regional_area_manager='')
+		.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager'))
+
+	context = {
+		'page_title': 'Monday Management Report',
+		'week_start': week_start,
+		'week_end': week_end,
+		'snap_date': snap_latest,
+		'rows': rows,
+		'row_count': n,
+		'avg_occ': avg_occ,
+		'port_total_units': port_total_units,
+		'port_move_ins': port_move_ins,
+		'port_move_outs': port_move_outs,
+		'port_ntv': port_ntv,
+		'port_delinquent': port_delinquent,
+		'port_curr_exp': port_curr_exp,
+		'port_next_exp': port_next_exp,
+		'port_m2_exp': port_m2_exp,
+		'month0_label': month0.strftime('%b %Y'),
+		'month1_label': month1.strftime('%b %Y'),
+		'month2_label': month2.strftime('%b %Y'),
+		'regional_managers': regional_managers,
+		'selected_rm': selected_rm,
+		'selected_community': selected_community,
+		'sso_profile': getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/mmr.html', context)
+
+
+
+@login_required
+def ops_page(request):
+	"""OPS Property Audit dashboard – reads from OpsPropertyAudit (populated by import_ops_audit)."""
+	import json as _json
+	from dateutil.relativedelta import relativedelta
+	from dashboard.models import OpsPropertyAudit
+
+	# ── Filter params ─────────────────────────────────────────────────────────
+	view_mode        = request.GET.get('view', 'monthly')          # monthly | quarterly | yearly
+	selected_period  = (request.GET.get('period') or '').strip()   # e.g. "2026-02" or "2026-Q1" or "2026"
+	selected_property = (request.GET.get('property') or '').strip()
+
+	# ── Available periods ─────────────────────────────────────────────────────
+	all_periods = list(OpsPropertyAudit.objects.values_list('period', flat=True).distinct().order_by('period'))
+
+	if view_mode == 'yearly':
+		period_options = sorted({p.strftime('%Y') for p in all_periods}, reverse=True)
+		if not selected_period and period_options:
+			selected_period = period_options[0]
+	elif view_mode == 'quarterly':
+		period_options = sorted({f"{p.year}-Q{((p.month-1)//3)+1}" for p in all_periods}, reverse=True)
+		if not selected_period and period_options:
+			selected_period = period_options[0]
+	else:  # monthly
+		period_options = sorted({p.strftime('%Y-%m') for p in all_periods}, reverse=True)
+		if not selected_period and period_options:
+			selected_period = period_options[0]
+
+	# ── Build queryset for chosen period ──────────────────────────────────────
+	qs = OpsPropertyAudit.objects.all()
+	if selected_property:
+		qs = qs.filter(property_name__icontains=selected_property)
+
+	period_label = selected_period
+	if view_mode == 'monthly' and selected_period:
+		try:
+			y, m = selected_period.split('-')
+			from datetime import date as _date
+			month_date = _date(int(y), int(m), 1)
+			qs = qs.filter(period=month_date)
+			period_label = month_date.strftime('%B %Y')
+		except Exception:
+			pass
+	elif view_mode == 'quarterly' and selected_period:
+		try:
+			y, q = selected_period.split('-Q')
+			qn = int(q)
+			from datetime import date as _date
+			q_start = _date(int(y), (qn - 1) * 3 + 1, 1)
+			q_end   = _date(int(y), min(qn * 3, 12), 1)
+			qs = qs.filter(period__gte=q_start, period__lte=q_end)
+			period_label = f"Q{qn} {y}"
+		except Exception:
+			pass
+	elif view_mode == 'yearly' and selected_period:
+		try:
+			qs = qs.filter(period__year=int(selected_period))
+			period_label = selected_period
+		except Exception:
+			pass
+
+	# ── Regional manager lookup – use only the single most recent snapshot date
+	# so we never surface stale/former RM assignments ──────────────────────────
+	latest_snapshot = (OlympusLeaseTrendAnalysis.objects
+		.aggregate(d=Max('snapshotdate'))['d'])
+	rm_lookup = {}
+	if latest_snapshot:
+		rm_rows = (OlympusLeaseTrendAnalysis.objects
+			.filter(snapshotdate=latest_snapshot)
+			.exclude(regional_area_manager__isnull=True)
+			.exclude(regional_area_manager='')
+			.values('property_name', 'regional_area_manager'))
+		for r in rm_rows:
+			rm_lookup[r['property_name']] = r['regional_area_manager']
+
+	# ── Aggregate per property ────────────────────────────────────────────────
+	prop_data = list(qs.values('property_name').annotate(
+		avg_online_pct      = Avg('online_invoice_pct'),
+		avg_paper_pct       = Avg('paper_invoice_pct'),
+		avg_rog             = Avg('rog_approval_cycle_time_avg'),
+		total_invoices      = Sum('invoices_on_order_count'),
+		total_orders_after  = Sum('orders_after_invoice_count'),
+		avg_orders_after_pct= Avg('orders_after_invoice_pct'),
+		total_old_30        = Sum('orders_older_30_days'),
+		months_count        = Count('period'),
+	).order_by('property_name'))
+
+	# ── Portfolio averages ────────────────────────────────────────────────────
+	port_agg = qs.aggregate(
+		avg_online   = Avg('online_invoice_pct'),
+		avg_paper    = Avg('paper_invoice_pct'),
+		avg_rog      = Avg('rog_approval_cycle_time_avg'),
+		avg_ord_pct  = Avg('orders_after_invoice_pct'),
+		total_old30  = Sum('orders_older_30_days'),
+	)
+	port_online  = round((port_agg['avg_online'] or 0) * 100, 1)
+	port_paper   = round((port_agg['avg_paper']  or 0) * 100, 1)
+	port_rog     = round(port_agg['avg_rog']  or 0, 2)
+	port_ord_pct = round((port_agg['avg_ord_pct'] or 0) * 100, 1)
+	port_old30   = port_agg['total_old30'] or 0
+
+	# ── Trend chart: monthly averages across all time ─────────────────────────
+	trend_qs = OpsPropertyAudit.objects.values('period').annotate(
+		avg_online = Avg('online_invoice_pct'),
+		avg_rog    = Avg('rog_approval_cycle_time_avg'),
+		avg_ord    = Avg('orders_after_invoice_pct'),
+		tot_old30  = Sum('orders_older_30_days'),
+	).order_by('period')
+	if selected_property:
+		trend_qs = trend_qs.filter(property_name__icontains=selected_property)
+
+	trend_labels  = [r['period'].strftime('%b %Y') for r in trend_qs]
+	trend_online  = [round((r['avg_online'] or 0) * 100, 1) for r in trend_qs]
+	trend_rog     = [round(r['avg_rog'] or 0, 2) for r in trend_qs]
+	trend_old30   = [r['tot_old30'] or 0 for r in trend_qs]
+
+	# ── Build display rows ────────────────────────────────────────────────────
+	rows = []
+	for p in prop_data:
+		online_pct = round((p['avg_online_pct'] or 0) * 100, 1)
+		paper_pct  = round((p['avg_paper_pct']  or 0) * 100, 1)
+		rog        = round(p['avg_rog'] or 0, 2)
+		ord_pct    = round((p['avg_orders_after_pct'] or 0) * 100, 1)
+		old30      = p['total_old_30'] or 0
+		rows.append({
+			'property_name':     p['property_name'],
+			'regional_manager':  rm_lookup.get(p['property_name'], ''),
+			'months':            p['months_count'],
+			'online_pct':        online_pct,
+			'online_ok':         online_pct >= 90,
+			'paper_pct':         paper_pct,
+			'paper_ok':          paper_pct <= 10,
+			'rog':               rog,
+			'rog_ok':            rog <= 2,
+			'total_invoices':    p['total_invoices'] or 0,
+			'orders_after':      p['total_orders_after'] or 0,
+			'orders_after_pct':  ord_pct,
+			'orders_after_ok':   ord_pct <= 5,
+			'old_30':            old30,
+			'old_30_ok':         old30 == 0,
+		})
+
+	# ── Deduplicate by normalised name (keep row with more invoices / higher ROG)
+	_seen = {}
+	for r in rows:
+		key = r['property_name'].strip().lower()
+		if key not in _seen:
+			_seen[key] = r
+		else:
+			# prefer the row with actual data (more invoices, or non-zero ROG)
+			existing = _seen[key]
+			if r['total_invoices'] > existing['total_invoices'] or (existing['rog'] == 0 and r['rog'] > 0):
+				_seen[key] = r
+	rows = list(_seen.values())
+
+	n_meet_online  = sum(1 for r in rows if r['online_ok'])
+	n_meet_rog     = sum(1 for r in rows if r['rog_ok'])
+	n_meet_old30   = sum(1 for r in rows if r['old_30_ok'])
+	n_meet_ord_pct = sum(1 for r in rows if r['orders_after_ok'])
+
+	# ── ROG by Regional Manager ───────────────────────────────────────────────
+	from collections import defaultdict
+	rm_rog_map = defaultdict(list)
+	for r in rows:
+		rm = r['regional_manager'] or 'Unassigned'
+		rm_rog_map[rm].append(r['rog'])
+	rm_rog_data = sorted(
+		[{'rm': rm, 'avg_rog': round(sum(vals) / len(vals), 2)} for rm, vals in rm_rog_map.items()],
+		key=lambda x: x['avg_rog'], reverse=True,
+	)
+	rm_rog_labels = [d['rm'] for d in rm_rog_data]
+	rm_rog_values = [d['avg_rog'] for d in rm_rog_data]
+
+	context = {
+		'page_title': 'Ops',
+		'view_mode': view_mode,
+		'period_options': period_options,
+		'selected_period': selected_period,
+		'selected_property': selected_property,
+		'period_label': period_label,
+		'rows': rows,
+		'row_count': len(rows),
+		'port_online': port_online,
+		'port_paper': port_paper,
+		'port_rog': port_rog,
+		'port_ord_pct': port_ord_pct,
+		'port_old30': port_old30,
+		'n_meet_online': n_meet_online,
+		'n_meet_rog': n_meet_rog,
+		'n_meet_old30': n_meet_old30,
+		'n_meet_ord_pct': n_meet_ord_pct,
+		'trend_labels_json':  _json.dumps(trend_labels),
+		'trend_online_json':  _json.dumps(trend_online),
+		'trend_rog_json':     _json.dumps(trend_rog),
+		'trend_old30_json':   _json.dumps(trend_old30),
+		'rm_rog_labels_json': _json.dumps(rm_rog_labels),
+		'rm_rog_values_json': _json.dumps(rm_rog_values),
+		'sso_profile': getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/ops.html', context)
+
+
+def _quarter_first_month_key(qlabel):
+	"""Convert 'YYYY-QN' -> 'YYYY-MM' (first month of that quarter)."""
+	try:
+		yr, qn = qlabel.split('-Q')
+		return f"{int(yr)}-{((int(qn) - 1) * 3 + 1):02d}"
+	except Exception:
+		return qlabel
+
+
+@login_required
+def rental_income_page(request):
+	"""Monthly Rental Income Review – PIVOTS + Rental Income tabs.
+
+	Data source (DB-only, no file imports):
+	  • Actuals: web_ai.income_statement_actual (account codes GROSS_INCOME,
+	    4301 Vacancy Loss, 4310/30/32/33/35 Concessions, Total Rental Income
+	    summary line)
+	  • Budget: web_ai.budget_line_item (same schema + codes)
+	  • Market / city: web_ai.vw_property_source_of_truth
+	  • Per-month property scope: property_utils.get_active_properties_for_period()
+	    against vw_property_timeline (excludes BX/LivCor, disposed, dev)
+
+	Economic occupancy is computed per-property as:
+	    (gross_income + vacancy_loss + concessions) / gross_income * 100
+	where vacancy_loss and concessions are negative, so the numerator is
+	effective gross income.
+	"""
+	import json as _json
+	from types import SimpleNamespace
+	from datetime import date as _date
+	from dashboard.property_utils import get_active_properties_for_period, month_end
+
+	_CONCESSION_CODES = ('4310', '4330', '4332', '4333', '4335')
+
+	# ── All available periods (union of actuals + budget months) ──────────────
+	with connection.cursor() as _cur:
+		_cur.execute("""
+			SELECT DISTINCT year, month FROM web_ai.income_statement_actual
+			UNION
+			SELECT DISTINCT year, month FROM web_ai.budget_line_item
+			ORDER BY 1 DESC, 2 DESC
+		""")
+		all_periods = [_date(y, m, 1) for y, m in _cur.fetchall()]
+	period_options = list(dict.fromkeys(p.strftime('%Y-%m') for p in all_periods))
+
+	# Quarter options: "YYYY-QN" deduplicated, descending
+	quarter_options, _seen_q = [], set()
+	for p in all_periods:
+		key = f"{p.year}-Q{(p.month - 1) // 3 + 1}"
+		if key not in _seen_q:
+			_seen_q.add(key)
+			quarter_options.append(key)
+
+	# Year options: descending
+	year_options, _seen_y = [], set()
+	for p in all_periods:
+		if p.year not in _seen_y:
+			_seen_y.add(p.year)
+			year_options.append(p.year)
+
+	# ── View-by selector ──────────────────────────────────────────────────────
+	view_by = (request.GET.get('view_by') or 'month').strip()
+	selected_market = (request.GET.get('market') or '').strip()
+
+	# Default to the most recently FINALIZED month — i.e., the last period <=
+	# the end of the previous calendar month (current month is still in progress).
+	from datetime import date as _today_date
+	_today = _today_date.today()
+	if _today.month == 1:
+		_finalized_cutoff = _today_date(_today.year - 1, 12, 1)
+	else:
+		_finalized_cutoff = _today_date(_today.year, _today.month - 1, 1)
+	_default_period = next(
+		(p for p in period_options
+		 if p <= _finalized_cutoff.strftime('%Y-%m')),
+		period_options[0] if period_options else ''
+	)
+	_default_quarter = next(
+		(q for q in quarter_options
+		 if _quarter_first_month_key(q) <= _finalized_cutoff.strftime('%Y-%m')),
+		quarter_options[0] if quarter_options else ''
+	)
+	_default_year = next(
+		(y for y in year_options if y <= _finalized_cutoff.year),
+		year_options[0] if year_options else 0
+	)
+
+	selected_period_str = (request.GET.get('period') or _default_period).strip()
+	selected_quarter    = (request.GET.get('quarter') or _default_quarter).strip()
+	selected_year       = int(request.GET.get('year') or _default_year)
+
+	# Determine which monthly periods to include
+	if view_by == 'quarter' and selected_quarter:
+		try:
+			qyr, qn = selected_quarter.split('-Q')
+			qyr, qn = int(qyr), int(qn)
+			q_months = {1: [1,2,3], 2: [4,5,6], 3: [7,8,9], 4: [10,11,12]}[qn]
+			periods_in_range = [p for p in all_periods if p.year == qyr and p.month in q_months]
+			period_label = f"Q{qn} {qyr}"
+		except Exception:
+			periods_in_range = []
+			period_label = selected_quarter
+	elif view_by == 'year' and selected_year:
+		periods_in_range = [p for p in all_periods if p.year == selected_year]
+		period_label = str(selected_year)
+	else:
+		view_by = 'month'
+		period_date = None
+		period_label = selected_period_str
+		if selected_period_str:
+			try:
+				from datetime import date as _date
+				y, m = selected_period_str.split('-')
+				period_date = _date(int(y), int(m), 1)
+				period_label = f"{calendar.month_name[int(m)]} {y}"
+			except Exception:
+				pass
+		periods_in_range = [period_date] if period_date else []
+
+	# ── Build per-period active property scope (excludes BX/LivCor, disposed) ─
+	_active_by_period = {}   # period_date -> set(int property_codes)
+	_market_by_code   = {}   # int property_code -> city
+	for p in periods_in_range:
+		if not p:
+			continue
+		as_of = month_end(p.year, p.month)
+		_active = get_active_properties_for_period(
+			as_of, exclude_livcor=True, include_sold_after=True,
+		)
+		_active_by_period[p] = set(_active.code_list())
+		# Keep city lookup consistent (names come back with the set)
+		for code, city in getattr(_active, 'states', {}).items():
+			pass  # (states is US state, not city — city lookup below)
+
+	# Batch lookup: code -> community_name, city, state (fallback) from SOT
+	_all_codes = {c for codes in _active_by_period.values() for c in codes}
+	_name_by_code     = {}
+	_city_state_by_code = {}  # SOT "City, ST" — fallback if no PMS match
+	_submarket_by_code = {}
+	if _all_codes:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT property_code, city, state, community_name FROM web_ai.vw_property_source_of_truth "
+				"WHERE property_code = ANY(%s)",
+				[list(_all_codes)],
+			)
+			for pc, city, state, cname in _cur.fetchall():
+				city = (city or '').strip()
+				state = (state or '').strip()
+				_city_state_by_code[pc] = f"{city}, {state}" if city and state else city
+				_name_by_code[pc] = (cname or '').strip()
+
+	# Pull Market / Submarket from property_market_submarket (Comp Averages
+	# source, interim until RealPage scraper lands). Lookup by community_name.
+	import re as _re
+	def _norm_pms(s):
+		return _re.sub(r'[^a-z0-9]', '', (s or '').lower())
+	_pms_by_norm_name = {}
+	with connection.cursor() as _cur:
+		_cur.execute("SELECT asset_name, market, submarket FROM web_ai.property_market_submarket")
+		for an, mk, sm in _cur.fetchall():
+			_pms_by_norm_name[_norm_pms(an)] = ((mk or '').strip(), (sm or '').strip())
+
+	# Compose final market per property:
+	#   1. PMS market (if present, non-empty, non-'#N/A')
+	#   2. SOT "City, ST" (fallback)
+	#   3. empty
+	for pc, cname in _name_by_code.items():
+		mk, sm = _pms_by_norm_name.get(_norm_pms(cname), ('', ''))
+		if not mk or mk.upper() == '#N/A':
+			mk = _city_state_by_code.get(pc, '')
+		_market_by_code[pc] = mk
+		_submarket_by_code[pc] = sm
+
+	# ── Query actuals + budget aggregates per property per period ─────────────
+	# Single SQL pass: for each (code, year, month) return gross/vacancy/
+	# concession/total-rental amounts from actuals and budget separately.
+	def _ym(d):
+		return d.year * 100 + d.month
+
+	ym_list = [_ym(p) for p in periods_in_range if p]
+	all_prop_rows = []
+	if ym_list and _all_codes:
+		_sql = """
+			WITH periods AS (
+				SELECT unnest(%s::int[]) AS ym
+			),
+			codes AS (
+				SELECT unnest(%s::int[]) AS pcode
+			),
+			actuals AS (
+				SELECT
+					(year*100 + month) AS ym,
+					(property_code)::int AS pcode,
+					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
+					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
+					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
+					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
+						AS total_rental
+				FROM web_ai.income_statement_actual
+				WHERE property_code ~ '^[0-9]+$'
+				  AND (year*100 + month) IN (SELECT ym FROM periods)
+				  AND (property_code)::int IN (SELECT pcode FROM codes)
+				GROUP BY year, month, property_code
+			),
+			budget AS (
+				SELECT
+					(year*100 + month) AS ym,
+					(property_code)::int AS pcode,
+					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
+					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
+					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
+					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
+						AS total_rental
+				FROM web_ai.budget_line_item
+				WHERE property_code ~ '^[0-9]+$'
+				  AND (year*100 + month) IN (SELECT ym FROM periods)
+				  AND (property_code)::int IN (SELECT pcode FROM codes)
+				GROUP BY year, month, property_code
+			)
+			SELECT
+				COALESCE(a.ym, b.ym) AS ym,
+				COALESCE(a.pcode, b.pcode) AS pcode,
+				a.gross, a.vacancy, a.concession, a.total_rental,
+				b.gross, b.vacancy, b.concession, b.total_rental
+			FROM actuals a FULL OUTER JOIN budget b USING (ym, pcode)
+		"""
+		_params = [
+			ym_list, list(_all_codes),
+			list(_CONCESSION_CODES), list(_CONCESSION_CODES),
+		]
+		with connection.cursor() as _cur:
+			_cur.execute(_sql, _params)
+			for ym, pcode, a_g, a_v, a_c, a_t, b_g, b_v, b_c, b_t in _cur.fetchall():
+				yr, mo = divmod(ym, 100)
+				period = _date(yr, mo, 1)
+				# Per-period SOT filter (code must be active that month)
+				if pcode not in _active_by_period.get(period, set()):
+					continue
+				a_g = float(a_g or 0); a_v = float(a_v or 0)
+				a_c = float(a_c or 0); a_t = float(a_t or 0)
+				b_g = float(b_g or 0); b_v = float(b_v or 0)
+				b_c = float(b_c or 0); b_t = float(b_t or 0)
+				# Drop properties with no budget at all for this period (gross
+				# and total rental budget both zero = unbudgeted / not on plan).
+				if b_g == 0 and b_t == 0:
+					continue
+				# Economic occupancy (actuals): (gross + vacancy + concession) / gross * 100
+				# vacancy and concession are negative, so the numerator is effective gross
+				if a_g:
+					econ = round((a_g + a_v + a_c) / a_g * 100, 1)
+				else:
+					econ = None
+				all_prop_rows.append(SimpleNamespace(
+					period              = period,
+					asset_name          = _name_by_code.get(pcode, str(pcode)),
+					property_number     = pcode,
+					market              = _market_by_code.get(pcode, '') or '',
+					submarket           = _submarket_by_code.get(pcode, '') or '',
+					gross_income_actual = a_g,
+					gross_income_budget = b_g,
+					vacancy_actual      = a_v,
+					vacancy_budget      = b_v,
+					concession_actual   = a_c,
+					concession_budget   = b_c,
+					total_rental_actual = a_t,
+					total_rental_budget = b_t,
+					economic_occupancy  = econ,
+				))
+
+	# ── Helper ─────────────────────────────────────────────────────────────────
+	def _pct(delta, budget):
+		try:
+			return round(delta / budget * 100, 2) if budget else None
+		except Exception:
+			return None
+
+	# ── Aggregate pivot rows (market level) ───────────────────────────────────
+	pivot_agg = {}
+	for r in all_prop_rows:
+		m = r.market or ''
+		if not m:
+			continue
+		if m not in pivot_agg:
+			pivot_agg[m] = dict(gross_actual=0, gross_budget=0,
+				vacancy_actual=0, vacancy_budget=0,
+				concession_actual=0, concession_budget=0,
+				total_actual=0, total_budget=0)
+		d = pivot_agg[m]
+		d['gross_actual']      += r.gross_income_actual or 0
+		d['gross_budget']      += r.gross_income_budget or 0
+		d['vacancy_actual']    += r.vacancy_actual or 0
+		d['vacancy_budget']    += r.vacancy_budget or 0
+		d['concession_actual'] += r.concession_actual or 0
+		d['concession_budget'] += r.concession_budget or 0
+		d['total_actual']      += r.total_rental_actual or 0
+		d['total_budget']      += r.total_rental_budget or 0
+
+	pivot_rows = sorted([
+		SimpleNamespace(
+			market=m,
+			gross_income_actual=d['gross_actual'],
+			gross_income_budget=d['gross_budget'],
+			gross_income_delta=d['gross_actual'] - d['gross_budget'],
+			gross_income_pct_delta=_pct(d['gross_actual'] - d['gross_budget'], d['gross_budget']),
+			vacancy_actual=d['vacancy_actual'],
+			vacancy_budget=d['vacancy_budget'],
+			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			concession_actual=d['concession_actual'],
+			concession_budget=d['concession_budget'],
+			concession_delta=d['concession_actual'] - d['concession_budget'],
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			total_rental_actual=d['total_actual'],
+			total_rental_budget=d['total_budget'],
+			total_rental_delta=d['total_actual'] - d['total_budget'],
+			total_rental_pct_delta=_pct(d['total_actual'] - d['total_budget'], d['total_budget']),
+		)
+		for m, d in pivot_agg.items()
+	], key=lambda r: r.market)
+
+	# ── Aggregate property rows ────────────────────────────────────────────────
+	prop_agg = {}
+	prop_mkt  = {}
+	prop_sub  = {}
+	econ_sum  = {}
+	econ_cnt  = {}
+	for r in all_prop_rows:
+		key = r.asset_name
+		prop_mkt[key] = r.market or ''
+		prop_sub[key] = getattr(r, 'submarket', '') or ''
+		if key not in prop_agg:
+			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
+				vacancy_actual=0, vacancy_budget=0,
+				concession_actual=0, concession_budget=0,
+				total_actual=0, total_budget=0)
+			econ_sum[key] = 0
+			econ_cnt[key] = 0
+		d = prop_agg[key]
+		d['gross_actual']      += r.gross_income_actual or 0
+		d['gross_budget']      += r.gross_income_budget or 0
+		d['vacancy_actual']    += r.vacancy_actual or 0
+		d['vacancy_budget']    += r.vacancy_budget or 0
+		d['concession_actual'] += r.concession_actual or 0
+		d['concession_budget'] += r.concession_budget or 0
+		d['total_actual']      += r.total_rental_actual or 0
+		d['total_budget']      += r.total_rental_budget or 0
+		if r.economic_occupancy is not None:
+			econ_sum[key] += r.economic_occupancy
+			econ_cnt[key] += 1
+
+	all_prop_obj = sorted([
+		SimpleNamespace(
+			asset_name=key,
+			market=prop_mkt[key],
+			submarket=prop_sub.get(key, ''),
+			gross_income_actual=d['gross_actual'],
+			gross_income_budget=d['gross_budget'],
+			gross_income_delta=d['gross_actual'] - d['gross_budget'],
+			gross_income_pct_delta=_pct(d['gross_actual'] - d['gross_budget'], d['gross_budget']),
+			vacancy_actual=d['vacancy_actual'],
+			vacancy_budget=d['vacancy_budget'],
+			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			concession_actual=d['concession_actual'],
+			concession_budget=d['concession_budget'],
+			concession_delta=d['concession_actual'] - d['concession_budget'],
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			total_rental_actual=d['total_actual'],
+			total_rental_budget=d['total_budget'],
+			total_rental_delta=d['total_actual'] - d['total_budget'],
+			total_rental_pct_delta=_pct(d['total_actual'] - d['total_budget'], d['total_budget']),
+			economic_occupancy=round(econ_sum[key] / econ_cnt[key], 1) if econ_cnt[key] else None,
+			status='',
+		)
+		for key, d in prop_agg.items()
+	], key=lambda r: (r.market, r.asset_name))
+
+	markets = sorted({r.market for r in all_prop_obj if r.market})
+	prop_rows = [r for r in all_prop_obj if not selected_market or r.market.lower() == selected_market.lower()]
+
+	# ── Portfolio totals ───────────────────────────────────────────────────────
+	def _sum(field):
+		return sum(getattr(r, field) or 0 for r in prop_rows)
+
+	port_gross_actual       = _sum('gross_income_actual')
+	port_gross_budget       = _sum('gross_income_budget')
+	port_gross_delta        = _sum('gross_income_delta')
+	port_vacancy_actual     = _sum('vacancy_actual')
+	port_concession_actual  = _sum('concession_actual')
+	port_total_actual       = _sum('total_rental_actual')
+	port_total_budget       = _sum('total_rental_budget')
+	port_total_delta        = _sum('total_rental_delta')
+
+	# ── Chart data ─────────────────────────────────────────────────────────────
+	market_prop_count = {}
+	for r in all_prop_rows:
+		m = r.market or ''
+		market_prop_count[m] = market_prop_count.get(m, 0) + 1
+
+	chart_labels = [r.market for r in pivot_rows]
+	chart_actual  = [round(r.total_rental_actual or 0) for r in pivot_rows]
+	chart_budget  = [round(r.total_rental_budget or 0) for r in pivot_rows]
+	chart_count   = [market_prop_count.get(r.market, 0) for r in pivot_rows]
+
+	# ── Status counts ──────────────────────────────────────────────────────────
+	n_red    = sum(1 for r in prop_rows if (getattr(r, 'status', '') or '').lower() == 'red')
+	n_yellow = sum(1 for r in prop_rows if (getattr(r, 'status', '') or '').lower() == 'yellow')
+	n_green  = len(prop_rows) - n_red - n_yellow
+
+	# ── Bottom 5 property performers by % delta ────────────────────────────────
+	def _bottom5(attr):
+		pairs = [(r.asset_name, round(getattr(r, attr) or 0, 2)) for r in all_prop_obj if getattr(r, attr) is not None]
+		pairs.sort(key=lambda x: x[1])
+		bottom = pairs[:5]
+		labels = [p[0] for p in bottom]
+		values = [p[1] for p in bottom]
+		colors = ['rgba(239,68,68,.8)' if v < 0 else 'rgba(16,185,129,.8)' for v in values]
+		return {'labels': labels, 'values': values, 'colors': colors}
+
+	b5_gross      = _bottom5('gross_income_pct_delta')
+	b5_vacancy    = _bottom5('vacancy_pct_delta')
+	b5_concession = _bottom5('concession_pct_delta')
+	b5_total      = _bottom5('total_rental_pct_delta')
+
+	context = {
+		'page_title':        'Monthly Rental Income',
+		'view_by':           view_by,
+		'period_options':    period_options,
+		'quarter_options':   quarter_options,
+		'year_options':      year_options,
+		'selected_period':   selected_period_str,
+		'selected_quarter':  selected_quarter,
+		'selected_year':     selected_year,
+		'selected_market':   selected_market,
+		'period_label':      period_label,
+		'pivot_rows':        pivot_rows,
+		'prop_rows':         prop_rows,
+		'prop_count':        len(prop_rows),
+		'markets':           markets,
+		'port_gross_actual':      round(port_gross_actual),
+		'port_gross_budget':      round(port_gross_budget),
+		'port_gross_delta':       round(port_gross_delta),
+		'port_vacancy_actual':    round(port_vacancy_actual),
+		'port_concession_actual': round(port_concession_actual),
+		'port_total_actual':      round(port_total_actual),
+		'port_total_budget':      round(port_total_budget),
+		'port_total_delta':       round(port_total_delta),
+		'n_red':    n_red,
+		'n_yellow': n_yellow,
+		'n_green':  n_green,
+		'chart_labels_json': _json.dumps(chart_labels),
+		'chart_actual_json': _json.dumps(chart_actual),
+		'chart_budget_json': _json.dumps(chart_budget),
+		'chart_count_json':  _json.dumps(chart_count),
+		'b5_gross_json':      _json.dumps(b5_gross),
+		'b5_vacancy_json':    _json.dumps(b5_vacancy),
+		'b5_concession_json': _json.dumps(b5_concession),
+		'b5_total_json':      _json.dumps(b5_total),
+		'sso_profile':     getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/rental_income.html', context)
+
+
+@login_required
+def private_rental_income_page(request):
+	"""Monthly Rental Income Review – Private Portfolio."""
+	import json as _json
+	from types import SimpleNamespace
+	from dashboard.models import PrivateRentalIncomeProperty
+
+	# ── All available periods ──────────────────────────────────────────────────
+	all_periods = sorted(
+		PrivateRentalIncomeProperty.objects.values_list('period', flat=True).distinct(),
+		reverse=True,
+	)
+	period_options = list(dict.fromkeys(p.strftime('%Y-%m') for p in all_periods))
+
+	quarter_options, _seen_q = [], set()
+	for p in all_periods:
+		key = f"{p.year}-Q{(p.month - 1) // 3 + 1}"
+		if key not in _seen_q:
+			_seen_q.add(key)
+			quarter_options.append(key)
+
+	year_options, _seen_y = [], set()
+	for p in all_periods:
+		if p.year not in _seen_y:
+			_seen_y.add(p.year)
+			year_options.append(p.year)
+
+	# ── View-by selector ──────────────────────────────────────────────────────
+	view_by = (request.GET.get('view_by') or 'month').strip()
+
+	selected_period_str = (request.GET.get('period') or (period_options[0] if period_options else '')).strip()
+	selected_quarter    = (request.GET.get('quarter') or (quarter_options[0] if quarter_options else '')).strip()
+	selected_year       = int(request.GET.get('year') or (year_options[0] if year_options else 0))
+
+	if view_by == 'quarter' and selected_quarter:
+		try:
+			qyr, qn = selected_quarter.split('-Q')
+			qyr, qn = int(qyr), int(qn)
+			q_months = {1: [1,2,3], 2: [4,5,6], 3: [7,8,9], 4: [10,11,12]}[qn]
+			periods_in_range = [p for p in all_periods if p.year == qyr and p.month in q_months]
+			period_label = f"Q{qn} {qyr}"
+		except Exception:
+			periods_in_range = []
+			period_label = selected_quarter
+	elif view_by == 'year' and selected_year:
+		periods_in_range = [p for p in all_periods if p.year == selected_year]
+		period_label = str(selected_year)
+	else:
+		view_by = 'month'
+		period_date = None
+		period_label = selected_period_str
+		if selected_period_str:
+			try:
+				from datetime import date as _date
+				y, m = selected_period_str.split('-')
+				period_date = _date(int(y), int(m), 1)
+				period_label = f"{calendar.month_name[int(m)]} {y}"
+			except Exception:
+				pass
+		periods_in_range = [period_date] if period_date else []
+
+	# ── Fetch all property rows for the selected range ─────────────────────────
+	all_prop_rows = list(
+		PrivateRentalIncomeProperty.objects.filter(period__in=periods_in_range)
+		if periods_in_range else PrivateRentalIncomeProperty.objects.none()
+	)
+
+	# ── Helper ─────────────────────────────────────────────────────────────────
+	def _pct(delta, budget):
+		try:
+			return round(delta / budget * 100, 2) if budget else None
+		except Exception:
+			return None
+
+	# ── Aggregate property rows ────────────────────────────────────────────────
+	prop_agg = {}
+	for r in all_prop_rows:
+		key = r.asset_name
+		if key not in prop_agg:
+			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
+				vacancy_actual=0, vacancy_budget=0,
+				concession_actual=0, concession_budget=0,
+				total_actual=0, total_budget=0)
+		d = prop_agg[key]
+		d['gross_actual']      += r.gross_income_actual or 0
+		d['gross_budget']      += r.gross_income_budget or 0
+		d['vacancy_actual']    += r.vacancy_actual or 0
+		d['vacancy_budget']    += r.vacancy_budget or 0
+		d['concession_actual'] += r.concession_actual or 0
+		d['concession_budget'] += r.concession_budget or 0
+		d['total_actual']      += r.total_rental_actual or 0
+		d['total_budget']      += r.total_rental_budget or 0
+
+	all_prop_obj = sorted([
+		SimpleNamespace(
+			asset_name=key,
+			gross_income_actual=d['gross_actual'],
+			gross_income_budget=d['gross_budget'],
+			gross_income_delta=d['gross_actual'] - d['gross_budget'],
+			gross_income_pct_delta=_pct(d['gross_actual'] - d['gross_budget'], d['gross_budget']),
+			vacancy_actual=d['vacancy_actual'],
+			vacancy_budget=d['vacancy_budget'],
+			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			concession_actual=d['concession_actual'],
+			concession_budget=d['concession_budget'],
+			concession_delta=d['concession_actual'] - d['concession_budget'],
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			total_rental_actual=d['total_actual'],
+			total_rental_budget=d['total_budget'],
+			total_rental_delta=d['total_actual'] - d['total_budget'],
+			total_rental_pct_delta=_pct(d['total_actual'] - d['total_budget'], d['total_budget']),
+		)
+		for key, d in prop_agg.items()
+	], key=lambda r: r.asset_name)
+
+	prop_rows = all_prop_obj
+
+	# ── Portfolio totals ───────────────────────────────────────────────────────
+	def _sum(field):
+		return sum(getattr(r, field) or 0 for r in prop_rows)
+
+	port_gross_actual       = _sum('gross_income_actual')
+	port_gross_budget       = _sum('gross_income_budget')
+	port_gross_delta        = _sum('gross_income_delta')
+	port_vacancy_actual     = _sum('vacancy_actual')
+	port_concession_actual  = _sum('concession_actual')
+	port_total_actual       = _sum('total_rental_actual')
+	port_total_budget       = _sum('total_rental_budget')
+	port_total_delta        = _sum('total_rental_delta')
+
+	# ── Chart data (top 20 properties by total rental delta, ascending) ───────
+	sorted_by_delta = sorted(all_prop_obj, key=lambda r: r.total_rental_delta)
+	chart_props = sorted_by_delta[:20]
+	chart_labels = [r.asset_name for r in chart_props]
+	chart_actual  = [round(r.total_rental_actual or 0) for r in chart_props]
+	chart_budget  = [round(r.total_rental_budget or 0) for r in chart_props]
+
+	# ── Bottom 5 property performers by % delta ────────────────────────────────
+	def _bottom5(attr):
+		pairs = [(r.asset_name, round(getattr(r, attr) or 0, 2)) for r in all_prop_obj if getattr(r, attr) is not None]
+		pairs.sort(key=lambda x: x[1])
+		bottom = pairs[:5]
+		labels = [p[0] for p in bottom]
+		values = [p[1] for p in bottom]
+		colors = ['rgba(239,68,68,.8)' if v < 0 else 'rgba(16,185,129,.8)' for v in values]
+		return {'labels': labels, 'values': values, 'colors': colors}
+
+	b5_gross      = _bottom5('gross_income_pct_delta')
+	b5_vacancy    = _bottom5('vacancy_pct_delta')
+	b5_concession = _bottom5('concession_pct_delta')
+	b5_total      = _bottom5('total_rental_pct_delta')
+
+	context = {
+		'page_title':        'Private Portfolio — Monthly Rental Income',
+		'view_by':           view_by,
+		'period_options':    period_options,
+		'quarter_options':   quarter_options,
+		'year_options':      year_options,
+		'selected_period':   selected_period_str,
+		'selected_quarter':  selected_quarter,
+		'selected_year':     selected_year,
+		'period_label':      period_label,
+		'prop_rows':         prop_rows,
+		'prop_count':        len(prop_rows),
+		'port_gross_actual':      round(port_gross_actual),
+		'port_gross_budget':      round(port_gross_budget),
+		'port_gross_delta':       round(port_gross_delta),
+		'port_vacancy_actual':    round(port_vacancy_actual),
+		'port_concession_actual': round(port_concession_actual),
+		'port_total_actual':      round(port_total_actual),
+		'port_total_budget':      round(port_total_budget),
+		'port_total_delta':       round(port_total_delta),
+		'chart_labels_json': _json.dumps(chart_labels),
+		'chart_actual_json': _json.dumps(chart_actual),
+		'chart_budget_json': _json.dumps(chart_budget),
+		'b5_gross_json':      _json.dumps(b5_gross),
+		'b5_vacancy_json':    _json.dumps(b5_vacancy),
+		'b5_concession_json': _json.dumps(b5_concession),
+		'b5_total_json':      _json.dumps(b5_total),
+		'sso_profile':     getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/private_rental_income.html', context)
+
+
+# ── MMR Boxscore (Private Portfolio) ──────────────────────────────────────────
+
+@login_required
+def mmr_boxscore_page(request):
+	"""MMR Boxscore — per-property view parsed from XLS files in Z:\\MMR\\PrivatePortfolio."""
+	import os
+	import xlrd as _xlrd
+	import glob as _glob
+	import re as _re
+	from datetime import datetime as _dt, date as _date
+
+	BOXSCORE_DIR = 'Z:/MMR/PrivatePortfolio'
+	# ── Discover properties with Boxscore files ──
+	box_files = sorted(_glob.glob(os.path.join(BOXSCORE_DIR, '*Boxscore*.xls')))
+	property_map = {}  # property_name -> boxscore_path
+	for fp in box_files:
+		base = os.path.basename(fp)
+		# Filename pattern: {id}_{PropertyName}_Boxscore_{num}.xls
+		m = _re.match(r'\d+_(.+?)_Boxscore_', base)
+		if m:
+			property_map[m.group(1)] = fp
+
+	property_names = sorted(property_map.keys())
+	selected = request.GET.get('property', property_names[0] if property_names else '')
+
+	data = {}
+	exp_months = []  # list of {'label': 'Mar-26', 'expirations': N, ...}
+
+	if selected and selected in property_map:
+		box_path = property_map[selected]
+		try:
+			wb = _xlrd.open_workbook(box_path)
+			ws = wb.sheet_by_index(0)
+
+			def _sv(r, c):
+				try:
+					v = ws.cell_value(r, c)
+					if isinstance(v, str):
+						v = v.strip().replace('(', '-').replace(')', '').replace(',', '')
+						if not v or v == '-':
+							return 0
+					return float(v)
+				except Exception:
+					return 0
+
+			# Date range from params row
+			params = str(ws.cell_value(8, 4)) if ws.nrows > 8 else ''
+			date_range = ''
+			dm = _re.search(r'Date Range:\s*(.+?)$', params)
+			if dm:
+				date_range = dm.group(1).strip()
+
+			snap_date = ''
+			sd = _re.search(r'As of\s+(\d{2}/\d{2}/\d{4})', str(ws.cell_value(5, 11)) if ws.nrows > 5 else '')
+			if sd:
+				snap_date = sd.group(1)
+
+			# Find key rows dynamically by label in col 0
+			def _find_row(label, start=0, end=None):
+				"""Return the first row where col 0 starts with label."""
+				for r in range(start, end or ws.nrows):
+					v = str(ws.cell_value(r, 0)).strip()
+					if v.startswith(label):
+						return r
+				return None
+
+			def _find_section_header(phrase, start=0):
+				"""Return the row that contains phrase anywhere in col 0."""
+				for r in range(start, ws.nrows):
+					v = str(ws.cell_value(r, 0)).strip()
+					if phrase in v:
+						return r
+				return None
+
+			# Property Totals
+			pt_row = _find_row('Property Totals') or 24
+			total_units = int(_sv(pt_row, 12))
+			total_occupied = int(_sv(pt_row, 45))
+			total_vacant = int(_sv(pt_row, 15))
+			occ_pct = round(_sv(pt_row, 91), 2)
+
+			# Leasing Totals
+			lt_row = _find_row('Totals:', pt_row + 1) or 56
+			move_ins = int(_sv(lt_row, 16))
+			move_outs = int(_sv(lt_row, 22))
+			signed_renewals = int(_sv(lt_row, 42))
+			gross_leases = int(_sv(lt_row, 71))
+			cancelled_denied = int(_sv(lt_row, 81))
+			net_leases = int(_sv(lt_row, 92))
+
+			# Count detail rows in a section (between header and next section)
+			def _count_detail(section_phrase, start=0):
+				hdr = _find_section_header(section_phrase, start)
+				if hdr is None:
+					return 0, hdr
+				cnt = 0
+				for r in range(hdr + 2, min(hdr + 40, ws.nrows)):
+					v = str(ws.cell_value(r, 0)).strip()
+					if not v or v == '-':
+						continue
+					if v == 'Unit':
+						continue
+					# Skip cancelled-notice annotations (‡ U+2021, ï, �, etc.)
+					if v[0] in '\u2021\u00ef\ufffd' or v.startswith('�'):
+						continue
+					if any(kw in v for kw in ['Lease', 'Move-In', 'Move-Out', 'Notice', 'Vacanc', '*']):
+						break
+					cnt += 1
+				return cnt, hdr
+
+			# If leasing totals row had blank move-ins, count detail rows
+			if move_ins == 0:
+				mi_new, _ = _count_detail('Move-Ins -  New Residents')
+				mi_xfer, _ = _count_detail('Move-Ins - Transferring Residents')
+				move_ins = mi_new + mi_xfer
+
+			if move_outs == 0:
+				mo_exit, _ = _count_detail('Move-Outs - Exiting Residents')
+				mo_xfer, _ = _count_detail('Move-Outs - Transferring Residents')
+				move_outs = mo_exit + mo_xfer
+
+			# Count cancelled and denied from detail sections
+			cancelled_count, _ = _count_detail('Cancelled')
+			denied_count, _ = _count_detail('Denied')
+
+			# Weekly NTV: count from the NTV detail section (notices tendered this week only)
+			ntv, _ = _count_detail('Notice to Vacate')
+
+			# If gross_leases is 0, count from detail sections
+			if gross_leases == 0:
+				gl_vacant, _ = _count_detail('Leases - New Residents - Vacant')
+				gl_prelease, _ = _count_detail('Leases - New Residents - Occupied')
+				gross_leases = gl_vacant + gl_prelease
+
+			if net_leases == 0 and gross_leases > 0:
+				net_leases = gross_leases - cancelled_count - denied_count
+
+			# Closing ratio
+			closing_ratio = 0
+			if gross_leases + cancelled_count + denied_count > 0:
+				closing_ratio = round(gross_leases / (gross_leases + cancelled_count + denied_count) * 100)
+
+			# Availability — find "Occupied On Notice:" row dynamically
+			on_notice = 0
+			on_row = _find_row('Occupied On Notice:')
+			if on_row is not None:
+				on_notice = int(_sv(on_row, 14))
+
+			# MTM from Summary by Floorplan (Lease Expiration file)
+			total_mtm = 0
+
+			data = {
+				'date_range': date_range,
+				'snap_date': snap_date,
+				'total_units': total_units,
+				'total_occupied': total_occupied,
+				'total_vacant': total_vacant,
+				'occ_pct': occ_pct,
+				'move_ins': move_ins,
+				'move_outs': move_outs,
+				'ntv': ntv,
+				'gross_leases': gross_leases,
+				'cancelled': cancelled_count,
+				'denied': denied_count,
+				'net_leases': net_leases,
+				'closing_ratio': closing_ratio,
+				'signed_renewals': signed_renewals,
+				'on_notice': on_notice,
+			}
+		except Exception as e:
+			data = {'error': str(e)}
+
+		# ── Parse Lease Expiration Renewal Detail for expiration months ──
+		exp_pattern = os.path.join(BOXSCORE_DIR, f'*{selected}*Lease Expiration Renewal Detail*.xls')
+		exp_files = _glob.glob(exp_pattern)
+		if exp_files:
+			try:
+				ewb = _xlrd.open_workbook(exp_files[0])
+
+				# Lease Expiration Detail sheet — group by month
+				if 'Lease Expiration Detail' in ewb.sheet_names():
+					ews = ewb.sheet_by_name('Lease Expiration Detail')
+					month_data = {}  # (year, month) -> {expirations, renewed, vacating, unknown}
+					for r in range(2, ews.nrows):
+						# Lease end date col 14
+						end_raw = str(ews.cell_value(r, 14)).strip()
+						decision = str(ews.cell_value(r, 15)).strip()
+						if not end_raw or end_raw == 'N/A':
+							continue
+						try:
+							end_dt = _dt.strptime(end_raw.split(' ')[0], '%m/%d/%Y')
+						except Exception:
+							continue
+						key = (end_dt.year, end_dt.month)
+						if key not in month_data:
+							month_data[key] = {'expirations': 0, 'renewals': 0, 'vacating': 0, 'unknown': 0, 'mtm': 0, 'pending': 0}
+						month_data[key]['expirations'] += 1
+						dec_lower = decision.lower()
+						if dec_lower == 'renewed':
+							month_data[key]['renewals'] += 1
+						elif dec_lower == 'vacating':
+							month_data[key]['vacating'] += 1
+						elif dec_lower == 'month to month':
+							month_data[key]['mtm'] += 1
+						else:
+							month_data[key]['unknown'] += 1
+
+					# Current month and next 2
+					today = _date.today()
+					for offset in range(3):
+						m = today.month + offset
+						y = today.year
+						if m > 12:
+							m -= 12
+							y += 1
+						key = (y, m)
+						md = month_data.get(key, {'expirations': 0, 'renewals': 0, 'vacating': 0, 'unknown': 0, 'mtm': 0, 'pending': 0})
+						label_dt = _date(y, m, 1)
+						closing = 0
+						decidable = md['expirations'] - md['unknown']
+						if decidable > 0:
+							closing = round(md['renewals'] / decidable * 100)
+						exp_months.append({
+							'label': label_dt.strftime('%b-%y'),
+							'month_year': label_dt.strftime('%B %Y'),
+							'expirations': md['expirations'],
+							'vacating': md['vacating'],
+							'renewals': md['renewals'],
+							'pending': md['pending'],
+							'undecided': md['unknown'],
+							'mtm': md['mtm'],
+							'closing_ratio': closing,
+						})
+
+				# MTM from Summary by Floorplan
+				if 'Summary by Floorplan' in ewb.sheet_names():
+					sws = ewb.sheet_by_name('Summary by Floorplan')
+					for r in range(2, sws.nrows):
+						v0 = str(sws.cell_value(r, 0)).strip()
+						if v0.lower() == 'total':
+							try:
+								total_mtm = int(float(sws.cell_value(r, 5)))
+							except Exception:
+								pass
+							break
+					data['total_mtm'] = total_mtm
+					if total_units > 0:
+						data['mtm_pct'] = round(total_mtm / total_units * 100)
+					else:
+						data['mtm_pct'] = 0
+			except Exception:
+				pass
+
+	# ── Build on-notice unit list from Lease Expiration Detail ──
+	on_notice_units = []
+	if selected and selected in property_map and exp_months:
+		exp_pattern2 = os.path.join(BOXSCORE_DIR, f'*{selected}*Lease Expiration Renewal Detail*.xls')
+		exp_files2 = _glob.glob(exp_pattern2)
+		if exp_files2:
+			try:
+				ewb2 = _xlrd.open_workbook(exp_files2[0])
+				if 'Lease Expiration Detail' in ewb2.sheet_names():
+					ews2 = ewb2.sheet_by_name('Lease Expiration Detail')
+					today = _date.today()
+					for r in range(2, ews2.nrows):
+						decision = str(ews2.cell_value(r, 15)).strip()
+						if decision != 'Vacating':
+							continue
+						unit = str(ews2.cell_value(r, 0)).strip()
+						fp = str(ews2.cell_value(r, 1)).strip()
+						name = str(ews2.cell_value(r, 2)).strip()
+						end_raw = str(ews2.cell_value(r, 14)).strip()
+						rent_raw = str(ews2.cell_value(r, 3)).strip()
+						try:
+							end_dt = _dt.strptime(end_raw.split(' ')[0], '%m/%d/%Y').date()
+						except Exception:
+							continue
+						# Only include future or recent (last 30 days) vacating
+						if end_dt >= today.replace(day=1):
+							on_notice_units.append({
+								'unit': unit,
+								'floor_plan': fp,
+								'name': name,
+								'lease_end': end_dt.strftime('%m/%d/%Y'),
+								'rent': rent_raw,
+							})
+					on_notice_units.sort(key=lambda x: x['lease_end'])
+			except Exception:
+				pass
+
+	# ── Delinquency from PostgreSQL (raw data) ──
+	delinq = {}
+	if selected:
+		try:
+			from django.db import connections
+
+			def _clean_num(expr):
+				"""SQL expression to strip $, commas, parens from currency strings before casting."""
+				return f"NULLIF(REGEXP_REPLACE({expr}::text, '[^0-9.\\\\-]', '', 'g'), '')::numeric"
+
+			with connections['default'].cursor() as cur:
+				# Find the most recent fiscal_as_of date for this property, then aggregate that period
+				sql = f"""
+					WITH latest AS (
+						SELECT "Fiscal As Of month Year"
+						FROM {DELINQUENCY_DRILL_VIEW}
+						WHERE property_name ILIKE %s
+						ORDER BY fiscal_as_of DESC
+						LIMIT 1
+					)
+					SELECT l."Fiscal As Of month Year",
+						   COALESCE(SUM({_clean_num('"0-30 Days"')}), 0) AS d030,
+						   COALESCE(SUM({_clean_num('"30-60 Days"')}), 0) AS d3060,
+						   COALESCE(SUM({_clean_num('"60-90 Days"')}), 0) AS d6090,
+						   COALESCE(SUM({_clean_num('"90 plus days"')}), 0) AS d90plus,
+						   SUM(CASE WHEN d.is_under_eviction IN ('Y', 'Yes') THEN 1 ELSE 0 END) AS eviction_count,
+						   COUNT(CASE WHEN {_clean_num('"30-60 Days"')} > 0
+										OR {_clean_num('"60-90 Days"')} > 0
+										OR {_clean_num('"90 plus days"')} > 0 THEN 1 END) AS units_31plus
+					FROM {DELINQUENCY_DRILL_VIEW} d
+					JOIN latest l ON d."Fiscal As Of month Year" = l."Fiscal As Of month Year"
+					WHERE d.property_name ILIKE %s
+					GROUP BY l."Fiscal As Of month Year"
+				"""
+				cur.execute(sql, [f'%{selected}%', f'%{selected}%'])
+				row = cur.fetchone()
+
+			if row:
+				period_raw = str(row[0] or '')
+				# Convert period from MMYYYY (e.g. '032026') to 'Mar-2026'
+				if len(period_raw) == 6 and period_raw.isdigit():
+					try:
+						period_label = _dt.strptime(period_raw, '%m%Y').strftime('%b-%Y')
+					except Exception:
+						period_label = period_raw
+				else:
+					period_label = period_raw
+
+				d030 = float(row[1] or 0)
+				d3060 = float(row[2] or 0)
+				d6090 = float(row[3] or 0)
+				d90plus = float(row[4] or 0)
+				total = d030 + d3060 + d6090 + d90plus
+				delinq = {
+					'period': period_label,
+					'd030': d030,
+					'd3060': d3060,
+					'd6090': d6090,
+					'd90plus': d90plus,
+					'total': total,
+					'd030_pct': round(d030 / total * 100) if total else 0,
+					'eviction_count': int(row[5] or 0),
+					'units_31plus': int(row[6] or 0),
+				}
+		except Exception as exc:
+			print(f'MMR Boxscore delinquency DB query failed: {exc}')
+			pass
+
+	context = {
+		'property_names': property_names,
+		'selected': selected,
+		'data': data,
+		'exp_months': exp_months,
+		'on_notice_units': on_notice_units,
+		'delinq': delinq,
+		'sso_profile':     getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/mmr_boxscore.html', context)
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Move-Out Reasons
+# ────────────────────────────────────────────────────────────────────────────
+@login_required
+def moveout_reasons_page(request):
+	import os, re, collections, xlrd, openpyxl, tempfile, shutil
+
+	SOURCE_FOLDER = (
+		'C:/Users/CharlotteRamirez/OneDrive - Olympus Property'
+		'/Reports/PowerBIReportsFile/Reports/ReasonForMoveOuts'
+	)
+	REFERENCE_FILE = (
+		'C:/Users/CharlotteRamirez/OneDrive - Olympus Property'
+		'/Reports/Archive/Old Reports/1 Reasons for Moveout2024.xlsm'
+	)
+	CATEGORIES = [
+		'Affordability', 'COVID', 'Dissatisfied', 'Employment',
+		'Familial Change', 'Health', 'Home Purchase', 'Location',
+		'Military', 'Other', 'Skip/Evict/ForcedMove', 'Transfer', 'Unknown',
+	]
+	EXTRA_MAPPINGS = {
+		'new build': 'Home Purchase', 'buy house': 'Home Purchase',
+		'immigration status change': 'Familial Change',
+		'need a bigger space (not willing to transfer)': 'Familial Change',
+		'moving in with partner/family': 'Familial Change',
+		'needs a 3 bedroom home': 'Familial Change',
+		'outgrown space': 'Familial Change',
+		'moving to senior living facility': 'Health',
+		'need ada housing': 'Health', 'resident passed away': 'Health',
+		'illness in family': 'Health',
+		'asked to move due to payment history': 'Skip/Evict/ForcedMove',
+		'non-payment and vacant unit/': 'Skip/Evict/ForcedMove',
+		'mutual due to non compliance of community policies': 'Skip/Evict/ForcedMove',
+		'forced eviction': 'Skip/Evict/ForcedMove', 'tos': 'Skip/Evict/ForcedMove',
+		'non-renewalof lease for housekeeping standards': 'Skip/Evict/ForcedMove',
+		'less expensive apartment': 'Affordability', 'pricing increase': 'Affordability',
+		'can no longer afford': 'Affordability', 'has become too expensive': 'Affordability',
+		'something more affordable': 'Affordability',
+		'pcs': 'Military', 'international military': 'Military',
+		'moving to dallas': 'Employment', 'moving out of town for work': 'Employment',
+		'no longer working in midland': 'Employment',
+		'no longer living in midland': 'Location',
+		'need to live in dallas county': 'Location',
+		'moving to a different city.': 'Location', 'moving to a new area': 'Location',
+		'something new': 'Other', 'lifestyle changes': 'Other',
+		'personal reason': 'Unknown', 'chose not to say': 'Unknown',
+		'peniding': 'Unknown', 'decided not to move': 'Unknown',
+	}
+	KEYWORD_RULES = [
+		(['transfer to sister site', 'sister to sister', 'transfer to 402',
+		  'transfer to 109', 'transfer to 3 bedroom', 'employee transfer to',
+		  'transferring to'], 'Transfer'),
+		(['military', 'pcs', 'deployment'], 'Military'),
+		(['bought', 'buy home', 'buy house', 'purchase home', 'purchasing home',
+		  'new build', 'new construction'], 'Home Purchase'),
+		(['afford', 'pricing', 'price increase', 'price too', 'rent increase',
+		  'rent too', 'cheaper', 'financial', 'money problem', 'lower rent',
+		  'cost too', 'expensive'], 'Affordability'),
+		(['evict', 'non-payment', 'forced move', 'skip', 'non-compliance',
+		  'housekeeping', 'lease violation'], 'Skip/Evict/ForcedMove'),
+		(['transfer'], 'Transfer'),
+		(['job', 'work', 'employ', 'career', 'relocat'], 'Employment'),
+		(['family', 'child', 'baby', 'pregnant', 'marriage', 'divorce',
+		  'roommate', 'partner', 'spouse'], 'Familial Change'),
+		(['health', 'illness', 'sick', 'medical', 'hospice', 'senior living',
+		  'ada', 'disability', 'passed away', 'deceased'], 'Health'),
+		(['covid', 'pandemic'], 'COVID'),
+		(['location', 'commute', 'closer to', 'farther from', 'city', 'state',
+		  'area', 'neighborhood'], 'Location'),
+	]
+
+	def infer_cat(reason):
+		key = reason.lower()
+		if key in EXTRA_MAPPINGS:
+			return EXTRA_MAPPINGS[key]
+		for kws, cat in KEYWORD_RULES:
+			if any(kw in key for kw in kws):
+				return cat
+		return 'Other'
+
+	# ── Build reason->category map from reference file ───────────────────────
+	reason_cat = {}
+	# Historical year data from reference: {category: {year: count}}
+	hist_cats = {cat: {'2023': 0, '2024': 0} for cat in CATEGORIES}
+	try:
+		tmp = os.path.join(tempfile.gettempdir(), 'moveout_ref.xlsm')
+		shutil.copy2(REFERENCE_FILE, tmp)
+		wb_ref = openpyxl.load_workbook(tmp, data_only=True, read_only=True)
+		ws_ref = wb_ref['Reasons']
+		rows_ref = list(ws_ref.iter_rows(values_only=True))
+
+		# Rows 3 (index 3) is the header: Category | None | 2022 | 2023 | 2024
+		# Rows 4-15 (index 4-15) are category data
+		for row in rows_ref[4:17]:
+			if row[0] and row[0] in CATEGORIES:
+				cat = row[0]
+				hist_cats[cat]['2023'] = int(row[3] or 0)
+				hist_cats[cat]['2024'] = int(row[4] or 0)
+
+		# Build reason->category mapping from detail rows (row 20+)
+		for i, row in enumerate(rows_ref):
+			if i < 20:
+				continue
+			r_val, c_val = row[0], row[1]
+			if r_val and c_val:
+				v = str(c_val).strip()
+				if v.lower() == 'covid':
+					v = 'COVID'
+				elif v.lower() in ('employment', 'other'):
+					v = v.title()
+				else:
+					v = v.title()
+				reason_cat[str(r_val).strip().lower()] = v
+	except Exception as e:
+		print(f'moveout_reasons: could not load reference file: {e}')
+
+	# ── Parse Former Residents XLS files (2024+ combined) ───────────────────
+	overall_reasons = collections.defaultdict(int)
+	by_prop = collections.OrderedDict()
+
+	try:
+		for fname in sorted(os.listdir(SOURCE_FOLDER)):
+			if not fname.lower().endswith('.xls'):
+				continue
+			path = os.path.join(SOURCE_FOLDER, fname)
+			wb = xlrd.open_workbook(path)
+			ws = wb.sheet_by_index(0)
+			param = ''
+			for r in range(ws.nrows):
+				v = str(ws.cell_value(r, 0)).strip()
+				if v.startswith('Parameters:'):
+					param = v
+					break
+			if 'Former Residents' not in param:
+				continue
+			header_row = None
+			for r in range(ws.nrows):
+				if str(ws.cell_value(r, 0)).strip() == 'Category':
+					header_row = r
+					break
+			if header_row is None:
+				continue
+			m = re.match(r'^\d+_(.*?)_Reasons for Move Outs_\d+\.xls$', fname, re.IGNORECASE)
+			prop_name = re.sub(r'^zHistorical-', '', m.group(1)).strip() if m else fname
+			if prop_name not in by_prop:
+				by_prop[prop_name] = collections.defaultdict(int)
+			for r in range(header_row + 1, ws.nrows):
+				col3 = str(ws.cell_value(r, 3)).strip()
+				col4 = ws.cell_value(r, 4)
+				if col3 and col3 not in ('Reason', 'Category') and col4 != '':
+					try:
+						cnt = int(float(col4))
+					except Exception:
+						cnt = 0
+					if cnt > 0:
+						overall_reasons[col3] += cnt
+						by_prop[prop_name][col3] += cnt
+	except Exception as e:
+		print(f'moveout_reasons: parse error: {e}')
+
+	def to_cat_counts(reason_dict):
+		cat_counts = collections.defaultdict(int)
+		for reason, cnt in reason_dict.items():
+			cat = reason_cat.get(reason.lower()) or infer_cat(reason)
+			cat_counts[cat] += cnt
+		ordered = [(c, cat_counts.get(c, 0)) for c in CATEGORIES]
+		total = sum(cat_counts.values())
+		return ordered, total
+
+	# Overall current-period cat counts
+	current_cats_ordered, current_total = to_cat_counts(overall_reasons)
+	current_cats = {c: v for c, v in current_cats_ordered}
+
+	# 2025-2026 YTD = current total minus 2024 reference total (per category)
+	ytd_cats = {
+		cat: max(0, current_cats.get(cat, 0) - hist_cats[cat]['2024'])
+		for cat in CATEGORIES
+	}
+
+	# Build year-by-year rows: [(cat, 2023, 2024, 2025_26_ytd, current_total)]
+	year_rows = []
+	for cat in CATEGORIES:
+		y2023   = hist_cats[cat]['2023']
+		y2024   = hist_cats[cat]['2024']
+		ytd     = ytd_cats[cat]
+		year_rows.append((cat, y2023, y2024, ytd))
+
+	totals_2023 = sum(hist_cats[c]['2023'] for c in CATEGORIES)
+	totals_2024 = sum(hist_cats[c]['2024'] for c in CATEGORIES)
+	totals_ytd  = sum(ytd_cats[c] for c in CATEGORIES)
+
+	# Per-property current period
+	props_data = {}
+	for prop, reasons in by_prop.items():
+		cats, tot = to_cat_counts(reasons)
+		props_data[prop] = {'cats': cats, 'total': tot}
+
+	selected_prop = request.GET.get('prop', '')
+	prop_names = sorted(by_prop.keys())
+
+	context = {
+		'categories':    CATEGORIES,
+		'year_rows':     year_rows,
+		'totals_2023':   totals_2023,
+		'totals_2024':   totals_2024,
+		'totals_ytd':    totals_ytd,
+		'hist_cats':     hist_cats,
+		'ytd_cats':      ytd_cats,
+		'current_total': current_total,
+		'props_data':    props_data,
+		'prop_names':    prop_names,
+		'selected_prop': selected_prop,
+		'sso_profile':     getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/moveout_reasons.html', context)
+
+
