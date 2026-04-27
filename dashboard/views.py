@@ -51002,13 +51002,39 @@ def investor_kpis_page(request):
     if selected_kpi not in kpi_names:
         selected_kpi = 'Total Rental Income'
 
+    # Acquisition / management dates per property (management_date is shown
+    # only when acquisition_date is NULL — same fallback rule used by
+    # property_utils.get_active_properties_for_period).
+    prop_dates = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT community_name, MAX(acquisition_date), MAX(management_date)
+            FROM web_ai.vw_property_timeline
+            WHERE property_code = ANY(%s)
+            GROUP BY community_name
+        """, [included_codes])
+        for cname, acq, mgmt in cur.fetchall():
+            if not cname:
+                continue
+            prop_dates[cname.strip()] = {
+                'display_date': acq or mgmt,
+                'date_source':  'acquisition' if acq else ('management' if mgmt else None),
+            }
+
     property_rows = []
     for pname in sorted(prop_data.keys()):
         vals = prop_data[pname].get(selected_kpi, [0]*13)
         total = sum(vals)
         if total == 0:
             continue
-        property_rows.append({'name': pname, 'values': vals, 'total': total})
+        d = prop_dates.get(pname, {})
+        property_rows.append({
+            'name':         pname,
+            'values':       vals,
+            'total':        total,
+            'display_date': d.get('display_date'),
+            'date_source':  d.get('date_source'),
+        })
 
     # KPI strip tiles show the most recent COMPLETE quarter totals
     latest_q_label = quarter_labels[0] if quarter_labels else ''
@@ -51139,6 +51165,25 @@ def investor_kpis_export(request):
             if idx is not None:
                 prop_values[pname][idx] = float(amt or 0)
 
+    # ── Acquisition / management dates per property (acquisition_date, with
+    # management_date fallback). Italicized in the export when sourced from
+    # management_date so the user can tell it's a fallback.
+    prop_dates = {}
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT community_name, MAX(acquisition_date), MAX(management_date)
+            FROM web_ai.vw_property_timeline
+            WHERE property_code = ANY(%s)
+            GROUP BY community_name
+        """, [included_codes])
+        for cname, acq, mgmt in cur.fetchall():
+            if not cname:
+                continue
+            prop_dates[cname.strip()] = {
+                'display_date': acq or mgmt,
+                'date_source':  'acquisition' if acq else ('management' if mgmt else None),
+            }
+
     # ── Build workbook ──
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -51156,21 +51201,23 @@ def investor_kpis_export(request):
     ws.cell(row=1, column=1, value=f"Investor KPIs — {selected_kpi} (Rolling 13 Months)").font = Font(bold=True, size=14)
     mb_label = f"{_cal.month_name[managed_before.month]} {managed_before.year}"
     ws.cell(row=2, column=1, value=f"Properties managed before {mb_label} — {len(prop_values)} communities").font = Font(size=10, italic=True)
+    ws.cell(row=3, column=1, value="Acquired = acquisition date (italicized values are management start dates — no acquisition date on file).").font = Font(size=9, italic=True, color='64748B')
 
-    # Header row — month order reversed so most-recent month is leftmost
+    # Header row — Property | Acquired | <13 months desc> | 13-Mo Total
     header_row = 4
     month_labels_desc = list(reversed(month_labels))
-    headers = ['Property'] + month_labels_desc + ['13-Mo Total']
+    headers = ['Property', 'Acquired'] + month_labels_desc + ['13-Mo Total']
     for col_idx, h in enumerate(headers, 1):
         c = ws.cell(row=header_row, column=col_idx, value=h)
         c.font = hdr_font
         c.fill = hdr_fill
-        c.alignment = center if col_idx == 1 else right_align
+        c.alignment = center if col_idx <= 2 else right_align
 
     # Data rows
     row_idx = header_row + 1
     column_totals = [0.0] * 13
     grand_total = 0.0
+    mgmt_italic_font = Font(italic=True)
     for pname in sorted(prop_values.keys()):
         vals = prop_values[pname]
         prop_total = sum(vals)
@@ -51178,11 +51225,19 @@ def investor_kpis_export(request):
             continue
         vals_desc = list(reversed(vals))
         ws.cell(row=row_idx, column=1, value=pname).font = lbl_font
+
+        d = prop_dates.get(pname, {})
+        date_cell = ws.cell(row=row_idx, column=2, value=d.get('display_date'))
+        date_cell.number_format = 'mmm dd, yyyy'
+        date_cell.alignment = Alignment(horizontal='left')
+        if d.get('date_source') == 'management':
+            date_cell.font = mgmt_italic_font
+
         for i, v in enumerate(vals_desc):
-            cell = ws.cell(row=row_idx, column=2 + i, value=v if v else None)
+            cell = ws.cell(row=row_idx, column=3 + i, value=v if v else None)
             cell.number_format = '"$"#,##0'
             column_totals[i] += v
-        total_cell = ws.cell(row=row_idx, column=2 + 13, value=prop_total)
+        total_cell = ws.cell(row=row_idx, column=3 + 13, value=prop_total)
         total_cell.number_format = '"$"#,##0'
         total_cell.font = lbl_font
         grand_total += prop_total
@@ -51193,23 +51248,27 @@ def investor_kpis_export(request):
     c = ws.cell(row=tot_row, column=1, value='Total')
     c.font = total_font
     c.fill = total_fill
+    # Column 2 (Acquired) is left blank in the totals row but still receives the fill
+    blank_acq = ws.cell(row=tot_row, column=2, value=None)
+    blank_acq.fill = total_fill
     for i, v in enumerate(column_totals):
-        cell = ws.cell(row=tot_row, column=2 + i, value=v if v else None)
+        cell = ws.cell(row=tot_row, column=3 + i, value=v if v else None)
         cell.number_format = '"$"#,##0'
         cell.font = total_font
         cell.fill = total_fill
-    gt_cell = ws.cell(row=tot_row, column=2 + 13, value=grand_total)
+    gt_cell = ws.cell(row=tot_row, column=3 + 13, value=grand_total)
     gt_cell.number_format = '"$"#,##0'
     gt_cell.font = total_font
     gt_cell.fill = total_fill
 
     # Column widths
-    ws.column_dimensions[get_column_letter(1)].width = 38
-    for i in range(2, 16):
+    ws.column_dimensions[get_column_letter(1)].width = 38   # Property
+    ws.column_dimensions[get_column_letter(2)].width = 14   # Acquired
+    for i in range(3, 17):                                  # 13 months + 13-Mo Total
         ws.column_dimensions[get_column_letter(i)].width = 14
 
-    # Freeze header row + property column
-    ws.freeze_panes = 'B5'
+    # Freeze header rows + Property and Acquired columns
+    ws.freeze_panes = 'C5'
 
     buf = BytesIO()
     wb.save(buf)

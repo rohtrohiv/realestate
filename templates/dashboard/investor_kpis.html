@@ -56,13 +56,17 @@ body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC
 .ik-table tr:hover td { background:#EEF6F7; }
 .ik-table tr.total-row td { background:#D9EFF0; font-weight:700; border-top:2px solid #9EC8CB; }
 
-/* Sticky header + sticky first column for the By-Property table */
+/* Sticky header + sticky first TWO columns (Property + Acquired) for the By-Property table */
 .ik-sticky-scroll { max-height:70vh; overflow:auto; }
 .ik-sticky-scroll table.ik-table thead th { position:sticky; top:0; z-index:3; }
-.ik-sticky-scroll table.ik-table thead th:first-child { left:0; z-index:4; }
-.ik-sticky-scroll table.ik-table tbody td:first-child { position:sticky; left:0; z-index:1; background:#fff; box-shadow:2px 0 0 #E2E8F0; }
-.ik-sticky-scroll table.ik-table tbody tr:nth-child(even) td:first-child { background:#F8FCFC; }
-.ik-sticky-scroll table.ik-table tbody tr:hover td:first-child { background:#EEF6F7; }
+.ik-sticky-scroll table.ik-table thead th:nth-child(1) { left:0; z-index:4; min-width:220px; }
+.ik-sticky-scroll table.ik-table thead th:nth-child(2) { left:220px; z-index:4; min-width:110px; box-shadow:2px 0 0 #E2E8F0; }
+.ik-sticky-scroll table.ik-table tbody td:nth-child(1) { position:sticky; left:0;     z-index:1; background:#fff; min-width:220px; }
+.ik-sticky-scroll table.ik-table tbody td:nth-child(2) { position:sticky; left:220px; z-index:1; background:#fff; min-width:110px; box-shadow:2px 0 0 #E2E8F0; }
+.ik-sticky-scroll table.ik-table tbody tr:nth-child(even) td:nth-child(1),
+.ik-sticky-scroll table.ik-table tbody tr:nth-child(even) td:nth-child(2) { background:#F8FCFC; }
+.ik-sticky-scroll table.ik-table tbody tr:hover td:nth-child(1),
+.ik-sticky-scroll table.ik-table tbody tr:hover td:nth-child(2) { background:#EEF6F7; }
 
 .qoq-pos { color:#10B981; font-weight:700; }
 .qoq-neg { color:#EF4444; font-weight:700; }
@@ -220,6 +224,7 @@ body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC
         <thead>
           <tr>
             <th>Property</th>
+            <th style="text-align:left;" title="Acquisition date — falls back to management start date when acquisition date is missing (marked with *).">Acquired</th>
             {% for m in month_labels|slice:"::-1" %}<th>{{ m }}</th>{% endfor %}
             <th>13-Mo Total</th>
           </tr>
@@ -228,6 +233,10 @@ body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC
           {% for p in property_rows %}
           <tr>
             <td>{{ p.name }}</td>
+            <td style="text-align:left;font-weight:500;color:#475569;"
+                {% if p.date_source == 'management' %}title="Management start date (no acquisition date on file)"{% endif %}>
+              {% if p.display_date %}{{ p.display_date|date:"M d, Y" }}{% if p.date_source == 'management' %}*{% endif %}{% else %}&mdash;{% endif %}
+            </td>
             {% for v in p.values|slice:"::-1" %}<td>{% if v %}${{ v|floatformat:0|intcomma }}{% else %}&mdash;{% endif %}</td>{% endfor %}
             <td style="font-weight:700;">${{ p.total|floatformat:0|intcomma }}</td>
           </tr>
