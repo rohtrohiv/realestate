@@ -17044,12 +17044,45 @@ def dashboard(request):
 						).values('property_name', 'total_rental_income', 'total_operating_expense')
 						if r['property_name']
 					}
+					# Recap / data-gap fallback: also pull 2y-prior and 3y-prior
+					# rows so we can use historical data when 1y-prior is NULL or
+					# zero. Theresa rule 2026-04-27: "we have had it longer than
+					# a year so you should find the historical data to populate".
+					# Vive (code 307) Feb-Apr 2025 had a 3-month NULL gap from a
+					# transition; PY=2025-03 was NULL but 2024-03 has full data.
+					_pop_prior_2y_d = date(
+						_pop_curr_d.year - 2, _pop_curr_d.month,
+						_pop_cal.monthrange(_pop_curr_d.year - 2, _pop_curr_d.month)[1]
+					)
+					_pop_prior_3y_d = date(
+						_pop_curr_d.year - 3, _pop_curr_d.month,
+						_pop_cal.monthrange(_pop_curr_d.year - 3, _pop_curr_d.month)[1]
+					)
+					_pop_prior_2y = {
+						r['property_name']: r for r in _pop_qs.filter(
+							enddateofmonth=_pop_prior_2y_d,
+						).values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					_pop_prior_3y = {
+						r['property_name']: r for r in _pop_qs.filter(
+							enddateofmonth=_pop_prior_3y_d,
+						).values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					def _resolve_prior(name, field):
+						"""Return non-zero prior value, falling back 2y/3y when 1y is missing."""
+						for prior_map in (_pop_prior, _pop_prior_2y, _pop_prior_3y):
+							row = prior_map.get(name) or {}
+							v = float(row.get(field) or 0)
+							if v > 0:
+								return v
+						return 0.0
 					# YoY Revenue same-store
 					_yr_curr, _yr_prior, _yr_count = 0.0, 0.0, 0
 					for _nm, _cr in _pop_curr.items():
-						_pr = _pop_prior.get(_nm) or {}
 						_c = float(_cr.get('total_rental_income') or 0)
-						_p = float(_pr.get('total_rental_income') or 0)
+						_p = _resolve_prior(_nm, 'total_rental_income')
 						if _c > 0 and _p > 0:
 							_yr_curr += _c; _yr_prior += _p; _yr_count += 1
 					if _yr_curr > 0 and _yr_prior > 0:
@@ -17063,12 +17096,11 @@ def dashboard(request):
 							f'+{_fkpi_fmt(_rev_dollar)}' if _rev_dollar >= 0 else f'-{_fkpi_fmt(abs(_rev_dollar))}'
 						)
 						finance_kpi_display['fin_rev_prop_count'] = _yr_count
-					# YoY Expense same-store
+					# YoY Expense same-store (with same recap/data-gap fallback)
 					_ye_curr, _ye_prior, _ye_count = 0.0, 0.0, 0
 					for _nm, _cr in _pop_curr.items():
-						_pr = _pop_prior.get(_nm) or {}
 						_c = float(_cr.get('total_operating_expense') or 0)
-						_p = float(_pr.get('total_operating_expense') or 0)
+						_p = _resolve_prior(_nm, 'total_operating_expense')
 						if _c > 0 and _p > 0:
 							_ye_curr += _c; _ye_prior += _p; _ye_count += 1
 					if _ye_curr > 0 and _ye_prior > 0:
@@ -21871,18 +21903,48 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						.values('property_name', 'total_rental_income', 'total_operating_expense')
 						if r['property_name']
 					}
+					# Recap / data-gap fallback: 2y-prior and 3y-prior maps so
+					# we can fill in PY values when 1y is NULL/zero (Theresa
+					# rule 2026-04-27 — Vive 2025-02..04 NULL gap).
+					_enrich_py_2y_date = date(
+						_enrich_kpi_date.year - 2, _enrich_kpi_date.month,
+						_enrich_cal.monthrange(_enrich_kpi_date.year - 2, _enrich_kpi_date.month)[1]
+					)
+					_enrich_py_3y_date = date(
+						_enrich_kpi_date.year - 3, _enrich_kpi_date.month,
+						_enrich_cal.monthrange(_enrich_kpi_date.year - 3, _enrich_kpi_date.month)[1]
+					)
+					_enrich_prior_2y = {
+						r['property_name']: r
+						for r in _enrich_kpi_qs.filter(enddateofmonth=_enrich_py_2y_date, property_name__in=_active_set)
+						.values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					_enrich_prior_3y = {
+						r['property_name']: r
+						for r in _enrich_kpi_qs.filter(enddateofmonth=_enrich_py_3y_date, property_name__in=_active_set)
+						.values('property_name', 'total_rental_income', 'total_operating_expense')
+						if r['property_name']
+					}
+					def _enrich_resolve_prior(name, field):
+						for prior_map in (_enrich_prior, _enrich_prior_2y, _enrich_prior_3y):
+							row = prior_map.get(name) or {}
+							v = float(row.get(field) or 0)
+							if v > 0:
+								return v
+						return 0.0
 					# Enrich existing rows
 					_yor_names = {r['name'] for r in yor}
 					_ye_names = {r['name'] for r in ye}
 					for r in yor:
 						_c = float((_enrich_curr.get(r['name']) or {}).get('total_rental_income') or 0)
-						_p = float((_enrich_prior.get(r['name']) or {}).get('total_rental_income') or 0)
+						_p = _enrich_resolve_prior(r['name'], 'total_rental_income')
 						r['revenue'] = _c
 						r['prior_revenue'] = _p
 						r['value'] = round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None
 					for r in ye:
 						_c = float((_enrich_curr.get(r['name']) or {}).get('total_operating_expense') or 0)
-						_p = float((_enrich_prior.get(r['name']) or {}).get('total_operating_expense') or 0)
+						_p = _enrich_resolve_prior(r['name'], 'total_operating_expense')
 						r['expense'] = _c
 						r['prior_expense'] = _p
 						r['value'] = round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None
@@ -21890,11 +21952,11 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					for _name in _active_set:
 						if _name not in _yor_names:
 							_c = float((_enrich_curr.get(_name) or {}).get('total_rental_income') or 0)
-							_p = float((_enrich_prior.get(_name) or {}).get('total_rental_income') or 0)
+							_p = _enrich_resolve_prior(_name, 'total_rental_income')
 							yor.append({'name': _name, 'code': str(_name_to_code.get(_name, '') or ''), 'value': round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None, 'revenue': _c, 'prior_revenue': _p})
 						if _name not in _ye_names:
 							_c = float((_enrich_curr.get(_name) or {}).get('total_operating_expense') or 0)
-							_p = float((_enrich_prior.get(_name) or {}).get('total_operating_expense') or 0)
+							_p = _enrich_resolve_prior(_name, 'total_operating_expense')
 							ye.append({'name': _name, 'value': round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None, 'expense': _c, 'prior_expense': _p})
 			except Exception as _enrich_exc:
 				print(f'[SNAPSHOT] YoY Revenue/Expense enrichment failed: {_enrich_exc}')
