@@ -17134,90 +17134,75 @@ def dashboard(request):
 						finance_kpi_display['fin_exp_prop_count'] = _ye_count
 			except Exception as _pop_override_exc:
 				print(f'[DASHBOARD] YoY card popup-parity override failed: {_pop_override_exc}')
-		_er_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__icontains='livcor')
-		if _fkpi_props is not None:
-			if _fkpi_props:
-				_er_qs = _er_qs.filter(property_name__in=_fkpi_props)
-			else:
-				_er_qs = _er_qs.none()
-		# Respect the selected as-of date so the card matches the detail table
-		_er_as_of_qs = _er_qs
-		if _fkpi_kpi_date:
-			_er_as_of_qs = _er_qs.filter(snapshotdate__lte=_fkpi_kpi_date)
-		_er_latest = _er_as_of_qs.aggregate(latest=_FKPI_Max('snapshotdate'))['latest']
-		if _er_latest:
-			_er_curr_avg = _er_qs.filter(snapshotdate=_er_latest).aggregate(avg=_FKPI_Avg('effective_rent'))['avg']
-			if _er_curr_avg:
-				finance_kpi_display['executed_rent_curr'] = f'${float(_er_curr_avg):,.0f}'
-			_er_prior_target = _er_latest.replace(year=_er_latest.year - 1)
-			_er_prior_date = _er_qs.filter(snapshotdate__lte=_er_prior_target).aggregate(latest=_FKPI_Max('snapshotdate'))['latest']
-			if _er_prior_date and _er_curr_avg:
-				_er_prior_avg = _er_qs.filter(snapshotdate=_er_prior_date).aggregate(avg=_FKPI_Avg('effective_rent'))['avg']
-				if _er_prior_avg:
-					finance_kpi_display['executed_rent_prior'] = f'${float(_er_prior_avg):,.0f}'
-					_er_delta = float(_er_curr_avg) - float(_er_prior_avg)
-					finance_kpi_display['executed_rent_delta'] = (f'+${_er_delta:,.0f}' if _er_delta >= 0 else f'-${abs(_er_delta):,.0f}')
-					_er_full_yoy_pct = ((_er_delta) / float(_er_prior_avg)) * 100
-					# Same-store YoY: only properties present in BOTH current and prior year
-					try:
-						_er_rls_filter = ''
-						if _fkpi_props is not None and _fkpi_props:
-							_er_rls_filter = ' AND community_name IN (' + ','.join(['%s'] * len(_fkpi_props)) + ')'
-						# Param order MUST match interpolated SQL: per CTE
-						# (curr, prior) the WHERE clause is `snapshot_date = %s
-						# … community_name IN (%s,%s,…)` — so each CTE consumes
-						# 1 date + N names BEFORE the next CTE's date. Pre-fix
-						# this populated [curr_date, prior_date, *names, *names]
-						# which is the wrong shape and silently mis-bound names
-						# into the date placeholder under any filter that made
-						# _fkpi_props non-empty.
-						_er_ss_params = [_er_latest]
-						if _fkpi_props is not None and _fkpi_props:
-							_er_ss_params.extend(_fkpi_props)
-						_er_ss_params.append(_er_prior_date)
-						if _fkpi_props is not None and _fkpi_props:
-							_er_ss_params.extend(_fkpi_props)
-						with connection.cursor() as _er_cur:
-							_er_cur.execute(f'''
-								WITH curr AS (
-									SELECT DISTINCT ON (property_code) property_code, effective_rent
-									FROM web_ai.olympus_lease_trend_analysis
-									WHERE snapshot_date = %s AND effective_rent > 0
-									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter}
-									ORDER BY property_code, snapshot_date DESC
-								),
-								prior AS (
-									SELECT DISTINCT ON (property_code) property_code, effective_rent
-									FROM web_ai.olympus_lease_trend_analysis
-									WHERE snapshot_date = %s AND effective_rent > 0
-									  AND equity_partner NOT ILIKE '%%Livcor%%'{_er_rls_filter}
-									ORDER BY property_code, snapshot_date DESC
-								)
-								SELECT AVG(c.effective_rent), AVG(p.effective_rent), COUNT(*)
-								FROM curr c INNER JOIN prior p ON c.property_code = p.property_code
-							''', _er_ss_params)
-							_ss = _er_cur.fetchone()
-						if _ss and _ss[0] and _ss[1] and _ss[2] > 0:
-							_ss_curr = float(_ss[0])
-							_ss_prior = float(_ss[1])
-							_ss_count = int(_ss[2])
-							_ss_delta = _ss_curr - _ss_prior
-							_ss_yoy_pct = (_ss_delta / _ss_prior) * 100
-							# Headline: same-store YoY
-							finance_kpi_display['executed_rent_yoy'] = f'{_ss_yoy_pct:+.2f}%'
-							finance_kpi_display['executed_rent_curr'] = f'${_ss_curr:,.0f}'
-							finance_kpi_display['executed_rent_delta'] = (f'+${_ss_delta:,.0f}' if _ss_delta >= 0 else f'-${abs(_ss_delta):,.0f}')
-							# Full portfolio context for subtext
-							_er_curr_count = _er_qs.filter(snapshotdate=_er_latest, effective_rent__gt=0).count()
-							_er_prior_count = _er_qs.filter(snapshotdate=_er_prior_date, effective_rent__gt=0).count()
-							finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count} communities)'
-							finance_kpi_display['executed_rent_full_yoy'] = f'{_er_full_yoy_pct:+.2f}%'
-							finance_kpi_display['executed_rent_full_note'] = f'Full portfolio: {_er_full_yoy_pct:+.2f}% ({_er_curr_count} vs {_er_prior_count} communities)'
-					except Exception as _ss_exc:
-						print(f'[EXEC_RENT_SS] Same-store calc failed: {_ss_exc}')
-					# Fallback: use full portfolio YoY if same-store didn't set it
-					if finance_kpi_display.get('executed_rent_yoy') in (None, '--', ''):
-						finance_kpi_display['executed_rent_yoy'] = f'{_er_full_yoy_pct:+.2f}%'
+		# Executed Rent YoY: unit-level same-store comparison.
+		# Per Theresa 2026-04-28: card should compare each currently-occupied
+		# unit's effective rent to that SAME unit's effective rent in the same
+		# month one year ago.  Uses olympus_unit_trend_analysis_month_end (one
+		# row per unit per month-end) with INNER JOIN on
+		# site_id_property_unit_number — only units rented in BOTH periods are
+		# counted.  effective_rent > 0 filters out vacant rows.  Replaces the
+		# previous property-level (avg-of-property-avgs) calc that didn't track
+		# unit-level continuity.
+		try:
+			_er_unit_filter = " AND LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
+			_er_unit_params_per_cte = []
+			if _fkpi_props is not None and _fkpi_props:
+				_er_unit_filter += ' AND community_name IN (' + ','.join(['%s'] * len(_fkpi_props)) + ')'
+				_er_unit_params_per_cte = list(_fkpi_props)
+			# Curr CTE binds, then prior CTE binds — so params must repeat.
+			_er_unit_params = list(_er_unit_params_per_cte) + list(_er_unit_params_per_cte)
+			# Curr = latest available month-end snapshot.
+			# Prior = latest snapshot in same calendar month, prior year.
+			_er_unit_sql = f"""
+				WITH curr AS (
+					SELECT site_id_property_unit_number,
+					       effective_rent::numeric AS er
+					FROM web_ai.olympus_unit_trend_analysis_month_end
+					WHERE snapshot_date = (
+					    SELECT MAX(snapshot_date)
+					    FROM web_ai.olympus_unit_trend_analysis_month_end
+					)
+					  AND effective_rent > 0
+					  {_er_unit_filter}
+				),
+				prior AS (
+					SELECT site_id_property_unit_number,
+					       effective_rent::numeric AS er
+					FROM web_ai.olympus_unit_trend_analysis_month_end
+					WHERE snapshot_date = (
+					    SELECT MAX(snapshot_date)
+					    FROM web_ai.olympus_unit_trend_analysis_month_end
+					    WHERE EXTRACT(YEAR FROM snapshot_date) =
+					          EXTRACT(YEAR FROM (SELECT MAX(snapshot_date) FROM web_ai.olympus_unit_trend_analysis_month_end)) - 1
+					      AND EXTRACT(MONTH FROM snapshot_date) =
+					          EXTRACT(MONTH FROM (SELECT MAX(snapshot_date) FROM web_ai.olympus_unit_trend_analysis_month_end))
+					)
+					  AND effective_rent > 0
+					  {_er_unit_filter}
+				)
+				SELECT AVG(c.er), AVG(p.er), COUNT(*)
+				FROM curr c
+				INNER JOIN prior p
+				    ON c.site_id_property_unit_number = p.site_id_property_unit_number
+			"""
+			with connection.cursor() as _er_cur:
+				_er_cur.execute(_er_unit_sql, _er_unit_params)
+				_ss = _er_cur.fetchone()
+			if _ss and _ss[0] is not None and _ss[1] is not None and _ss[2] > 0:
+				_ss_curr = float(_ss[0])
+				_ss_prior = float(_ss[1])
+				_ss_count = int(_ss[2])
+				_ss_delta = _ss_curr - _ss_prior
+				_ss_yoy_pct = (_ss_delta / _ss_prior) * 100 if _ss_prior else 0
+				finance_kpi_display['executed_rent_yoy'] = f'{_ss_yoy_pct:+.2f}%'
+				finance_kpi_display['executed_rent_curr'] = f'${_ss_curr:,.0f}'
+				finance_kpi_display['executed_rent_prior'] = f'${_ss_prior:,.0f}'
+				finance_kpi_display['executed_rent_delta'] = (
+					f'+${_ss_delta:,.0f}' if _ss_delta >= 0 else f'-${abs(_ss_delta):,.0f}'
+				)
+				finance_kpi_display['executed_rent_ss_label'] = f'Same-Store ({_ss_count:,} units)'
+		except Exception as _er_unit_exc:
+			print(f'[EXEC_RENT_YOY] Unit-level same-store calc failed: {_er_unit_exc}')
 	except Exception as _fkpi_exc:
 		print(f'[FIN_KPI_ENRICH] failed: {_fkpi_exc}')
 
