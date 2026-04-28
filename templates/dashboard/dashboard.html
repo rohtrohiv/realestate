@@ -5231,7 +5231,7 @@ function renderSnapshotTable(rows) {
     } else if (hasOccupied) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="total" onclick="sortSnapshot(\'total\');" style="text-align:right;">Total <span class="sort-arrow">&#9660;</span></th><th data-sort="occupied" onclick="sortSnapshot(\'occupied\');" style="text-align:right;">Occupied <span class="sort-arrow">&#9660;</span></th><th data-sort="vacant" onclick="sortSnapshot(\'vacant\');" style="text-align:right;">Vacant <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Occ % <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasServiceReq) {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Closed</th><th style="text-align:right;">Avg Days</th>';
+        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th data-sort="closed" onclick="sortSnapshot(\'closed\');" style="text-align:right;">Closed <span class="sort-arrow">&#9660;</span></th><th data-sort="avg_days" onclick="sortSnapshot(\'avg_days\');" style="text-align:right;">Avg Days <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasDelinquency) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="collections" onclick="sortSnapshot(\'collections\');" style="text-align:right;">Collections <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Delinq Balance <span class="sort-arrow">&#9660;</span></th><th data-sort="delinq_pct" onclick="sortSnapshot(\'delinq_pct\');" style="text-align:right;">Delinq % <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasYorRevenue) {
@@ -5436,10 +5436,10 @@ function renderSnapshotTable(rows) {
             }
         });
         var _yrTotalPct = _yrSumPrior > 0 ? ((_yrSumCurr - _yrSumPrior) / _yrSumPrior * 100).toFixed(2) : '0.00';
-        var _yrLabel = (_yrSSCount === sorted.length)
-            ? 'Total (' + sorted.length + ')'
-            : 'Total (' + _yrSSCount + ' same-store of ' + sorted.length + ')';
-        html += '<td>' + _yrLabel + '</td>';
+        // Total reflects the full count of communities displayed. Sums and %
+        // stay on the same-store subset (curr AND prior both with revenue > 0)
+        // so the popup ties to the card's calc.
+        html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + _yrSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
@@ -5457,10 +5457,10 @@ function renderSnapshotTable(rows) {
             }
         });
         var _yeTotalPct = _yeSumPrior > 0 ? ((_yeSumCurr - _yeSumPrior) / _yeSumPrior * 100).toFixed(2) : '0.00';
-        var _yeLabel = (_yeSSCount === sorted.length)
-            ? 'Total (' + sorted.length + ')'
-            : 'Total (' + _yeSSCount + ' same-store of ' + sorted.length + ')';
-        html += '<td>' + _yeLabel + '</td>';
+        // Total reflects the full count of communities displayed. Sums and %
+        // stay on the same-store subset (curr AND prior both with expense > 0,
+        // transitions excluded) so the popup ties to the card's calc.
+        html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + _yeSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
@@ -5469,13 +5469,13 @@ function renderSnapshotTable(rows) {
         // Executed Rent YoY card exactly. Fallback to client-side avg if the
         // totals object is missing (older API responses).
         var _erSrvTotals = (_snapshotData && _snapshotData.executed_rent_yoy && _snapshotData.executed_rent_yoy.totals) || null;
-        var _erAvgPrior, _erAvgCurr, _erAvgDollar, _erAvgPct, _erTotalCount;
+        var _erAvgPrior, _erAvgCurr, _erAvgDollar, _erAvgPct, _erSSCount;
         if (_erSrvTotals && _erSrvTotals.count > 0) {
             _erAvgPrior = _erSrvTotals.avg_prior_rent;
             _erAvgCurr = _erSrvTotals.avg_curr_rent;
             _erAvgDollar = _erSrvTotals.avg_dollar_change;
             _erAvgPct = _erSrvTotals.avg_pct;
-            _erTotalCount = _erSrvTotals.count;
+            _erSSCount = _erSrvTotals.count;
         } else {
             var _erSumPrior = 0, _erSumCurr = 0, _erCntSS = 0;
             sorted.forEach(function(r) {
@@ -5489,7 +5489,7 @@ function renderSnapshotTable(rows) {
             _erAvgCurr = _erCntSS > 0 ? _erSumCurr / _erCntSS : null;
             _erAvgDollar = (_erAvgPrior != null && _erAvgCurr != null) ? _erAvgCurr - _erAvgPrior : null;
             _erAvgPct = (_erAvgPrior != null && _erAvgPrior > 0 && _erAvgCurr != null) ? ((_erAvgCurr - _erAvgPrior) / _erAvgPrior * 100) : null;
-            _erTotalCount = sorted.length;
+            _erSSCount = _erCntSS;
         }
         var _erFtColor = _erAvgDollar != null ? (_erAvgDollar >= 0 ? '#22915A' : '#D44040') : '#6D6A63';
         // Sign-correct dollar string. Pre-fix the bug where `_erAvgDollar < 0`
@@ -5499,7 +5499,10 @@ function renderSnapshotTable(rows) {
             var _erSign = _erAvgDollar >= 0 ? '+' : '-';
             _erDollarText = _erSign + '$' + Math.abs(_erAvgDollar).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
         }
-        html += '<td>Total (' + _erTotalCount + ')</td>';
+        // Total reflects the full count of communities displayed. Averages
+        // stay on the same-store subset (curr AND prior both with
+        // effective_rent > 0) so the popup ties to the card's calc.
+        html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + (_erAvgPrior != null ? '$' + _erAvgPrior.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
         html += '<td style="text-align:right;">' + (_erAvgCurr != null ? '$' + _erAvgCurr.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '\u2014') + '</td>';
         html += '<td style="text-align:right;color:' + _erFtColor + ';">' + _erDollarText + '</td>';
