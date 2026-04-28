@@ -1649,7 +1649,7 @@ a.card.kpi:hover, div.card.kpi:hover {
                         <div class="chart-card-sub">Distribution by category</div>
                     </div>
                     <div class="chart-details-wrap">
-                      <a href="{% url 'move_out_reasons_drillthrough' %}" class="chart-details-btn" role="button" aria-label="Open move-out drill-through" title="Open move-out drill-through">
+                      <a href="{% url 'move_out_reasons_drillthrough' %}{% if request.GET.urlencode %}?{{ request.GET.urlencode }}{% endif %}" class="chart-details-btn" role="button" aria-label="Open move-out drill-through" title="Open move-out drill-through">
                           <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"></path></svg>
                       </a>
                     </div>
@@ -4842,6 +4842,7 @@ function _getSnapshotUrl() {
     // Build URL preserving current dashboard filters, with cache-buster
     var params = new URLSearchParams(window.location.search);
     params.set('_t', Date.now());
+    params.set('deli_format', 'dollars');
     return '/api/property-snapshots/?' + params.toString();
 }
 

@@ -17014,12 +17014,25 @@ def dashboard(request):
 					investor__icontains='livcor'
 				)
 				# Match popup _active_set: allowed names if RLS-restricted,
-				# else the full universe. NOT narrowed by community/RM/investor
-				# filters — popup applies those at the row level, not totals.
+				# else the full universe.
 				if allowed_property_names is not None and allowed_property_names:
 					_pop_qs = _pop_qs.filter(property_name__in=allowed_property_names)
 				elif allowed_property_numbers is not None and allowed_property_numbers:
 					_pop_qs = _pop_qs.filter(property_number__in=allowed_property_numbers)
+				# Apply UI page filters (community / investor / regional_manager)
+				# so the YoY Revenue + YoY Expense BIG card numbers stay in sync
+				# with the filtered set the popup is showing rows for.  Without
+				# this the card kept the unfiltered total while the popup showed
+				# filtered rows — Total row at popup bottom didn't match card.
+				_pop_inv_list = [v for v in request.GET.getlist('investor') if v]
+				if _pop_inv_list:
+					_pop_qs = _pop_qs.filter(investor__in=_pop_inv_list)
+				_pop_mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
+				if _pop_mgr_list:
+					_pop_qs = _pop_qs.filter(regional_area_manager__in=_pop_mgr_list)
+				_pop_comm_list = [v for v in request.GET.getlist('community') if v]
+				if _pop_comm_list:
+					_pop_qs = _pop_qs.filter(property_name__in=_pop_comm_list)
 				# Latest enddateofmonth where ANY in-scope property has revenue.
 				_pop_curr_d = _pop_qs.filter(
 					total_rental_income__isnull=False, total_rental_income__gt=0,
@@ -17925,6 +17938,18 @@ def dashboard(request):
 						_turn_rls_params = list(allowed_property_numbers)
 					else:
 						_turn_rls_clause = ' AND 1=0'
+				# Apply page filters (community / investor / regional_manager) so the
+				# avg-turn-time card + sub-line "N units turned MTD" honor the filter.
+				_turn_comm_list = [v for v in request.GET.getlist('community') if v]
+				if _turn_comm_list:
+					_turn_comm_ph = ','.join(['%s'] * len(_turn_comm_list))
+					_turn_rls_clause += f' AND community_name IN ({_turn_comm_ph})'
+					_turn_rls_params.extend(_turn_comm_list)
+				_turn_inv_list = [v for v in request.GET.getlist('investor') if v]
+				if _turn_inv_list:
+					_turn_inv_ph = ','.join(['%s'] * len(_turn_inv_list))
+					_turn_rls_clause += f' AND equity_partner IN ({_turn_inv_ph})'
+					_turn_rls_params.extend(_turn_inv_list)
 				with _turn_conn.cursor() as _turn_cur:
 					_turn_cur.execute("""
 						SELECT SUM(community_avg), COUNT(*), SUM(unit_count)::int
@@ -20080,6 +20105,10 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	inv_list = [v for v in request.GET.getlist('investor') if v]
 	mgr_list = [v for v in request.GET.getlist('regional_manager') if v]
 	comm_list = [v for v in request.GET.getlist('community') if v]
+	# Caller-opt-in for $ delinquency rows (dashboard sends ?deli_format=dollars).
+	# Overview page does NOT send this param, so it preserves % behavior — keeps
+	# overview byte-identical (page is locked).
+	_deli_dollar_mode = (request.GET.get('deli_format', '') or '').strip().lower() == 'dollars'
 
 	# Narrow allowed_property_names by the dashboard's investor / RM /
 	# community selection BEFORE the per-section logic runs. Every section
@@ -20428,6 +20457,27 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			except Exception:
 				pass
 			_snap_recap_map = _snap_active.recap_map if _snap_active else {}
+			# Bulk-fetch $ delinquent per community for the snapshot fiscal period
+			# only when caller requested dollar-format (dashboard page).  Keeps
+			# legacy callers (overview) on the % path with no extra DB round-trip.
+			_deli_dollars_by_name = {}
+			if _deli_dollar_mode:
+				try:
+					if latest:
+						_fiscal_period = f'{latest.month:02d}{latest.year}'
+						with connection.cursor() as _deli_cur:
+							_deli_cur.execute("""
+								SELECT community_name, SUM(total_delinquent::numeric) AS total
+								FROM web_ai.delinquency_drill_through
+								WHERE "Fiscal As Of month Year" = %s
+								  AND total_delinquent IS NOT NULL
+								GROUP BY community_name
+							""", [_fiscal_period])
+							for _cn, _total in _deli_cur.fetchall():
+								if _cn:
+									_deli_dollars_by_name[_cn.strip()] = round(float(_total or 0), 2)
+				except Exception:
+					pass
 			for r in rows:
 				name = r['property_name']
 				pcode = _snap_recap_map.get(r['property_number'], r['property_number'])
@@ -20444,8 +20494,12 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				_exposed = round(_total * _exp_raw) if _total else 0
 				exp.append({'name': name, 'code': pcode, 'value': _exp_val,
 							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
-				_deli_raw = float(r['delinquency']) if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1 else 0
-				deli.append({'name': name, 'code': _deli_disp_code, 'value': round(_deli_raw * 100, 2)})
+				if _deli_dollar_mode:
+					_deli_val = _deli_dollars_by_name.get((name or '').strip(), 0)
+				else:
+					_deli_raw = float(r['delinquency']) if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1 else 0
+					_deli_val = round(_deli_raw * 100, 2)
+				deli.append({'name': name, 'code': _deli_disp_code, 'value': _deli_val})
 				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
 				_att_raw = r['average_turn_time']
 				_att_val = round(float(_att_raw), 1) if _att_raw is not None and float(_att_raw) > 0 else None
@@ -20467,7 +20521,10 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			# Set expense + revenue snapshots early — before renewal conversion section
 			# which has its own error handling and can fail without affecting these.
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
-			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			if _deli_dollar_mode:
+				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'prefix': '$', 'rows': deli}
+			else:
+				snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
 			snap['service_requests'] = {'label': 'Service Requests', 'unit': '', 'rows': sr}
 			snap['avg_turn_time'] = {'label': 'Avg Turn Time', 'unit': ' days', 'rows': att}
 			if rev:
@@ -20658,7 +20715,10 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						rc.append(_rc_row)
 
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp}
-			snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
+			if _deli_dollar_mode:
+				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'prefix': '$', 'rows': deli}
+			else:
+				snap['delinquency'] = {'label': 'Delinquency', 'unit': '%', 'rows': deli}
 			# Fill in active properties missing from renewal conversion (0% / no expirations)
 			_rc_names_seen = set(r['name'] for r in rc)
 			_rc_fill = _snap_active.names if _snap_active else _name_to_code
@@ -21026,7 +21086,10 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				_dr['delinq_pct'] = round((_dr['value'] / _dr_coll) * 100, 2) if _dr_coll > 0 else 0
 
 			if _del_rows:
-				snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
+				if _deli_dollar_mode:
+					snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'prefix': '$', 'rows': _del_rows}
+				else:
+					snap['delinquency'] = {'label': 'Delinquency', 'unit': '', 'rows': _del_rows}
 	except Exception as _del_exc:
 		print(f'Delinquency drill-through override failed: {_del_exc}')
 
