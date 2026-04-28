@@ -6762,10 +6762,73 @@ def move_out_reasons_drillthrough(request):
 	community = [v.strip() for v in request.GET.getlist('community') if v.strip()]
 	regional_vp = [v.strip() for v in request.GET.getlist('regional_vp') if v.strip()]
 	regional_manager = [v.strip() for v in request.GET.getlist('regional_manager') if v.strip()]
+	# Investor filter from dashboard URL — move-out MV has no investor column,
+	# so resolve via SOT to community_names that belong to those investors,
+	# then add to the community filter list below.
+	investor_list = [v.strip() for v in request.GET.getlist('investor') if v.strip()]
+	_investor_communities = []
+	if investor_list:
+		try:
+			with connection.cursor() as _inv_cur:
+				_inv_ph = ','.join(['%s'] * len(investor_list))
+				_inv_cur.execute(
+					f"SELECT community_name FROM web_ai.vw_property_source_of_truth "
+					f"WHERE is_current_flag = 'Y' AND equity_partner IN ({_inv_ph}) "
+					f"AND community_name IS NOT NULL",
+					investor_list,
+				)
+				_investor_communities = [r[0].strip() for r in _inv_cur.fetchall() if r[0]]
+		except Exception as _inv_exc:
+			print(f'[MOVEOUT] investor SOT lookup failed: {_inv_exc}')
 	start_date = request.GET.get('start_date', '')
 	end_date = request.GET.get('end_date', '')
 
-	# Default to latest month if no dates specified
+	# Translate dashboard period_month/quarter/year params to start_date/end_date
+	# when explicit dates aren't provided (the dashboard sends period_month=Jan-2026
+	# style labels rather than ISO dates).
+	if not start_date and not end_date:
+		_pm_labels = request.GET.getlist('period_month')
+		_pq_labels = request.GET.getlist('period_quarter')
+		_py_labels = request.GET.getlist('period_year')
+		import calendar as _mo_cal, re as _mo_re
+		if _pm_labels:
+			_pm_dates = []
+			for _l in _pm_labels:
+				_m = _mo_re.match(r'([A-Za-z]{3})[- ](\d{4})', (_l or '').strip())
+				if _m:
+					try:
+						_mn = list(_mo_cal.month_abbr).index(_m.group(1))
+					except ValueError:
+						continue
+					_yr = int(_m.group(2))
+					_first = datetime(_yr, _mn, 1).date()
+					_last = datetime(_yr, _mn, _mo_cal.monthrange(_yr, _mn)[1]).date()
+					_pm_dates.append((_first, _last))
+			if _pm_dates:
+				start_date = min(d[0] for d in _pm_dates).strftime('%Y-%m-%d')
+				end_date = max(d[1] for d in _pm_dates).strftime('%Y-%m-%d')
+		elif _pq_labels:
+			_pq_dates = []
+			for _l in _pq_labels:
+				_m = _mo_re.match(r'Q(\d)[- ](\d{4})', (_l or '').strip())
+				if _m:
+					_q = int(_m.group(1))
+					_yr = int(_m.group(2))
+					_qstart_mn = (_q - 1) * 3 + 1
+					_qend_mn = _q * 3
+					_first = datetime(_yr, _qstart_mn, 1).date()
+					_last = datetime(_yr, _qend_mn, _mo_cal.monthrange(_yr, _qend_mn)[1]).date()
+					_pq_dates.append((_first, _last))
+			if _pq_dates:
+				start_date = min(d[0] for d in _pq_dates).strftime('%Y-%m-%d')
+				end_date = max(d[1] for d in _pq_dates).strftime('%Y-%m-%d')
+		elif _py_labels:
+			_py_years = [int(_l.strip()) for _l in _py_labels if _l.strip().isdigit()]
+			if _py_years:
+				start_date = datetime(min(_py_years), 1, 1).date().strftime('%Y-%m-%d')
+				end_date = datetime(max(_py_years), 12, 31).date().strftime('%Y-%m-%d')
+
+	# Default to latest month if still no dates specified
 	if not start_date and not end_date and latest_move_out:
 		# Set to first and last day of the latest month
 		if isinstance(latest_move_out, str):
@@ -6773,6 +6836,16 @@ def move_out_reasons_drillthrough(request):
 		end_date = latest_move_out.strftime('%Y-%m-%d')
 		first_day_of_month = latest_move_out.replace(day=1)
 		start_date = first_day_of_month.strftime('%Y-%m-%d')
+
+	# If investor filter resolved to a community list, intersect with explicit
+	# community filter (or use it directly when no explicit community given).
+	if _investor_communities:
+		if community:
+			# Intersect — only keep communities that match BOTH filters
+			_inv_set = set(c.lower() for c in _investor_communities)
+			community = [c for c in community if c.lower() in _inv_set]
+		else:
+			community = list(_investor_communities)
 
 	filter_clauses = []
 	params: List[str] = []
