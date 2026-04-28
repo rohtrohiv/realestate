@@ -20457,10 +20457,14 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			except Exception:
 				pass
 			_snap_recap_map = _snap_active.recap_map if _snap_active else {}
-			# Bulk-fetch $ delinquent per community for the snapshot fiscal period
-			# only when caller requested dollar-format (dashboard page).  Keeps
+			# Bulk-fetch $ delinquent + collections per community for the snapshot
+			# fiscal period only when caller requested dollar-format (dashboard
+			# page).  Adding collections + computed delinq_pct lets the dashboard
+			# JS render the 5-column "Code|Community|Collections|Delinq Balance|
+			# Delinq %" layout reliably (it gates on rows[0].collections).  Keeps
 			# legacy callers (overview) on the % path with no extra DB round-trip.
 			_deli_dollars_by_name = {}
+			_deli_coll_by_name = {}
 			if _deli_dollar_mode:
 				try:
 					if latest:
@@ -20476,6 +20480,28 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 							for _cn, _total in _deli_cur.fetchall():
 								if _cn:
 									_deli_dollars_by_name[_cn.strip()] = round(float(_total or 0), 2)
+						with connection.cursor() as _coll_cur:
+							_coll_cur.execute("""
+								SELECT sot.community_name,
+								       SUM(c.collected_amount) AS collected
+								FROM web_ai.vw_property_source_of_truth sot
+								INNER JOIN web_ai.management_fee_collected c
+								       ON c.property_code = CAST(sot.property_code AS INTEGER)
+								INNER JOIN (
+									SELECT property_code, MAX(report_date) AS max_date
+									FROM web_ai.management_fee_collected
+									WHERE fiscal_period = %s
+									GROUP BY property_code
+								) latest_c ON c.property_code = latest_c.property_code
+								       AND c.report_date = latest_c.max_date
+								       AND c.fiscal_period = %s
+								WHERE sot.is_current_flag = 'Y'
+								  AND sot.community_name IS NOT NULL
+								GROUP BY sot.community_name
+							""", [_fiscal_period, _fiscal_period])
+							for _cn, _cv in _coll_cur.fetchall():
+								if _cn and _cv is not None:
+									_deli_coll_by_name[_cn.strip()] = round(float(_cv), 2)
 				except Exception:
 					pass
 			for r in rows:
@@ -20496,10 +20522,16 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
 				if _deli_dollar_mode:
 					_deli_val = _deli_dollars_by_name.get((name or '').strip(), 0)
+					_deli_coll = _deli_coll_by_name.get((name or '').strip(), 0)
+					_deli_pct = round((_deli_val / _deli_coll) * 100, 2) if _deli_coll > 0 else 0
+					deli.append({
+						'name': name, 'code': _deli_disp_code, 'value': _deli_val,
+						'collections': _deli_coll, 'delinq_pct': _deli_pct,
+					})
 				else:
 					_deli_raw = float(r['delinquency']) if r['delinquency'] is not None and 0 <= r['delinquency'] <= 1 else 0
 					_deli_val = round(_deli_raw * 100, 2)
-				deli.append({'name': name, 'code': _deli_disp_code, 'value': _deli_val})
+					deli.append({'name': name, 'code': _deli_disp_code, 'value': _deli_val})
 				sr.append({'name': name, 'code': pcode, 'value': int(r['service_request'] or 0)})
 				_att_raw = r['average_turn_time']
 				_att_val = round(float(_att_raw), 1) if _att_raw is not None and float(_att_raw) > 0 else None
