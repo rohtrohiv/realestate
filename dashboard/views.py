@@ -19918,64 +19918,17 @@ def dashboard(request):
 	context['selected_regional_managers'] = list(context['selected_regional_manager'])
 	context['selected_communities'] = list(context['selected_community'])
 
-	# Build conditional investors list: start from unfiltered set provided by PageService
+	# Build investors list: always exclude Livcor / BLACKSTONE/LIVCOR. Livcor data is
+	# filtered out across the entire site, so the option must not appear in the
+	# dropdown for any period (current or historical).
 	try:
 		_unfiltered_investors = context.pop('unfiltered_investors', svc_unfiltered_ctx.get('investors') or [])
-		# Determine whether selected period is after June 2025 using same logic as earlier
-		def _period_after_jun_2025_local(mode, year, months_list, quarter):
-			import re, calendar
-			try:
-				if mode == 'month' and months_list:
-					mval = months_list if isinstance(months_list, str) else (months_list[0] if months_list else '')
-					mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', mval)
-					if mm:
-						mon_abbr, yr = mm.groups()
-						mon_num = list(calendar.month_abbr).index(mon_abbr)
-						yr = int(yr)
-						return (yr > 2025) or (yr == 2025 and mon_num > 6)
-				if mode == 'quarter' and quarter:
-					mm = re.search(r'Q(\d)', quarter, re.I)
-					yy = re.search(r'(\d{4})', quarter)
-					if mm and yy:
-						qnum = int(mm.group(1))
-						yr = int(yy.group(1))
-						return (yr > 2025) or (yr == 2025 and qnum >= 3)
-				if mode == 'year' and year and str(year).isdigit():
-					return int(year) > 2025
-			except Exception:
-				return False
-			return False
-
-		sel_mode = svc_ctx.get('period_mode') or (params.get('period_mode') if hasattr(params, 'get') else None)
-		sel_period = svc_ctx.get('selected_period') or svc_ctx.get('period_month') or svc_ctx.get('period_quarter') or svc_ctx.get('period_year')
-		year, months = parse_period(sel_period) if sel_period else (None, None)
-		exclude_blackstone = _period_after_jun_2025_local(sel_mode, year, sel_period, svc_ctx.get('period_quarter'))
-		selected_inv_list = context.get('selected_investor', [])  # now an array
-		# Business rule: when period is after Jun-2025, hide BLACKSTONE/LIVCOR unless
-		# the user explicitly selected BLACKSTONE/LIVCOR. If the user selected other
-		# investors but not BLACKSTONE, do not surface BLACKSTONE in the dropdown.
-		if exclude_blackstone:
-			# normalize selected list for comparison
-			sel_up = [s.upper() for s in selected_inv_list]
-			livcor_selected = any(x in sel_up for x in ['BLACKSTONE/LIVCOR', 'LIVCOR'])
-			if livcor_selected:
-				# user explicitly selected Livcor/BLACKSTONE — preserve it and any missing selections
-				missing_invs = [inv for inv in selected_inv_list if inv and inv not in _unfiltered_investors]
-				if missing_invs:
-					context['investors'] = _unfiltered_investors + missing_invs
-				else:
-					context['investors'] = _unfiltered_investors
-			else:
-				# period is after Jun-2025 and user did NOT explicitly choose Livcor — hide it
-				context['investors'] = [i for i in _unfiltered_investors if i.upper() not in ['BLACKSTONE/LIVCOR', 'LIVCOR']]
-		else:
-			# Not excluded by period — preserve the full list; ensure selected investors are present if explicitly chosen
-			missing_invs = [inv for inv in selected_inv_list if inv and inv not in _unfiltered_investors]
-			if missing_invs:
-				# keep selected investors visible even if not in unfiltered (edge-case)
-				context['investors'] = _unfiltered_investors + missing_invs
-			else:
-				context['investors'] = _unfiltered_investors
+		_filtered_investors = [
+			i for i in _unfiltered_investors
+			if i and i.upper() not in ('BLACKSTONE/LIVCOR', 'LIVCOR')
+			and 'LIVCOR' not in i.upper()
+		]
+		context['investors'] = _filtered_investors
 	except Exception:
 		# On failure default to unmodified list
 		context['investors'] = svc_unfiltered_ctx.get('investors')
@@ -22142,6 +22095,22 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 							_kp_code = _ery_remap(_kp['property_number']) if _kp.get('property_number') else ''
 							er_rows.append({'name': _kp_name, 'code': _kp_code, 'value': None})
 							_er_names.add(_kp_name)
+			except Exception:
+				pass
+
+			# Final backstop: ensure every canonical active property appears in
+			# the popup, even when neither OlympusLeaseTrendAnalysis nor
+			# OlympusLeaseKpisTrendMonthly has a row at the latest anchor date
+			# (newly acquired properties, recapped properties whose ingestion
+			# pipeline lags, properties whose KPI feed posted late). Without
+			# this the popup row count would tie to data availability rather
+			# than the active-portfolio count, e.g. 65 of 78 visible.
+			try:
+				if _snap_active and _snap_active.names:
+					for _ap_code, _ap_name in _snap_active.names.items():
+						if _ap_name and _ap_name not in _er_names:
+							er_rows.append({'name': _ap_name, 'code': str(_ap_code), 'value': None})
+							_er_names.add(_ap_name)
 			except Exception:
 				pass
 
