@@ -3492,7 +3492,7 @@ function openOvPropertySnapshot(kpiKey, displayTitle) {
             var asOfEl = document.getElementById('ov-snapshot-asof');
             if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[_waitKey] ? _snapshotData._dates[_waitKey].date : 'As of {{ snapshot_date_display }}';
             var _valLabel = document.getElementById('ov-snap-value-label');
-            if (_valLabel) _valLabel.textContent = _waitKey === 'avg_turn_time' ? 'Avg. Turn Time' : 'Value';
+            if (_valLabel) _valLabel.textContent = _waitKey === 'avg_turn_time' ? 'Avg Days' : 'Value';
             renderOvSnapshotTable(d.rows);
           } else if (_snapFetching) {
             _poll();
@@ -3511,7 +3511,7 @@ function openOvPropertySnapshot(kpiKey, displayTitle) {
     var asOfEl = document.getElementById('ov-snapshot-asof');
     if (asOfEl) asOfEl.textContent = _snapshotData._dates && _snapshotData._dates[kpiKey] ? _snapshotData._dates[kpiKey].date : 'As of {{ snapshot_date_display }}';
     var _valLabel = document.getElementById('ov-snap-value-label');
-    if (_valLabel) _valLabel.textContent = kpiKey === 'avg_turn_time' ? 'Avg. Turn Time' : 'Value';
+    if (_valLabel) _valLabel.textContent = kpiKey === 'avg_turn_time' ? 'Avg Days' : 'Value';
     renderOvSnapshotTable(kpi.rows);
   }
 }
@@ -3593,7 +3593,7 @@ function renderOvSnapshotTable(rows) {
   } else if (_ovSnapCurrentKey === 'noi_percent_revenue') {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">% of Rev <span class="ov-sort-arrow">&#9660;</span></th>';
   } else if (_ovSnapCurrentKey === 'avg_turn_time') {
-    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg. Turn Time <span class="ov-sort-arrow">&#9660;</span></th>';
+    thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Avg Days <span class="ov-sort-arrow">&#9660;</span></th>';
   } else {
     thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortOvSnapshot(\'name\');">Community <span class="ov-sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortOvSnapshot(\'value\');" style="text-align:right;">Value <span class="ov-sort-arrow">&#9660;</span></th>';
   }
