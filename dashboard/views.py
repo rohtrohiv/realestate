@@ -20094,6 +20094,11 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	# Overview page does NOT send this param, so it preserves % behavior — keeps
 	# overview byte-identical (page is locked).
 	_deli_dollar_mode = (request.GET.get('deli_format', '') or '').strip().lower() == 'dollars'
+	# Caller-opt-in for unit-level same-store Executed Rent YoY popup rows
+	# (dashboard sends ?er_method=unit).  Aligns popup community totals with
+	# the card's unit-level same-store calc and the unit-level detail table.
+	# Overview keeps the property-level avg-of-avgs path (page is locked).
+	_er_unit_method = (request.GET.get('er_method', '') or '').strip().lower() == 'unit'
 
 	# Narrow allowed_property_names by the dashboard's investor / RM /
 	# community selection BEFORE the per-section logic runs. Every section
@@ -22243,6 +22248,107 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					}
 			except Exception as _er_ss_exc:
 				print(f'Executed Rent YoY same-store totals failed: {_er_ss_exc}')
+			# Caller-opt-in: replace popup rows with unit-level same-store
+			# numbers grouped by community, so popup row totals match the
+			# dashboard card and the unit-level detail table.
+			if _er_unit_method:
+				try:
+					_er_unit_filter = " AND LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%'"
+					_er_unit_params_per_cte = []
+					if comm_list:
+						_er_unit_filter += ' AND community_name IN (' + ','.join(['%s'] * len(comm_list)) + ')'
+						_er_unit_params_per_cte.extend(comm_list)
+					if inv_list:
+						_er_unit_filter += ' AND equity_partner IN (' + ','.join(['%s'] * len(inv_list)) + ')'
+						_er_unit_params_per_cte.extend(inv_list)
+					if mgr_list:
+						_er_unit_filter += ' AND regional_area_manager IN (' + ','.join(['%s'] * len(mgr_list)) + ')'
+						_er_unit_params_per_cte.extend(mgr_list)
+					elif allowed_property_names is not None and allowed_property_names:
+						_er_unit_filter += ' AND community_name IN (' + ','.join(['%s'] * len(allowed_property_names)) + ')'
+						_er_unit_params_per_cte.extend(allowed_property_names)
+					_er_unit_params = list(_er_unit_params_per_cte) + list(_er_unit_params_per_cte)
+					_er_unit_sql = f"""
+						WITH curr AS (
+							SELECT site_id_property_unit_number,
+							       community_name,
+							       property_code,
+							       effective_rent::numeric AS er
+							FROM web_ai.olympus_unit_trend_analysis_month_end
+							WHERE snapshot_date = (
+							    SELECT MAX(snapshot_date)
+							    FROM web_ai.olympus_unit_trend_analysis_month_end
+							)
+							  AND effective_rent > 0
+							  {_er_unit_filter}
+						),
+						prior AS (
+							SELECT site_id_property_unit_number,
+							       effective_rent::numeric AS er
+							FROM web_ai.olympus_unit_trend_analysis_month_end
+							WHERE snapshot_date = (
+							    SELECT MAX(snapshot_date)
+							    FROM web_ai.olympus_unit_trend_analysis_month_end
+							    WHERE EXTRACT(YEAR FROM snapshot_date) =
+							          EXTRACT(YEAR FROM (SELECT MAX(snapshot_date) FROM web_ai.olympus_unit_trend_analysis_month_end)) - 1
+							      AND EXTRACT(MONTH FROM snapshot_date) =
+							          EXTRACT(MONTH FROM (SELECT MAX(snapshot_date) FROM web_ai.olympus_unit_trend_analysis_month_end))
+							)
+							  AND effective_rent > 0
+							  {_er_unit_filter}
+						)
+						SELECT c.community_name,
+						       MAX(c.property_code) AS code,
+						       AVG(c.er) AS curr_avg,
+						       AVG(p.er) AS prior_avg,
+						       COUNT(*) AS n
+						FROM curr c
+						INNER JOIN prior p
+						    ON c.site_id_property_unit_number = p.site_id_property_unit_number
+						GROUP BY c.community_name
+						ORDER BY c.community_name
+					"""
+					with connection.cursor() as _er_unit_cur:
+						_er_unit_cur.execute(_er_unit_sql, _er_unit_params)
+						_er_unit_rows = _er_unit_cur.fetchall()
+					if _er_unit_rows:
+						er_rows = []
+						_tot_curr_sum = 0.0
+						_tot_prior_sum = 0.0
+						_tot_n = 0
+						for _cn, _code, _ca, _pa, _n in _er_unit_rows:
+							_ca_f = float(_ca) if _ca is not None else 0
+							_pa_f = float(_pa) if _pa is not None else 0
+							_delta = _ca_f - _pa_f
+							_pct = round((_delta / _pa_f) * 100, 2) if _pa_f > 0 else None
+							er_rows.append({
+								'name': _cn,
+								'code': str(int(_code)) if _code is not None else '',
+								'curr_rent': round(_ca_f, 2),
+								'prior_rent': round(_pa_f, 2),
+								'dollar_change': round(_delta, 2),
+								'value': _pct,
+								'count': int(_n),
+							})
+							# Weight community avg by same-store unit count for portfolio total
+							_tot_curr_sum += _ca_f * int(_n)
+							_tot_prior_sum += _pa_f * int(_n)
+							_tot_n += int(_n)
+						if _tot_n > 0:
+							_tot_curr = _tot_curr_sum / _tot_n
+							_tot_prior = _tot_prior_sum / _tot_n
+							_tot_delta = _tot_curr - _tot_prior
+							_tot_pct = (_tot_delta / _tot_prior * 100) if _tot_prior > 0 else None
+							_er_ss_totals = {
+								'mode': 'same_store',
+								'count': _tot_n,
+								'avg_curr_rent': round(_tot_curr, 2),
+								'avg_prior_rent': round(_tot_prior, 2),
+								'avg_dollar_change': round(_tot_delta, 2),
+								'avg_pct': round(_tot_pct, 2) if _tot_pct is not None else None,
+							}
+				except Exception as _er_unit_exc:
+					print(f'Executed Rent YoY unit-level rows failed: {_er_unit_exc}')
 			snap['executed_rent_yoy'] = {
 				'label': 'Executed Rent YoY',
 				'unit': '%',

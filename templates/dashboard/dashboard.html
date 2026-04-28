@@ -4843,6 +4843,7 @@ function _getSnapshotUrl() {
     var params = new URLSearchParams(window.location.search);
     params.set('_t', Date.now());
     params.set('deli_format', 'dollars');
+    params.set('er_method', 'unit');
     return '/api/property-snapshots/?' + params.toString();
 }
 
