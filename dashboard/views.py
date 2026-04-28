@@ -19499,9 +19499,19 @@ def dashboard(request):
 					# not exist on this table — the SQL crashed silently and
 					# kpi['total_units'] kept the unfiltered baseline, masking
 					# investor/RM/community filters at the headline level.
-					_oa_ph_curmo = ','.join(['%s'] * len(_db_active_codes))
+					# Expand with old recap codes so drill-through rows stored
+					# under the historical code (Fusion 402, Sundance 131,
+					# Coronado 711, Fenwick 328, etc.) are included — the
+					# popup applies the same expansion, so card and popup tie.
+					_oa_recap_rev_curmo = _db_active_props.recap_reverse if _db_active_props else {}
+					_oa_codes_curmo = list(_db_active_codes)
+					for _oa_nc in list(_oa_codes_curmo):
+						_oa_oc = (_oa_recap_rev_curmo or {}).get(_oa_nc)
+						if _oa_oc and _oa_oc not in _oa_codes_curmo:
+							_oa_codes_curmo.append(_oa_oc)
+					_oa_ph_curmo = ','.join(['%s'] * len(_oa_codes_curmo))
 					_oa_filter_sql_curmo = f" AND d.property_code IN ({_oa_ph_curmo})"
-					_oa_filter_params_curmo = list(_db_active_codes)
+					_oa_filter_params_curmo = _oa_codes_curmo
 			if _oa_row is None:
 				with connection.cursor() as _oa_cur:
 					_oa_cur.execute(f"""
