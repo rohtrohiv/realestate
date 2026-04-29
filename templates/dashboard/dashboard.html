@@ -4791,6 +4791,7 @@ document.addEventListener('click', function(e) {
           </button>
         </div>
       </div>
+      <div id="toSnapReconNote" style="display:none;font-size:11px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;margin-bottom:8px;line-height:1.5;"></div>
       <table id="snapshot-table">
         <thead><tr>
           <th style="width:40px;">#</th>
@@ -4857,6 +4858,8 @@ function openPropertySnapshot(kpiKey) {
     document.getElementById('snapshot-search').value = '';
     document.getElementById('snapExportBar').style.display = 'block';
     document.getElementById('db-unit-detail-panel').style.display = 'none';
+    var _reconElReset = document.getElementById('toSnapReconNote');
+    if (_reconElReset) _reconElReset.style.display = 'none';
 
     // Trade Out uses a dedicated endpoint so popup totals reconcile with the
     // card (both hit fact_lease_trade_out with same per-community aggregation).
@@ -4949,23 +4952,28 @@ function _fetchTradeOutSnapshot() {
                 _asOfEl.textContent = 'As of ' + _lbl;
             }
             // Surface reconciliation note if combined communities explain a count diff
+            // Mirrors Portfolio Overview's note format so the two pages look the same.
             var reconEl = document.getElementById('toSnapReconNote');
-            if (reconEl) {
-                var recon = _snapshotData.trade_out.reconciliation;
-                if (recon && recon.kpi_count && recon.to_count !== recon.kpi_count) {
-                    var diff = recon.kpi_count - recon.to_count;
-                    var note = 'Showing ' + recon.to_count + ' of ' + recon.kpi_count + ' communities';
-                    if (recon.combined && recon.combined.length) {
-                        note += ' — ' + recon.combined.length + ' combined: ' +
-                            recon.combined.map(function(c) { return c.trade_out_name + ' = ' + c.kpi_names.join(' + '); }).join('; ');
-                    } else if (diff > 0) {
-                        note += ' (' + diff + ' with no trade out activity this month)';
-                    }
-                    reconEl.textContent = note;
-                    reconEl.style.display = 'block';
-                } else {
-                    reconEl.style.display = 'none';
+            var recon = _snapshotData.trade_out.reconciliation;
+            if (reconEl && recon && recon.kpi_count && recon.to_count !== recon.kpi_count) {
+                var diff = recon.kpi_count - recon.to_count;
+                var note = '<span style="color:#6D6A63;">Showing ' + recon.to_count + ' of ' + recon.kpi_count + ' portfolio communities';
+                if (diff > 0) note += ' (' + diff + ' fewer due to ';
+                else note += ' (' + Math.abs(diff) + ' more due to ';
+                if (recon.combined && recon.combined.length > 0) {
+                    note += recon.combined.length + ' combined communit' + (recon.combined.length === 1 ? 'y' : 'ies') + ': ';
+                    note += recon.combined.map(function(c) { return c.trade_out_name + ' = ' + c.kpi_names.join(' + '); }).join('; ');
+                    if (recon.diff_explained) note += ' — fully reconciled';
                 }
+                var noActivity = diff - (recon.combined ? recon.combined.reduce(function(s,c){ return s + c.kpi_names.length - 1; }, 0) : 0);
+                if (noActivity > 0) {
+                    note += (recon.combined && recon.combined.length ? '; ' : '') + noActivity + ' with no trade out activity this month';
+                }
+                note += ')</span>';
+                reconEl.innerHTML = note;
+                reconEl.style.display = 'block';
+            } else if (reconEl) {
+                reconEl.style.display = 'none';
             }
         })
         .catch(function() {
@@ -5539,31 +5547,24 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;font-weight:600;color:#8E44AD;">$' + (_cGrossSq > 0 ? (_ftGrossSq/_cGrossSq).toFixed(2) : '\u2014') + '</td>';
         html += '</tr><tr><td colspan="6" style="padding:8px;font-size:10px;color:#9CA3AF;font-style:italic;border:none;">* Outliers excluded: units with rent above $10,000 or below -$10,000 are not included in averages. Occupied units only.</td></tr>';
     } else if (isTradeOut) {
-        // Lease-weighted Total — every per-property average is weighted by
-        // its lease count so the popup Total reconciles with the Trade Out
-        // card (the card uses lease-weighted aggregation across all 1,382-ish
-        // leases). Pre-fix this Total averaged property-averages unweighted,
-        // which read more negative than the card by ~$3-5 because small
-        // properties with big negative trade-outs got equal weight.
-        var _toPrWN = 0, _toCrWN = 0, _toValWN = 0;  // sum(value * count)
-        var _toLeaseTotal = 0;                          // sum(count)
+        // Portfolio Overview parity: unweighted community averaging so the
+        // popup Total ties to the Portfolio Overview Trade Out popup (and
+        // the Property Overview card, which now also uses Portfolio-parity
+        // calc). Pre-fix this used lease-weighted aggregation, which
+        // diverged from Portfolio Overview by ~$8-10 on Avg Trade Out $.
+        var _toPrSum = 0, _toCrSum = 0, _toValSum = 0, _toValCount = 0;
         sorted.forEach(function(r) {
-            var c = (r.count || 0);
-            if (c <= 0) return;
-            if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null) {
-                _toPrWN += r.avg_prev_rent * c;
-                _toCrWN += r.avg_curr_rent * c;
+            if (r.avg_prev_rent != null && r.avg_prev_rent > 0 && r.avg_curr_rent != null && r.count > 0) {
+                _toPrSum += r.avg_prev_rent;
+                _toCrSum += r.avg_curr_rent;
             }
-            if (r.value != null) {
-                _toValWN += r.value * c;
-            }
-            _toLeaseTotal += c;
+            if (r.value != null && r.count > 0) { _toValSum += r.value; _toValCount++; }
         });
-        var _toAvg = _toLeaseTotal > 0 ? _toValWN / _toLeaseTotal : 0;
+        var _toAvg = _toValCount > 0 ? _toValSum / _toValCount : 0;
         var _toAvgSign = _toAvg >= 0 ? '+' : '-';
-        var _toPrAvg = _toLeaseTotal > 0 ? _toPrWN / _toLeaseTotal : 0;
-        var _toCrAvg = _toLeaseTotal > 0 ? _toCrWN / _toLeaseTotal : 0;
-        var _toWtdPct = _toPrWN > 0 ? ((_toCrWN - _toPrWN) / _toPrWN * 100).toFixed(2) : '0.00';
+        var _toPrAvg = _toValCount > 0 ? _toPrSum / _toValCount : 0;
+        var _toCrAvg = _toValCount > 0 ? _toCrSum / _toValCount : 0;
+        var _toWtdPct = _toPrSum > 0 ? ((_toCrSum - _toPrSum) / _toPrSum * 100).toFixed(2) : '0.00';
         var _toWtdSign = parseFloat(_toWtdPct) >= 0 ? '+' : '';
         var _toWtdColor = parseFloat(_toWtdPct) >= 0 ? '#22915A' : '#D44040';
         var _toReconData = (_snapshotData && _snapshotData.trade_out && _snapshotData.trade_out.reconciliation) || {};

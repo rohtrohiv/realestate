@@ -19750,34 +19750,31 @@ def dashboard(request):
 			_to_clauses.append('1=0')
 		_to_w = ' WHERE ' + ' AND '.join(_to_clauses)
 
-		# Main card = LEASE-WEIGHTED avg trade-out across all leases.
-		# Matches the popup Total row which is also lease-weighted (commit
-		# 437aeac, switched popup at Theresa's earlier request). Pre-fix the
-		# card averaged per-community deltas unweighted and diverged from
-		# the popup whenever per-property lease counts varied
-		# (e.g. RM=Aiza Kelley: card -$25 / -1.57% vs popup -$2.20 / -0.14%).
+		# Main card = Portfolio Overview parity: per-community averaging so
+		# the Property Overview card matches /api/trade-out-card-data
+		# (Portfolio Overview card) and the popup Total (now also unweighted).
+		#   avg_dollar = (Σ avg_curr − Σ avg_prev) / num_communities
+		#   pct        = (Σ avg_curr − Σ avg_prev) / Σ avg_prev × 100
 		with connection.cursor() as _to_cur:
 			_to_cur.execute(
-				f'SELECT SUM("Trade_Out_$"::numeric) AS sum_to,'
-				f'       SUM("Previous_Lease_Eff_Rent"::numeric) AS sum_prev,'
-				f'       SUM("Current_lease_Eff_Rent"::numeric) AS sum_curr,'
-				f'       COUNT(*) AS cnt,'
-				f'       SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS pos,'
-				f'       COUNT(DISTINCT "Property_Name") AS communities'
-				f' FROM {_TO_TABLE}{_to_w}',
+				f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos), COUNT(*) FROM ('
+				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
+				f'         AVG("Current_lease_Eff_Rent"::numeric)  AS avg_curr,'
+				f'         COUNT(*)                                  AS cnt,'
+				f'         SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS pos'
+				f'  FROM {_TO_TABLE}{_to_w}'
+				f'  GROUP BY "Property_Name"'
+				f') sub',
 				_to_params
 			)
 			_row = _to_cur.fetchone()
-			if _row and _row[1] is not None and _row[2] is not None:
-				_sum_to   = float(_row[0]) if _row[0] is not None else 0.0
-				_sum_prev = float(_row[1])
-				_sum_curr = float(_row[2])
-				_to_count = int(_row[3] or 0)
-				_to_positive = int(_row[4] or 0)
-				# Lease-weighted card values:
-				#   avg_dollar = SUM(trade_out_$) / lease_count
-				#   pct        = (SUM(curr) - SUM(prev)) / SUM(prev) * 100
-				_to_avg = round(_sum_to / _to_count, 2) if _to_count else 0.0
+			if _row and _row[0] is not None and _row[1] is not None:
+				_sum_prev = float(_row[0])
+				_sum_curr = float(_row[1])
+				_to_count = int(_row[2] or 0)
+				_to_positive = int(_row[3] or 0)
+				_num_comm = int(_row[4] or 0) or 1
+				_to_avg = round((_sum_curr - _sum_prev) / _num_comm, 2)
 				_to_wtd_pct = round((_sum_curr - _sum_prev) / _sum_prev * 100, 2) if _sum_prev > 0 else None
 
 		# New vs Renewal breakdown (same sum-of-community-avgs approach)
