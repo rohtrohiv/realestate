@@ -989,6 +989,74 @@ def create_calendar_event(user_email: str, subject: str, start_iso: str, end_iso
         return None
 
 
+def create_calendar_reminder(
+    user_email: str,
+    subject: str,
+    when_dt,
+    *,
+    duration_minutes: int = 30,
+    body_html: str = '',
+    reminder_minutes_before: int = 0,
+    timezone: str = 'Central Standard Time',
+    show_as: str = 'busy',
+    sensitivity: str = 'normal',
+) -> dict | None:
+    """Create an Outlook calendar event with the reminder flag set ON.
+
+    ``when_dt`` is a tz-aware ``datetime`` representing the local wall-clock
+    time the reminder should fire. We strip the offset and pass it as a naive
+    ISO string with the ``timeZone`` field set to ``timezone`` (a Windows
+    timezone id like ``"Central Standard Time"``) — this matches the
+    one-off pattern verified manually 2026-04-29 and the existing
+    ``create_calendar_event`` precedent.
+
+    Returns ``{'id': ..., 'webLink': ..., 'subject': ...}`` on success,
+    ``None`` on failure (logged via stderr the same way ``send_mail`` does).
+    """
+    try:
+        from datetime import timedelta
+
+        end_dt = when_dt + timedelta(minutes=int(duration_minutes))
+        # Naive ISO (no offset) — Graph uses the timeZone field for tz info.
+        start_iso = when_dt.replace(tzinfo=None).isoformat(timespec='seconds')
+        end_iso = end_dt.replace(tzinfo=None).isoformat(timespec='seconds')
+        payload = {
+            'subject': subject,
+            'body': {'contentType': 'HTML', 'content': body_html or ''},
+            'start': {'dateTime': start_iso, 'timeZone': timezone},
+            'end': {'dateTime': end_iso, 'timeZone': timezone},
+            'isReminderOn': True,
+            'reminderMinutesBeforeStart': int(reminder_minutes_before),
+            'showAs': show_as,
+            'sensitivity': sensitivity,
+            'categories': ['Olly Reminder'],
+        }
+        result = _graph_post(f'/users/{urllib.parse.quote(user_email)}/events', payload)
+        return {
+            'id': result.get('id', ''),
+            'subject': result.get('subject', subject),
+            'webLink': result.get('webLink', ''),
+        }
+    except Exception as e:
+        # Tolerate the rare "category not allowed in this tenant" 400 by
+        # retrying once without the categories field.
+        msg = str(e)
+        if 'categor' in msg.lower():
+            try:
+                payload.pop('categories', None)
+                result = _graph_post(f'/users/{urllib.parse.quote(user_email)}/events', payload)
+                return {
+                    'id': result.get('id', ''),
+                    'subject': result.get('subject', subject),
+                    'webLink': result.get('webLink', ''),
+                }
+            except Exception as e2:
+                print(f'[Graph] create_calendar_reminder error (retry without categories): {e2}')
+                return None
+        print(f'[Graph] create_calendar_reminder error: {e}')
+        return None
+
+
 def olly_calendar_context(user_email: str, days: int = 7) -> str:
     """Get upcoming calendar events formatted for Olly's system prompt."""
     try:
