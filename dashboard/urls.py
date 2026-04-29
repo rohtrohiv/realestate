@@ -2,8 +2,14 @@ from django.urls import path
 from . import views
 from . import sms_receipt
 from . import teams_bot
+from . import impersonation as _imp
 
 urlpatterns = [
+    # Impersonation (developer / help-desk only) — see dashboard/impersonation.py
+    path('admin/impersonate/', _imp.impersonate_picker, name='impersonate_picker'),
+    path('admin/impersonate/<int:user_id>/start/', _imp.impersonate_start, name='impersonate_start'),
+    path('admin/impersonate/stop/', _imp.impersonate_stop, name='impersonate_stop'),
+
     path('', views.home_redirect, name='home'),
     path('dashboard/', views.dashboard, name='dashboard'),
     #path('analytics/', views.property_analytics, name='property_analytics'),
