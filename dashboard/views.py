@@ -16512,10 +16512,14 @@ def dashboard(request):
 				if _rsq_hist_vals:
 					_rsq_eff = round(sum(_rsq_hist_vals) / len(_rsq_hist_vals), 2)
 
-			# Gross/sqft for the historical date from fact_lease (per-property avg methodology)
+			# Gross/sqft must match popup enrichment at property_snapshots_api
+			# (~22363): latest lease_rent per unit from vw_fact_lease_all_units,
+			# per-property avg, then portfolio avg of those. Card $2.59 vs popup
+			# $1.96 divergence on 05-31-2025 (2026-04-28) was caused by the
+			# previous fact_lease historical query — aligned to popup so the
+			# card face matches the popup Total row.
 			if _rsq_target_date:
-				_rsq_hist_comm_filter = ""
-				_rsq_hist_params = [_rsq_target_date, _rsq_target_date]
+				_rsq_hist_params = []
 				# RLS: combine user scope with optional community filter.
 				_rsq_hist_effective_comm = None
 				if allowed_property_names is not None:
@@ -16530,33 +16534,28 @@ def dashboard(request):
 						_rsq_hist_effective_comm = ['__no_access__']
 				elif _rsq_comm:
 					_rsq_hist_effective_comm = list(_rsq_comm)
+				_rsq_hist_where = ""
 				if _rsq_hist_effective_comm:
-					_rsq_hist_comm_filter = "AND d.community_name = ANY(%s)"
+					_rsq_hist_where = "WHERE du.property_name = ANY(%s)"
 					_rsq_hist_params.append(list(_rsq_hist_effective_comm))
 				try:
 					with connection.cursor() as _rsq_hc:
 						_rsq_hc.execute(f"""
-							WITH hist_lease AS (
-							    SELECT DISTINCT ON (site_id_property_unit_number)
-							           site_id_property_unit_number, lease_rent
-							    FROM analytics.fact_lease
-							    WHERE lease_start_date <= %s
-							      AND (lease_end_date >= %s OR lease_end_date IS NULL)
-							      AND occupancy_status = 'Current resident'
-							      AND lease_rent IS NOT NULL
-							    ORDER BY site_id_property_unit_number, lease_start_date DESC
-							),
-							per_prop AS (
-							    SELECT d.community_name,
-							           ROUND(AVG(CASE WHEN du.sqft > 0 AND hl.lease_rent::numeric BETWEEN -10000 AND 10000
-							                          THEN hl.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
-							    FROM web_ai.total_unit_occupancy_drill_through d
-							    JOIN analytics.dim_unit du ON du.site_id_property_unit_number = d.site_id_property_unit_number
-							    JOIN hist_lease hl ON hl.site_id_property_unit_number = d.site_id_property_unit_number
-							    WHERE d."Effective Rent" IS NOT NULL
-							      AND COALESCE(d.type, 'Current Resident') = 'Current Resident'
-							      {_rsq_hist_comm_filter}
-							    GROUP BY d.community_name
+							WITH per_prop AS (
+							    SELECT du.property_name,
+							           ROUND(AVG(CASE WHEN du.sqft > 0 AND au.lease_rent::numeric BETWEEN -10000 AND 10000
+							                          THEN au.lease_rent::numeric / du.sqft END), 2) AS gross_sqft
+							    FROM analytics.dim_unit du
+							    JOIN LATERAL (
+							        SELECT a.lease_rent
+							        FROM web_ai.vw_fact_lease_all_units a
+							        WHERE a.site_id_property_unit_number = du.site_id_property_unit_number
+							          AND a.lease_rent IS NOT NULL
+							        ORDER BY a.insert_date DESC
+							        LIMIT 1
+							    ) au ON true
+							    {_rsq_hist_where}
+							    GROUP BY du.property_name
 							)
 							SELECT ROUND(AVG(gross_sqft), 2) FROM per_prop WHERE gross_sqft IS NOT NULL
 						""", _rsq_hist_params)
@@ -19558,6 +19557,97 @@ def dashboard(request):
 			context['kpi'] = kpi
 	except Exception as _sr_al_exc:
 		print(f'[Dashboard] SR card/popup alignment failed: {_sr_al_exc}')
+
+	# ── Align In-Place Rent/SqFt card face to popup Total ──
+	# The popup's Total row (rendered by JS at dashboard.html:5532-5543) is the
+	# user-visible average. Compute it the same way (sum / count of non-null
+	# per-property values from snap['in_place_rent_per_sqft'].rows) so card
+	# face === popup Total by construction. Same pattern as the SR alignment
+	# block above.
+	try:
+		kpi = context.get('kpi') or {}
+		import json as _ipr_al_json
+		_ipr_al_as_of = None
+		if not _dashboard_is_current_month and _as_of_dt:
+			_ipr_al_as_of = _as_of_dt.date() if hasattr(_as_of_dt, 'date') else _as_of_dt
+		_ipr_al_resp = property_snapshots_api(request, _as_of_date=_ipr_al_as_of)
+		_ipr_al_payload = _ipr_al_json.loads(
+			_ipr_al_resp.content.decode('utf-8') if hasattr(_ipr_al_resp, 'content') else '{}'
+		)
+		_ipr_al_rows = (_ipr_al_payload.get('in_place_rent_per_sqft') or {}).get('rows') or []
+		if _ipr_al_rows:
+			_ipr_eff_sum = 0.0; _ipr_eff_cnt = 0
+			_ipr_gross_sum = 0.0; _ipr_gross_cnt = 0
+			for _r in _ipr_al_rows:
+				_es = _r.get('eff_sqft')
+				_gs = _r.get('gross_sqft')
+				if _es is not None:
+					_ipr_eff_sum += float(_es); _ipr_eff_cnt += 1
+				if _gs is not None:
+					_ipr_gross_sum += float(_gs); _ipr_gross_cnt += 1
+			if _ipr_eff_cnt > 0:
+				_ipr_eff_avg = _ipr_eff_sum / _ipr_eff_cnt
+				kpi['in_place_eff_sqft'] = f"${_ipr_eff_avg:,.2f}"
+				kpi['in_place_rent_sqft'] = f"${_ipr_eff_avg:,.2f}"
+			if _ipr_gross_cnt > 0:
+				_ipr_gross_avg = _ipr_gross_sum / _ipr_gross_cnt
+				kpi['in_place_gross_sqft'] = f"${_ipr_gross_avg:,.2f}"
+			context['kpi'] = kpi
+	except Exception as _ipr_al_exc:
+		print(f'[Dashboard] In-Place Rent/SqFt card/popup alignment failed: {_ipr_al_exc}')
+
+	# ── Align NOI % of Revenue card face to popup Total ──
+	# Card % uses an unweighted mean of per-property NOI% values from
+	# finance_kpi_scorecard (matches AVG(noi_as_%_of_revenue) in the SQL fetch
+	# at views.py:3651 + 3664). The popup Total now mirrors the same mean
+	# (dashboard.html:5518+) so card and popup tie regardless of whether
+	# IncomeStatementActual has revenue/expense for the period.
+	# Revenue / NOI subtitle ($X revenue · $Y NOI) still come from Σrev / Σexp
+	# across whatever rows have non-null dollars — they show only when ISA
+	# data is available; otherwise the subtitle dollars stay at their existing
+	# (scorecard-derived) values from finance_kpi_display.
+	try:
+		kpi = context.get('kpi') or {}
+		import json as _noi_al_json
+		_noi_al_as_of = None
+		if not _dashboard_is_current_month and _as_of_dt:
+			_noi_al_as_of = _as_of_dt.date() if hasattr(_as_of_dt, 'date') else _as_of_dt
+		_noi_al_resp = property_snapshots_api(request, _as_of_date=_noi_al_as_of)
+		_noi_al_payload = _noi_al_json.loads(
+			_noi_al_resp.content.decode('utf-8') if hasattr(_noi_al_resp, 'content') else '{}'
+		)
+		_noi_al_rows = (_noi_al_payload.get('noi_percent_revenue') or {}).get('rows') or []
+		if _noi_al_rows:
+			_noi_pct_sum = 0.0
+			_noi_pct_cnt = 0
+			_noi_sum_rev = 0.0
+			_noi_sum_exp = 0.0
+			_noi_cnt_rev = 0
+			for _r in _noi_al_rows:
+				_v = _r.get('value')
+				if isinstance(_v, (int, float)):
+					_noi_pct_sum += float(_v); _noi_pct_cnt += 1
+				_rv = _r.get('revenue')
+				_xp = _r.get('expense')
+				if _rv is not None:
+					_noi_sum_rev += float(_rv); _noi_cnt_rev += 1
+				if _xp is not None:
+					_noi_sum_exp += float(_xp)
+			def _noi_fmt(v):
+				if abs(v) >= 1_000_000:
+					return f'${v/1_000_000:.1f}M'
+				if abs(v) >= 1_000:
+					return f'${v/1_000:.0f}K'
+				return f'${v:.0f}'
+			if _noi_pct_cnt > 0:
+				_noi_pct_val = _noi_pct_sum / _noi_pct_cnt
+				kpi['noi_pct'] = f'{_noi_pct_val:.2f}%'
+			if _noi_cnt_rev > 0 and _noi_sum_rev > 0:
+				kpi['current_revenue_display'] = _noi_fmt(_noi_sum_rev)
+				kpi['current_noi'] = _noi_fmt(_noi_sum_rev - _noi_sum_exp)
+			context['kpi'] = kpi
+	except Exception as _noi_al_exc:
+		print(f'[Dashboard] NOI%/Revenue card/popup alignment failed: {_noi_al_exc}')
 
 	# ── Override occupancy from the same source as Portfolio Overview ──
 	# Current month: drill-through unit statuses (same formula as overview_page).

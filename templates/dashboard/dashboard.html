@@ -5520,18 +5520,27 @@ function renderSnapshotTable(rows) {
         html += '<td style="text-align:right;color:' + _erFtColor + ';">' + _erDollarText + '</td>';
         html += '<td style="text-align:right;color:' + _erFtColor + ';">' + (_erAvgPct != null ? (_erAvgPct >= 0 ? '+' : '') + _erAvgPct.toFixed(2) + '%' : '\u2014') + '</td>';
     } else if (hasNoi) {
+        // NOI% Total uses a simple unweighted average of per-property NOI%
+        // values so it matches the card front (AVG(noi_as_%_of_revenue) from
+        // finance_kpi_scorecard). The previous Σrev/Σexp weighted method
+        // collapsed to 0.00% on historical months where ISA had no revenue
+        // or expense, even though every per-row % from scorecard was fine.
         var _noiSumRev = 0, _noiSumExp = 0, _noiCntRev = 0;
+        var _noiPctSum = 0, _noiPctCnt = 0;
         sorted.forEach(function(r) {
             if (r.revenue != null) { _noiSumRev += r.revenue; _noiCntRev++; }
             if (r.expense != null) { _noiSumExp += r.expense; }
+            if (typeof r.value === 'number' && isFinite(r.value)) {
+                _noiPctSum += r.value; _noiPctCnt++;
+            }
         });
         var _noiSumDollars = _noiSumRev - _noiSumExp;
-        var _noiWtdPct = _noiSumRev > 0 ? (_noiSumDollars / _noiSumRev * 100).toFixed(2) : '0.00';
+        var _noiAvgPct = _noiPctCnt > 0 ? (_noiPctSum / _noiPctCnt).toFixed(2) : '0.00';
         html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + (_noiCntRev > 0 ? '$' + Math.round(_noiSumRev).toLocaleString() : '\u2014') + '</td>';
         html += '<td style="text-align:right;">' + (_noiCntRev > 0 ? '$' + Math.round(_noiSumExp).toLocaleString() : '\u2014') + '</td>';
         html += '<td style="text-align:right;font-weight:700;" title="NOI $ = Revenue − Expenses">' + (_noiCntRev > 0 ? '$' + Math.round(_noiSumDollars).toLocaleString() : '\u2014') + '</td>';
-        html += '<td style="text-align:right;font-weight:700;">' + _noiWtdPct + '%</td>';
+        html += '<td style="text-align:right;font-weight:700;">' + _noiAvgPct + '%</td>';
     } else if (hasRentDetail) {
         var _ftEff = 0, _ftGross = 0, _ftEffSq = 0, _ftGrossSq = 0, _cEff = 0, _cGross = 0, _cEffSq = 0, _cGrossSq = 0;
         sorted.forEach(function(r) {
