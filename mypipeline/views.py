@@ -132,6 +132,24 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             data = json.loads(item_json.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
+
+        # Hold-state drift detector. Invariant:
+        # (held_ts AND NOT resumed_ts) ⇔ (status == "on_hold").
+        # If the on-disk state breaks this, log a WARNING and bucket the item
+        # as on_hold (the safer choice — held_ts being set is operator intent).
+        # Does NOT modify the file from a read path (concurrent-write race risk).
+        currently_held = bool(data.get("held_ts")) and not bool(data.get("resumed_ts"))
+        is_on_hold = data.get("status") == "on_hold"
+        if currently_held != is_on_hold:
+            log.warning(
+                "hold-state drift detected slug=%s status=%r held_ts=%r resumed_ts=%r — bucketing as on_hold",
+                data.get("slug") or entry.name,
+                data.get("status"), data.get("held_ts"), data.get("resumed_ts"),
+            )
+            # Shallow copy with status overridden so any in-memory caches don't
+            # see the mutation.
+            data = {**data, "status": "on_hold"}
+
         notes = _list_note_files(entry)
         image_count = sum(1 for n in notes if n["is_image"])
         # Carry full unanswered-question objects so the index view can build
@@ -859,35 +877,30 @@ def toggle_hold(request, slug):
     # Don't allow holding a proposal or approved item from this endpoint.
     active_statuses = _RESEARCH_STATUSES | _IN_REVIEW_STATUSES
 
+    # All hold/resume mutations route through the _hold helper module so the
+    # invariant (held_ts AND NOT resumed_ts) ⇔ (status == "on_hold") is the
+    # responsibility of one place. See mypipeline/_hold.py.
+    from ._hold import set_held, set_resumed
+
     if action == "hold":
         if current not in active_statuses:
             return JsonResponse(
                 {"error": f"cannot hold from status {current!r}"}, status=409,
             )
-        # Preserve the pre-hold status so resume can restore it
-        data.setdefault("hold_prev_status", current)
-        data["status"] = "on_hold"
-        data["held_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        set_held(data)
     elif action == "resume":
         if current != "on_hold":
             return JsonResponse(
                 {"error": f"cannot resume from status {current!r}"}, status=409,
             )
-        # Restore the prior status, defaulting to 'research' if not recorded
-        prev = data.pop("hold_prev_status", None) or "research"
-        data["status"] = prev
-        data["resumed_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        set_resumed(data)
     else:
         # Auto-toggle
         if current == "on_hold":
-            prev = data.pop("hold_prev_status", None) or "research"
-            data["status"] = prev
-            data["resumed_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+            set_resumed(data)
             action = "resume"
         elif current in active_statuses:
-            data.setdefault("hold_prev_status", current)
-            data["status"] = "on_hold"
-            data["held_ts"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+            set_held(data)
             action = "hold"
         else:
             return JsonResponse(
