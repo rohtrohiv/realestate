@@ -36477,7 +36477,7 @@ def _ai_chat_inner(request):
 			except Exception as _mon_exc:
 				print(f'[OLLY] Monitor intent error: {_mon_exc}')
 
-		# ── Reminder intent (schedule a deferred Teams DM) ───────────────────
+		# ── Reminder intent (schedule a deferred Teams DM + Outlook event) ──
 		if _wants_reminder and _cu_email:
 			try:
 				from dashboard.olly_reminders import parse_reminder_request, create_reminder
@@ -36489,10 +36489,31 @@ def _ai_chat_inner(request):
 						message=_parsed['message'],
 						created_by=f'olly-web@{_cu_email}',
 					)
+					# Parallel write: also create an Outlook calendar event with the
+					# reminder flag on, so it surfaces in the speaker's Outlook in
+					# addition to the Teams DM. Best-effort — Teams DM is the
+					# canonical delivery; calendar is an extra surface.
+					_cal_link = ''
+					try:
+						from dashboard.graph_api import create_calendar_reminder
+						_cal = create_calendar_reminder(
+							_cu_email,
+							_parsed['message'][:200],
+							_parsed['send_at'],
+							body_html=f'<p>Olly reminder: {_parsed["message"]}</p>',
+							reminder_minutes_before=0,
+						)
+						if _cal and _cal.get('webLink'):
+							_cal_link = _cal['webLink']
+					except Exception as _cal_exc:
+						print(f'[OLLY] calendar reminder write failed (Teams DM still scheduled): {_cal_exc}')
 					_when = _parsed['send_at'].strftime('%b %d at %I:%M %p %Z').replace(' at 0', ' at ').strip() if hasattr(_parsed['send_at'], 'strftime') else str(_parsed['send_at'])
+					_outlook_note = ' Outlook event also added.' if _cal_link else ''
 					portfolio_context += (
 						f'ACTION COMPLETED — Scheduled reminder #{_r.pk} for {_when}. '
-						f'Content: "{_parsed["message"]}". It will arrive as a DM in the Olly-AI Teams chat.\n'
+						f'Content: "{_parsed["message"]}".{_outlook_note} '
+						f'It will arrive as a DM in the Olly-AI Teams chat'
+						f'{" and an Outlook calendar reminder." if _cal_link else "."}\n'
 						f'INSTRUCTIONS: Confirm in ONE short sentence and mention the time, e.g. '
 						f'"Got it — I\'ll ping you on {_when} about {_parsed["message"]}."\n'
 					)

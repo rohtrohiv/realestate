@@ -35,3 +35,4 @@ openpyxl>=3.1.0
 xlrd>=2.0.1
 botbuilder-core>=4.17.0
 botbuilder-integration-aiohttp>=4.17.0
+dateparser>=1.2
