@@ -313,25 +313,43 @@ def impersonate_start(request, user_id=None):
 
     reason_text = (request.POST.get('reason') or '')[:500]
 
-    from .models import ImpersonationLog
+    # Explicit try/except around the DB write so DatabaseHealthMiddleware
+    # doesn't swallow a real bug into a generic 503. Any error here bounces
+    # back to the picker with the exact message so we can debug.
+    try:
+        from .models import ImpersonationLog
 
-    with transaction.atomic():
-        # impersonator on the log row is request.real_user if we just stopped a
-        # nested impersonation, OR request.user otherwise. The session was
-        # cleared above so request.user is back to the impersonator.
-        impersonator = getattr(request, 'real_user', None) or request.user
-        log_row = ImpersonationLog.objects.create(
-            impersonator=impersonator,
-            target=target,
-            impersonator_ip=_client_ip(request),
-            reason=reason_text,
+        with transaction.atomic():
+            impersonator = getattr(request, 'real_user', None) or request.user
+            log_row = ImpersonationLog.objects.create(
+                impersonator=impersonator,
+                target=target,
+                impersonator_ip=_client_ip(request),
+                reason=reason_text,
+            )
+    except Exception as exc:
+        import traceback as _tb
+        log.exception('impersonate_start: ImpersonationLog.create failed')
+        _tb.print_exc()
+        return _picker_redirect_with_error(
+            f'Could not start impersonation — DB error: {type(exc).__name__}: {exc}',
+            email=raw_email,
         )
 
-    request.session[SK_TARGET] = target.pk
-    request.session[SK_STARTED] = time.time()
-    request.session[SK_SESSION_SIG] = request.session.session_key
-    request.session[SK_LOG_ID] = log_row.pk
-    request.session.modified = True
+    try:
+        request.session[SK_TARGET] = target.pk
+        request.session[SK_STARTED] = time.time()
+        request.session[SK_SESSION_SIG] = request.session.session_key
+        request.session[SK_LOG_ID] = log_row.pk
+        request.session.modified = True
+    except Exception as exc:
+        import traceback as _tb
+        log.exception('impersonate_start: session save failed')
+        _tb.print_exc()
+        return _picker_redirect_with_error(
+            f'Could not save impersonation session: {type(exc).__name__}: {exc}',
+            email=raw_email,
+        )
 
     log.info('impersonation start: impersonator=%s target=%s log=%s ip=%s',
              impersonator.pk, target.pk, log_row.pk, _client_ip(request))
