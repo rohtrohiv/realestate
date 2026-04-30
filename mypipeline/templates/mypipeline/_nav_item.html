@@ -63,6 +63,21 @@
     </span>
     {% endwith %}
   </div>
+  {% comment %}Launch button — only on Approved rows. For django/automation
+  items, posts back a seeded prompt the operator pastes into a fresh Claude
+  window. For discussion items, the launcher returns a placeholder until
+  Phase 3's Teams-DM start path lands.{% endcomment %}
+  {% if stage_url == "approved" %}
+    <div class="mp-actions-row">
+      <button type="button" class="mp-launch-btn"
+              data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+              data-work-type="{{ it.work_type|default:'django' }}"
+              data-launch-url="{% url 'mypipeline:session_launcher' it.slug %}"
+              title="Get a seeded prompt to paste into a fresh Claude window">
+        🚀 Launch session
+      </button>
+    </div>
+  {% endif %}
   {% if proposals_buttons %}
     <div class="mp-actions-row">
       <button type="button" class="mp-approve"

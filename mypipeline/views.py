@@ -25,6 +25,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
+from django.template.loader import render_to_string
 from django.utils.text import slugify
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
@@ -1166,4 +1167,123 @@ def answer_question(request, slug, question_id):
         "ok": True,
         "answered_ts": target["answered_ts"],
         "remaining_unanswered": remaining,
+    })
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Session launcher — Phase 2 of two-tier-pipeline-system
+# Theresa clicks "🚀 Launch" on an Approved row; this endpoint returns a
+# seeded prompt + branch info that she pastes into a fresh Claude window.
+# Discussion items use a separate path (Phase 3) — they get a Teams DM
+# instead of a paste-able prompt.
+# ═══════════════════════════════════════════════════════════════════════
+
+# Path constants used in the django/automation seeded prompts.
+# Kept here (not in the .txt templates) so they're discoverable via grep
+# and easy to update when the repo or deploy script moves.
+_LAUNCH_REPO_PATH = r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app"
+_LAUNCH_DEPLOY_SCRIPT = r"Z:\app\deploy.py"
+
+
+def _launcher_disabled_response():
+    return JsonResponse({
+        "error": (
+            "Pipeline launcher is currently disabled "
+            "(PIPELINE_LAUNCHER_ENABLED env var). "
+            "Set PIPELINE_LAUNCHER_ENABLED=1 and restart to re-enable."
+        ),
+    }, status=503)
+
+
+def _launcher_enabled() -> bool:
+    """Kill switch — env var lets ops disable the launcher without redeploy."""
+    return os.environ.get("PIPELINE_LAUNCHER_ENABLED", "1").strip() not in ("", "0", "false", "False")
+
+
+@login_required
+@require_http_methods(["GET"])
+def session_launcher(request, slug):
+    """Return a seeded launch prompt for the approved item ``slug``.
+
+    Response shape:
+        {
+          "ok":         true,
+          "slug":       "<slug>",
+          "title":      "<title>",
+          "work_type":  "django" | "automation" | "discussion",
+          "branch":     "pipeline/<slug>"     # django only
+          "prompt":     "<paste-into-claude>" # absent for discussion
+          "discussion_only": true             # discussion items only
+        }
+
+    Discussion items return ``"discussion_only": true`` instead of a prompt
+    so the UI knows to show the "💬 Start chat" button (which posts to a
+    different endpoint when Phase 3 ships).
+    """
+    _require_owner(request)
+    if not _launcher_enabled():
+        return _launcher_disabled_response()
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    base = _STAGE_TO_DIR["approved"].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        return JsonResponse({"error": "path escape"}, status=400)
+    if not item_dir.is_dir():
+        return JsonResponse({"error": "item not found in Approved/"}, status=404)
+
+    item_path = item_dir / "item.json"
+    try:
+        data = json.loads(item_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+
+    work_type = (data.get("work_type") or "django").lower()
+    title = data.get("title") or slug
+    readme_path = str(item_dir / "README.md")
+
+    if work_type == "discussion":
+        return JsonResponse({
+            "ok": True,
+            "slug": slug,
+            "title": title,
+            "work_type": "discussion",
+            "discussion_only": True,
+            "message": (
+                "Discussion-type items use the 'Start chat with Olly' button "
+                "(Phase 3). The launcher prompt path is for django + "
+                "automation items only."
+            ),
+        })
+
+    # Render the work-type-specific prompt template.
+    branch = f"pipeline/{slug}"
+    template_name = f"mypipeline/launch_prompts/{work_type}.txt"
+    try:
+        prompt = render_to_string(template_name, {
+            "slug": slug,
+            "title": title,
+            "branch": branch,
+            "readme_path": readme_path,
+            "repo_path": _LAUNCH_REPO_PATH,
+            "deploy_script": _LAUNCH_DEPLOY_SCRIPT,
+        }).strip()
+    except Exception as e:
+        log.exception("session_launcher: template render failed slug=%s wt=%s: %s",
+                      slug, work_type, e)
+        return JsonResponse(
+            {"error": f"prompt template missing or invalid for work_type={work_type!r}"},
+            status=500,
+        )
+
+    return JsonResponse({
+        "ok": True,
+        "slug": slug,
+        "title": title,
+        "work_type": work_type,
+        "branch": branch if work_type == "django" else "",
+        "prompt": prompt,
     })

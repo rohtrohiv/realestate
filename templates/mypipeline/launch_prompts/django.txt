@@ -1,0 +1,52 @@
+{# Seeded prompt for a fresh Claude Code session that picks up a DJANGO pipeline item. #}
+{# Variables: slug, title, branch, readme_path, repo_path, deploy_script #}
+You are picking up a single approved pipeline item to execute end-to-end.
+
+**Item:** `{{ slug }}` — {{ title }}
+**Type:** Django (touches `olympus-django-app`)
+**README:** `{{ readme_path }}`
+
+**Step-by-step:**
+
+1. Open the repo at `{{ repo_path }}`.
+
+2. Sync to the latest base branch and create a working branch:
+   ```
+   git fetch origin
+   git checkout feature/ui-improvements
+   git pull origin feature/ui-improvements
+   git checkout -b {{ branch }}
+   ```
+
+3. Read `{{ readme_path }}` end-to-end. Section 5 ("Execution instructions") is your contract — follow every step in order. Sections 6 and 7 are your test plan and rollback.
+
+4. Implement the changes. Stay scoped to this item — do NOT touch unrelated files.
+
+5. Verify locally:
+   ```
+   python manage.py check
+   ```
+   Plus any item-specific verification listed in README §6.
+
+6. Commit per the CLAUDE.md `TM <date> <time>` format. Push the branch:
+   ```
+   git push -u origin {{ branch }}
+   ```
+
+7. Set the session id env var (used by complete_item.py for audit) and run the test deploy:
+   ```
+   set PIPELINE_SESSION_ID=launch-{{ slug }}-<your-claude-session-id>
+   python {{ deploy_script }} --test
+   ```
+
+8. Mark the item Done:
+   ```
+   python Z:\app\workflow\complete_item.py {{ slug }} <commit-sha>
+   ```
+
+**What NOT to do in this session:**
+- Do not work on any other pipeline item.
+- Do not deploy to prod (`deploy.py` without `--test`). That's Theresa's manual step.
+- Do not skip README §6 verification.
+
+When done, close this Claude window. The item is finished.

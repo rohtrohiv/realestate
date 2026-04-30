@@ -1,0 +1,33 @@
+{# Seeded prompt for a fresh Claude Code session that picks up an AUTOMATION pipeline item. #}
+{# Variables: slug, title, readme_path #}
+You are picking up a single approved pipeline item to execute end-to-end.
+
+**Item:** `{{ slug }}` — {{ title }}
+**Type:** Automation (Z:\\ scripts only — no Django code)
+**README:** `{{ readme_path }}`
+
+**Step-by-step:**
+
+1. Read `{{ readme_path }}` end-to-end. Section 5 is your contract — follow every step in order. Sections 6 and 7 are your test plan and rollback.
+
+2. Make the file edits per README §5 directly on the Z:\\ share. **Do NOT create a git branch. Do NOT run `deploy.py`.** Z:\\app and Z:\\BI_Reports are not git-tracked; the change lives in place.
+
+3. Stay scoped to this item — do NOT touch unrelated files.
+
+4. Run the verification listed in README §6 inline. Common patterns:
+   - For scheduled jobs: confirm the entry exists in `Z:\\app\\scheduler\\tasks.json` and ran successfully via `Z:\\app\\scheduler\\logs\\<today>.log`.
+   - For Selenium scripts: spot-run once manually and check the output folder.
+   - For monitor commands: invoke once with realistic flags and confirm output / alert behaviour.
+
+5. Set the session id env var (used by `complete_item.py` for audit) and mark Done:
+   ```
+   set PIPELINE_SESSION_ID=launch-{{ slug }}-<your-claude-session-id>
+   python Z:\app\workflow\complete_item.py {{ slug }}
+   ```
+
+**What NOT to do in this session:**
+- Do not create a git branch or run `deploy.py` — this is automation work, not Django work.
+- Do not work on any other pipeline item.
+- Do not skip README §6 verification.
+
+When done, close this Claude window. The item is finished.
