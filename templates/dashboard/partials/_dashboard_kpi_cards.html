@@ -523,12 +523,25 @@ var drillMap = {
   'avg-turn-time-card': '/drillthrough/avg-turn-time/',
   'trade-out-card': '/drillthrough/trade-out/'
 };
+// Filter keys to forward from the Property Overview to drillthroughs that
+// accept them. Trade Out reads investor/regional_manager/community plus
+// period_month|quarter|year (server-side translates the period label to
+// start_date/end_date).
+var TRADE_OUT_FILTER_KEYS = ['investor', 'regional_manager', 'community', 'period_mode', 'period_year', 'period_quarter', 'period_month'];
 Object.keys(drillMap).forEach(function(cardId) {
   var card = document.getElementById(cardId);
   if (!card) return;
   var a = document.createElement('a');
   a.className = 'db-drill-link';
-  a.href = drillMap[cardId] + '?return_url=' + encodeURIComponent('/dashboard/' + window.location.search);
+  var qs = new URLSearchParams();
+  qs.set('return_url', '/dashboard/' + window.location.search);
+  if (cardId === 'trade-out-card') {
+    var dashParams = new URLSearchParams(window.location.search);
+    TRADE_OUT_FILTER_KEYS.forEach(function(k) {
+      dashParams.getAll(k).forEach(function(v) { if (v) qs.append(k, v); });
+    });
+  }
+  a.href = drillMap[cardId] + '?' + qs.toString();
   a.title = 'Open drillthrough';
   a.innerHTML = drillSvg;
   card.appendChild(a);

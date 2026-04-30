@@ -14859,6 +14859,51 @@ def trade_out_drillthrough_view(request):
 	end_date = request.GET.get('end_date', '')
 	criteria = request.GET.get('criteria', 'start')  # 'start' or 'signed'
 
+	# Translate Property Overview period_month / period_quarter / period_year
+	# labels (e.g. "Jan-2026", "Q1-2026", "2026") to start_date / end_date when
+	# explicit dates aren't provided. Mirrors move_out_reasons_drillthrough.
+	if not start_date and not end_date:
+		_pm_labels = request.GET.getlist('period_month')
+		_pq_labels = request.GET.getlist('period_quarter')
+		_py_labels = request.GET.getlist('period_year')
+		import calendar as _to_pm_cal, re as _to_pm_re
+		if _pm_labels:
+			_pm_dates = []
+			for _l in _pm_labels:
+				_m = _to_pm_re.match(r'([A-Za-z]{3})[- ](\d{4})', (_l or '').strip())
+				if _m:
+					try:
+						_mn = list(_to_pm_cal.month_abbr).index(_m.group(1))
+					except ValueError:
+						continue
+					_yr = int(_m.group(2))
+					_first = date(_yr, _mn, 1)
+					_last = date(_yr, _mn, _to_pm_cal.monthrange(_yr, _mn)[1])
+					_pm_dates.append((_first, _last))
+			if _pm_dates:
+				start_date = min(d[0] for d in _pm_dates).isoformat()
+				end_date = max(d[1] for d in _pm_dates).isoformat()
+		elif _pq_labels:
+			_pq_dates = []
+			for _l in _pq_labels:
+				_m = _to_pm_re.match(r'Q(\d)[- ](\d{4})', (_l or '').strip())
+				if _m:
+					_q = int(_m.group(1))
+					_yr = int(_m.group(2))
+					_qstart_mn = (_q - 1) * 3 + 1
+					_qend_mn = _q * 3
+					_first = date(_yr, _qstart_mn, 1)
+					_last = date(_yr, _qend_mn, _to_pm_cal.monthrange(_yr, _qend_mn)[1])
+					_pq_dates.append((_first, _last))
+			if _pq_dates:
+				start_date = min(d[0] for d in _pq_dates).isoformat()
+				end_date = max(d[1] for d in _pq_dates).isoformat()
+		elif _py_labels:
+			_py_years = [int(_l.strip()) for _l in _py_labels if _l.strip().isdigit()]
+			if _py_years:
+				start_date = date(min(_py_years), 1, 1).isoformat()
+				end_date = date(max(_py_years), 12, 31).isoformat()
+
 	# Default to previous month if no dates provided
 	if not start_date and not end_date:
 		today = date.today()
@@ -15820,8 +15865,10 @@ def trade_out_drillthrough_view(request):
 	context.update(_get_insights_subheader(request))
 	# Override subheader with the Trade Out's SOT active set so the count
 	# matches Portfolio Overview (same get_active_properties_for_period call).
+	# Apply the user's filter selections (investor / regional_manager /
+	# regional_vp / community) so the header count + community list reflect
+	# the filtered scope, not the unfiltered SOT active set.
 	if _to_active_props:
-		context['insights_communities'] = len(_to_active_props.codes)
 		# Build community list from SOT — same source as Portfolio Overview.
 		# Current month: unit counts from total_unit_occupancy_drill_through (live).
 		# Historical: unit counts from SOT unit_count field.
@@ -15831,6 +15878,32 @@ def trade_out_drillthrough_view(request):
 		try:
 			_to_sot_codes = sorted(_to_active_props.codes)
 			_to_sot_ph = ','.join(['%s'] * len(_to_sot_codes))
+			# Build filter clauses on the SOT view to mirror the user's filter
+			# selections on the trade-out data. SOT columns: community_name,
+			# regional_area_manager, equity_partner, "Regional VP  | Sr. VP".
+			_to_sot_extra_where = []
+			_to_sot_extra_params = []
+			if community_list:
+				_to_sot_extra_where.append(
+					'(' + ' OR '.join(['sot.community_name ILIKE %s' for _ in community_list]) + ')'
+				)
+				_to_sot_extra_params.extend([f'%{v}%' for v in community_list])
+			if regional_manager_list:
+				_to_sot_extra_where.append(
+					'(' + ' OR '.join(['sot.regional_area_manager ILIKE %s' for _ in regional_manager_list]) + ')'
+				)
+				_to_sot_extra_params.extend([f'%{v}%' for v in regional_manager_list])
+			if regional_vp_list:
+				_to_sot_extra_where.append(
+					'(' + ' OR '.join(['sot."Regional VP  | Sr. VP" ILIKE %s' for _ in regional_vp_list]) + ')'
+				)
+				_to_sot_extra_params.extend([f'%{v}%' for v in regional_vp_list])
+			if investor_list:
+				_to_sot_extra_where.append(
+					'(' + ' OR '.join(['sot.equity_partner ILIKE %s' for _ in investor_list]) + ')'
+				)
+				_to_sot_extra_params.extend([f'%{v}%' for v in investor_list])
+			_to_sot_extra_sql = (' AND ' + ' AND '.join(_to_sot_extra_where)) if _to_sot_extra_where else ''
 			with connection.cursor() as _to_sot_cur:
 				if _to_is_current:
 					# Current month: live unit counts from drill-through (matches Portfolio Overview)
@@ -15844,17 +15917,17 @@ def trade_out_drillthrough_view(request):
 							WHERE community_name IS NOT NULL
 							GROUP BY community_name
 						) d ON d.community_name = sot.community_name
-						WHERE sot.property_code IN ({_to_sot_ph})
+						WHERE sot.property_code IN ({_to_sot_ph}){_to_sot_extra_sql}
 						ORDER BY sot.community_name
-					""", _to_sot_codes)
+					""", _to_sot_codes + _to_sot_extra_params)
 				else:
 					# Historical: SOT unit_count (matches Portfolio Overview)
 					_to_sot_cur.execute(f"""
-						SELECT community_name, property_code, COALESCE(unit_count, 0)
-						FROM web_ai.vw_property_source_of_truth
-						WHERE property_code IN ({_to_sot_ph})
-						ORDER BY community_name
-					""", _to_sot_codes)
+						SELECT sot.community_name, sot.property_code, COALESCE(sot.unit_count, 0)
+						FROM web_ai.vw_property_source_of_truth sot
+						WHERE sot.property_code IN ({_to_sot_ph}){_to_sot_extra_sql}
+						ORDER BY sot.community_name
+					""", _to_sot_codes + _to_sot_extra_params)
 				_to_seen = set()
 				for _sn, _sc, _su in _to_sot_cur.fetchall():
 					_sn = (_sn or '').strip()
@@ -15869,6 +15942,7 @@ def trade_out_drillthrough_view(request):
 			context['insights_units'] = _to_total_units
 		except Exception as _to_cl_exc:
 			print(f'[TRADE_OUT] SOT community list failed: {_to_cl_exc}')
+		context['insights_communities'] = len(_to_sot_community_list) if _to_sot_community_list else len(_to_active_props.codes)
 		context['insights_community_list'] = _to_sot_community_list
 	_to_sd = (context.get('filters') or {}).get('start_date_display', '')
 	_to_ed = (context.get('filters') or {}).get('end_date_display', '')
