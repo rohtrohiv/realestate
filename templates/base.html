@@ -531,7 +531,14 @@
       </button>
     </form>
   </div>
-  <style>body { padding-top: 44px; }</style>
+  <style>
+    /* When the impersonation banner is showing, push the entire app down 44px:
+       (a) the fixed topbar drops below the banner so the nav is visible.
+       (b) the page container respects the new effective top (banner+topbar). */
+    .topbar { top: 44px !important; }
+    body { padding-top: calc(var(--topbar-h, 80px) + 44px) !important; }
+    .container { padding-top: calc(96px + 44px) !important; }
+  </style>
   {% endif %}
   <header class="topbar">
     <div class="topbar-inner">
