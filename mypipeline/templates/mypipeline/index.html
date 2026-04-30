@@ -506,7 +506,7 @@
   document.getElementById('mp-jobtype').addEventListener('change', scheduleAutosave);
   // Work-type radios: any change saves immediately, plus visually highlights
   // the selected card via the EEF2FF background applied in the template's
-  // {% if %} guard. Re-render highlight on change without round-trip.
+  // server-side guard. Re-render highlight on change without round-trip.
   document.querySelectorAll('input[name="mp-worktype"]').forEach(r => {
     r.addEventListener('change', () => {
       document.querySelectorAll('input[name="mp-worktype"]').forEach(rr => {
