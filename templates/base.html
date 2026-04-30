@@ -524,7 +524,7 @@
     </span>
     <form method="post" action="{% url 'impersonate_stop' %}" style="margin:0;">
       {% csrf_token %}
-      <input type="hidden" name="next" value="/admin/impersonate/" />
+      <input type="hidden" name="next" value="{% url 'impersonate_picker' %}" />
       <button type="submit"
               style="background:#fff;color:#DC2626;border:0;border-radius:4px;padding:6px 14px;font-size:12px;font-weight:700;cursor:pointer;">
         Stop Impersonating

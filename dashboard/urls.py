@@ -6,9 +6,11 @@ from . import impersonation as _imp
 
 urlpatterns = [
     # Impersonation (developer / help-desk only) — see dashboard/impersonation.py
-    path('admin/impersonate/', _imp.impersonate_picker, name='impersonate_picker'),
-    path('admin/impersonate/<int:user_id>/start/', _imp.impersonate_start, name='impersonate_start'),
-    path('admin/impersonate/stop/', _imp.impersonate_stop, name='impersonate_stop'),
+    # Path is /impersonate/ (NOT /admin/impersonate/ — that conflicts with
+    # django.contrib.admin which owns the entire /admin/* namespace).
+    path('impersonate/', _imp.impersonate_picker, name='impersonate_picker'),
+    path('impersonate/<int:user_id>/start/', _imp.impersonate_start, name='impersonate_start'),
+    path('impersonate/stop/', _imp.impersonate_stop, name='impersonate_stop'),
 
     path('', views.home_redirect, name='home'),
     path('dashboard/', views.dashboard, name='dashboard'),
