@@ -1441,8 +1441,12 @@ function _processVoice() {
     _ollyProcessingVoice = false;
     closeOllyOverlay();
     stopOllyAudio();
-    speakText("Talk to you later! Just say Hey Olly when you need me.");
-    setTimeout(function() { _endConversation(); }, 4000);
+    // Short goodbye + a safe timeout so the TTS finishes before we kill audio.
+    // "Talk to you later" is ~1.5 sec; 3000ms gives a comfortable buffer
+    // without leaving a lingering open conversation. Earlier 12-word phrase
+    // was getting truncated at 4000ms — Theresa called out 2026-04-30.
+    speakText("Talk to you later.");
+    setTimeout(function() { _endConversation(); }, 3000);
     return;
   }
 
