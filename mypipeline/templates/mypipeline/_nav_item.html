@@ -64,17 +64,12 @@
     {% if it.status %}<span>{{ it.status }}</span>{% endif %}
     {% with wt=it.work_type|default:"django" %}
     <span class="mp-nav-worktype mp-wt-{{ wt }}" title="Work type: {{ wt }}">
-      {% if wt == "django" %}django
-      {% elif wt == "automation" %}auto
-      {% elif wt == "discussion" %}chat
-      {% else %}{{ wt }}{% endif %}
+      {% if wt == "automation" %}auto{% else %}django{% endif %}
     </span>
     {% endwith %}
   </div>
-  {% comment %}Launch button — only on Approved rows. For django/automation
-  items, posts back a seeded prompt the operator pastes into a fresh Claude
-  window. For discussion items, the launcher returns a placeholder until
-  Phase 3's Teams-DM start path lands.{% endcomment %}
+  {% comment %}Launch button — only on Approved rows. Posts back a seeded
+  prompt the operator pastes into a fresh Claude window.{% endcomment %}
   {% if stage_url == "approved" %}
     <div class="mp-actions-row">
       <button type="button" class="mp-launch-btn"

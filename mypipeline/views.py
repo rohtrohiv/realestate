@@ -449,15 +449,14 @@ def refine(request, draft_id):
         f"Current job type: {draft.job_type.upper()}. {job_type_blurb(draft.job_type)} "
         "ALSO classify the work as one of: "
         "'django' (touches the olympus-django-app repo — views, models, templates, "
-        "settings, migrations, the dashboard / mypipeline apps); "
+        "settings, migrations, the dashboard / mypipeline apps); or "
         "'automation' (standalone Z:\\ work only — scheduler config, Selenium scripts, "
-        "file movers, monitors; no Django code); or "
-        "'discussion' (scope isn't clear yet — needs back-and-forth before any code). "
+        "file movers, monitors; no Django code). "
         "Default to 'django' if ambiguous (safer fallback). "
         "Your entire response must be a single JSON object and NOTHING else. "
         "No preamble. No markdown. No code fences. No trailing commentary. "
         "Exact shape:\n"
-        '{"title": "...", "problem": "...", "suggested_work_type": "django|automation|discussion", "notes": "short coaching"}'
+        '{"title": "...", "problem": "...", "suggested_work_type": "django|automation", "notes": "short coaching"}'
     )
     user = f"Title: {draft.title}\n\nProblem: {draft.problem}\n\nGuidance: {guidance or '(none)'}"
 
@@ -563,9 +562,8 @@ def promote(request, draft_id):
             "approved_ts": None, "approved_by": None, "reject_reason": None,
         },
         "execution": {"started_ts": None, "completed_ts": None, "commit_refs": []},
-        # Three-bucket classification — django / automation / discussion.
-        # Drives session-launcher behaviour at /my-pipeline/. See the
-        # two-tier-pipeline-system Research item for the full taxonomy.
+        # Two-bucket classification — django / automation.
+        # Drives session-launcher behaviour at /my-pipeline/.
         "work_type": draft.work_type or "django",
         "classification_history": [],
         "tags": ["intake", draft.job_type, draft.work_type or "django"],
@@ -1301,15 +1299,10 @@ def session_launcher(request, slug):
           "ok":         true,
           "slug":       "<slug>",
           "title":      "<title>",
-          "work_type":  "django" | "automation" | "discussion",
+          "work_type":  "django" | "automation",
           "branch":     "pipeline/<slug>"     # django only
-          "prompt":     "<paste-into-claude>" # absent for discussion
-          "discussion_only": true             # discussion items only
+          "prompt":     "<paste-into-claude>"
         }
-
-    Discussion items return ``"discussion_only": true`` instead of a prompt
-    so the UI knows to show the "💬 Start chat" button (which posts to a
-    different endpoint when Phase 3 ships).
     """
     _require_owner(request)
     if not _launcher_enabled():
@@ -1333,22 +1326,10 @@ def session_launcher(request, slug):
         return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
 
     work_type = (data.get("work_type") or "django").lower()
+    if work_type not in {"django", "automation"}:
+        work_type = "django"
     title = data.get("title") or slug
     readme_path = str(item_dir / "README.md")
-
-    if work_type == "discussion":
-        return JsonResponse({
-            "ok": True,
-            "slug": slug,
-            "title": title,
-            "work_type": "discussion",
-            "discussion_only": True,
-            "message": (
-                "Discussion-type items use the 'Start chat with Olly' button "
-                "(Phase 3). The launcher prompt path is for django + "
-                "automation items only."
-            ),
-        })
 
     # Render the work-type-specific prompt template.
     branch = f"pipeline/{slug}"

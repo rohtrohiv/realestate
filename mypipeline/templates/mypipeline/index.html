@@ -111,7 +111,6 @@
                              line-height: 1.4; }
   .mp-nav .mp-wt-django     { background: #DBEAFE; color: #1E40AF; }
   .mp-nav .mp-wt-automation { background: #DCFCE7; color: #166534; }
-  .mp-nav .mp-wt-discussion { background: #FEF3C7; color: #92400E; }
   .mp-nav .mp-nav-hint { font-size: 10px; color: #9AA0A6; font-style: italic;
                          margin-top: 4px; padding-left: 6px; }
   .mp-nav .mp-thumb-strip { margin-top: 4px; display: flex; gap: 3px; align-items: center; }
@@ -382,7 +381,6 @@
             <span style="font-size:11px;font-weight:400;color:#6D6A63;">
               {% if k == "django" %}Touches the olympus-django-app repo (views, models, templates, settings).{% endif %}
               {% if k == "automation" %}Standalone Z:\ scripts only — scheduler, Selenium, file work.{% endif %}
-              {% if k == "discussion" %}Not ready to execute. Chat with Olly first to scope.{% endif %}
             </span>
           </span>
         </label>
@@ -638,7 +636,7 @@
       document.getElementById('mp-problem').value = d.problem || '';
       // Apply suggested work_type if Olly returned a known value. Trigger
       // change handler so the card highlight + autosave fire.
-      if (wtSuggested && ['django','automation','discussion'].includes(wtSuggested)) {
+      if (wtSuggested && ['django','automation'].includes(wtSuggested)) {
         const radio = document.querySelector('input[name="mp-worktype"][value="' + wtSuggested + '"]');
         if (radio && !radio.checked) {
           radio.checked = true;
@@ -1097,11 +1095,6 @@
         const d = await r.json();
         if (!r.ok) {
           alert(d.error || 'Launch failed (HTTP ' + r.status + ')');
-          return;
-        }
-        if (d.discussion_only) {
-          alert('Discussion-type items use the "💬 Start chat" button instead. ' +
-                'That button is part of Phase 3 — coming next.');
           return;
         }
         const branchLine = d.branch
