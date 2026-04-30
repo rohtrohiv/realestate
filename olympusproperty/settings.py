@@ -88,6 +88,11 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # ImpersonationMiddleware sits AFTER AuthenticationMiddleware (so request.user
+    # is set) and BEFORE IdleTimeoutMiddleware + AccessControlMiddleware (so RLS
+    # / page-access checks evaluate against the OVERRIDDEN target user, not the
+    # impersonator). See dashboard/impersonation.py.
+    'dashboard.impersonation.ImpersonationMiddleware',
     'dashboard.middleware.IdleTimeoutMiddleware',
     'dashboard.middleware.AccessControlMiddleware',
 ]
@@ -115,6 +120,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'dashboard.context_processors.sso_profile_context',
                 'dashboard.context_processors.nav_permissions',
+                'dashboard.impersonation.impersonation_banner_ctx',
             ],
         },
     },

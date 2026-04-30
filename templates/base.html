@@ -513,6 +513,26 @@
   </style>
 </head>
 <body>
+  {% if impersonating_target %}
+  <div class="imp-banner" role="alert"
+       style="position:fixed;top:0;left:0;right:0;z-index:2000;background:#DC2626;color:#fff;padding:10px 16px;font-family:'DM Sans',system-ui,sans-serif;font-size:14px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:space-between;gap:14px;">
+    <span style="flex:1;">
+      &#x26A0; IMPERSONATING:
+      {{ impersonating_target.first_name }} {{ impersonating_target.last_name|default:impersonating_target.username }}
+      ({{ impersonating_target.email|default:impersonating_target.username }})
+      &mdash; {{ impersonating_remaining_min }} min remaining
+    </span>
+    <form method="post" action="{% url 'impersonate_stop' %}" style="margin:0;">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="/admin/impersonate/" />
+      <button type="submit"
+              style="background:#fff;color:#DC2626;border:0;border-radius:4px;padding:6px 14px;font-size:12px;font-weight:700;cursor:pointer;">
+        Stop Impersonating
+      </button>
+    </form>
+  </div>
+  <style>body { padding-top: 44px; }</style>
+  {% endif %}
   <header class="topbar">
     <div class="topbar-inner">
             <!-- Filter toggle (was here but now floating) -->

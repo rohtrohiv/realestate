@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -2588,3 +2589,38 @@ class PropertyMarketSubmarket(models.Model):
 
     def __str__(self):
         return f"{self.asset_name}: {self.market} / {self.submarket}"
+
+
+class ImpersonationLog(models.Model):
+    """Audit row for every developer/help-desk impersonation start+stop event.
+
+    See ``dashboard/impersonation.py`` for the middleware + view code that
+    writes these rows. PROTECT on FKs guarantees the audit history can never
+    be silently lost via cascade.
+    """
+    impersonator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name='impersonations_initiated',
+        on_delete=models.PROTECT,
+    )
+    target = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name='impersonations_received',
+        on_delete=models.PROTECT,
+    )
+    started_ts = models.DateTimeField(auto_now_add=True)
+    stopped_ts = models.DateTimeField(null=True, blank=True)
+    stop_reason = models.CharField(max_length=64, blank=True, default='')
+    impersonator_ip = models.CharField(max_length=64, blank=True, default='')
+    reason = models.CharField(max_length=500, blank=True, default='')
+
+    class Meta:
+        db_table = '"web_ai"."impersonation_log"'
+        indexes = [
+            models.Index(fields=['impersonator', 'started_ts']),
+            models.Index(fields=['target', 'started_ts']),
+        ]
+        ordering = ['-started_ts']
+
+    def __str__(self):
+        return f'#{self.pk} {self.impersonator_id} -> {self.target_id} @ {self.started_ts}'

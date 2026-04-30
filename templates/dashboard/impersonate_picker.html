@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Impersonate User{% endblock %}
+
+{% block content %}
+<style>
+  .imp-root { padding: 24px; max-width: 900px; margin: 0 auto;
+              font-family: 'DM Sans', 'Segoe UI', Roboto, Arial, sans-serif;
+              color: #1C2C4A; }
+  .imp-root h1 { font-size: 22px; border-bottom: 2px solid #1C2C4A;
+                 padding-bottom: 8px; margin-bottom: 18px; }
+  .imp-warn { background: #FEF3C7; border: 1px solid #FDE68A; color: #92400E;
+              padding: 12px 14px; border-radius: 6px; font-size: 13px;
+              margin-bottom: 18px; line-height: 1.5; }
+  .imp-search { display: flex; gap: 10px; margin-bottom: 14px; }
+  .imp-search input { flex: 1; padding: 10px 12px; border: 1px solid #cfd8dc;
+                      border-radius: 6px; font-size: 14px; }
+  .imp-search button { background: #1C2C4A; color: #fff; border: 0;
+                       border-radius: 6px; padding: 10px 18px; font-size: 14px;
+                       font-weight: 600; cursor: pointer; }
+  .imp-list { list-style: none; padding: 0; margin: 0;
+              border: 1px solid #E5E7EB; border-radius: 6px; }
+  .imp-list li { padding: 10px 14px; border-top: 1px solid #F3F4F6;
+                 display: flex; align-items: center; justify-content: space-between; }
+  .imp-list li:first-child { border-top: 0; }
+  .imp-name { font-weight: 600; }
+  .imp-email { color: #6D6A63; font-size: 12px; margin-left: 8px; }
+  .imp-action { background: #DC2626; color: #fff; border: 0; border-radius: 4px;
+                padding: 6px 14px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .imp-action:hover { background: #B91C1C; }
+  .imp-empty { padding: 14px; color: #6D6A63; font-style: italic; text-align: center; }
+  .imp-truncated { font-size: 12px; color: #6D6A63; margin-top: 8px; font-style: italic; }
+</style>
+
+<div class="imp-root">
+  <h1>Impersonate User</h1>
+
+  <div class="imp-warn">
+    <strong>You are about to view the dashboard as another user.</strong> Every action you take
+    while impersonating is recorded in the audit log and attributed to the target user. The
+    session auto-stops after 60 minutes. Use this only for legitimate troubleshooting.
+  </div>
+
+  <form class="imp-search" method="get">
+    <input type="text" name="q" value="{{ query|default:'' }}"
+           placeholder="Search by name or email&hellip;" autocomplete="off" autofocus />
+    <button type="submit">Search</button>
+  </form>
+
+  <ul class="imp-list">
+    {% for u in targets %}
+      <li>
+        <div>
+          <span class="imp-name">{{ u.first_name }} {{ u.last_name|default:u.username }}</span>
+          <span class="imp-email">{{ u.email|default:u.username }}</span>
+        </div>
+        <form method="post" action="{% url 'impersonate_start' u.id %}" style="margin:0;">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="/" />
+          <button type="submit" class="imp-action"
+                  onclick="return confirm('Begin impersonating {{ u.email|default:u.username|escapejs }}? Your actions will be attributed to them.');">
+            Impersonate
+          </button>
+        </form>
+      </li>
+    {% empty %}
+      <li class="imp-empty">No eligible users found.{% if query %} Try a different search.{% endif %}</li>
+    {% endfor %}
+  </ul>
+
+  {% if truncated %}
+    <div class="imp-truncated">Results capped at 200 — refine search to find more.</div>
+  {% endif %}
+</div>
+{% endblock %}
