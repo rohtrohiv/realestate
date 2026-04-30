@@ -194,36 +194,26 @@ document.addEventListener('DOMContentLoaded', function() {
 {% endblock %}
 
 {% block charts_section %}
-{% if trade_out_chart_has_data and not no_property_access %}
-<section class="charts-grid" style="grid-template-columns:1fr 1fr;">
-  <article class="chart-card">
+{% if not no_property_access %}
+<section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(450px,1fr));gap:24px;align-items:stretch;">
+  {% if trade_out_chart_has_data %}
+  <article class="chart-card" style="margin:0;">
     <h3>Trade-Out $ Trend {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('trade_out_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</h3>
     <p style="font-size:11px;color:#6D6A63;margin:-8px 0 8px;">Gap between lines = concession impact</p>
     <div class="chart-container">
       <canvas id="tradeOutChart"></canvas>
     </div>
   </article>
-  {% if concession_chart_has_data %}
-  <article class="chart-card">
-    <h3>Concession Trend {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('concession_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</h3>
-    <p style="font-size:12px;color:#6D6A63;margin:-4px 0 8px;">Avg concession per lease by month</p>
-    <div class="chart-container">
-      <canvas id="concessionChart"></canvas>
-    </div>
-  </article>
   {% endif %}
-</section>
-{% endif %}
 
-<!-- ── Property Detail Table ── -->
-{% if not no_property_access %}
-<div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;margin-top:20px;">
+  <!-- ── Property Detail Table ── -->
+  <div style="background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:20px 24px;{% if not trade_out_chart_has_data %}grid-column:1 / -1;{% endif %}">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
     <div>
       <div style="display:flex;align-items:center;gap:6px;"><div style="font-size:16px;font-weight:700;color:#1D1B18;">Property Detail</div>{% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('property_detail')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</div>
       <div style="font-size:12px;color:#94a3b8;">Trade-out performance by property</div>
     </div>
-    <div id="toPropRiskPills" style="display:flex;gap:8px;"></div>
+    <div id="toPropRiskPills" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
   </div>
   <table id="toPropTable" style="width:100%;border-collapse:collapse;font-size:13px;">
     <thead>
@@ -242,7 +232,20 @@ document.addEventListener('DOMContentLoaded', function() {
   <div id="toPropSeeAll" style="text-align:center;margin-top:12px;display:none;">
     <button onclick="toggleToPropExpand()" id="toPropExpandBtn" style="padding:8px 24px;border:1px solid #ECEAE5;border-radius:8px;background:#fff;font-size:13px;color:#273B56;cursor:pointer;font-family:inherit;font-weight:500;">See all</button>
   </div>
-</div>
+  </div>
+</section>
+
+{% if concession_chart_has_data %}
+<section class="charts-grid" style="grid-template-columns:1fr;margin-top:20px;">
+  <article class="chart-card">
+    <h3>Concession Trend {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('concession_trend')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}</h3>
+    <p style="font-size:12px;color:#6D6A63;margin:-4px 0 8px;">Avg concession per lease by month</p>
+    <div class="chart-container">
+      <canvas id="concessionChart"></canvas>
+    </div>
+  </article>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}
 
@@ -730,7 +733,7 @@ function _toRender(){
       + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+newClr+';">'+_toFmt$(p.new_to)+'</td>'
       + '<td style="text-align:center;padding:10px 12px;font-weight:700;color:'+renClr+';">'+_toFmt$(p.ren_to)+'</td>'
       + '<td style="text-align:center;padding:10px 12px;">'+_toFmtConc(p.total_conc)+'</td>'
-      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+_toRiskLabels[p.risk]+'</span></td>'
+      + '<td style="text-align:center;padding:10px 12px;white-space:nowrap;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';white-space:nowrap;">'+_toRiskLabels[p.risk]+'</span></td>'
       + '</tr>';
   });
   document.getElementById('toPropTableBody').innerHTML = html;
