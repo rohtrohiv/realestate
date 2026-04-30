@@ -325,8 +325,14 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
                     f'Content: "{_parsed["message"]}".{_outlook_note} '
                     f'It will arrive as a DM here in this Teams chat'
                     f'{" and an Outlook calendar reminder." if _cal_link else "."}\n'
-                    f'INSTRUCTIONS: Confirm in ONE short sentence with the time, e.g. '
-                    f'"Got it - I\'ll ping you on {_when} about {_parsed["message"]}."\n\n'
+                    f'INSTRUCTIONS: Confirm in ONE short sentence with the time AND '
+                    f'gently suggest using Olly on olympusproperty.ai for tighter timing. '
+                    f'Example: "Got it - I\'ll ping you on {_when} about {_parsed["message"]}. '
+                    f'Heads up: for tighter timing, ask me through Olly on olympusproperty.ai — '
+                    f'the Teams reminder runs on a 15-minute sweep so it can land a bit late."\n'
+                    f'CRITICAL: Do NOT say "I\'ll watch the clock", "I\'m monitoring the time", '
+                    f'"I\'ll keep an eye out", or anything implying you stay active waiting. '
+                    f'You schedule it once and the system delivers; you do not stand by.\n\n'
                 )
             else:
                 reminder_section = (
