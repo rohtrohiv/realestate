@@ -81,6 +81,21 @@
                                                         background: #FEF3C7;
                                                         color: #B45309;
                                                         border-color: #FDE68A; }
+  /* Backlog button — sits next to Hold button. Hidden until row hover. */
+  .mp-nav .mp-backlog-btn { position: absolute; top: 6px; right: 100px;
+                            padding: 2px 8px; background: transparent;
+                            color: #6D6A63; border: 1px solid transparent;
+                            border-radius: 10px; font-size: 10px; font-weight: 600;
+                            cursor: pointer; line-height: 1.4; opacity: 0;
+                            transition: all .12s; white-space: nowrap; }
+  .mp-nav li:hover .mp-backlog-btn { opacity: 1; }
+  .mp-nav .mp-backlog-btn:hover { background: #DBEAFE; color: #1E40AF;
+                                  border-color: #BFDBFE; }
+  /* Backlog items: always show the Activate button. */
+  .mp-nav section[data-bucket="backlog"] .mp-backlog-btn { opacity: 1;
+                                                           background: #DBEAFE;
+                                                           color: #1E40AF;
+                                                           border-color: #BFDBFE; }
   .mp-nav .mp-nav-title { font-size: 13px; font-weight: 600; line-height: 1.25;
                           color: #1E3A5F; display: inline-block; max-width: calc(100% - 30px);
                           vertical-align: top; }
@@ -304,6 +319,17 @@
   .mp-cqm-choice:hover { background: #EEF2FF; border-color: #C7D2FE; }
   .mp-cqm-choice.selected { background: #1E3A5F; color: #fff;
                             border-color: #1E3A5F; }
+  .mp-cqm-choice-label { display: block; }
+  .mp-cqm-choice-desc { display: block; margin-top: 4px; font-size: 11px;
+                        font-weight: 400; color: #6D6A63; line-height: 1.35; }
+  .mp-cqm-choice.selected .mp-cqm-choice-desc { color: #C7D2FE; }
+  /* Claude recommendation callout above the choices */
+  .mp-cqm-rec { background: #FEF3C7; border-left: 3px solid #F59E0B;
+                padding: 10px 12px; margin: 0 0 12px; border-radius: 4px;
+                font-size: 13px; line-height: 1.45; color: #1E3A5F; }
+  .mp-cqm-rec-label { font-weight: 700; color: #92400E;
+                      text-transform: uppercase; letter-spacing: .04em;
+                      font-size: 11px; margin-right: 6px; }
   .mp-cqm-text-label { display: block; font-size: 11px; text-transform: uppercase;
                        letter-spacing: .5px; color: #6D6A63;
                        margin: 12px 0 4px; }
@@ -951,6 +977,32 @@
     });
   });
 
+  document.querySelectorAll('.mp-backlog-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const status = btn.dataset.status;
+      const url = btn.dataset.backlogUrl;
+      const action = status === 'backlog' ? 'resume' : 'park';
+      btn.disabled = true;
+      try {
+        const r = await fetch(url, {
+          method: 'POST', headers: JSON_HEAD(),
+          body: JSON.stringify({ action }),
+        });
+        const d = await r.json();
+        if (!r.ok) {
+          alert(d.error || 'Backlog toggle failed');
+          btn.disabled = false;
+          return;
+        }
+        window.location.reload();
+      } catch (err) {
+        alert('Backlog toggle failed: ' + err);
+        btn.disabled = false;
+      }
+    });
+  });
+
   document.querySelectorAll('.mp-delete-btn').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -1258,12 +1310,23 @@
       const subj = escapeHtml(q.subject || '');
       const summary = escapeHtml(q.summary || '');
       const asked = q.asked_ts ? escapeHtml(q.asked_ts.slice(0, 19).replace('T', ' ')) : '';
+      const recommendation = (q.recommendation || '').trim();
+      const recHtml = recommendation
+        ? '<div class="mp-cqm-rec"><span class="mp-cqm-rec-label">Claude recommends:</span> '
+          + escapeHtml(recommendation) + '</div>'
+        : '';
       let choicesHtml = '';
       (q.choices || []).forEach((c) => {
+        const desc = (c.description || '').trim();
+        const descHtml = desc
+          ? '<div class="mp-cqm-choice-desc">' + escapeHtml(desc) + '</div>'
+          : '';
         choicesHtml += '<button type="button" class="mp-cqm-choice" '
           + 'data-qid="' + escapeHtml(qid) + '" '
           + 'data-key="' + escapeHtml(c.key) + '">'
-          + escapeHtml(c.label || c.key) + '</button>';
+          + '<span class="mp-cqm-choice-label">' + escapeHtml(c.label || c.key) + '</span>'
+          + descHtml
+          + '</button>';
       });
       let textHtml = '';
       if (q.free_text_allowed) {
@@ -1279,6 +1342,7 @@
         + '<div class="mp-cqm-q-subj">' + subj + '</div>'
         + (asked ? '<div class="mp-cqm-q-asked">Asked ' + asked + '</div>' : '')
         + '<div class="mp-cqm-q-summary">' + summary + '</div>'
+        + recHtml
         + choicesHtml
         + textHtml
         + '<div class="mp-cqm-actions">'

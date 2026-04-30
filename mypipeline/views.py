@@ -74,6 +74,10 @@ _STAGE_TO_DIR = {
 _RESEARCH_STATUSES  = {"research"}
 _IN_REVIEW_STATUSES = {"validating", "needs_revision", "pending_gpt", "pending_claude", "rejected"}
 _ON_HOLD_STATUSES   = {"on_hold"}
+# Backlog: items that have a written-up direction but aren't actively scoped.
+# Lives in Research/<slug>/ on disk (same shape as research items) — only the
+# status string differentiates. Sits between research and active work.
+_BACKLOG_STATUSES   = {"backlog"}
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 _SUMMARY_MAX_CHARS = 280
@@ -202,7 +206,7 @@ def _scan_stages() -> dict:
     # On Linux servers (test/prod), return an explicit "use admin workstation"
     # notice instead of scanning phantom relative paths.
     if not _STAGE_TO_DIR["research"].is_dir():
-        data = {"un_researched": [], "in_review": [], "on_hold": [],
+        data = {"un_researched": [], "in_review": [], "on_hold": [], "backlog": [],
                 "proposals": [], "approved": [], "closed": [],
                 "error": "Navigator only available on admin workstation (Z:\\app not accessible)"}
         _STAGE_CACHE["ts"] = now
@@ -213,6 +217,7 @@ def _scan_stages() -> dict:
     un_researched  = [it for it in research_items if it["status"] in _RESEARCH_STATUSES]
     in_review      = [it for it in research_items if it["status"] in _IN_REVIEW_STATUSES]
     on_hold        = [it for it in research_items if it["status"] in _ON_HOLD_STATUSES]
+    backlog        = [it for it in research_items if it["status"] in _BACKLOG_STATUSES]
 
     proposals = _read_stage_folder("proposals", _STAGE_TO_DIR["proposals"])
     approved  = _read_stage_folder("approved",  _STAGE_TO_DIR["approved"])
@@ -232,7 +237,7 @@ def _scan_stages() -> dict:
         key=lambda it: (it["sort_key"], _sort_key_created(it["created"]).timestamp())
     )
 
-    for bucket in (in_review, on_hold, proposals, approved):
+    for bucket in (in_review, on_hold, backlog, proposals, approved):
         bucket.sort(key=lambda it: _sort_key_created(it["created"]), reverse=True)
     closed.sort(key=lambda it: _sort_key_created(it["completed"] or it["created"]), reverse=True)
 
@@ -240,6 +245,7 @@ def _scan_stages() -> dict:
         "un_researched": un_researched,
         "in_review": in_review,
         "on_hold": on_hold,
+        "backlog": backlog,
         "proposals": proposals,
         "approved": approved,
         "closed": closed,
@@ -255,7 +261,7 @@ def _scan_stages_safe() -> dict:
         return _scan_stages()
     except Exception as e:
         log.exception("mypipeline._scan_stages failed: %s", e)
-        return {"un_researched": [], "in_review": [], "on_hold": [],
+        return {"un_researched": [], "in_review": [], "on_hold": [], "backlog": [],
                 "proposals": [], "approved": [], "closed": [], "error": str(e)}
 
 
@@ -934,6 +940,91 @@ def toggle_hold(request, slug):
 
     _invalidate_stage_cache()
     log.info("mypipeline.toggle_hold slug=%s action=%s new_status=%s",
+             slug, action, data["status"])
+    return JsonResponse({"ok": True, "slug": slug, "action": action,
+                         "new_status": data["status"]})
+
+
+@login_required
+@require_http_methods(["POST"])
+def toggle_backlog(request, slug):
+    """Toggle an item between active research and backlog.
+
+    POST JSON (optional): {"action": "park"|"resume"}.
+    If action omitted, toggles based on current status.
+
+    "park" — move from research/in-review/on_hold → backlog (preserve prior
+    status under ``backlog_prev_status`` so resume can restore it).
+    "resume" — restore from backlog to the prior status (default: research).
+    """
+    _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    base = _STAGE_TO_DIR["research"].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        return JsonResponse({"error": "path escape"}, status=400)
+    if not item_dir.is_dir():
+        return JsonResponse({"error": "not found"}, status=404)
+
+    item_path = item_dir / "item.json"
+    try:
+        data = json.loads(item_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+
+    current = data.get("status") or ""
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    action = (body.get("action") or "").strip().lower()
+
+    parkable = _RESEARCH_STATUSES | _IN_REVIEW_STATUSES | _ON_HOLD_STATUSES
+    now_iso = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+    if action == "park":
+        if current not in parkable:
+            return JsonResponse(
+                {"error": f"cannot park from status {current!r}"}, status=409,
+            )
+        data.setdefault("backlog_prev_status", current)
+        data["status"] = "backlog"
+        data["backlogged_ts"] = now_iso
+    elif action == "resume":
+        if current != "backlog":
+            return JsonResponse(
+                {"error": f"cannot resume backlog from status {current!r}"}, status=409,
+            )
+        prev = data.pop("backlog_prev_status", None) or "research"
+        data["status"] = prev
+        data["backlog_resumed_ts"] = now_iso
+    else:
+        if current == "backlog":
+            prev = data.pop("backlog_prev_status", None) or "research"
+            data["status"] = prev
+            data["backlog_resumed_ts"] = now_iso
+            action = "resume"
+        elif current in parkable:
+            data.setdefault("backlog_prev_status", current)
+            data["status"] = "backlog"
+            data["backlogged_ts"] = now_iso
+            action = "park"
+        else:
+            return JsonResponse(
+                {"error": f"cannot toggle backlog from status {current!r}"}, status=409,
+            )
+
+    try:
+        item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError as e:
+        return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
+
+    _invalidate_stage_cache()
+    log.info("mypipeline.toggle_backlog slug=%s action=%s new_status=%s",
              slug, action, data["status"])
     return JsonResponse({"ok": True, "slug": slug, "action": action,
                          "new_status": data["status"]})

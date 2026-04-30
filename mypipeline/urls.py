@@ -19,6 +19,7 @@ urlpatterns = [
     path("delete/<str:stage>/<str:slug>/", views.delete_item, name="delete_item"),
     path("hold/<str:slug>/", views.toggle_hold, name="toggle_hold"),
     path("launch/<str:slug>/", views.session_launcher, name="session_launcher"),
+    path("backlog/<str:slug>/", views.toggle_backlog, name="toggle_backlog"),
     path(
         "api/answer-question/<str:slug>/<str:question_id>/",
         views.answer_question,

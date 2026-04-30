@@ -25,6 +25,14 @@
             data-hold-url="{% url 'mypipeline:toggle_hold' it.slug %}"
             title="{% if it.status == 'on_hold' %}Resume research{% else %}Put on hold{% endif %}">{% if it.status == 'on_hold' %}▶ Resume{% else %}⏸ Hold{% endif %}</button>
   {% endif %}
+  {% comment %}Backlog/active button — same row as Hold. Park items you want to keep but not work on yet.{% endcomment %}
+  {% if it.status == "research" or it.status == "on_hold" or it.status == "backlog" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" %}
+    <button type="button" class="mp-backlog-btn"
+            data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+            data-status="{{ it.status }}"
+            data-backlog-url="{% url 'mypipeline:toggle_backlog' it.slug %}"
+            title="{% if it.status == 'backlog' %}Move out of backlog (back to research){% else %}Park in backlog{% endif %}">{% if it.status == 'backlog' %}📥 Activate{% else %}📋 Backlog{% endif %}</button>
+  {% endif %}
   {% if it.unanswered_questions_count %}
     <button type="button" class="mp-cqm-badge"
             data-slug="{{ it.slug }}"
