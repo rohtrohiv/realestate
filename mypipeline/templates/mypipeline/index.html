@@ -111,6 +111,10 @@
                              line-height: 1.4; }
   .mp-nav .mp-wt-django     { background: #DBEAFE; color: #1E40AF; }
   .mp-nav .mp-wt-automation { background: #DCFCE7; color: #166534; }
+  .mp-nav .mp-hold-reason { margin-top: 4px; padding: 4px 8px;
+                            background: #FEF2F2; border-left: 3px solid #DC2626;
+                            color: #991B1B; font-size: 11px; line-height: 1.35;
+                            border-radius: 0 3px 3px 0; word-wrap: break-word; }
   .mp-nav .mp-nav-hint { font-size: 10px; color: #9AA0A6; font-style: italic;
                          margin-top: 4px; padding-left: 6px; }
   .mp-nav .mp-thumb-strip { margin-top: 4px; display: flex; gap: 3px; align-items: center; }
@@ -997,11 +1001,23 @@
       const status = btn.dataset.status;
       const url = btn.dataset.holdUrl;
       const action = status === 'on_hold' ? 'resume' : 'hold';
+      let reason = '';
+      if (action === 'hold') {
+        reason = (prompt(
+          'Why are you holding "' + (btn.dataset.title || slug) + '"?\n' +
+          'e.g. "Waiting on Quinton for service account" — visible on the card.',
+          ''
+        ) || '').trim();
+        if (!reason) {
+          // Cancel: don't fire the request.
+          return;
+        }
+      }
       btn.disabled = true;
       try {
         const r = await fetch(url, {
           method: 'POST', headers: JSON_HEAD(),
-          body: JSON.stringify({ action }),
+          body: JSON.stringify({ action, reason }),
         });
         const d = await r.json();
         if (!r.ok) {
