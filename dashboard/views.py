@@ -511,6 +511,13 @@ def _get_user_group_slugs(request) -> set:
             resolved.add('spdeveloper')
             resolved.add('spcorporate')
 
+    # When impersonating, STOP at Layer 1. Layers 2+3 read from the
+    # impersonator's session (their SSO claims, their cached group names).
+    # Including those would leak the impersonator's permissions onto the
+    # target view — defeating the entire point of impersonation.
+    if getattr(request, 'is_impersonating', False):
+        return resolved
+
     # Layer 2: request.sso_group_names (set by _resolve_sso_context inside views)
     sso_group_names = getattr(request, 'sso_group_names', {}) or {}
     for display_name in sso_group_names.values():
