@@ -408,6 +408,21 @@
   </div>
 </div>
 
+<div class="mp-closed-overlay" id="mp-backlog-overlay" aria-hidden="true">
+  <div class="mp-closed-panel">
+    <button type="button" class="mp-closed-close" id="mp-backlog-close" aria-label="Close">×</button>
+    <h2>Backlog ({{ stages.backlog|length }})</h2>
+    <input type="text" id="mp-backlog-search" placeholder="Search title or summary…" autocomplete="off" />
+    <ul id="mp-backlog-list" class="mp-nav">
+      {% for it in stages.backlog %}
+        {% include "mypipeline/_nav_item.html" with it=it stage_url="research" proposals_buttons=False reorderable=False is_locked=False %}
+      {% empty %}
+        <li class="mp-empty">None &mdash; ideas you want to keep but not work on yet land here.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+
 <div class="mp-closed-overlay" id="mp-closed-overlay" aria-hidden="true">
   <div class="mp-closed-panel">
     <button type="button" class="mp-closed-close" id="mp-closed-close" aria-label="Close">×</button>
@@ -780,6 +795,33 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && closedOverlay.classList.contains('open')) {
         closedOverlay.classList.remove('open');
+      }
+    });
+  }
+
+  const backlogOverlay = document.getElementById('mp-backlog-overlay');
+  const openBacklogEl = document.getElementById('mp-open-backlog');
+  if (openBacklogEl && backlogOverlay) {
+    openBacklogEl.addEventListener('click', () => backlogOverlay.classList.add('open'));
+    document.getElementById('mp-backlog-close').addEventListener('click', () => backlogOverlay.classList.remove('open'));
+    backlogOverlay.addEventListener('click', (e) => {
+      if (e.target === backlogOverlay) backlogOverlay.classList.remove('open');
+    });
+    const backlogSearch = document.getElementById('mp-backlog-search');
+    backlogSearch.addEventListener('input', () => {
+      const q = backlogSearch.value.trim().toLowerCase();
+      document.querySelectorAll('#mp-backlog-list > li').forEach(li => {
+        const titleEl = li.querySelector('.mp-nav-title');
+        const summaryEl = li.querySelector('.mp-nav-summary');
+        const t = (titleEl ? titleEl.textContent : '').toLowerCase();
+        const s = (summaryEl ? summaryEl.textContent : '').toLowerCase();
+        const hit = !q || t.includes(q) || s.includes(q);
+        li.style.display = hit ? '' : 'none';
+      });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && backlogOverlay.classList.contains('open')) {
+        backlogOverlay.classList.remove('open');
       }
     });
   }

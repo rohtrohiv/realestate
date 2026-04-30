@@ -63,14 +63,7 @@
 </section>
 
 <section data-bucket="backlog">
-  <h3>Backlog ({{ stages.backlog|length }})</h3>
-  <ul>
-    {% for it in stages.backlog %}
-      {% include "mypipeline/_nav_item.html" with it=it stage_url="research" proposals_buttons=False reorderable=False is_locked=False %}
-    {% empty %}
-      <li class="mp-empty">None &mdash; ideas you want to keep but not work on yet land here.</li>
-    {% endfor %}
-  </ul>
+  <h3 class="mp-folder" id="mp-open-backlog">Backlog ({{ stages.backlog|length }}) ▸</h3>
 </section>
 
 <section data-bucket="closed">

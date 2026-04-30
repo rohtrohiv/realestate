@@ -17,8 +17,8 @@
           data-slug="{{ it.slug }}" data-stage="{{ stage_url }}" data-title="{{ it.title }}"
           data-status="{{ it.status }}"
           data-delete-url="{% url 'mypipeline:delete_item' stage_url it.slug %}">✕</button>
-  {% comment %}Hold/resume button — visible on un-researched, in-review, and on-hold rows. Not shown on proposals, approved, or closed.{% endcomment %}
-  {% if it.status == "research" or it.status == "on_hold" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" %}
+  {% comment %}Hold/resume button — visible on un-researched, in-review, on-hold, and backlog rows. Not shown on proposals, approved, or closed.{% endcomment %}
+  {% if it.status == "research" or it.status == "on_hold" or it.status == "backlog" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" %}
     <button type="button" class="mp-hold-btn"
             data-slug="{{ it.slug }}" data-title="{{ it.title }}"
             data-status="{{ it.status }}"
