@@ -379,7 +379,7 @@
 
     <div class="mp-actions">
       <button type="button" class="mp-refine" id="mp-refine">✨ Refine with Olly</button>
-      <button type="button" id="mp-promote">Promote to Research\</button>
+      <button type="button" id="mp-promote">Promote to Research</button>
     </div>
   </div>
 </div>
@@ -631,7 +631,7 @@
       saveTimer = null;
       await saveDraft();
     }
-    if (!confirm('Promote this draft to Research\\?')) return;
+    if (!confirm('Promote this draft to Research?')) return;
     const r = await fetch('/my-pipeline/promote/' + draftId + '/', {
       method: 'POST',
       headers: JSON_HEAD(),
@@ -642,7 +642,7 @@
     // from resurrecting the just-submitted content as a new draft.
     suppressSave = true;
     if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
-    alert('Promoted to Research\\' + d.slug);
+    alert('Promoted to Research: ' + d.slug);
     window.location.reload();
   };
 
