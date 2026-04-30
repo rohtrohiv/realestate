@@ -1438,15 +1438,13 @@ function _processVoice() {
     return;
   }
   if (cmd.includes('goodbye') || cmd.includes('bye') || cmd.includes('that\'s all') || cmd.includes('that is all') || cmd.includes('i\'m done') || cmd.includes('im done') || cmd.includes('no thank') || cmd.includes('no thanks') || cmd.includes('nope') || cmd.includes('nothing else') || cmd.includes('all good') || cmd.includes('that\'s it') || cmd.includes('that is it') || cmd.includes('we\'re good') || cmd.includes('go away')) {
+    // Theresa 2026-04-30: even the short "Talk to you later" was still
+    // getting cut off — TTS pipeline + close-overlay race. Just close
+    // silently. No speakText, no timeout dance.
     _ollyProcessingVoice = false;
     closeOllyOverlay();
     stopOllyAudio();
-    // Short goodbye + a safe timeout so the TTS finishes before we kill audio.
-    // "Talk to you later" is ~1.5 sec; 3000ms gives a comfortable buffer
-    // without leaving a lingering open conversation. Earlier 12-word phrase
-    // was getting truncated at 4000ms — Theresa called out 2026-04-30.
-    speakText("Talk to you later.");
-    setTimeout(function() { _endConversation(); }, 3000);
+    _endConversation();
     return;
   }
 
