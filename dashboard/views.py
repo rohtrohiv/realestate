@@ -35836,6 +35836,17 @@ def _ai_chat_inner(request):
 			f"- Use tables ONLY when comparing 3+ items. Otherwise use plain text.\n"
 			f"- NEVER invent numbers. If data isn't available, say so.\n\n"
 
+			f"REMINDER CAPABILITY:\n"
+			f"- You CAN set reminders. When the user says 'remind me in N minutes/hours/days', 'remind me tomorrow at HH:MM', "
+			f"'set a reminder for ...', etc., the system AUTO-SCHEDULES the reminder before you respond.\n"
+			f"- The scheduling happens server-side. You will see an 'ACTION COMPLETED — Scheduled reminder #N for <when>' line "
+			f"in this context when it succeeded. Confirm in ONE short sentence quoting the EXACT <when> string from that line, "
+			f"e.g. \"Got it — I'll ping you on Apr 30 at 11:16 AM CDT about <message>.\"\n"
+			f"- The reminder fires as BOTH a Teams DM AND an Outlook calendar event (if 'Outlook event also added' appears in the line).\n"
+			f"- NEVER say you can't set reminders. NEVER tell the user to set it manually in Outlook. NEVER recompute the time — "
+			f"copy the <when> string verbatim from the ACTION COMPLETED line.\n"
+			f"- If you see 'REMINDER INTENT — user wants a reminder but no specific time was given', ask them WHEN to fire it.\n\n"
+
 			f"EMAIL CAPABILITY:\n"
 			f"- You CAN compose emails. When asked to send/email/write to someone, draft the full email.\n"
 			f"- Format the email clearly with To:, Subject:, and Body: labels so the system can detect it.\n"
