@@ -245,37 +245,29 @@ class ImpersonationMiddleware:
 
 @login_required
 def impersonate_picker(request):
-    """List eligible target users. GET only, role-gated, no state change."""
+    """Simple page: type an email, become that user. GET only, role-gated."""
     if _kill_switch_active():
         return _disabled_response()
     if not _is_impersonator_role(request.user):
         return HttpResponseForbidden('Not authorized to impersonate.')
 
-    q = (request.GET.get('q') or '').strip()
-    qs = _eligible_target_qs(request.user)
-    if q:
-        # Substring filter on first/last/email/username.
-        from django.db.models import Q
-        qs = qs.filter(
-            Q(first_name__icontains=q)
-            | Q(last_name__icontains=q)
-            | Q(email__icontains=q)
-            | Q(username__icontains=q)
-        )
-    targets = list(qs[:200])  # cap at 200 — picker is for repro work, not ad-hoc browsing
-
     return render(request, 'dashboard/impersonate_picker.html', {
-        'targets': targets,
-        'query': q,
-        'truncated': qs.count() > len(targets),
+        'error': request.GET.get('error', ''),
+        'last_email': request.GET.get('email', ''),
     })
 
 
 @login_required
 @require_POST
 @csrf_protect
-def impersonate_start(request, user_id):
-    """Begin impersonation. POST-only + CSRF-protected (not GET-triggerable)."""
+def impersonate_start(request, user_id=None):
+    """Begin impersonation. POST-only + CSRF-protected (not GET-triggerable).
+
+    Two routing modes:
+      - Legacy: ``/impersonate/<user_id>/start/`` — id from URL.
+      - New (preferred): ``/impersonate/start/`` — email from POST body
+        (``email`` field). Resolves to a User by email or username.
+    """
     if _kill_switch_active():
         return _disabled_response()
 
@@ -283,16 +275,37 @@ def impersonate_start(request, user_id):
         return HttpResponseForbidden('Not authorized to impersonate.')
 
     User = get_user_model()
-    try:
-        target = User.objects.get(pk=int(user_id))
-    except (User.DoesNotExist, ValueError, TypeError):
-        return HttpResponseBadRequest('Target user not found.')
+    target = None
+    raw_email = ''
+
+    # Path A — id-based (legacy, still supported for direct links)
+    if user_id is not None:
+        try:
+            target = User.objects.get(pk=int(user_id))
+        except (User.DoesNotExist, ValueError, TypeError):
+            return _picker_redirect_with_error(f'Target user id {user_id} not found.')
+
+    # Path B — email/username from POST body (new picker form)
+    else:
+        raw_email = (request.POST.get('email') or '').strip()
+        if not raw_email:
+            return _picker_redirect_with_error('Email is required.')
+        # Try email first, then username (some accounts have email-as-username
+        # but the User.email field may be empty).
+        target = (
+            User.objects.filter(email__iexact=raw_email).first()
+            or User.objects.filter(username__iexact=raw_email).first()
+        )
+        if target is None:
+            return _picker_redirect_with_error(
+                f'No user found for "{raw_email}".', email=raw_email,
+            )
 
     ok, why = _can_impersonate(request.user, target)
     if not ok:
         if why == 'cannot_impersonate_self':
-            return HttpResponseBadRequest('Cannot impersonate yourself.')
-        return HttpResponseForbidden(f'Cannot impersonate this user: {why}')
+            return _picker_redirect_with_error("You can't impersonate yourself.", email=raw_email)
+        return _picker_redirect_with_error(f'Cannot impersonate that user: {why}', email=raw_email)
 
     # If we're already impersonating, close out the existing log row first.
     if request.session.get(SK_TARGET):
@@ -349,6 +362,13 @@ def _disabled_response():
         status=503,
         content_type='text/plain',
     )
+
+
+def _picker_redirect_with_error(message: str, email: str = '') -> 'HttpResponseRedirect':
+    """Bounce back to the picker page with the error message + last typed email."""
+    from urllib.parse import urlencode
+    qs = urlencode({'error': message, 'email': email}) if email else urlencode({'error': message})
+    return HttpResponseRedirect(f'{reverse("impersonate_picker")}?{qs}')
 
 
 # ─── context processor ──────────────────────────────────────────────────────

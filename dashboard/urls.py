@@ -8,9 +8,10 @@ urlpatterns = [
     # Impersonation (developer / help-desk only) — see dashboard/impersonation.py
     # Path is /impersonate/ (NOT /admin/impersonate/ — that conflicts with
     # django.contrib.admin which owns the entire /admin/* namespace).
-    path('impersonate/', _imp.impersonate_picker, name='impersonate_picker'),
-    path('impersonate/<int:user_id>/start/', _imp.impersonate_start, name='impersonate_start'),
-    path('impersonate/stop/', _imp.impersonate_stop, name='impersonate_stop'),
+    path('impersonate/',                       _imp.impersonate_picker, name='impersonate_picker'),
+    path('impersonate/start/',                 _imp.impersonate_start,  name='impersonate_start'),       # email-based POST
+    path('impersonate/<int:user_id>/start/',   _imp.impersonate_start,  name='impersonate_start_by_id'), # legacy direct-link
+    path('impersonate/stop/',                  _imp.impersonate_stop,   name='impersonate_stop'),
 
     path('', views.home_redirect, name='home'),
     path('dashboard/', views.dashboard, name='dashboard'),
