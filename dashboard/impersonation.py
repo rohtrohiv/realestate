@@ -195,6 +195,16 @@ class ImpersonationMiddleware:
         if _kill_switch_active():
             return self.get_response(request)
 
+        # NEVER override request.user on the impersonate control endpoints
+        # themselves. Otherwise the impersonator (e.g. Theresa) appears as
+        # the target (e.g. Nana) to AccessControlMiddleware on /impersonate/
+        # /impersonate/stop/ etc — and Nana isn't authorized → "Access
+        # Restricted" → can't stop the impersonation. The impersonator must
+        # always be able to reach these routes as themselves.
+        path = request.path or ''
+        if path.startswith('/impersonate/'):
+            return self.get_response(request)
+
         target_id = request.session.get(SK_TARGET) if hasattr(request, 'session') else None
         if not target_id:
             return self.get_response(request)
