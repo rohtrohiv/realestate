@@ -500,10 +500,15 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
         pass
 
     # ── Build system prompt ──
-    now = datetime.datetime.now()
+    # IMPORTANT: tz-aware Chicago time. Naive datetime.now() on a UTC server
+    # gave the LLM a 5-hour-ahead "current time" which it then used to
+    # compute relative reminders (e.g. "in 5 min" came back as 4:16 PM
+    # instead of 11:16 AM CDT). Verified 2026-04-30.
+    from zoneinfo import ZoneInfo
+    now = datetime.datetime.now(ZoneInfo("America/Chicago"))
     system_prompt = (
         f"You are Olly, the AI assistant for Olympus Property Management.\n"
-        f"TIME: {now.strftime('%A, %B %d, %Y %I:%M %p')}\n"
+        f"TIME: {now.strftime('%A, %B %d, %Y %I:%M %p %Z')}\n"
         f"CHANNEL: Microsoft Teams (direct chat)\n\n"
 
         f"YOU ARE TALKING TO: {user_name}\n"
