@@ -4,6 +4,12 @@
 
 {% block content %}
 <style>
+  /* /my-pipeline/ wants the layout flush against the topbar — override the
+     global .container's 96px top padding (which is meant for spacious pages
+     like Overview but creates dead space here). Body still has padding-top
+     equal to the topbar height, so this won't slide content under the bar. */
+  main.container { padding-top: 0 !important; }
+
   /* ── Form column (was the whole page) ───────────────────────────── */
   #mp-root { margin: 0; padding: 0 24px 24px; flex: 1 1 auto; min-width: 0;
              font-family: 'Segoe UI', Roboto, Arial, sans-serif; color: #1E3A5F; }
