@@ -300,10 +300,31 @@ def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
                     message=_parsed['message'],
                     created_by=f'olly-teams@{user_email}',
                 )
+                # Parallel write — also create an Outlook calendar event with
+                # the reminder flag on, so it surfaces in the speaker's Outlook
+                # calendar in addition to the Teams DM. Best-effort: if Graph
+                # fails the Teams DM is still scheduled and we just log.
+                _cal_link = ''
+                try:
+                    from dashboard.graph_api import create_calendar_reminder
+                    _cal = create_calendar_reminder(
+                        user_email,
+                        _parsed['message'][:200],
+                        _parsed['send_at'],
+                        body_html=f'<p>Olly reminder: {_parsed["message"]}</p>',
+                        reminder_minutes_before=0,
+                    )
+                    if _cal and _cal.get('webLink'):
+                        _cal_link = _cal['webLink']
+                except Exception as _cal_exc:
+                    print(f'[OllyBot] calendar reminder write failed (Teams DM still scheduled): {_cal_exc}')
                 _when = _parsed['send_at'].strftime('%b %d at %I:%M %p %Z').replace(' at 0', ' at ').strip()
+                _outlook_note = ' Outlook event also added.' if _cal_link else ''
                 reminder_section = (
                     f'ACTION COMPLETED — Scheduled reminder #{_r.pk} for {_when}. '
-                    f'Content: "{_parsed["message"]}". It will arrive as a DM here in this Teams chat.\n'
+                    f'Content: "{_parsed["message"]}".{_outlook_note} '
+                    f'It will arrive as a DM here in this Teams chat'
+                    f'{" and an Outlook calendar reminder." if _cal_link else "."}\n'
                     f'INSTRUCTIONS: Confirm in ONE short sentence with the time, e.g. '
                     f'"Got it - I\'ll ping you on {_when} about {_parsed["message"]}."\n\n'
                 )
