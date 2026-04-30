@@ -36502,9 +36502,11 @@ def _ai_chat_inner(request):
 					)
 					# Parallel write: also create an Outlook calendar event with the
 					# reminder flag on, so it surfaces in the speaker's Outlook in
-					# addition to the Teams DM. Best-effort — Teams DM is the
-					# canonical delivery; calendar is an extra surface.
+					# addition to the Teams DM. The calendar event is the
+					# canonical delivery (works for any user, no Teams bot
+					# required). The Teams DM is a bonus channel.
 					_cal_link = ''
+					_cal_error = ''
 					try:
 						from dashboard.graph_api import create_calendar_reminder
 						_cal = create_calendar_reminder(
@@ -36516,17 +36518,36 @@ def _ai_chat_inner(request):
 						)
 						if _cal and _cal.get('webLink'):
 							_cal_link = _cal['webLink']
+						else:
+							_cal_error = 'create_calendar_reminder returned None (Graph API rejected the request — see server stderr for details)'
 					except Exception as _cal_exc:
-						print(f'[OLLY] calendar reminder write failed (Teams DM still scheduled): {_cal_exc}')
+						import traceback as _tb
+						_cal_error = f'{type(_cal_exc).__name__}: {_cal_exc}'
+						# Print full traceback to stderr too for log triage
+						print(f'[OLLY] calendar reminder write failed (Teams DM still scheduled):')
+						_tb.print_exc()
 					_when = _parsed['send_at'].strftime('%b %d at %I:%M %p %Z').replace(' at 0', ' at ').strip() if hasattr(_parsed['send_at'], 'strftime') else str(_parsed['send_at'])
-					_outlook_note = ' Outlook event also added.' if _cal_link else ''
+					if _cal_link:
+						_outlook_status = ' Outlook calendar event ALSO created — popup will fire at the target time.'
+						_outlook_phrase = ' and an Outlook calendar reminder'
+					elif _cal_error:
+						_outlook_status = f' OUTLOOK CALENDAR EVENT FAILED: {_cal_error}'
+						_outlook_phrase = ' (Outlook calendar write failed — only Teams DM will fire)'
+					else:
+						_outlook_status = ''
+						_outlook_phrase = ''
 					portfolio_context += (
 						f'ACTION COMPLETED — Scheduled reminder #{_r.pk} for {_when}. '
-						f'Content: "{_parsed["message"]}".{_outlook_note} '
+						f'Content: "{_parsed["message"]}".{_outlook_status} '
 						f'It will arrive as a DM in the Olly-AI Teams chat'
-						f'{" and an Outlook calendar reminder." if _cal_link else "."}\n'
-						f'INSTRUCTIONS: Confirm in ONE short sentence and mention the time, e.g. '
-						f'"Got it — I\'ll ping you on {_when} about {_parsed["message"]}."\n'
+						f'{_outlook_phrase}.\n'
+						f'INSTRUCTIONS: Confirm in ONE short sentence and mention the time. '
+						f'If OUTLOOK CALENDAR EVENT FAILED appears above, ALSO mention to the user '
+						f'that the Outlook calendar leg failed and quote the error verbatim so they '
+						f'can flag it. Do NOT hide the failure. Example success: '
+						f'"Got it — I\'ll ping you on {_when} about {_parsed["message"]}, and the '
+						f'Outlook calendar event is set." Example failure: "Got it — I\'ll ping you '
+						f'on {_when} via Teams, but the Outlook calendar leg failed: <error>."\n'
 					)
 				else:
 					portfolio_context += (
