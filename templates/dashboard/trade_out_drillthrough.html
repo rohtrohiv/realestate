@@ -7,8 +7,10 @@
 {% block extra_head %}
 {{ block.super }}
 <style>
-/* ── 4-column grid ── */
-.metrics-grid { grid-template-columns:repeat(4,1fr) !important; gap:14px !important; margin:16px 0 !important; }
+/* ── 12-col base grid: 4 new-lease cards (span 3) + 3 renewal cards (span 4) ── */
+.metrics-grid { grid-template-columns:repeat(12,1fr) !important; gap:14px !important; margin:16px 0 !important; }
+.metrics-grid > .metric-card { grid-column: span 3; }
+.metrics-grid > .metric-card.renewal-card { grid-column: span 4; }
 
 /* ── Match overview health-card style ── */
 .metric-card {
@@ -89,7 +91,7 @@
 
 <!-- ══ Renewals ══ -->
 <div class="metric-group-label">Renewals</div>
-<article class="metric-card accent-teal">
+<article class="metric-card accent-teal renewal-card">
   <div class="mc-top"><span>Total Renewals</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total lease renewals executed in the selected period."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg></div>
@@ -101,7 +103,7 @@
   {% with metrics.yoy.renewals as y %}{% if y %}<div class="yoy-tip-wrap"><div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">{% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY</div>{% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}</div>{% endif %}{% endwith %}
   <div class="mc-sub">{{ metrics.renewal_pct_of_total }}% of total · {{ metrics.renewals }} of {{ metrics.total_leases }} leases</div>
 </article>
-<article class="metric-card accent-teal">
+<article class="metric-card accent-teal renewal-card">
   <div class="mc-top"><span>Renewal Conversion</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Percentage of expiring leases that were renewed."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
@@ -113,7 +115,7 @@
   {% with metrics.yoy.renewal_percentage as y %}{% if y %}<div class="yoy-tip-wrap"><div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">{% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY</div>{% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}</div>{% endif %}{% endwith %}
   <div class="mc-sub">{{ metrics.renewals }} of {{ metrics.total_leases }} expiring leases</div>
 </article>
-<article class="metric-card accent-teal">
+<article class="metric-card accent-teal renewal-card">
   <div class="mc-top"><span>Avg Trade-Out</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between renewal rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
@@ -124,18 +126,6 @@
   <strong>${{ metrics.renewal_trade_out_avg_dollar|floatformat:0|default:'0' }} · {{ metrics.renewal_trade_out_avg_percent|floatformat:2|default:'0' }}%</strong>
   {% with metrics.yoy.renewal_avg_dollar as y %}{% if y %}<div class="yoy-tip-wrap"><div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">{% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY</div>{% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}</div>{% endif %}{% endwith %}
   <div class="mc-sub">w/o conc: ${{ metrics.renewal_woc_avg_dollar|floatformat:0 }} · {{ metrics.renewal_woc_avg_percent|floatformat:2 }}% · {{ metrics.renewal_pct_positive }}% positive</div>
-</article>
-<article class="metric-card accent-teal">
-  <div class="mc-top"><span>Total Concessions</span>
-    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
-      <div class="mc-icon" data-tip="Total concession dollars on renewals. Sub-label shows the average per lease."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('renewal_total_conc')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
-      {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_total_concessions')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
-    </div>
-  </div>
-  <strong>${{ metrics.renewal_total_concession|default:'0' }}</strong>
-  {% with metrics.yoy.renewal_total_conc as y %}{% if y %}<div class="yoy-tip-wrap"><div class="yoy-badge {% if y.up %}yoy-up{% else %}yoy-down{% endif %}">{% if y.up %}▲{% else %}▼{% endif %} {{ y.pct|floatformat:1 }}% YoY</div>{% if y.curr and y.prior %}<div class="yoy-tip">Current: {{ y.curr }} · Prior: {{ y.prior }}</div>{% endif %}</div>{% endif %}{% endwith %}
-  <div class="mc-sub">avg ${{ metrics.renewal_avg_concession|default:'0' }}/lease · {{ metrics.renewals }} leases</div>
 </article>
 {% endblock %}
 
