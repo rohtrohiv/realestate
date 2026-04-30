@@ -54,6 +54,14 @@
   <div class="mp-nav-meta">
     <span>{{ it.created|slice:":10" }}</span>
     {% if it.status %}<span>{{ it.status }}</span>{% endif %}
+    {% with wt=it.work_type|default:"django" %}
+    <span class="mp-nav-worktype mp-wt-{{ wt }}" title="Work type: {{ wt }}">
+      {% if wt == "django" %}django
+      {% elif wt == "automation" %}auto
+      {% elif wt == "discussion" %}chat
+      {% else %}{{ wt }}{% endif %}
+    </span>
+    {% endwith %}
   </div>
   {% if proposals_buttons %}
     <div class="mp-actions-row">

@@ -9,10 +9,20 @@ class PipelineDraft(models.Model):
         ("optimization", "OPTIMIZATION"),
         ("new_feature", "NEW FEATURE"),
     ]
+    # Three-bucket classification — determines how an approved item executes.
+    # Django: branch + deploy.py --test. Automation: edit Z:\ files in place.
+    # Discussion: Olly opens a Teams DM, scopes the work, then re-classifies.
+    # Default 'django' is the safe fallback for missing/legacy values.
+    WORK_TYPE_CHOICES = [
+        ("django",     "Django"),
+        ("automation", "Automation"),
+        ("discussion", "Discussion"),
+    ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     title = models.CharField(max_length=200, blank=True, default="")
     job_type = models.CharField(max_length=20, choices=JOB_TYPE_CHOICES, default="fix")
+    work_type = models.CharField(max_length=16, choices=WORK_TYPE_CHOICES, default="django")
     problem = models.TextField(blank=True, default="")
     created_ts = models.DateTimeField(auto_now_add=True)
     updated_ts = models.DateTimeField(auto_now=True)

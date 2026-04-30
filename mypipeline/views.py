@@ -172,6 +172,9 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "extra_image_count":          max(0, image_count - 3),
             "unanswered_questions":       unanswered,
             "unanswered_questions_count": len(unanswered),
+            # Default to "django" for legacy items missing the field — matches
+            # _common.py's new_item_json default and the form's default.
+            "work_type":                  data.get("work_type") or "django",
         })
     return items
 
@@ -334,6 +337,8 @@ def index(request):
         draft.title = (data.get("title") or "").strip()[:200]
         job_type = data.get("job_type", "fix")
         draft.job_type = job_type if job_type in dict(PipelineDraft.JOB_TYPE_CHOICES) else "fix"
+        work_type = data.get("work_type", "django")
+        draft.work_type = work_type if work_type in dict(PipelineDraft.WORK_TYPE_CHOICES) else "django"
         draft.problem = (data.get("problem") or "").strip()
         draft.save()
         return JsonResponse({
@@ -361,6 +366,7 @@ def index(request):
         "draft": draft,
         "files": _list_attachments(draft.id),
         "job_type_choices": PipelineDraft.JOB_TYPE_CHOICES,
+        "work_type_choices": PipelineDraft.WORK_TYPE_CHOICES,
         "stages": stages,
         "claude_questions_registry_json": json.dumps(registry),
     })
@@ -433,10 +439,17 @@ def refine(request, draft_id):
     system = (
         "You are Olly, helping Theresa draft a pipeline proposal. "
         f"Current job type: {draft.job_type.upper()}. {job_type_blurb(draft.job_type)} "
+        "ALSO classify the work as one of: "
+        "'django' (touches the olympus-django-app repo — views, models, templates, "
+        "settings, migrations, the dashboard / mypipeline apps); "
+        "'automation' (standalone Z:\\ work only — scheduler config, Selenium scripts, "
+        "file movers, monitors; no Django code); or "
+        "'discussion' (scope isn't clear yet — needs back-and-forth before any code). "
+        "Default to 'django' if ambiguous (safer fallback). "
         "Your entire response must be a single JSON object and NOTHING else. "
         "No preamble. No markdown. No code fences. No trailing commentary. "
         "Exact shape:\n"
-        '{"title": "...", "problem": "...", "notes": "short coaching"}'
+        '{"title": "...", "problem": "...", "suggested_work_type": "django|automation|discussion", "notes": "short coaching"}'
     )
     user = f"Title: {draft.title}\n\nProblem: {draft.problem}\n\nGuidance: {guidance or '(none)'}"
 
@@ -542,7 +555,12 @@ def promote(request, draft_id):
             "approved_ts": None, "approved_by": None, "reject_reason": None,
         },
         "execution": {"started_ts": None, "completed_ts": None, "commit_refs": []},
-        "tags": ["intake", draft.job_type],
+        # Three-bucket classification — django / automation / discussion.
+        # Drives session-launcher behaviour at /my-pipeline/. See the
+        # two-tier-pipeline-system Research item for the full taxonomy.
+        "work_type": draft.work_type or "django",
+        "classification_history": [],
+        "tags": ["intake", draft.job_type, draft.work_type or "django"],
     }
     try:
         (staging_target / "item.json").write_text(json.dumps(item_json, indent=2), encoding="utf-8")

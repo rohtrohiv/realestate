@@ -88,7 +88,15 @@
                             display: -webkit-box; -webkit-line-clamp: 2;
                             -webkit-box-orient: vertical; overflow: hidden; }
   .mp-nav .mp-nav-meta { font-size: 10px; color: #9AA0A6; margin-top: 4px;
-                         display: flex; gap: 8px; }
+                         display: flex; gap: 8px; align-items: center; }
+  /* Work-type chip — sits alongside created date + status in nav-meta. */
+  .mp-nav .mp-nav-worktype { display: inline-block; padding: 1px 6px;
+                             border-radius: 8px; font-weight: 700; font-size: 9px;
+                             text-transform: uppercase; letter-spacing: .04em;
+                             line-height: 1.4; }
+  .mp-nav .mp-wt-django     { background: #DBEAFE; color: #1E40AF; }
+  .mp-nav .mp-wt-automation { background: #DCFCE7; color: #166534; }
+  .mp-nav .mp-wt-discussion { background: #FEF3C7; color: #92400E; }
   .mp-nav .mp-nav-hint { font-size: 10px; color: #9AA0A6; font-style: italic;
                          margin-top: 4px; padding-left: 6px; }
   .mp-nav .mp-thumb-strip { margin-top: 4px; display: flex; gap: 3px; align-items: center; }
@@ -290,6 +298,26 @@
       {% endfor %}
     </select>
 
+    <label>Work type
+      <span style="text-transform:none;font-weight:400;color:#9AA0A6;letter-spacing:0;">
+        — controls how the item executes once approved
+      </span>
+    </label>
+    <div id="mp-worktype" style="display:flex;gap:8px;flex-wrap:wrap;">
+      {% for k, label in work_type_choices %}
+        <label style="flex:1 1 0;min-width:120px;cursor:pointer;display:flex;align-items:flex-start;gap:6px;padding:8px 10px;border:1px solid #cfd8dc;border-radius:6px;background:#fff;{% if draft.work_type == k %}border-color:#1E3A5F;background:#EEF2FF;{% endif %}">
+          <input type="radio" name="mp-worktype" value="{{ k }}"{% if draft.work_type == k %} checked{% endif %} style="margin-top:2px;flex:0 0 auto;">
+          <span style="display:block;font-size:13px;font-weight:600;line-height:1.3;">{{ label }}<br/>
+            <span style="font-size:11px;font-weight:400;color:#6D6A63;">
+              {% if k == "django" %}Touches the olympus-django-app repo (views, models, templates, settings).{% endif %}
+              {% if k == "automation" %}Standalone Z:\ scripts only — scheduler, Selenium, file work.{% endif %}
+              {% if k == "discussion" %}Not ready to execute. Chat with Olly first to scope.{% endif %}
+            </span>
+          </span>
+        </label>
+      {% endfor %}
+    </div>
+
     <label for="mp-title">Title</label>
     <input id="mp-title" type="text" maxlength="200" placeholder="Short title" value="{{ draft.title }}"/>
 
@@ -377,6 +405,11 @@
   // the form's stale values after the promote fires.
   let suppressSave = false;
 
+  function getWorkType() {
+    const sel = document.querySelector('input[name="mp-worktype"]:checked');
+    return sel ? sel.value : 'django';
+  }
+
   async function saveDraft() {
     if (suppressSave) { statusEl.textContent = 'Saved'; return; }
     statusEl.textContent = 'Saving…';
@@ -384,6 +417,7 @@
       const body = JSON.stringify({
         title: document.getElementById('mp-title').value,
         job_type: document.getElementById('mp-jobtype').value,
+        work_type: getWorkType(),
         problem: document.getElementById('mp-problem').value,
       });
       const r = await fetch('/my-pipeline/', { method: 'POST', headers: JSON_HEAD(), body });
@@ -407,6 +441,20 @@
     document.getElementById(id).addEventListener('input', scheduleAutosave);
   });
   document.getElementById('mp-jobtype').addEventListener('change', scheduleAutosave);
+  // Work-type radios: any change saves immediately, plus visually highlights
+  // the selected card via the EEF2FF background applied in the template's
+  // {% if %} guard. Re-render highlight on change without round-trip.
+  document.querySelectorAll('input[name="mp-worktype"]').forEach(r => {
+    r.addEventListener('change', () => {
+      document.querySelectorAll('input[name="mp-worktype"]').forEach(rr => {
+        const card = rr.closest('label');
+        if (!card) return;
+        if (rr.checked) { card.style.borderColor = '#1E3A5F'; card.style.background = '#EEF2FF'; }
+        else            { card.style.borderColor = '#cfd8dc'; card.style.background = '#fff'; }
+      });
+      scheduleAutosave();
+    });
+  });
   window.addEventListener('pagehide', () => {
     if (suppressSave) return;
     if (saveTimer !== null) {
@@ -493,10 +541,21 @@
       statusEl.textContent = 'Refine failed';
       return alert(d.error || 'Refine failed');
     }
-    const preview = 'Title: ' + (d.title || '') + '\n\nProblem preview:\n' + (d.problem || '').slice(0, 400);
+    const wtSuggested = (d.suggested_work_type || '').toLowerCase();
+    const wtLine = wtSuggested ? '\n\nSuggested work type: ' + wtSuggested.toUpperCase() : '';
+    const preview = 'Title: ' + (d.title || '') + '\n\nProblem preview:\n' + (d.problem || '').slice(0, 400) + wtLine;
     if (confirm('Apply refined text?\n\n' + preview)) {
       document.getElementById('mp-title').value = d.title || '';
       document.getElementById('mp-problem').value = d.problem || '';
+      // Apply suggested work_type if Olly returned a known value. Trigger
+      // change handler so the card highlight + autosave fire.
+      if (wtSuggested && ['django','automation','discussion'].includes(wtSuggested)) {
+        const radio = document.querySelector('input[name="mp-worktype"][value="' + wtSuggested + '"]');
+        if (radio && !radio.checked) {
+          radio.checked = true;
+          radio.dispatchEvent(new Event('change'));
+        }
+      }
       saveDraft();
     } else {
       statusEl.textContent = 'All changes saved automatically';
