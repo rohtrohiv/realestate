@@ -42,7 +42,7 @@
   <div class="mc-top"><span>Total New Leases</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total new leases signed in the selected period."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('new_leases')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('new_leases')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('new_leases')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -54,7 +54,7 @@
   <div class="mc-top"><span>Leasing Conversion</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Net applications ÷ total visits. Shows how effectively visits convert to signed leases."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('leasing_conversion')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('leasing_conversion')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('leasing_conversion')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -66,7 +66,7 @@
   <div class="mc-top"><span>Avg Trade-Out</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between new lease rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('new_avg_dollar')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('new_avg_dollar')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('new_avg_trade_out')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -78,7 +78,7 @@
   <div class="mc-top"><span>Total Concessions</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total concession dollars granted on new leases. Sub-label shows the average per lease."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('new_total_conc')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('new_total_conc')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('new_total_concessions')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -93,7 +93,7 @@
   <div class="mc-top"><span>Total Renewals</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total lease renewals executed in the selected period."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('renewals')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewals')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('total_renewals')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -105,7 +105,7 @@
   <div class="mc-top"><span>Renewal Conversion</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Percentage of expiring leases that were renewed."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('renewal_pct')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewal_pct')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_conversion')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -117,7 +117,7 @@
   <div class="mc-top"><span>Avg Trade-Out</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between renewal rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('renewal_avg_dollar')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewal_avg_dollar')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_avg_trade_out')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -129,7 +129,7 @@
   <div class="mc-top"><span>Total Concessions</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Total concession dollars on renewals. Sub-label shows the average per lease."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
-      <button class="to-prop-btn" onclick="openToSnapshot('renewal_total_conc')" title="View by property"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
+      <button class="to-prop-btn" onclick="openToSnapshot('renewal_total_conc')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
       {% if is_developer %}<button class="kpi-gear-btn" title="Service Card" onclick="openDrillServiceCard('renewal_total_concessions')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"></path><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path></svg></button>{% endif %}
     </div>
   </div>
@@ -549,16 +549,16 @@ document.addEventListener('DOMContentLoaded', function(){
 <div id="to-snap-modal" onclick="if(event.target===this)closeToSnapshot();">
   <div class="to-snap-box">
     <div class="to-snap-hdr">
-      <h3 id="to-snap-title">Property Snapshot</h3>
+      <h3 id="to-snap-title">Community Snapshot</h3>
       <button class="to-snap-close" onclick="closeToSnapshot();">&times;</button>
     </div>
-    <input type="text" class="to-snap-search" id="to-snap-search" placeholder="Search properties..." oninput="renderToSnapshot();">
+    <input type="text" class="to-snap-search" id="to-snap-search" placeholder="Search communities..." oninput="renderToSnapshot();">
     <div class="to-snap-body">
       <table id="to-snap-table">
         <thead>
           <tr>
-            <th onclick="sortToSnapshot('name')">Property</th>
-            <th onclick="sortToSnapshot('value')" style="text-align:right;">Value ▾</th>
+            <th onclick="sortToSnapshot('name')">Community</th>
+            <th id="to-snap-value-th" onclick="sortToSnapshot('value')" style="text-align:right;">Value ▾</th>
           </tr>
         </thead>
         <tbody></tbody>
@@ -573,18 +573,32 @@ document.addEventListener('DOMContentLoaded', function(){
   var _key = 'renewals';
   var _sortKey = 'value', _sortAsc = false;
   var _titles = {
-    renewals: 'Total Renewals by Property',
-    renewal_pct: 'Renewal Conversion by Property',
-    renewal_avg_dollar: 'Renewal Avg Trade-Out $ by Property',
-    new_leases: 'Total New Leases by Property',
-    new_avg_dollar: 'New Lease Avg Trade-Out $ by Property',
-    leasing_conversion: 'Leasing Conversion by Property',
-    new_woc_dollar: 'New Lease Avg Trade-Out w/o Concessions $ by Property',
-    new_woc_pct: 'New Lease Avg Trade-Out w/o Concessions % by Property',
-    renewal_woc_dollar: 'Renewal Avg Trade-Out w/o Concessions $ by Property',
-    renewal_woc_pct: 'Renewal Avg Trade-Out w/o Concessions % by Property',
-    new_total_conc: 'New Lease Total Concessions $ by Property',
-    renewal_total_conc: 'Renewal Total Concessions $ by Property'
+    renewals: 'Total Renewals by Community',
+    renewal_pct: 'Renewal Conversion by Community',
+    renewal_avg_dollar: 'Renewal Avg Trade-Out $ by Community',
+    new_leases: 'Total New Leases by Community',
+    new_avg_dollar: 'New Lease Avg Trade-Out $ by Community',
+    leasing_conversion: 'Leasing Conversion by Community',
+    new_woc_dollar: 'New Lease Avg Trade-Out w/o Concessions $ by Community',
+    new_woc_pct: 'New Lease Avg Trade-Out w/o Concessions % by Community',
+    renewal_woc_dollar: 'Renewal Avg Trade-Out w/o Concessions $ by Community',
+    renewal_woc_pct: 'Renewal Avg Trade-Out w/o Concessions % by Community',
+    new_total_conc: 'New Lease Total Concessions $ by Community',
+    renewal_total_conc: 'Renewal Total Concessions $ by Community'
+  };
+  var _valueLabels = {
+    renewals: 'Total Renewals',
+    renewal_pct: 'Renewal Conversion %',
+    renewal_avg_dollar: 'Avg Trade-Out $',
+    new_leases: 'Total New Leases',
+    new_avg_dollar: 'Avg Trade-Out $',
+    leasing_conversion: 'Leasing Conversion %',
+    new_woc_dollar: 'Trade-Out w/o Conc $',
+    new_woc_pct: 'Trade-Out w/o Conc %',
+    renewal_woc_dollar: 'Trade-Out w/o Conc $',
+    renewal_woc_pct: 'Trade-Out w/o Conc %',
+    new_total_conc: 'Total Concessions $',
+    renewal_total_conc: 'Total Concessions $'
   };
 
   function _val(row){
@@ -615,7 +629,9 @@ document.addEventListener('DOMContentLoaded', function(){
   window.openToSnapshot = function(key){
     _key = key; _sortKey = 'value'; _sortAsc = false;
     document.getElementById('to-snap-search').value = '';
-    document.getElementById('to-snap-title').textContent = _titles[key] || 'Property Snapshot';
+    document.getElementById('to-snap-title').textContent = _titles[key] || 'Community Snapshot';
+    var valueTh = document.getElementById('to-snap-value-th');
+    if(valueTh) valueTh.textContent = (_valueLabels[key] || 'Value') + ' ▾';
     document.querySelectorAll('#to-snap-table thead th').forEach(function(th){th.classList.remove('active-sort');});
     renderToSnapshot();
     document.getElementById('to-snap-modal').style.display = 'flex';
@@ -661,7 +677,7 @@ document.addEventListener('DOMContentLoaded', function(){
       var isTop = top3[r.property_name] ? ' class="top-row"' : '';
       html += '<tr' + isTop + '><td>' + (r.property_name || '--') + '</td><td style="text-align:right;">' + _fmt(_val(r)) + '</td></tr>';
     });
-    tbody.innerHTML = html || '<tr><td colspan="2" style="text-align:center;color:#94a3b8;padding:20px;">No properties found.</td></tr>';
+    tbody.innerHTML = html || '<tr><td colspan="2" style="text-align:center;color:#94a3b8;padding:20px;">No communities found.</td></tr>';
   };
 })();
 </script>
