@@ -150,6 +150,13 @@ def _stop_impersonation(request, *, reason: str) -> None:
     request.session.pop(SK_TARGET, None)
     request.session.pop(SK_STARTED, None)
     request.session.pop(SK_SESSION_SIG, None)
+    # Defensive: pop SHOULD auto-mark session modified, but on some backends
+    # it doesn't always commit the deletion. Force the flush.
+    request.session.modified = True
+    try:
+        request.session.save()
+    except Exception as exc:
+        log.warning('impersonation: session.save after stop failed: %s', exc)
 
     if log_id is None:
         return
