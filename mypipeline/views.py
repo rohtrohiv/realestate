@@ -367,6 +367,7 @@ def index(request):
         "files": _list_attachments(draft.id),
         "job_type_choices": PipelineDraft.JOB_TYPE_CHOICES,
         "work_type_choices": PipelineDraft.WORK_TYPE_CHOICES,
+        "current_work_type": draft.work_type or "django",
         "stages": stages,
         "claude_questions_registry_json": json.dumps(registry),
     })
