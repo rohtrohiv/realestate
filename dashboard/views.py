@@ -23768,20 +23768,31 @@ def occupancy_eom_drillthrough_view(request):
     
 	# Get period mode (monthly, quarterly, yearly)
 	period_mode = request.GET.get('period_mode', 'monthly')
-    
+
+	# Source of truth for Regional VP — lease_trend_analysis.regional_director is
+	# stale/empty for the Olympus portfolio; the SOT view is canonical.
+	sot_vp_by_code: dict[int, str] = {}
+	with connection.cursor() as cur:
+		cur.execute("""
+			SELECT property_code, regional_vp_sr_vp
+			FROM web_ai.vw_property_source_of_truth
+			WHERE is_current_flag = 'Y' AND property_code IS NOT NULL
+		""")
+		sot_vp_by_code = {row[0]: (row[1] or '') for row in cur.fetchall() if row[0] is not None}
+
 	# Build base query
 	qs = base_queryset
-	
+
 	# Apply filters
 	if community and community.lower() not in ['', 'all']:
 		qs = qs.filter(property_name=community)
 	if regional_vp and regional_vp.lower() not in ['', 'all']:
-		qs = qs.filter(regional_director=regional_vp)
+		qs = qs.filter(property_number__in=[code for code, vp in sot_vp_by_code.items() if vp == regional_vp])
 	if regional_manager and regional_manager.lower() not in ['', 'all']:
 		qs = qs.filter(regional_area_manager=regional_manager)
 	if investor and investor.lower() not in ['', 'all']:
 		qs = qs.filter(investor=investor)
-	
+
 	# Fetch all records with required fields
 	records = qs.values(
 		'property_name',
@@ -23789,7 +23800,6 @@ def occupancy_eom_drillthrough_view(request):
 		'snapshotdate',
 		'percentage_occupacy',
 		'investor',
-		'regional_director',
 		'regional_area_manager'
 	).order_by('property_name', 'snapshotdate')
 	
@@ -23830,7 +23840,7 @@ def occupancy_eom_drillthrough_view(request):
 			property_data[prop_name] = {
 				'property_name': prop_name,
 				'investor': record['investor'],
-				'regional_vp': record['regional_director'],
+				'regional_vp': sot_vp_by_code.get(record['property_number']) or '',
 				'regional_manager': record['regional_area_manager'],
 				'periods': {}
 			}
@@ -23870,13 +23880,12 @@ def occupancy_eom_drillthrough_view(request):
 	# Fetch filter choices for dropdown population
 	investors = base_queryset.values_list('investor', flat=True).distinct().order_by('investor')
 	communities = base_queryset.values_list('property_name', flat=True).distinct().order_by('property_name')
-	regional_vps = base_queryset.values_list('regional_director', flat=True).distinct().order_by('regional_director')
+	regional_vps = sorted({v for v in sot_vp_by_code.values() if v})
 	regional_managers = base_queryset.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager')
 
 	# Filter out None/empty values
 	investors = [i for i in investors if i]
 	communities = [c for c in communities if c]
-	regional_vps = [r for r in regional_vps if r]
 	regional_managers = [r for r in regional_managers if r]
 
 	# Build property_list with "NNN-Name" format for modal
@@ -24016,20 +24025,31 @@ def occupancy_eom_drillthrough_csv(request):
 	regional_manager = request.GET.get('regional_manager', '')
 	investor = request.GET.get('investor', '')
 	period_mode = request.GET.get('period_mode', 'monthly')
-    
+
+	# Source of truth for Regional VP — lease_trend_analysis.regional_director is
+	# stale/empty for the Olympus portfolio; the SOT view is canonical.
+	sot_vp_by_code: dict[int, str] = {}
+	with connection.cursor() as cur:
+		cur.execute("""
+			SELECT property_code, regional_vp_sr_vp
+			FROM web_ai.vw_property_source_of_truth
+			WHERE is_current_flag = 'Y' AND property_code IS NOT NULL
+		""")
+		sot_vp_by_code = {row[0]: (row[1] or '') for row in cur.fetchall() if row[0] is not None}
+
 	# Build base query
 	qs = base_queryset
-	
+
 	# Apply filters
 	if community and community.lower() not in ['', 'all']:
 		qs = qs.filter(property_name=community)
 	if regional_vp and regional_vp.lower() not in ['', 'all']:
-		qs = qs.filter(regional_director=regional_vp)
+		qs = qs.filter(property_number__in=[code for code, vp in sot_vp_by_code.items() if vp == regional_vp])
 	if regional_manager and regional_manager.lower() not in ['', 'all']:
 		qs = qs.filter(regional_area_manager=regional_manager)
 	if investor and investor.lower() not in ['', 'all']:
 		qs = qs.filter(investor=investor)
-	
+
 	# Fetch all records
 	records = qs.values(
 		'property_name',
@@ -24037,7 +24057,6 @@ def occupancy_eom_drillthrough_csv(request):
 		'snapshotdate',
 		'percentage_occupacy',
 		'investor',
-		'regional_director',
 		'regional_area_manager'
 	).order_by('property_name', 'snapshotdate')
 	
@@ -24076,11 +24095,11 @@ def occupancy_eom_drillthrough_csv(request):
 			property_data[prop_name] = {
 				'property_name': prop_name,
 				'investor': record['investor'],
-				'regional_vp': record['regional_director'],
+				'regional_vp': sot_vp_by_code.get(record['property_number']) or '',
 				'regional_manager': record['regional_area_manager'],
 				'periods': {}
 			}
-		
+
 		if period_key not in property_data[prop_name]['periods']:
 			property_data[prop_name]['periods'][period_key] = []
 		property_data[prop_name]['periods'][period_key].append(occupancy)
