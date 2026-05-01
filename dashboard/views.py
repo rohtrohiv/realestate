@@ -27331,8 +27331,16 @@ def yoy_expense_breakdown_api(request):
 			except Exception:
 				pass
 		for pname in prop_names:
+			# Filter ISA/Budget by property_code (matches the card's join key) instead of
+			# property_name — SOT community_name often differs from ISA property_name
+			# (e.g. SOT "Alleia Luxury" vs ISA "Alleia Luxury Apartments"), so a name
+			# match silently returns 0 rows for those properties even though they have data.
+			_pcode_int = _name_to_code.get(pname)
+			if not _pcode_int:
+				continue
+			_pcode = str(_pcode_int)
 			_isa_curr_qs = IncomeStatementActual.objects.filter(
-				property_name=pname, year=year, month=month,
+				property_code=_pcode, year=year, month=month,
 				category='Expense', is_summary_line=False,
 			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code')
 			# Build prior map from analytics view
@@ -27343,7 +27351,7 @@ def yoy_expense_breakdown_api(request):
 			# Also try ISA prior if analytics didn't have it
 			if not _isa_prior_map:
 				_isa_prior_qs = IncomeStatementActual.objects.filter(
-					property_name=pname, year=py_year, month=month,
+					property_code=_pcode, year=py_year, month=month,
 					category='Expense', is_summary_line=False,
 				).exclude(amount__isnull=True).exclude(amount=0)
 				for r in _isa_prior_qs:
@@ -27353,7 +27361,7 @@ def yoy_expense_breakdown_api(request):
 			try:
 				from .models import BudgetLineItem
 				for b in BudgetLineItem.objects.filter(
-					property_name=pname, year=year, month=month,
+					property_code=_pcode, year=year, month=month,
 					category='Expense', is_summary_line=False,
 				).exclude(amount__isnull=True).exclude(amount=0):
 					_budget_map[b.account_name] = _budget_map.get(b.account_name, 0) + float(b.amount or 0)
