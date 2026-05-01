@@ -15003,61 +15003,55 @@ def trade_out_drillthrough_view(request):
 		cursor.execute(f'SELECT COUNT(*) FROM web_ai.trade_out_drill_through {renewal_where}', renewal_params)
 		renewal_count = cursor.fetchone()[0] or 0
 
-		# Renewal card: per-community averaging so card == popup row-mean by
-		# construction (mirrors Property Overview Trade Out card). Lease-weighted
-		# flat AVG diverges from the popup whenever lease counts differ across
-		# communities. Same subquery yields card $/% and WoC $/%.
+		cursor.execute(f'SELECT AVG("Trade Out $") FROM web_ai.trade_out_drill_through {renewal_where}', renewal_params)
+		renewal_trade_out_avg_dollar = Decimal(str(cursor.fetchone()[0] or 0))
+
+		# Compute Avg Trade Out % for Renewals using the DAX logic:
+		# (SUM(CurrentLeaseEffRent for renewals with previous>0) - SUM(PreviousLeaseEffRent for same)) /
+		# NULLIF(SUM(PreviousLeaseEffRent for same), 0)
 		try:
-			from decimal import ROUND_HALF_UP
-			cursor.execute(
-				f'''SELECT AVG(comm_avg_to),
-					SUM(comm_avg_curr), SUM(comm_avg_prev),
-					AVG(comm_avg_woc),
-					SUM(comm_avg_gross), SUM(comm_avg_prev_woc)
-				FROM (
-					SELECT AVG("Trade Out $") AS comm_avg_to,
-						AVG(("Current Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_curr,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-							- ("Previous Lease Effective Rent")::numeric
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_woc,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_gross,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev_woc
-					FROM web_ai.trade_out_drill_through
-					{renewal_where}
-					GROUP BY community_name
-				) sub''',
-				renewal_params
-			)
-			_row = cursor.fetchone()
-			renewal_trade_out_avg_dollar = Decimal(str(_row[0] or 0))
-			_sum_curr = Decimal(str(_row[1] or 0))
-			_sum_prev = Decimal(str(_row[2] or 0))
-			if _sum_prev and _sum_prev != 0:
-				renewal_trade_out_avg_percent = (
-					(_sum_curr - _sum_prev) / _sum_prev
-				).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+			# Add condition for previous rent > 0 (cast money to numeric for comparison)
+			renewal_sum_where = renewal_where + ' AND ("Previous Lease Effective Rent")::numeric > 0'
+			cursor.execute(f'SELECT SUM(("Current Lease Effective Rent")::numeric), SUM(("Previous Lease Effective Rent")::numeric) FROM web_ai.trade_out_drill_through {renewal_sum_where}', renewal_params)
+			_sums = cursor.fetchone()
+			sum_cur = Decimal(str(_sums[0] or 0))
+			sum_prev = Decimal(str(_sums[1] or 0))
+			if sum_prev and sum_prev != 0:
+				frac = (sum_cur - sum_prev) / sum_prev
+				# round to 4 decimal places like DAX then store as fraction (not percent)
+				from decimal import ROUND_HALF_UP
+				renewal_trade_out_avg_percent = frac.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
 			else:
 				renewal_trade_out_avg_percent = Decimal('0')
-			renewal_woc_avg_dollar = Decimal(str(_row[3] or 0))
-			_sum_gross = Decimal(str(_row[4] or 0))
-			_sum_prev_woc = Decimal(str(_row[5] or 0))
-			renewal_woc_avg_percent = (
-				(_sum_gross - _sum_prev_woc) / _sum_prev_woc * 100
-			) if _sum_prev_woc else Decimal('0')
 		except Exception:
-			renewal_trade_out_avg_dollar = Decimal('0')
+			# fallback to 0 on any error
 			renewal_trade_out_avg_percent = Decimal('0')
+
+		# Renewal trade-out WITHOUT concessions (Gross Rent = Eff Rent + Concession/Term)
+		try:
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{renewal_where} AND ("Previous Lease Effective Rent")::numeric > 0''',
+				renewal_params
+			)
+			_rwc = cursor.fetchone()
+			renewal_woc_avg_dollar = Decimal(str(_rwc[0] or 0))
+			_rwc_sum_gross = Decimal(str(_rwc[1] or 0))
+			_rwc_sum_prev = Decimal(str(_rwc[2] or 0))
+			renewal_woc_avg_percent = ((_rwc_sum_gross - _rwc_sum_prev) / _rwc_sum_prev * 100) if _rwc_sum_prev else Decimal('0')
+		except Exception:
 			renewal_woc_avg_dollar = Decimal('0')
 			renewal_woc_avg_percent = Decimal('0')
 
@@ -15086,60 +15080,58 @@ def trade_out_drillthrough_view(request):
 		cursor.execute(f'SELECT COUNT(*) FROM web_ai.trade_out_drill_through {new_lease_where}', new_lease_params)
 		new_lease_count = cursor.fetchone()[0] or 0
 		
-		# New lease card: per-community averaging so card == popup row-mean by
-		# construction (mirrors Property Overview Trade Out card). Same subquery
-		# yields card $/% and WoC $/%.
+		# Compute Avg Trade Out $ for New leases using DAX logic:
+		# avg(CASE WHEN Current_Lease_Rate_Type = 'New' AND Previous_Lease_Eff_Rent > 0 THEN trade_out_dollar END)
 		try:
-			from decimal import ROUND_HALF_UP
-			cursor.execute(
-				f'''SELECT AVG(comm_avg_to),
-					SUM(comm_avg_curr), SUM(comm_avg_prev),
-					AVG(comm_avg_woc),
-					SUM(comm_avg_gross), SUM(comm_avg_prev_woc)
-				FROM (
-					SELECT AVG("Trade Out $") AS comm_avg_to,
-						AVG(("Current Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_curr,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-							- ("Previous Lease Effective Rent")::numeric
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_woc,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_gross,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev_woc
-					FROM web_ai.trade_out_drill_through
-					{new_lease_where}
-					GROUP BY community_name
-				) sub''',
-				new_lease_params
-			)
-			_row = cursor.fetchone()
-			new_lease_trade_out_avg_dollar = Decimal(str(_row[0] or 0))
-			_sum_curr = Decimal(str(_row[1] or 0))
-			_sum_prev = Decimal(str(_row[2] or 0))
-			if _sum_prev and _sum_prev != 0:
-				new_lease_trade_out_avg_percent = (
-					(_sum_curr - _sum_prev) / _sum_prev
-				).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+			cursor.execute(f'SELECT AVG((trade_out_dollar)::numeric) FROM web_ai.trade_out_drill_through {new_lease_where} AND ("Previous Lease Effective Rent")::numeric > 0', new_lease_params)
+			new_lease_trade_out_avg_dollar = Decimal(str(cursor.fetchone()[0] or 0))
+		except Exception:
+			# fallback to previous simple average if something fails
+			cursor.execute(f'SELECT AVG(("Trade Out $")::numeric) FROM web_ai.trade_out_drill_through {new_lease_where}', new_lease_params)
+			new_lease_trade_out_avg_dollar = Decimal(str(cursor.fetchone()[0] or 0))
+		
+		# Compute Avg Trade Out % for New leases using the DAX logic (same as Renewals but for 'New')
+		try:
+			# Add condition for previous rent > 0 and cast money to numeric
+			new_sum_where = new_lease_where + ' AND ("Previous Lease Effective Rent")::numeric > 0'
+			cursor.execute(f'SELECT SUM(("Current Lease Effective Rent")::numeric), SUM(("Previous Lease Effective Rent")::numeric) FROM web_ai.trade_out_drill_through {new_sum_where}', new_lease_params)
+			_nsum = cursor.fetchone()
+			nsum_cur = Decimal(str(_nsum[0] or 0))
+			nsum_prev = Decimal(str(_nsum[1] or 0))
+			if nsum_prev and nsum_prev != 0:
+				nfrac = (nsum_cur - nsum_prev) / nsum_prev
+				from decimal import ROUND_HALF_UP
+				new_lease_trade_out_avg_percent = nfrac.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
 			else:
 				new_lease_trade_out_avg_percent = Decimal('0')
-			new_woc_avg_dollar = Decimal(str(_row[3] or 0))
-			_sum_gross = Decimal(str(_row[4] or 0))
-			_sum_prev_woc = Decimal(str(_row[5] or 0))
-			new_woc_avg_percent = (
-				(_sum_gross - _sum_prev_woc) / _sum_prev_woc * 100
-			) if _sum_prev_woc else Decimal('0')
 		except Exception:
-			new_lease_trade_out_avg_dollar = Decimal('0')
 			new_lease_trade_out_avg_percent = Decimal('0')
+
+		# New lease trade-out WITHOUT concessions (Gross Rent = Eff Rent + Concession/Term)
+		try:
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{new_lease_where} AND ("Previous Lease Effective Rent")::numeric > 0''',
+				new_lease_params
+			)
+			_nwc = cursor.fetchone()
+			new_woc_avg_dollar = Decimal(str(_nwc[0] or 0))
+			_nwc_sum_gross = Decimal(str(_nwc[1] or 0))
+			_nwc_sum_prev = Decimal(str(_nwc[2] or 0))
+			new_woc_avg_percent = ((_nwc_sum_gross - _nwc_sum_prev) / _nwc_sum_prev * 100) if _nwc_sum_prev else Decimal('0')
+		except Exception:
 			new_woc_avg_dollar = Decimal('0')
 			new_woc_avg_percent = Decimal('0')
 
@@ -15209,94 +15201,74 @@ def trade_out_drillthrough_view(request):
 				else:
 					_py_wc.append('1=0')
 			_py_w = ' WHERE ' + ' AND '.join(_py_wc)
-			# Renewal prior year — per-community averaging (matches current-period card)
+			# Renewal prior year
 			_prw = _py_w + ' AND "Renewal/New Lease" = %s'
 			_prp = _py_p + ['Renewal']
-			cursor.execute(f'SELECT COUNT(*) FROM web_ai.trade_out_drill_through {_prw}', _prp)
-			_pr_cnt = int(cursor.fetchone()[0] or 0)
-			cursor.execute(
-				f'''SELECT AVG(comm_avg_to),
-					SUM(comm_avg_curr), SUM(comm_avg_prev),
-					AVG(comm_avg_woc),
-					SUM(comm_avg_gross), SUM(comm_avg_prev_woc)
-				FROM (
-					SELECT AVG("Trade Out $") AS comm_avg_to,
-						AVG(("Current Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_curr,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-							- ("Previous Lease Effective Rent")::numeric
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_woc,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_gross,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev_woc
-					FROM web_ai.trade_out_drill_through
-					{_prw}
-					GROUP BY community_name
-				) sub''', _prp)
+			cursor.execute(f'SELECT COUNT(*), AVG("Trade Out $") FROM web_ai.trade_out_drill_through {_prw}', _prp)
 			_rr = cursor.fetchone()
-			_pr_avg_d = Decimal(str(_rr[0] or 0))
-			_pr_sum_curr = Decimal(str(_rr[1] or 0))
-			_pr_sum_prev = Decimal(str(_rr[2] or 0))
-			_pr_pct = ((_pr_sum_curr - _pr_sum_prev) / _pr_sum_prev * 100) if _pr_sum_prev else Decimal('0')
-			_pr_woc_avg_d = Decimal(str(_rr[3] or 0))
-			_pr_woc_sum_gross = Decimal(str(_rr[4] or 0))
-			_pr_woc_sum_prev = Decimal(str(_rr[5] or 0))
+			_pr_cnt, _pr_avg_d = int(_rr[0] or 0), Decimal(str(_rr[1] or 0))
+			cursor.execute(
+				f'SELECT SUM(("Current Lease Effective Rent")::numeric), SUM(("Previous Lease Effective Rent")::numeric) '
+				f'FROM web_ai.trade_out_drill_through {_prw} AND ("Previous Lease Effective Rent")::numeric > 0', _prp)
+			_rs = cursor.fetchone()
+			_pr_pct = ((Decimal(str(_rs[0] or 0)) - Decimal(str(_rs[1] or 0))) / Decimal(str(_rs[1])) * 100) if _rs[1] else Decimal('0')
+			# Renewal prior year WITHOUT concessions
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{_prw} AND ("Previous Lease Effective Rent")::numeric > 0''', _prp)
+			_rwc_py = cursor.fetchone()
+			_pr_woc_avg_d = Decimal(str(_rwc_py[0] or 0))
+			_pr_woc_sum_gross = Decimal(str(_rwc_py[1] or 0))
+			_pr_woc_sum_prev = Decimal(str(_rwc_py[2] or 0))
 			_pr_woc_pct = ((_pr_woc_sum_gross - _pr_woc_sum_prev) / _pr_woc_sum_prev * 100) if _pr_woc_sum_prev else Decimal('0')
 			# Renewal prior year total concession
 			cursor.execute(
 				f'''SELECT SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
 				FROM web_ai.trade_out_drill_through {_prw} AND COALESCE("Current Lease Term", 0) <= 24''', _prp)
 			_pr_total_conc = Decimal(str(cursor.fetchone()[0] or 0))
-			# New lease prior year — per-community averaging (matches current-period card)
+			# New lease prior year
 			_pnw = _py_w + ' AND "Renewal/New Lease" = %s'
 			_pnp = _py_p + ['New']
 			cursor.execute(f'SELECT COUNT(*) FROM web_ai.trade_out_drill_through {_pnw}', _pnp)
 			_pn_cnt = int(cursor.fetchone()[0] or 0)
 			cursor.execute(
-				f'''SELECT AVG(comm_avg_to),
-					SUM(comm_avg_curr), SUM(comm_avg_prev),
-					AVG(comm_avg_woc),
-					SUM(comm_avg_gross), SUM(comm_avg_prev_woc)
-				FROM (
-					SELECT AVG("Trade Out $") AS comm_avg_to,
-						AVG(("Current Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_curr,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-							- ("Previous Lease Effective Rent")::numeric
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_woc,
-						AVG(
-							("Current Lease Effective Rent")::numeric
-							+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
-							  / NULLIF("Current Lease Term", 0)
-						) FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_gross,
-						AVG(("Previous Lease Effective Rent")::numeric)
-							FILTER (WHERE ("Previous Lease Effective Rent")::numeric > 0) AS comm_avg_prev_woc
-					FROM web_ai.trade_out_drill_through
-					{_pnw}
-					GROUP BY community_name
-				) sub''', _pnp)
+				f'SELECT AVG(("Trade Out $")::numeric), SUM(("Current Lease Effective Rent")::numeric), SUM(("Previous Lease Effective Rent")::numeric) '
+				f'FROM web_ai.trade_out_drill_through {_pnw} AND ("Previous Lease Effective Rent")::numeric > 0', _pnp)
 			_nrs = cursor.fetchone()
 			_pn_avg_d = Decimal(str(_nrs[0] or 0))
-			_pn_sum_curr = Decimal(str(_nrs[1] or 0))
-			_pn_sum_prev = Decimal(str(_nrs[2] or 0))
-			_pn_pct = ((_pn_sum_curr - _pn_sum_prev) / _pn_sum_prev * 100) if _pn_sum_prev else Decimal('0')
-			_pn_woc_avg_d = Decimal(str(_nrs[3] or 0))
-			_pn_woc_sum_gross = Decimal(str(_nrs[4] or 0))
-			_pn_woc_sum_prev = Decimal(str(_nrs[5] or 0))
+			_pn_pct = ((Decimal(str(_nrs[1] or 0)) - Decimal(str(_nrs[2] or 0))) / Decimal(str(_nrs[2])) * 100) if _nrs[2] else Decimal('0')
+			# New lease prior year WITHOUT concessions
+			cursor.execute(
+				f'''SELECT AVG(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+						- ("Previous Lease Effective Rent")::numeric
+					),
+					SUM(
+						("Current Lease Effective Rent")::numeric
+						+ COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0)
+						  / NULLIF("Current Lease Term", 0)
+					),
+					SUM(("Previous Lease Effective Rent")::numeric)
+				FROM web_ai.trade_out_drill_through
+				{_pnw} AND ("Previous Lease Effective Rent")::numeric > 0''', _pnp)
+			_nwc_py = cursor.fetchone()
+			_pn_woc_avg_d = Decimal(str(_nwc_py[0] or 0))
+			_pn_woc_sum_gross = Decimal(str(_nwc_py[1] or 0))
+			_pn_woc_sum_prev = Decimal(str(_nwc_py[2] or 0))
 			_pn_woc_pct = ((_pn_woc_sum_gross - _pn_woc_sum_prev) / _pn_woc_sum_prev * 100) if _pn_woc_sum_prev else Decimal('0')
 			# New lease prior year total concession
 			cursor.execute(
@@ -15674,7 +15646,31 @@ def trade_out_drillthrough_view(request):
 				AS new_total_conc,
 				SUM(COALESCE(REPLACE(REPLACE("Current lease Concession"::text, '$', ''), ',', '')::numeric, 0))
 				FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND COALESCE("Current Lease Term", 0) <= 24)
-				AS renewal_total_conc
+				AS renewal_total_conc,
+				CASE
+					WHEN SUM(("Previous Lease Effective Rent")::numeric)
+						FILTER (WHERE "Renewal/New Lease" = 'New' AND ("Previous Lease Effective Rent")::numeric > 0) > 0
+					THEN (
+						SUM(("Current Lease Effective Rent")::numeric)
+							FILTER (WHERE "Renewal/New Lease" = 'New' AND ("Previous Lease Effective Rent")::numeric > 0)
+						- SUM(("Previous Lease Effective Rent")::numeric)
+							FILTER (WHERE "Renewal/New Lease" = 'New' AND ("Previous Lease Effective Rent")::numeric > 0)
+					) / SUM(("Previous Lease Effective Rent")::numeric)
+						FILTER (WHERE "Renewal/New Lease" = 'New' AND ("Previous Lease Effective Rent")::numeric > 0) * 100
+					ELSE NULL
+				END AS new_avg_pct,
+				CASE
+					WHEN SUM(("Previous Lease Effective Rent")::numeric)
+						FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND ("Previous Lease Effective Rent")::numeric > 0) > 0
+					THEN (
+						SUM(("Current Lease Effective Rent")::numeric)
+							FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND ("Previous Lease Effective Rent")::numeric > 0)
+						- SUM(("Previous Lease Effective Rent")::numeric)
+							FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND ("Previous Lease Effective Rent")::numeric > 0)
+					) / SUM(("Previous Lease Effective Rent")::numeric)
+						FILTER (WHERE "Renewal/New Lease" = 'Renewal' AND ("Previous Lease Effective Rent")::numeric > 0) * 100
+					ELSE NULL
+				END AS renewal_avg_pct
 			FROM web_ai.trade_out_drill_through
 		"""
 		null_filter = " AND community_name IS NOT NULL AND TRIM(community_name) <> ''" if where_sql else " WHERE community_name IS NOT NULL AND TRIM(community_name) <> ''"
@@ -15755,180 +15751,24 @@ def trade_out_drillthrough_view(request):
 		except Exception as _woc_exc:
 			print(f'Trade out WOC pct snapshot enrichment failed: {_woc_exc}')
 
-		# ── Property Overview parity (popup + card) ────────────────────────
-		# Build a per-community map from web_ai.fact_lease_trade_out (same
-		# source as the Property Overview Trade Out card) and use it to (a)
-		# override the by-Community popup row values and (b) recompute the
-		# headline card $/% as the mean of those very same values, so card ==
-		# popup mean by construction. Same block also overrides the prior-year
-		# values used by the YoY pill so the YoY arrow stays consistent.
+		# ── Avg Trade-Out card values: mean of per-community values shown in
+		# the Property Detail table. Card == mean of table values by construction.
 		try:
-			# Build the fact_lease_trade_out filter set (mirrors Property Overview)
-			def _build_fl_filter(_date_lo, _date_hi):
-				_clauses = [
-					'"Trade_Out_$" IS NOT NULL',
-					'"Current_lease_Eff_Rent"::numeric > 0',
-					'"Previous_Lease_Eff_Rent"::numeric > 0',
-				]
-				_pp = []
-				_dc = (
-					'"Current_lease_App_Signed Date"::date' if criteria == 'signed'
-					else '"Current_lease_Lease_Start"::date'
-				)
-				if _date_lo:
-					_clauses.append(f'{_dc} >= %s'); _pp.append(_date_lo)
-				if _date_hi:
-					_clauses.append(f'{_dc} <= %s'); _pp.append(_date_hi)
-
-				_codes = list(_to_expanded_codes) if _to_expanded_codes else []
-				if investor_list or regional_manager_list:
-					try:
-						_qparts = []
-						_qparams = []
-						if investor_list:
-							_qparts.append(
-								'(' + ' OR '.join(['investor ILIKE %s'] * len(investor_list)) + ')'
-							)
-							_qparams.extend([f'%{v}%' for v in investor_list])
-						if regional_manager_list:
-							_qparts.append(
-								'(' + ' OR '.join(['regional_area_manager ILIKE %s'] * len(regional_manager_list)) + ')'
-							)
-							_qparams.extend([f'%{v}%' for v in regional_manager_list])
-						with connection.cursor() as _fc:
-							_fc.execute(
-								'SELECT DISTINCT property_number FROM web_ai.olympus_lease_kpis_trend_monthly WHERE '
-								+ ' AND '.join(_qparts),
-								_qparams
-							)
-							_matching = {int(r[0]) for r in _fc.fetchall() if r[0] is not None}
-							if _codes:
-								_codes = [c for c in _codes if c in _matching]
-							else:
-								_codes = sorted(_matching)
-					except Exception:
-						pass
-
-				if _codes:
-					_clauses.append(
-						'SPLIT_PART(site_id_property_unit_number, \'-\', 2)::int IN ('
-						+ ','.join(['%s'] * len(_codes)) + ')'
-					)
-					_pp.extend(_codes)
-				else:
-					_clauses.append('1=0')
-
-				if community_list:
-					_clauses.append(
-						'(' + ' OR '.join(['"Property_Name" ILIKE %s'] * len(community_list)) + ')'
-					)
-					_pp.extend([f'%{v}%' for v in community_list])
-
-				return ' WHERE ' + ' AND '.join(_clauses), _pp
-
-			def _fetch_fl_per_community(_w, _pp):
-				_map = {}
-				with connection.cursor() as _fc:
-					_fc.execute(
-						f'''SELECT "Property_Name",
-							AVG("Trade_Out_$"::numeric) AS avg_to,
-							AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,
-							AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev
-						FROM web_ai.fact_lease_trade_out
-						{_w}
-						GROUP BY "Property_Name"''',
-						_pp
-					)
-					for _r in _fc.fetchall():
-						_name = (_r[0] or '').strip()
-						if _name and _r[1] is not None:
-							_map[_name] = {
-								'avg_to': round(float(_r[1]), 2),
-								'avg_curr': float(_r[2]) if _r[2] is not None else None,
-								'avg_prev': float(_r[3]) if _r[3] is not None else None,
-							}
-				return _map
-
-			# Current-period per-community values
-			_fl_w_cur, _fl_p_cur = _build_fl_filter(start_date, end_date)
-			_fl_map_cur = _fetch_fl_per_community(_fl_w_cur, _fl_p_cur)
-
-			# (a) Override popup rows
-			for row in snap_rows:
-				pname = (row.get('property_name') or '').strip()
-				if pname in _fl_map_cur:
-					row['renewal_avg_dollar'] = _fl_map_cur[pname]['avg_to']
-					row['new_avg_dollar'] = _fl_map_cur[pname]['avg_to']
-				else:
-					row['renewal_avg_dollar'] = None
-					row['new_avg_dollar'] = None
-
-			# (b) Compute card $/% as mean of the same per-community values that
-			# were just written into snap_rows — so the card == popup mean by
-			# construction. Restrict to communities actually shown in the popup.
-			_overlap_to = []
-			_overlap_curr = []
-			_overlap_prev = []
-			for row in snap_rows:
-				pname = (row.get('property_name') or '').strip()
-				info = _fl_map_cur.get(pname)
-				if info and info['avg_to'] is not None:
-					_overlap_to.append(info['avg_to'])
-					if info['avg_curr'] is not None and info['avg_prev'] is not None and info['avg_prev'] > 0:
-						_overlap_curr.append(info['avg_curr'])
-						_overlap_prev.append(info['avg_prev'])
-			if _overlap_to:
-				_card_dollar = sum(_overlap_to) / len(_overlap_to)
-				_card_decimal = Decimal(str(round(_card_dollar, 2)))
-				renewal_trade_out_avg_dollar = _card_decimal
-				new_lease_trade_out_avg_dollar = _card_decimal
-				if _overlap_prev:
-					_sum_curr = sum(_overlap_curr)
-					_sum_prev = sum(_overlap_prev)
-					if _sum_prev > 0:
-						_card_pct_frac = (_sum_curr - _sum_prev) / _sum_prev
-						_card_pct_decimal = Decimal(str(round(_card_pct_frac, 4)))
-						renewal_trade_out_avg_percent = _card_pct_decimal
-						new_lease_trade_out_avg_percent = _card_pct_decimal
-
-			# (c) Prior-year values for YoY pill — same approach with PY dates.
-			# Falls back silently if start_date/end_date aren't both set.
-			try:
-				if start_date and end_date:
-					_py_start = (datetime.strptime(start_date, '%Y-%m-%d') - relativedelta(years=1)).strftime('%Y-%m-%d')
-					_py_end = (datetime.strptime(end_date, '%Y-%m-%d') - relativedelta(years=1)).strftime('%Y-%m-%d')
-					_fl_w_py, _fl_p_py = _build_fl_filter(_py_start, _py_end)
-					_fl_map_py = _fetch_fl_per_community(_fl_w_py, _fl_p_py)
-					_py_to = []
-					_py_curr = []
-					_py_prev = []
-					# Restrict to the same community set that snap_rows uses,
-					# so PY values are over the same scope as the card.
-					for row in snap_rows:
-						pname = (row.get('property_name') or '').strip()
-						info = _fl_map_py.get(pname)
-						if info and info['avg_to'] is not None:
-							_py_to.append(info['avg_to'])
-							if info['avg_curr'] is not None and info['avg_prev'] is not None and info['avg_prev'] > 0:
-								_py_curr.append(info['avg_curr'])
-								_py_prev.append(info['avg_prev'])
-					if _py_to:
-						_py_card_dollar = sum(_py_to) / len(_py_to)
-						_py_card_decimal = Decimal(str(round(_py_card_dollar, 2)))
-						_pr_avg_d = _py_card_decimal
-						_pn_avg_d = _py_card_decimal
-						if _py_prev:
-							_sum_pc = sum(_py_curr); _sum_pp = sum(_py_prev)
-							if _sum_pp > 0:
-								_py_pct_pct = (_sum_pc - _sum_pp) / _sum_pp * 100
-								_py_pct_decimal = Decimal(str(round(_py_pct_pct, 2)))
-								_pr_pct = _py_pct_decimal
-								_pn_pct = _py_pct_decimal
-			except Exception as _fl_py_exc:
-				print(f'[trade_out_drill] PO-parity PY override failed: {_fl_py_exc}')
-
-		except Exception as _fl_pop_exc:
-			print(f'[trade_out_drill] PO-parity popup+card override failed: {_fl_pop_exc}')
+			_new_d = [float(r['new_avg_dollar']) for r in snap_rows if r.get('new_avg_dollar') is not None]
+			_ren_d = [float(r['renewal_avg_dollar']) for r in snap_rows if r.get('renewal_avg_dollar') is not None]
+			_new_p = [float(r['new_avg_pct']) for r in snap_rows if r.get('new_avg_pct') is not None]
+			_ren_p = [float(r['renewal_avg_pct']) for r in snap_rows if r.get('renewal_avg_pct') is not None]
+			if _new_d:
+				new_lease_trade_out_avg_dollar = Decimal(str(round(sum(_new_d) / len(_new_d), 2)))
+			if _ren_d:
+				renewal_trade_out_avg_dollar = Decimal(str(round(sum(_ren_d) / len(_ren_d), 2)))
+			# Stored as fraction; context construction multiplies by 100 for the template.
+			if _new_p:
+				new_lease_trade_out_avg_percent = Decimal(str(round(sum(_new_p) / len(_new_p) / 100, 4)))
+			if _ren_p:
+				renewal_trade_out_avg_percent = Decimal(str(round(sum(_ren_p) / len(_ren_p) / 100, 4)))
+		except Exception as _card_exc:
+			print(f'Trade out card-from-snap override failed: {_card_exc}')
 
 		property_snapshot_json = json.dumps(snap_rows)
 	except Exception as exc:
@@ -33084,20 +32924,13 @@ def overview_page(request):
 			_to_clauses.append('1=0')
 		_to_w = ' WHERE ' + ' AND '.join(_to_clauses)
 
-		# Main card = mean of per-community AVG("Trade_Out_$") so the card face
-		# matches the popup row-mean by construction. The stored Trade_Out_$
-		# column does not equal Curr − Prev row-by-row (the source ETL computes
-		# it from a slightly different effective-rent definition), so using the
-		# rent columns here would drift from the popup — which is the value the
-		# user is reading off the screen.
-		# Weighted % stays Σ(New Rent − Old Rent) / Σ(Old Rent) × 100 to match
-		# the popup footer's % calc.
+		# Main card = AVG of per-community avg trade out $
+		# Weighted % = Σ(New Rent − Old Rent) / Σ(Old Rent) × 100
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos), COUNT(*), SUM(avg_to) FROM ('
+				f'SELECT SUM(avg_prev), SUM(avg_curr), SUM(cnt), SUM(pos), COUNT(*) FROM ('
 				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
 				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
-				f'         AVG("Trade_Out_$"::numeric) AS avg_to,'
 				f'         COUNT(*) AS cnt,'
 				f'         SUM(CASE WHEN "Trade_Out_$"::numeric > 0 THEN 1 ELSE 0 END) AS pos'
 				f'  FROM {_TO_TABLE}{_to_w}'
@@ -33110,8 +32943,7 @@ def overview_page(request):
 				_sum_prev = float(_row[0])
 				_sum_curr = float(_row[1])
 				_num_communities = int(_row[4] or 1)
-				_sum_avg_to = float(_row[5]) if _row[5] is not None else 0.0
-				avg_trade_out      = round(_sum_avg_to / _num_communities, 2)
+				avg_trade_out      = round((_sum_curr - _sum_prev) / _num_communities, 2)
 				trade_out_count    = int(_row[2] or 0)
 				trade_out_positive = int(_row[3] or 0)
 				if trade_out_count:
@@ -33164,15 +32996,14 @@ def overview_page(request):
 		_yoy_date_clause = '"Current_lease_Lease_Start"::date >= %s AND "Current_lease_Lease_Start"::date < %s'
 		_yoy_w_py   = ' WHERE ' + ' AND '.join(_yoy_clauses + [_yoy_date_clause])
 		_yoy_code_params = list(_to_active_codes)
-		# Prior year weighted % + per-community $ on the same basis as the
-		# current-period card (mean of per-community AVG("Trade_Out_$")) so
-		# the YoY $ pill is apples-to-apples.
+		# Prior year weighted % + weighted $ (per-community average spread).
+		# Count(*) captures community count so we can compute the $ YoY
+		# against today's avg_trade_out (Σ(new-old)/num_communities).
 		with connection.cursor() as _cur:
 			_cur.execute(
-				f'SELECT SUM(avg_prev), SUM(avg_curr), COUNT(*), SUM(avg_to) FROM ('
+				f'SELECT SUM(avg_prev), SUM(avg_curr), COUNT(*) FROM ('
 				f'  SELECT AVG("Previous_Lease_Eff_Rent"::numeric) AS avg_prev,'
-				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr,'
-				f'         AVG("Trade_Out_$"::numeric) AS avg_to'
+				f'         AVG("Current_lease_Eff_Rent"::numeric) AS avg_curr'
 				f'  FROM {_TO_TABLE}{_yoy_w_py}'
 				f'  GROUP BY "Property_Name"'
 				f') sub',
@@ -33183,10 +33014,9 @@ def overview_page(request):
 				_py_prev = float(_r[0])
 				_py_curr = float(_r[1])
 				_py_num_communities = int(_r[2] or 0)
-				_py_sum_avg_to = float(_r[3]) if _r[3] is not None else 0.0
 				_py_wtd_pct = round((_py_curr - _py_prev) / _py_prev * 100, 2) if _py_prev > 0 else None
 				trade_out_py_wtd_dollar = (
-					round(_py_sum_avg_to / _py_num_communities, 0)
+					round((_py_curr - _py_prev) / _py_num_communities, 0)
 					if _py_num_communities > 0 else None
 				)
 			else:
