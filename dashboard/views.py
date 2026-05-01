@@ -51014,13 +51014,20 @@ def concessions_dashboard(request):
 
 	# ── Resident monthly burn projection (next 12 months, excluding undated) ──
 	# Join projection to concession_by_unit so we can filter out employee rows.
+	# Require conc_end_date >= today: the projection table extrapolates
+	# current_month_conc forward for past-dated and NULL-end-date units, which
+	# inflates the front of the curve (~$1M of phantom April burn) and breaks
+	# coherence with the remaining-liability total in the headline narrative.
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT p.projection_year, p.projection_month, COALESCE(SUM(p.amount), 0)
 			FROM web_ai.concession_projection_by_unit p
 			JOIN web_ai.concession_by_unit c
 			  ON c.pms_id = p.pms_id AND c.bldg_unit = p.bldg_unit AND c.is_current = true
-			WHERE p.is_future = false AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')} {rls_clause.replace('property_name','p.property_name')}
+			WHERE p.is_future = false
+			  AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')}
+			  AND c.conc_end_date >= CURRENT_DATE
+			  {rls_clause.replace('property_name','p.property_name')}
 			GROUP BY p.projection_year, p.projection_month
 			ORDER BY p.projection_year, p.projection_month
 		""", rls_params)
