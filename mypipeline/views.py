@@ -78,6 +78,26 @@ _ON_HOLD_STATUSES   = {"on_hold"}
 # Lives in Research/<slug>/ on disk (same shape as research items) — only the
 # status string differentiates. Sits between research and active work.
 _BACKLOG_STATUSES   = {"backlog"}
+# Post-execution QA gate states. See plan
+# C:\Users\Administrator\.claude\plans\i-am-confused-again-foamy-squid.md.
+# All three live physically in Approved/<slug>/ but render in dedicated
+# buckets so the queue is visible:
+#   awaiting_qa            — submit_for_qa.py just sent the tester email
+#   tester_approved        — short-lived; auto-merge fires next
+#   awaiting_prod_confirm. — merged + deployed --test; waiting on Theresa
+#   merge_blocked          — auto-merge hit a conflict; needs human resolution
+_AWAITING_QA_STATUSES               = {"awaiting_qa"}
+_TESTER_APPROVED_STATUSES           = {"tester_approved"}
+_AWAITING_PROD_CONFIRMATION_STATUSES = {"awaiting_prod_confirmation", "merge_blocked"}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+# A user-visible bucket "Awaiting Prod Confirmation" wraps the latter two.
+_PROD_WAIT_BUCKET_STATUSES = (
+    _TESTER_APPROVED_STATUSES | _AWAITING_PROD_CONFIRMATION_STATUSES
+)
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 _SUMMARY_MAX_CHARS = 280
@@ -182,6 +202,16 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "work_type":                  data.get("work_type") or "django",
             "hold_reason":                data.get("hold_reason") or "",
             "hold_prev_status":           data.get("hold_prev_status") or "",
+            # QA fields surfaced to the UI (post-execution lifecycle)
+            "qa_email_sent_ts":           ((data.get("qa") or {}).get("email_sent_ts") or ""),
+            "qa_tester_approved_ts":      ((data.get("qa") or {}).get("tester_approved_ts") or ""),
+            "qa_merge_blocked_reason":    ((data.get("qa") or {}).get("merge_blocked_reason") or ""),
+            "qa_merge_commit_sha":        ((data.get("qa") or {}).get("merge_commit_sha") or ""),
+            "qa_rejected_reason":         ((data.get("qa") or {}).get("rejected_reason") or ""),
+            "qa_rejected_from_status":    ((data.get("qa") or {}).get("rejected_from_status") or ""),
+            "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
+            "tester_name":                ((data.get("tester") or {}).get("name") or ""),
+            "tester_email":               ((data.get("tester") or {}).get("email") or ""),
         })
     return items
 
@@ -209,7 +239,8 @@ def _scan_stages() -> dict:
     # notice instead of scanning phantom relative paths.
     if not _STAGE_TO_DIR["research"].is_dir():
         data = {"un_researched": [], "in_review": [], "on_hold": [], "backlog": [],
-                "proposals": [], "approved": [], "closed": [],
+                "proposals": [], "approved": [], "awaiting_qa": [],
+                "awaiting_prod_confirmation": [], "closed": [],
                 "error": "Navigator only available on admin workstation (Z:\\app not accessible)"}
         _STAGE_CACHE["ts"] = now
         _STAGE_CACHE["data"] = data
@@ -233,10 +264,23 @@ def _scan_stages() -> dict:
         + [it for it in approved_items  if it["status"] in _ON_HOLD_STATUSES]
     )
 
-    # The proposals/approved buckets exclude items currently on hold so the
-    # same slug doesn't render twice.
+    # Post-execution QA buckets pulled from approved-stage items.
+    awaiting_qa = [
+        it for it in approved_items if it["status"] in _AWAITING_QA_STATUSES
+    ]
+    awaiting_prod_confirmation = [
+        it for it in approved_items if it["status"] in _PROD_WAIT_BUCKET_STATUSES
+    ]
+
+    # The proposals/approved buckets exclude items currently on hold or in
+    # any post-execution QA state so the same slug doesn't render twice.
     proposals = [it for it in proposals_items if it["status"] not in _ON_HOLD_STATUSES]
-    approved  = [it for it in approved_items  if it["status"] not in _ON_HOLD_STATUSES]
+    _hidden_from_approved = (
+        _ON_HOLD_STATUSES
+        | _AWAITING_QA_STATUSES
+        | _PROD_WAIT_BUCKET_STATUSES
+    )
+    approved = [it for it in approved_items if it["status"] not in _hidden_from_approved]
 
     # Un-researched priority:
     #   1. User-pinned items (have a PipelineItemOrder.sort_key) come first,
@@ -252,7 +296,8 @@ def _scan_stages() -> dict:
         key=lambda it: (it["sort_key"], _sort_key_created(it["created"]).timestamp())
     )
 
-    for bucket in (in_review, on_hold, backlog, proposals, approved):
+    for bucket in (in_review, on_hold, backlog, proposals, approved,
+                   awaiting_qa, awaiting_prod_confirmation):
         bucket.sort(key=lambda it: _sort_key_created(it["created"]), reverse=True)
     closed.sort(key=lambda it: _sort_key_created(it["completed"] or it["created"]), reverse=True)
 
@@ -263,6 +308,8 @@ def _scan_stages() -> dict:
         "backlog": backlog,
         "proposals": proposals,
         "approved": approved,
+        "awaiting_qa": awaiting_qa,
+        "awaiting_prod_confirmation": awaiting_prod_confirmation,
         "closed": closed,
         "error": "",
     }
@@ -1059,6 +1106,274 @@ def toggle_backlog(request, slug):
              slug, action, data["status"])
     return JsonResponse({"ok": True, "slug": slug, "action": action,
                          "new_status": data["status"]})
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# QA gate endpoints (Components 5 + 7). See plan
+# C:\Users\Administrator\.claude\plans\i-am-confused-again-foamy-squid.md.
+# ─────────────────────────────────────────────────────────────────────────
+
+# Whitelist for prod-confirm endpoint per memory
+# feedback_no_prod_deploy_without_explicit_approval.md.
+_PROD_CONFIRM_ALLOWED = {
+    "theresa.morgan@olympusproperty.com",
+    "rohit.dadlani@olympusproperty.com",
+    "morgan.smith@olympusproperty.com",
+}
+
+
+def _load_approved_item(slug: str):
+    """Locate item.json under Approved/<slug>/, parse it, and return
+    (data, item_dir, item_path). Raises Http404 / 400 via JsonResponse on
+    any failure — caller checks for the response sentinel."""
+    if not SLUG_RE.match(slug):
+        return None, None, None, JsonResponse({"error": "invalid slug"}, status=400)
+    base = _STAGE_TO_DIR["approved"].resolve()
+    item_dir = (base / slug).resolve()
+    try:
+        item_dir.relative_to(base)
+    except ValueError:
+        return None, None, None, JsonResponse({"error": "path escape"}, status=400)
+    if not item_dir.is_dir():
+        return None, None, None, JsonResponse({"error": "not found in Approved/"}, status=404)
+    item_path = item_dir / "item.json"
+    try:
+        data = json.loads(item_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        return None, None, None, JsonResponse(
+            {"error": f"cannot read item.json: {e}"}, status=500)
+    return data, item_dir, item_path, None
+
+
+def _save_item_json(item_path, data):
+    item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _fire_workflow_subprocess(script_name: str, *args: str) -> None:
+    """Spawn one of the Z:\\app\\workflow\\ helpers in the background. Logs
+    failures but doesn't raise — the endpoint already returned by the time
+    this kicks off."""
+    import subprocess
+    from pathlib import Path as _P
+    script = _P(r"Z:\app\workflow") / script_name
+    cmd = [sys.executable, str(script), *args]
+    try:
+        subprocess.Popen(
+            cmd,
+            cwd=str(_P(r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app")),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        log.info("mypipeline: spawned %s", " ".join(cmd))
+    except Exception as exc:
+        log.exception("mypipeline: failed to spawn %s: %s", script_name, exc)
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_approve(request, slug):
+    """Manual fallback for the ✅ Mark QA passed button on an awaiting_qa item.
+
+    Flips qa.tester_approved_ts/by, status → tester_approved, then fires
+    merge_to_ui_improvements.py as a subprocess. Used when the tester reply
+    didn't get caught by the poller (lost email, tester busy, etc.).
+    """
+    _require_owner(request)
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    current = data.get("status") or ""
+    if current != "awaiting_qa":
+        return JsonResponse(
+            {"error": f"qa-approve requires status=awaiting_qa; got {current!r}"},
+            status=409)
+
+    qa = data.setdefault("qa", {})
+    qa["tester_approved_ts"] = _now_iso()
+    qa["tester_approved_by"] = (
+        getattr(request.user, "email", "") or "manual-button"
+    )
+    data["status"] = "tester_approved"
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    log.info("mypipeline.qa_approve slug=%s by=%s", slug, qa["tester_approved_by"])
+    return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_override(request, slug):
+    """⛔ Override the QA-tester step (for trivial low-risk changes).
+
+    Records qa.override_*, status → tester_approved (so merge proceeds), then
+    fires merge_to_ui_improvements.py. Reason is mandatory; recorded for audit.
+    """
+    _require_owner(request)
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    current = data.get("status") or ""
+    if current not in ("awaiting_qa", "approved", "in_progress"):
+        return JsonResponse(
+            {"error": f"qa-override invalid from status {current!r}"},
+            status=409)
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    reason = (body.get("reason") or "").strip()
+    if not reason:
+        return JsonResponse({"error": "reason is required"}, status=400)
+
+    qa = data.setdefault("qa", {})
+    qa["override_reason"] = reason
+    qa["override_by"] = (
+        getattr(request.user, "email", "") or "manual-button"
+    )
+    qa["override_ts"] = _now_iso()
+    data["status"] = "tester_approved"
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    log.info("mypipeline.qa_override slug=%s by=%s reason=%r",
+             slug, qa["override_by"], reason[:120])
+    return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_reject(request, slug):
+    """❌ Mark QA failed on an awaiting_qa item.
+
+    Captures the reason, fires reject_to_research.py which moves the folder
+    back to Research/<slug>/ with status=needs_revision.
+    """
+    _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    reason = (body.get("reason") or "").strip()
+    if not reason:
+        return JsonResponse({"error": "reason is required"}, status=400)
+
+    user_email = getattr(request.user, "email", "") or "manual-button"
+
+    # The reject helper does its own validation + folder move + email; we
+    # just spawn it. Don't pre-mutate item.json — let the helper own it.
+    _fire_workflow_subprocess("reject_to_research.py", slug,
+                              "--reason", reason, "--by", user_email)
+    _invalidate_stage_cache()
+    log.info("mypipeline.qa_reject slug=%s by=%s reason=%r",
+             slug, user_email, reason[:120])
+    return JsonResponse({"ok": True, "slug": slug, "queued": "reject_to_research.py"})
+
+
+@login_required
+@require_http_methods(["POST"])
+def confirm_prod_deployed(request, slug):
+    """✅ Theresa-only: confirm she ran deploy.py --prod, then move to Done.
+
+    Whitelist-gated per memory feedback_no_prod_deploy_without_explicit_approval.md.
+    Sets qa.prod_confirmed_ts/by, then fires complete_item.py with the
+    --from-prod-confirm flag (which makes the gate pass).
+    """
+    _require_owner(request)
+    user_email = (getattr(request.user, "email", "") or "").lower().strip()
+    if user_email not in _PROD_CONFIRM_ALLOWED:
+        return JsonResponse(
+            {"error": "prod-deploy confirm requires whitelist (Theresa/Rohit/Morgan)"},
+            status=403)
+
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    current = data.get("status") or ""
+    if current != "awaiting_prod_confirmation":
+        return JsonResponse(
+            {"error": f"confirm-prod-deployed requires status=awaiting_prod_confirmation; "
+             f"got {current!r}"},
+            status=409)
+
+    qa = data.setdefault("qa", {})
+    qa["prod_confirmed_ts"] = _now_iso()
+    qa["prod_confirmed_by"] = user_email
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+
+    # Build commit-refs to pass to complete_item.py from execution.commit_refs
+    # plus the merge SHA, to give a complete audit trail.
+    commit_args = list((data.get("execution") or {}).get("commit_refs") or [])
+    if qa.get("merge_commit_sha"):
+        commit_args.append(qa["merge_commit_sha"])
+    _fire_workflow_subprocess("complete_item.py", slug, *commit_args, "--from-prod-confirm")
+    log.info("mypipeline.confirm_prod_deployed slug=%s by=%s", slug, user_email)
+    return JsonResponse({"ok": True, "slug": slug, "queued": "complete_item.py"})
+
+
+@login_required
+@require_http_methods(["POST"])
+def reject_after_qa(request, slug):
+    """❌ Reject from any post-approve stage. Available to Theresa, the
+    whitelisted prod approvers, OR the assigned tester for this item.
+    """
+    _require_owner(request)
+    user_email = (getattr(request.user, "email", "") or "").lower().strip()
+
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    tester_email = ((data.get("tester") or {}).get("email") or "").lower().strip()
+    if user_email not in _PROD_CONFIRM_ALLOWED and user_email != tester_email:
+        return JsonResponse(
+            {"error": "reject-after-qa restricted to Theresa, prod approvers, or the assigned tester"},
+            status=403)
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    reason = (body.get("reason") or "").strip()
+    if not reason:
+        return JsonResponse({"error": "reason is required"}, status=400)
+
+    _fire_workflow_subprocess("reject_to_research.py", slug,
+                              "--reason", reason, "--by", user_email)
+    _invalidate_stage_cache()
+    log.info("mypipeline.reject_after_qa slug=%s by=%s reason=%r",
+             slug, user_email, reason[:120])
+    return JsonResponse({"ok": True, "slug": slug, "queued": "reject_to_research.py"})
+
+
+@login_required
+@require_http_methods(["POST"])
+def resume_merge(request, slug):
+    """🔄 Re-fire merge_to_ui_improvements.py after Theresa manually resolved
+    a merge conflict. Only valid for items currently in merge_blocked.
+    """
+    _require_owner(request)
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    current = data.get("status") or ""
+    if current != "merge_blocked":
+        return JsonResponse(
+            {"error": f"resume-merge requires status=merge_blocked; got {current!r}"},
+            status=409)
+
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    log.info("mypipeline.resume_merge slug=%s", slug)
+    return JsonResponse({"ok": True, "slug": slug, "queued": "merge_to_ui_improvements.py"})
 
 
 @login_required

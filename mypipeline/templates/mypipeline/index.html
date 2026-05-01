@@ -1065,6 +1065,110 @@
     });
   });
 
+  // ─── QA gate buttons (Components 5 + 7) ──────────────────────────────
+  // Mark QA passed (manual fallback when tester reply got lost)
+  document.querySelectorAll('.mp-qa-approve-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm('Mark QA passed for "' + (btn.dataset.title || btn.dataset.slug) +
+                   '"?\n\nThis will fire the auto-merge into feature/ui-improvements.')) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(btn.dataset.qaApproveUrl, {
+          method: 'POST', headers: JSON_HEAD(), body: '{}',
+        });
+        const d = await r.json();
+        if (!r.ok) { alert(d.error || 'qa-approve failed'); btn.disabled = false; return; }
+        window.location.reload();
+      } catch (err) { alert('qa-approve failed: ' + err); btn.disabled = false; }
+    });
+  });
+
+  // Override QA (skip tester step; reason mandatory)
+  document.querySelectorAll('.mp-qa-override-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const reason = (prompt(
+        'Why are you overriding QA for "' + (btn.dataset.title || btn.dataset.slug) + '"?\n' +
+        '(e.g. "trivial 1-line typo", "read-only display change") — recorded in audit.',
+        ''
+      ) || '').trim();
+      if (!reason) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(btn.dataset.qaOverrideUrl, {
+          method: 'POST', headers: JSON_HEAD(),
+          body: JSON.stringify({ reason }),
+        });
+        const d = await r.json();
+        if (!r.ok) { alert(d.error || 'qa-override failed'); btn.disabled = false; return; }
+        window.location.reload();
+      } catch (err) { alert('qa-override failed: ' + err); btn.disabled = false; }
+    });
+  });
+
+  // Reject — used by both qa_reject (awaiting_qa) and reject_after_qa
+  // (awaiting_prod_confirmation, merge_blocked). The button sets the URL
+  // so JS doesn't need to know which flavour.
+  document.querySelectorAll('.mp-qa-reject-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const reason = (prompt(
+        'Why are you rejecting "' + (btn.dataset.title || btn.dataset.slug) + '"?\n' +
+        'Item will move back to Research/<slug>/ for revision. Reason will be visible on the card.',
+        ''
+      ) || '').trim();
+      if (!reason) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(btn.dataset.qaRejectUrl, {
+          method: 'POST', headers: JSON_HEAD(),
+          body: JSON.stringify({ reason }),
+        });
+        const d = await r.json();
+        if (!r.ok) { alert(d.error || 'reject failed'); btn.disabled = false; return; }
+        window.location.reload();
+      } catch (err) { alert('reject failed: ' + err); btn.disabled = false; }
+    });
+  });
+
+  // Confirm prod-deployed → move to Done (whitelist-gated server-side)
+  document.querySelectorAll('.mp-prod-confirm-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm('Confirm you ran "deploy.py --prod" for "' +
+                   (btn.dataset.title || btn.dataset.slug) +
+                   '" and want to move it to Done?')) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(btn.dataset.prodConfirmUrl, {
+          method: 'POST', headers: JSON_HEAD(), body: '{}',
+        });
+        const d = await r.json();
+        if (!r.ok) { alert(d.error || 'prod-confirm failed'); btn.disabled = false; return; }
+        window.location.reload();
+      } catch (err) { alert('prod-confirm failed: ' + err); btn.disabled = false; }
+    });
+  });
+
+  // Resume merge (after Theresa fixed the conflict on the branch)
+  document.querySelectorAll('.mp-resume-merge-btn').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm('Re-fire merge_to_ui_improvements.py for "' +
+                   (btn.dataset.title || btn.dataset.slug) + '"?')) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(btn.dataset.resumeMergeUrl, {
+          method: 'POST', headers: JSON_HEAD(), body: '{}',
+        });
+        const d = await r.json();
+        if (!r.ok) { alert(d.error || 'resume-merge failed'); btn.disabled = false; return; }
+        window.location.reload();
+      } catch (err) { alert('resume-merge failed: ' + err); btn.disabled = false; }
+    });
+  });
+
   document.querySelectorAll('.mp-delete-btn').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();

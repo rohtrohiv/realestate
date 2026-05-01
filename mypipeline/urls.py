@@ -20,6 +20,15 @@ urlpatterns = [
     path("hold/<str:slug>/", views.toggle_hold, name="toggle_hold"),
     path("launch/<str:slug>/", views.session_launcher, name="session_launcher"),
     path("backlog/<str:slug>/", views.toggle_backlog, name="toggle_backlog"),
+    # QA gate endpoints (Components 5 + 7) — see plan
+    # C:\Users\Administrator\.claude\plans\i-am-confused-again-foamy-squid.md
+    path("qa-approve/<str:slug>/", views.qa_approve, name="qa_approve"),
+    path("qa-override/<str:slug>/", views.qa_override, name="qa_override"),
+    path("qa-reject/<str:slug>/", views.qa_reject, name="qa_reject"),
+    path("confirm-prod-deployed/<str:slug>/", views.confirm_prod_deployed,
+         name="confirm_prod_deployed"),
+    path("reject-after-qa/<str:slug>/", views.reject_after_qa, name="reject_after_qa"),
+    path("resume-merge/<str:slug>/", views.resume_merge, name="resume_merge"),
     path(
         "api/answer-question/<str:slug>/<str:question_id>/",
         views.answer_question,
