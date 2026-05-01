@@ -65,7 +65,7 @@
   <div class="mc-sub">{{ metrics.leasing_total_apps }} apps from {{ metrics.leasing_total_visits }} visits</div>
 </article>
 <article class="metric-card accent-teal">
-  <div class="mc-top"><span>Avg Trade-Out</span>
+  <div class="mc-top"><span>New Lease Avg Trade-Out</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between new lease rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('new_avg_dollar')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
@@ -116,7 +116,7 @@
   <div class="mc-sub">{{ metrics.renewals }} of {{ metrics.total_leases }} expiring leases</div>
 </article>
 <article class="metric-card accent-teal renewal-card">
-  <div class="mc-top"><span>Avg Trade-Out</span>
+  <div class="mc-top"><span>Renewal Avg Trade-Out</span>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
       <div class="mc-icon" data-tip="Average dollar and percentage change between renewal rent and prior lease rent. Sub-label shows the amount without concessions."><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
       <button class="to-prop-btn" onclick="openToSnapshot('renewal_avg_dollar')" title="View by community"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><rect x="9" y="16" width="6" height="5"/><rect x="8" y="11" width="3" height="3"/><rect x="13" y="11" width="3" height="3"/></svg></button>
@@ -354,6 +354,14 @@ document.addEventListener('DOMContentLoaded', function() {
   color: #94A3B8; line-height: 1;
 }
 .to-snap-close:hover { color: #1D1B18; }
+.to-snap-hdr-actions { display: flex; align-items: center; gap: 8px; }
+.to-snap-export {
+  background: #1C2C4A; color: #fff; border: none; border-radius: 6px;
+  padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+  font-family: inherit; display: inline-flex; align-items: center; gap: 6px;
+}
+.to-snap-export:hover { background: #273B56; }
+.to-snap-export svg { width: 12px; height: 12px; }
 .to-snap-search {
   margin: 12px 22px 0; padding: 8px 12px; border: 1px solid #ECEAE5;
   border-radius: 8px; font-size: 13px; width: calc(100% - 44px); font-family: inherit;
@@ -543,7 +551,13 @@ document.addEventListener('DOMContentLoaded', function(){
   <div class="to-snap-box">
     <div class="to-snap-hdr">
       <h3 id="to-snap-title">Community Snapshot</h3>
-      <button class="to-snap-close" onclick="closeToSnapshot();">&times;</button>
+      <div class="to-snap-hdr-actions">
+        <button class="to-snap-export" onclick="exportToSnapshot();" title="Export to Excel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Export
+        </button>
+        <button class="to-snap-close" onclick="closeToSnapshot();">&times;</button>
+      </div>
     </div>
     <input type="text" class="to-snap-search" id="to-snap-search" placeholder="Search communities..." oninput="renderToSnapshot();">
     <div class="to-snap-body">
@@ -643,10 +657,9 @@ document.addEventListener('DOMContentLoaded', function(){
     renderToSnapshot();
   };
 
-  window.renderToSnapshot = function(){
+  function _currentRows(){
     var q = (document.getElementById('to-snap-search').value || '').toLowerCase();
     var filtered = snapData.filter(function(r){ return !q || (r.property_name || '').toLowerCase().indexOf(q) >= 0; });
-
     filtered.sort(function(a,b){
       var av, bv;
       if(_sortKey === 'name'){
@@ -657,7 +670,34 @@ document.addEventListener('DOMContentLoaded', function(){
       av = _val(a); bv = _val(b);
       return _sortAsc ? av - bv : bv - av;
     });
+    return filtered;
+  }
 
+  window.exportToSnapshot = function(){
+    var rows = _currentRows();
+    var label = _valueLabels[_key] || 'Value';
+    var csvEscape = function(s){
+      s = String(s == null ? '' : s);
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    var lines = [csvEscape('Community') + ',' + csvEscape(label)];
+    rows.forEach(function(r){
+      lines.push(csvEscape(r.property_name || '') + ',' + _val(r));
+    });
+    // BOM so Excel detects UTF-8 correctly
+    var csv = '﻿' + lines.join('\r\n');
+    var blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
+    var url = URL.createObjectURL(blob);
+    var fname = (_titles[_key] || 'community_snapshot')
+      .replace(/[^a-z0-9]+/gi, '_').toLowerCase().replace(/^_+|_+$/g, '');
+    var a = document.createElement('a');
+    a.href = url; a.download = fname + '.csv';
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a); URL.revokeObjectURL(url);
+  };
+
+  window.renderToSnapshot = function(){
+    var filtered = _currentRows();
     var sorted_desc = filtered.slice().sort(function(a,b){ return _val(b) - _val(a); });
     var top3 = {};
     for(var i = 0; i < Math.min(3, sorted_desc.length); i++){
