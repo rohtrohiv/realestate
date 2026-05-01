@@ -7,6 +7,7 @@ app_name = "mypipeline"
 urlpatterns = [
     path("", views.index, name="index"),
     path("upload/<uuid:draft_id>/", views.upload, name="upload"),
+    path("upload/<uuid:draft_id>/delete/", views.delete_attachment, name="delete_attachment"),
     path("refine/<uuid:draft_id>/", views.refine, name="refine"),
     path("promote/<uuid:draft_id>/", views.promote, name="promote"),
     # Stage navigator endpoints

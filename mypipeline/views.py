@@ -484,6 +484,52 @@ def upload(request, draft_id):
 
 @login_required
 @require_http_methods(["POST"])
+def delete_attachment(request, draft_id):
+    """Delete one attachment from a draft's staging dir.
+
+    POST JSON: {"name": "<exact filename as listed>"}
+    Refuses if the resolved path escapes the draft's staging dir.
+    """
+    email = _require_owner(request)
+    draft = get_object_or_404(
+        PipelineDraft, id=draft_id, owner_email=email, promoted_to_slug__isnull=True
+    )
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+
+    name = (body.get("name") or "").strip()
+    if not name:
+        return JsonResponse({"error": "name is required"}, status=400)
+
+    # Disallow path separators and parent-dir traversal in the supplied name.
+    if "/" in name or "\\" in name or name in (".", ".."):
+        return JsonResponse({"error": "invalid filename"}, status=400)
+
+    draft_path = _draft_dir(draft.id).resolve()
+    target = (draft_path / name).resolve()
+    try:
+        target.relative_to(draft_path)
+    except ValueError:
+        return JsonResponse({"error": "path escape"}, status=400)
+
+    if not target.is_file():
+        return JsonResponse({"error": f"no such attachment: {name}"}, status=404)
+
+    try:
+        target.unlink()
+    except OSError as e:
+        return JsonResponse({"error": f"delete failed: {e}"}, status=500)
+
+    log.info("mypipeline.delete_attachment draft=%s user=%s name=%s",
+             draft.id, email, name)
+    return JsonResponse({"files": _list_attachments(draft.id)})
+
+
+@login_required
+@require_http_methods(["POST"])
 def refine(request, draft_id):
     email = _require_owner(request)
     draft = get_object_or_404(

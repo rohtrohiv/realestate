@@ -20,7 +20,9 @@
   #mp-root .mp-drop { margin-top: 16px; padding: 24px; border: 2px dashed #cfd8dc; border-radius: 10px; text-align: center; color: #6D6A63; cursor: pointer; transition: all .15s; }
   #mp-root .mp-drop.hover, #mp-root .mp-drop:hover { border-color: #1E3A5F; background: #f0fdfa; color: #1E3A5F; }
   #mp-root #mp-files { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-  #mp-root .mp-file-chip { display: inline-block; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 14px; padding: 4px 10px; font-size: 12px; color: #1E3A5F; }
+  #mp-root .mp-file-chip { display: inline-flex; align-items: center; gap: 6px; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 14px; padding: 4px 6px 4px 10px; font-size: 12px; color: #1E3A5F; }
+  #mp-root .mp-file-del { background: transparent; color: #9AA0A6; border: 0; border-radius: 50%; width: 18px; height: 18px; padding: 0; font-size: 13px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  #mp-root .mp-file-del:hover { background: #FEE2E2; color: #DC2626; }
   #mp-root #mp-status { margin-top: 10px; font-size: 11px; color: #6D6A63; }
   #mp-root .mp-actions { margin-top: 20px; display: flex; gap: 10px; }
   #mp-root button { background: #1E3A5F; color: #fff; border: 0; border-radius: 6px; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }
@@ -406,7 +408,7 @@
     <label>Attachments</label>
     <div id="mp-drop" class="mp-drop">Drop or paste (Ctrl+V) images / text / PDF here, or click to select. 10 MB each, 20 files max.</div>
     <div id="mp-files">
-      {% for f in files %}<span class="mp-file-chip">{{ f.name }} ({{ f.size|filesizeformat }})</span>{% endfor %}
+      {% for f in files %}<span class="mp-file-chip" data-name="{{ f.name }}"><span class="mp-file-name">{{ f.name }} ({{ f.size|filesizeformat }})</span><button type="button" class="mp-file-del" title="Remove this attachment" data-name="{{ f.name }}">×</button></span>{% endfor %}
     </div>
 
     <div id="mp-status">All changes saved automatically</div>
@@ -633,12 +635,50 @@
     const box = document.getElementById('mp-files');
     box.innerHTML = '';
     (files || []).forEach(f => {
-      const s = document.createElement('span');
-      s.className = 'mp-file-chip';
-      s.textContent = f.name + ' (' + Math.round(f.size / 1024) + ' KB)';
-      box.appendChild(s);
+      const chip = document.createElement('span');
+      chip.className = 'mp-file-chip';
+      chip.dataset.name = f.name;
+      const label = document.createElement('span');
+      label.className = 'mp-file-name';
+      label.textContent = f.name + ' (' + Math.round(f.size / 1024) + ' KB)';
+      chip.appendChild(label);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'mp-file-del';
+      del.title = 'Remove this attachment';
+      del.dataset.name = f.name;
+      del.textContent = '×';
+      chip.appendChild(del);
+      box.appendChild(chip);
     });
   }
+
+  // Delegated click handler for the × on each attachment chip. Works for both
+  // server-rendered chips (page load) and JS-rendered chips (post-paste).
+  document.getElementById('mp-files').addEventListener('click', async (e) => {
+    const btn = e.target.closest('.mp-file-del');
+    if (!btn) return;
+    const name = btn.dataset.name;
+    if (!name) return;
+    if (!confirm('Remove "' + name + '" from this draft?')) return;
+    btn.disabled = true;
+    try {
+      const r = await fetch('/my-pipeline/upload/' + draftId + '/delete/', {
+        method: 'POST', headers: JSON_HEAD(),
+        body: JSON.stringify({ name }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        alert(d.error || 'Delete failed');
+        btn.disabled = false;
+        return;
+      }
+      renderFiles(d.files);
+    } catch (err) {
+      alert('Delete failed: ' + err);
+      btn.disabled = false;
+    }
+  });
 
   document.getElementById('mp-refine').onclick = async () => {
     const guidance = prompt('Any extra guidance for Olly? (blank is fine)') || '';
