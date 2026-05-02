@@ -1155,6 +1155,24 @@ a.card.kpi:hover, div.card.kpi:hover {
         // ── Service Card live data (current values + YoY) ──
         var _SC_PERIOD = '{{ selected_period|default:""|escapejs }}';
         var _SC_ASOFD  = '{{ snapshot_date_display|default:""|escapejs }}';
+        // Resolve the financial drill-through "as of" date (YYYY-MM-DD).
+        // Fallback chain: ?as_of= → ?period_month= → server-injected _SC_PERIOD.
+        // Without the _SC_PERIOD step, default page loads (no URL params) hit
+        // /api/yoy-expense-breakdown/ with no as_of, and the API silently falls
+        // back to the latest KPI month with finalized data — one month behind
+        // for the current MTD month.
+        function _dbResolveAsOf() {
+            var _MO = {Jan:1,Feb:2,Mar:3,Apr:4,May:5,Jun:6,Jul:7,Aug:8,Sep:9,Oct:10,Nov:11,Dec:12};
+            function _fromMonYear(s) {
+                var m = (s || '').match(/([A-Za-z]{3})-(\d{4})/);
+                if (!m || !_MO[m[1]]) return '';
+                var y = parseInt(m[2]), mo = _MO[m[1]];
+                var ld = new Date(y, mo, 0).getDate();
+                return y + '-' + String(mo).padStart(2,'0') + '-' + String(ld).padStart(2,'0');
+            }
+            var p = new URLSearchParams(window.location.search);
+            return p.get('as_of') || _fromMonYear(p.get('period_month')) || _fromMonYear(_SC_PERIOD) || '';
+        }
         // Build _SC_LIVE dynamically from card DOM — reads current value, accent color, and subtitle
         var _SC_LIVE = {};
         var _SC_CARD_IDS = {
@@ -5284,18 +5302,12 @@ function renderSnapshotTable(rows) {
         html += '<td style="font-size:11px;color:#6D6A63;font-weight:500;">' + (r.code != null && r.code !== '' ? r.code : (i+1)) + '</td>';
         var _rowDrillFn = '_dbDrillProperty(\'' + eName + '\')';
         if (_snapCurrentKey === 'yoy_expense') {
-            var _asOfP = new URLSearchParams(window.location.search); var _asOfV = _asOfP.get('as_of') || '';
-            if (!_asOfV) { var _pm = _asOfP.get('period_month') || ''; if (_pm) { var _ms = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'}; var _pmM = _pm.match(/([A-Za-z]{3})-(\d{4})/); if (_pmM) { var _yr=parseInt(_pmM[2]),_mn=parseInt(_ms[_pmM[1]]||'01'); var _ld=new Date(_yr,_mn,0).getDate(); _asOfV=_yr+'-'+String(_mn).padStart(2,'0')+'-'+String(_ld).padStart(2,'0');}} }
-            _rowDrillFn = '_dbDrillYoyExpense([\'' + eName + '\'],\'' + _asOfV + '\')';
+            _rowDrillFn = '_dbDrillYoyExpense([\'' + eName + '\'],\'' + _dbResolveAsOf() + '\')';
         } else if (_snapCurrentKey === 'yoy_operating_revenue') {
-            var _asOfP2 = new URLSearchParams(window.location.search); var _asOfV2 = _asOfP2.get('as_of') || '';
-            if (!_asOfV2) { var _pm2 = _asOfP2.get('period_month') || ''; if (_pm2) { var _ms2 = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'}; var _pmM2 = _pm2.match(/([A-Za-z]{3})-(\d{4})/); if (_pmM2) { var _yr2=parseInt(_pmM2[2]),_mn2=parseInt(_ms2[_pmM2[1]]||'01'); var _ld2=new Date(_yr2,_mn2,0).getDate(); _asOfV2=_yr2+'-'+String(_mn2).padStart(2,'0')+'-'+String(_ld2).padStart(2,'0');}} }
-            _rowDrillFn = '_dbDrillYorRevenue([\'' + eName + '\'],\'' + _asOfV2 + '\')';
+            _rowDrillFn = '_dbDrillYorRevenue([\'' + eName + '\'],\'' + _dbResolveAsOf() + '\')';
         } else if (_snapCurrentKey === 'noi_percent_revenue') {
-            var _asOfP3 = new URLSearchParams(window.location.search); var _asOfV3 = _asOfP3.get('as_of') || '';
-            if (!_asOfV3) { var _pm3 = _asOfP3.get('period_month') || ''; if (_pm3) { var _ms3 = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'}; var _pmM3 = _pm3.match(/([A-Za-z]{3})-(\d{4})/); if (_pmM3) { var _yr3=parseInt(_pmM3[2]),_mn3=parseInt(_ms3[_pmM3[1]]||'01'); var _ld3=new Date(_yr3,_mn3,0).getDate(); _asOfV3=_yr3+'-'+String(_mn3).padStart(2,'0')+'-'+String(_ld3).padStart(2,'0');}} }
             var _noiCode = r.code || '';
-            _rowDrillFn = '_dbDrillNoi(\'' + eName + '\',\'' + _noiCode + '\',\'' + _asOfV3 + '\')';
+            _rowDrillFn = '_dbDrillNoi(\'' + eName + '\',\'' + _noiCode + '\',\'' + _dbResolveAsOf() + '\')';
         }
         html += '<td>' + r.name + ' <span onclick="event.stopPropagation();' + _rowDrillFn + ';" style="color:#6D28D9;font-size:11px;cursor:pointer;padding:2px 4px;" title="View details">&#9654;</span></td>';
 
@@ -5737,20 +5749,7 @@ function drillSelectedProperties() {
         document.getElementById('db-unit-detail-count').textContent = '';
         document.getElementById('dbDetailActions').style.display = 'none';
         panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
-        var params = new URLSearchParams(window.location.search);
-        var asOf = params.get('as_of') || '';
-        if (!asOf) {
-            var pm = params.get('period_month') || '';
-            if (pm) {
-                var _months = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
-                var _pmMatch = pm.match(/([A-Za-z]{3})-(\d{4})/);
-                if (_pmMatch) {
-                    var _yr = parseInt(_pmMatch[2]), _mn = parseInt(_months[_pmMatch[1]] || '01');
-                    var _lastDay = new Date(_yr, _mn, 0).getDate();
-                    asOf = _yr + '-' + String(_mn).padStart(2,'0') + '-' + String(_lastDay).padStart(2,'0');
-                }
-            }
-        }
+        var asOf = _dbResolveAsOf();
         if (isExpense) {
             _dbDrillYoyExpense(names, asOf);
         } else {
