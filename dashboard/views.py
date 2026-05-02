@@ -27276,7 +27276,10 @@ def yoy_expense_breakdown_api(request):
 	if _all_curr_zero:
 		from .models import IncomeStatementActual
 		_isa_sections = []
-		# Get prior year from analytics view (ISA may not go back that far)
+		# Build analytics-view prior map as a fallback only. Primary source is
+		# IncomeStatementActual (now that historical 2024/2023 actuals are
+		# loaded); the analytics view is consulted only when ISA has no rows
+		# for a given property.
 		# Include recap codes so old property codes (e.g. 711 for Coronado) are found
 		_analytics_prior = {}  # {(prop_name, account_name): amount}
 		_expanded_numbers = list(prop_numbers)
@@ -27343,20 +27346,25 @@ def yoy_expense_breakdown_api(request):
 				property_code=_pcode, year=year, month=month,
 				category='Expense', is_summary_line=False,
 			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code')
-			# Build prior map from analytics view
+			# Build prior map from ISA first (authoritative now that 2025 / 2024 /
+			# 2023 / 2022 historical actuals are loaded). Fall back to the
+			# analytics view only when ISA returns nothing for this property.
 			_isa_prior_map = {}
-			for (pn, cn), amt in _analytics_prior.items():
-				if pn == pname:
-					_isa_prior_map[cn] = amt
-			# Also try ISA prior if analytics didn't have it
+			_isa_prior_codes = {}  # account_name -> account_code (from ISA)
+			_isa_prior_qs = IncomeStatementActual.objects.filter(
+				property_code=_pcode, year=py_year, month=month,
+				category='Expense', is_summary_line=False,
+			).exclude(amount__isnull=True).exclude(amount=0)
+			for r in _isa_prior_qs:
+				_isa_prior_map[r.account_name] = _isa_prior_map.get(r.account_name, 0) + float(r.amount or 0)
+				if r.account_code and r.account_name not in _isa_prior_codes:
+					_isa_prior_codes[r.account_name] = r.account_code
 			if not _isa_prior_map:
-				_isa_prior_qs = IncomeStatementActual.objects.filter(
-					property_code=_pcode, year=py_year, month=month,
-					category='Expense', is_summary_line=False,
-				).exclude(amount__isnull=True).exclude(amount=0)
-				for r in _isa_prior_qs:
-					_isa_prior_map[r.account_name] = _isa_prior_map.get(r.account_name, 0) + float(r.amount or 0)
-			# Budget from BudgetLineItem if available
+				for (pn, cn), amt in _analytics_prior.items():
+					if pn == pname:
+						_isa_prior_map[cn] = amt
+			# Budget from BudgetLineItem if available — keyed on account_code so
+			# we only ever match a budget to a row that has a real GL code.
 			_budget_map = {}
 			try:
 				from .models import BudgetLineItem
@@ -27364,7 +27372,8 @@ def yoy_expense_breakdown_api(request):
 					property_code=_pcode, year=year, month=month,
 					category='Expense', is_summary_line=False,
 				).exclude(amount__isnull=True).exclude(amount=0):
-					_budget_map[b.account_name] = _budget_map.get(b.account_name, 0) + float(b.amount or 0)
+					if b.account_code:
+						_budget_map[b.account_code] = _budget_map.get(b.account_code, 0) + float(b.amount or 0)
 			except Exception:
 				pass
 			lines = []
@@ -27373,7 +27382,7 @@ def yoy_expense_breakdown_api(request):
 				amt = float(r.amount or 0)
 				curr_total += amt
 				prior = _isa_prior_map.get(r.account_name, 0)
-				budget = _budget_map.get(r.account_name, 0)
+				budget = _budget_map.get(r.account_code, 0) if r.account_code else 0
 				yoy_pct = round((amt - prior) / abs(prior) * 100, 2) if prior else None
 				budget_var_pct = round((amt - budget) / abs(budget) * 100, 1) if budget else None
 				lines.append({
@@ -27387,13 +27396,16 @@ def yoy_expense_breakdown_api(request):
 					'pct_of_total': None,
 					'contribution': None,
 				})
-			# Add prior-year lines that don't exist in current month
+			# Add prior-year lines that don't exist in current month.
+			# Carry the account_code from ISA so the row is properly identified;
+			# only attach a budget value when an account_code is present.
 			_curr_names = set(r.account_name for r in _isa_curr_qs)
 			for acct_name, prior_amt in _isa_prior_map.items():
 				if acct_name not in _curr_names:
-					budget = _budget_map.get(acct_name, 0)
+					code = _isa_prior_codes.get(acct_name, '')
+					budget = _budget_map.get(code, 0) if code else 0
 					lines.append({
-						'account_code': '',
+						'account_code': code,
 						'account': acct_name,
 						'current': 0,
 						'prior': round(prior_amt),
