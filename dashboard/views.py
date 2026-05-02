@@ -26865,10 +26865,13 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 				if kpi_name:
 					_actual = _parse_dollar(income_val)
 					if _actual:
-						curr_map[(kpi_name, cat_name)] = _actual
+						# Add (not overwrite) so multiple codes mapping to the
+						# same property name (recap-current + recap-legacy) are
+						# summed instead of dropping one.
+						curr_map[(kpi_name, cat_name)] = curr_map.get((kpi_name, cat_name), 0) + _actual
 					_bgt = _parse_dollar(budget_val)
 					if _bgt:
-						budget_map[(kpi_name, cat_name)] = _bgt
+						budget_map[(kpi_name, cat_name)] = budget_map.get((kpi_name, cat_name), 0) + _bgt
 
 			cur.execute(_gl_sql, [prop_numbers, py_month_end] + list(_excluded_sections))
 			for prop_num, cat_name, income_val, budget_val in cur.fetchall():
@@ -26876,7 +26879,7 @@ def _yoy_gl_breakdown(prop_numbers, month_end, py_month_end, gl_range, kpi_curr,
 				if kpi_name:
 					_actual = _parse_dollar(income_val)
 					if _actual:
-						prior_map[(kpi_name, cat_name)] = _actual
+						prior_map[(kpi_name, cat_name)] = prior_map.get((kpi_name, cat_name), 0) + _actual
 	except Exception as exc:
 		print(f'[YOY GL] Query failed: {exc}')
 
@@ -27229,29 +27232,35 @@ def yoy_expense_breakdown_api(request):
 	_kpi_month_end = date(year, month, _yecal.monthrange(year, month)[1])
 	_kpi_py_end = date(py_year, month, _yecal.monthrange(py_year, month)[1])
 
-	# Map property names to codes + KPI totals
+	# Map property names to property_codes via SOT first (authoritative — uses
+	# is_current_flag='Y' so we always pull the *current* property_code, not a
+	# legacy/disposed one that may still be referenced in older KPI rows). The
+	# KPI table is consulted only for total_operating_expense (the YoY total
+	# the card displays) and as a fallback for property_code mapping if SOT is
+	# unavailable for some reason.
 	_name_to_code = {}
 	_kpi_curr = {}
+	try:
+		_um_ph = ','.join(['%s'] * len(prop_names))
+		with connection.cursor() as _sot_cur:
+			_sot_cur.execute(f"""
+				SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth
+				WHERE community_name IN ({_um_ph}) AND is_current_flag = 'Y'
+			""", list(prop_names))
+			for _sn, _sc in _sot_cur.fetchall():
+				if _sn and _sc:
+					_name_to_code[_sn] = int(_sc)
+	except Exception:
+		pass
+
+	# KPI totals — keyed by name, regardless of whether KPI's property_number
+	# matches SOT's current code. We don't use KPI's code for ISA lookups.
 	for r in kpi_qs.filter(enddateofmonth=_kpi_month_end, property_name__in=prop_names).values('property_name', 'property_number', 'total_operating_expense'):
 		if r['property_name']:
-			_name_to_code[r['property_name']] = r['property_number']
+			# Only fall back to KPI's property_number if SOT didn't yield a code
+			if r['property_name'] not in _name_to_code:
+				_name_to_code[r['property_name']] = r['property_number']
 			_kpi_curr[r['property_name']] = float(r['total_operating_expense'] or 0)
-
-	# Fallback: if KPI didn't map properties (current month), get codes from SOT
-	_unmapped = [n for n in prop_names if n not in _name_to_code]
-	if _unmapped and _is_current_expense_month:
-		try:
-			_um_ph = ','.join(['%s'] * len(_unmapped))
-			with connection.cursor() as _sot_cur:
-				_sot_cur.execute(f"""
-					SELECT community_name, property_code FROM web_ai.vw_property_source_of_truth
-					WHERE community_name IN ({_um_ph}) AND is_current_flag = 'Y'
-				""", _unmapped)
-				for _sn, _sc in _sot_cur.fetchall():
-					if _sn and _sc:
-						_name_to_code[_sn] = int(_sc)
-		except Exception:
-			pass
 
 	_kpi_prior = {}
 	for r in kpi_qs.filter(enddateofmonth=_kpi_py_end, property_name__in=prop_names).values('property_name', 'total_operating_expense'):
@@ -27261,12 +27270,87 @@ def yoy_expense_breakdown_api(request):
 	prop_numbers = [_name_to_code[n] for n in prop_names if n in _name_to_code]
 	code_to_name = {v: k for k, v in _name_to_code.items()}
 
-	# GL accounts 5xxx-6xxx = Operating Expense
+	# Expand prop_numbers to include any recap-related legacy codes. SOT gives
+	# us the current code (e.g. 345 for Olympus Carrington), but the analytics
+	# view + KPI table often still hold data under the legacy code (329). The
+	# recap mapping links them — passing both codes ensures _yoy_gl_breakdown
+	# finds the analytics-view rows regardless of which code they're stored under.
+	try:
+		_pn_set = set(prop_numbers)
+		with connection.cursor() as _rc:
+			_rc.execute("""
+				SELECT DISTINCT property_id, property_mapped_id
+				FROM web_ai.map_recap_finincials_property
+				WHERE property_id IS NOT NULL AND property_mapped_id IS NOT NULL
+				  AND property_id <> property_mapped_id
+				  AND (property_id = ANY(%s) OR property_mapped_id = ANY(%s))
+			""", [list(prop_numbers), list(prop_numbers)])
+			for _pid, _pmap in _rc.fetchall():
+				_pid_i, _pmap_i = int(_pid), int(_pmap)
+				_canonical_name = code_to_name.get(_pid_i) or code_to_name.get(_pmap_i)
+				if _canonical_name:
+					if _pid_i not in _pn_set:
+						prop_numbers.append(_pid_i)
+						code_to_name[_pid_i] = _canonical_name
+						_pn_set.add(_pid_i)
+					if _pmap_i not in _pn_set:
+						prop_numbers.append(_pmap_i)
+						code_to_name[_pmap_i] = _canonical_name
+						_pn_set.add(_pmap_i)
+	except Exception:
+		pass
+
+	# GL accounts 5xxx-6xxx = Operating Expense.
+	# Exclude 6810/6820 (Debt Service – Interest) and 6920/6930/6940 (Asset
+	# Mgmt Fee + Partnership & Other Expenses) so the drill-through total
+	# reconciles to the "Total Operating Expense" KPI/card value.
 	sections = _yoy_gl_breakdown(
 		prop_numbers, _kpi_month_end, _kpi_py_end,
-		"category_name ~ '^[5-6]'",
+		"category_name ~ '^[5-6]' AND category_name !~ '^(6810|6820|6920|6930|6940)'",
 		_kpi_curr, _kpi_prior, code_to_name,
 	)
+
+	# Capture the excluded line items separately so the (i) tooltip in the
+	# drill UI can show users exactly which GL accounts were filtered out
+	# (Interest Expense + Partnership & Other Expenses) for the current period.
+	_excluded_by_prop = {}  # property_name -> list of excluded line dicts
+	if prop_numbers:
+		try:
+			with connection.cursor() as _xc:
+				_xc.execute("""
+					SELECT property_number, category_name, income_values
+					FROM analytics.vw_bi_fact_income_budget_statements
+					WHERE property_number = ANY(%s) AND month_end_date = %s
+					  AND category_name ~ '^(6810|6820|6920|6930|6940)'
+					  AND (income_values IS NOT NULL AND income_values != '$0.00')
+					ORDER BY property_number, category_name
+				""", [prop_numbers, _kpi_month_end])
+				for _pn, _cn, _iv in _xc.fetchall():
+					_pname = code_to_name.get(_pn)
+					if not _pname:
+						continue
+					_iv = (_iv or '').strip().replace(',', '').replace('$', '').replace(' ', '')
+					if _iv.startswith('(') and _iv.endswith(')'):
+						_iv = '-' + _iv[1:-1]
+					try:
+						_amt = float(_iv)
+					except (ValueError, TypeError):
+						continue
+					if not _amt:
+						continue
+					import re as _xre
+					_acode_m = _xre.match(r'^([\d.]+)\s*-\s*(.+)$', _cn)
+					_acode = _acode_m.group(1) if _acode_m else ''
+					_aname = _acode_m.group(2).strip() if _acode_m else _cn
+					_excluded_by_prop.setdefault(_pname, []).append({
+						'account_code': _acode,
+						'account': _aname,
+						'amount': round(_amt),
+					})
+		except Exception:
+			pass
+	for _s in sections:
+		_s['excluded_lines'] = _excluded_by_prop.get(_s.get('property'), [])
 
 	# If current month and analytics view has no current-month data ($0 for all), fall back to ISA
 	_all_curr_zero = _is_current_expense_month and all(
@@ -27318,6 +27402,7 @@ def yoy_expense_breakdown_api(request):
 						FROM analytics.vw_bi_fact_income_budget_statements
 						WHERE property_number = ANY(%s) AND month_end_date = %s
 						AND category_name ~ '^[5-6]'
+						AND category_name !~ '^(6810|6820|6920|6930|6940)'
 						AND (income_values IS NOT NULL AND income_values != '$0.00')
 						AND category_name !~ '^Total ' AND category_name !~ '^Net '
 						AND category_name NOT IN ({_sec_ph})
@@ -27342,9 +27427,16 @@ def yoy_expense_breakdown_api(request):
 			if not _pcode_int:
 				continue
 			_pcode = str(_pcode_int)
+			# Match the "Total Operating Expense" definition the card uses —
+			# exclude Interest Expense (Debt Service) and Partnership & Other
+			# Expenses, which are NOT part of operating expense per RealPage's
+			# books. Without this the drill total diverges from the card by
+			# ~$144K (debt-service interest) for any leveraged property.
+			_NON_OPERATING_SUBCATS = ['Interest Expense', 'Partnership & Other Expenses']
 			_isa_curr_qs = IncomeStatementActual.objects.filter(
 				property_code=_pcode, year=year, month=month,
 				category='Expense', is_summary_line=False,
+			).exclude(subcategory__in=_NON_OPERATING_SUBCATS
 			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code')
 			# Build prior map from ISA first (authoritative now that 2025 / 2024 /
 			# 2023 / 2022 historical actuals are loaded). Fall back to the
@@ -27354,6 +27446,7 @@ def yoy_expense_breakdown_api(request):
 			_isa_prior_qs = IncomeStatementActual.objects.filter(
 				property_code=_pcode, year=py_year, month=month,
 				category='Expense', is_summary_line=False,
+			).exclude(subcategory__in=_NON_OPERATING_SUBCATS
 			).exclude(amount__isnull=True).exclude(amount=0)
 			for r in _isa_prior_qs:
 				_isa_prior_map[r.account_name] = _isa_prior_map.get(r.account_name, 0) + float(r.amount or 0)
@@ -27365,15 +27458,21 @@ def yoy_expense_breakdown_api(request):
 						_isa_prior_map[cn] = amt
 			# Budget from BudgetLineItem if available — keyed on account_code so
 			# we only ever match a budget to a row that has a real GL code.
+			# Exclude the same non-operating subcategories so budget totals
+			# reconcile to the operating-expense pop-up.
 			_budget_map = {}
+			_budget_names = {}  # account_code -> account_name (for orphan-budget rows)
 			try:
 				from .models import BudgetLineItem
 				for b in BudgetLineItem.objects.filter(
 					property_code=_pcode, year=year, month=month,
 					category='Expense', is_summary_line=False,
+				).exclude(subcategory__in=_NON_OPERATING_SUBCATS
 				).exclude(amount__isnull=True).exclude(amount=0):
 					if b.account_code:
 						_budget_map[b.account_code] = _budget_map.get(b.account_code, 0) + float(b.amount or 0)
+						if b.account_code not in _budget_names:
+							_budget_names[b.account_code] = b.account_name or ''
 			except Exception:
 				pass
 			lines = []
@@ -27400,10 +27499,14 @@ def yoy_expense_breakdown_api(request):
 			# Carry the account_code from ISA so the row is properly identified;
 			# only attach a budget value when an account_code is present.
 			_curr_names = set(r.account_name for r in _isa_curr_qs)
+			_curr_codes = set(r.account_code for r in _isa_curr_qs if r.account_code)
+			_prior_codes_used = set()
 			for acct_name, prior_amt in _isa_prior_map.items():
 				if acct_name not in _curr_names:
 					code = _isa_prior_codes.get(acct_name, '')
 					budget = _budget_map.get(code, 0) if code else 0
+					if code:
+						_prior_codes_used.add(code)
 					lines.append({
 						'account_code': code,
 						'account': acct_name,
@@ -27411,6 +27514,24 @@ def yoy_expense_breakdown_api(request):
 						'prior': round(prior_amt),
 						'budget': round(budget),
 						'yoy_pct': None if _is_current_expense_month else (-100.0 if prior_amt > 0 else None),
+						'budget_var_pct': None,
+						'pct_of_total': None,
+						'contribution': None,
+					})
+			# Add orphan-budget lines: GL accounts that have a budget for this
+			# month but no current/prior actuals. Without these the line list
+			# misses budget rows and the visible-row sum diverges from the
+			# Total Expense Budget cell.
+			_used_codes = _curr_codes | _prior_codes_used
+			for code, budget_amt in _budget_map.items():
+				if code not in _used_codes:
+					lines.append({
+						'account_code': code,
+						'account': _budget_names.get(code, ''),
+						'current': 0,
+						'prior': 0,
+						'budget': round(budget_amt),
+						'yoy_pct': None,
 						'budget_var_pct': None,
 						'pct_of_total': None,
 						'contribution': None,
@@ -27426,6 +27547,25 @@ def yoy_expense_breakdown_api(request):
 			yoy_total = round((curr_total - prior_total) / abs(prior_total) * 100, 2) if prior_total else None
 			budget_total = sum(v for v in _budget_map.values())
 			budget_var_total = round((curr_total - budget_total) / abs(budget_total) * 100, 1) if budget_total else None
+
+			# Capture the line items that the operating-expense filter dropped
+			# (Interest Expense + Partnership & Other Expenses). Surfaced to
+			# the UI as a hover tooltip next to the (i) icon so users can
+			# see exactly which GL accounts were excluded for this property
+			# and reconcile to the unfiltered Net Income view if needed.
+			_excluded_lines = []
+			for r in IncomeStatementActual.objects.filter(
+				property_code=_pcode, year=year, month=month,
+				category='Expense', is_summary_line=False,
+				subcategory__in=_NON_OPERATING_SUBCATS,
+			).exclude(amount__isnull=True).exclude(amount=0).order_by('account_code'):
+				_excluded_lines.append({
+					'account_code': r.account_code or '',
+					'account': r.account_name or '',
+					'amount': round(float(r.amount or 0)),
+					'subcategory': r.subcategory or '',
+				})
+
 			_isa_sections.append({
 				'property': pname,
 				'kpi_total': round(curr_total),
@@ -27436,6 +27576,7 @@ def yoy_expense_breakdown_api(request):
 				'yoy_total': yoy_total,
 				'budget_var_total': budget_var_total,
 				'lines': lines,
+				'excluded_lines': _excluded_lines,
 			})
 		if _isa_sections and any(s['lines'] for s in _isa_sections):
 			sections = _isa_sections

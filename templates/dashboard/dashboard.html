@@ -6027,9 +6027,33 @@ function _dbDrillYoyExpense(names, asOf) {
             var html = '';
             var _isSingle = data.sections.length === 1;
             var _isExpMtd = !!data.is_mtd;
+            var _opexInfoBase = 'Excludes Interest Expense (6810, 6820 \u2014 Debt Service) and Partnership & Other Expenses (6920, 6930, 6940 \u2014 Asset Mgmt Fee, Other Partnership). This matches the "Total Operating Expense" definition on the KPI card.';
+            function _opexBuildIcon(sec) {
+                var lines = [_opexInfoBase];
+                if (sec && sec.excluded_lines && sec.excluded_lines.length) {
+                    lines.push('');
+                    lines.push('Excluded for this property/period:');
+                    sec.excluded_lines.forEach(function(l) {
+                        var amt = l.amount || 0;
+                        var sign = amt < 0 ? '-' : '';
+                        var amtStr = sign + '$' + Math.abs(Math.round(amt)).toLocaleString();
+                        var label = (l.account_code ? l.account_code + ' \u2014 ' : '') + l.account;
+                        lines.push('  ' + label + ': ' + amtStr);
+                    });
+                } else {
+                    lines.push('');
+                    lines.push('(No excluded line items for this period.)');
+                }
+                var title = lines.join('\n').replace(/"/g, '&quot;');
+                return ' <span style="display:inline-block;width:14px;height:14px;border-radius:50%;border:1px solid #6D6A63;color:#6D6A63;font-size:9px;font-weight:700;font-style:normal;text-align:center;line-height:13px;cursor:help;vertical-align:middle;font-family:serif;" title="' + title + '">i</span>';
+            }
+            // If single property, show the (i) inline next to the count near the top of the table.
+            if (_isSingle && data.sections.length) {
+                html += '<div style="font-size:11px;color:#6D6A63;margin-bottom:6px;">Operating Expense detail' + _opexBuildIcon(data.sections[0]) + '</div>';
+            }
             data.sections.forEach(function(sec, si) {
                 if (si > 0) html += '<div style="border-top:3px solid #273B56;margin:20px 0;"></div>';
-                if (!_isSingle) html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + '</div>';
+                if (!_isSingle) html += '<div style="font-size:15px;font-weight:700;color:#1E3A5F;margin-bottom:8px;">' + sec.property + _opexBuildIcon(sec) + '</div>';
                 if (_isExpMtd) html += '<div style="font-size:11px;color:#92400E;font-style:italic;margin-bottom:8px;padding:6px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;">Current month is MTD \u2014 some accounts may appear as $0 because they have not posted yet.</div>';
                 html += '<table style="width:100%;border-collapse:collapse;font-size:12px;" data-property="' + sec.property.replace(/"/g,'&quot;') + '">';
                 html += '<thead><tr style="border-bottom:2px solid #E5E7EB;">';
