@@ -22172,7 +22172,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			def _strip_comm_prefix(c):
 				return _fin_re.sub(r'^\d+-', '', c).strip() if c else c
 
-			ipr, yor, ye = [], [], []
+			ipr, yor, ye, er = [], [], [], []
 			_seen_ipr, _seen_yor, _seen_ye = set(), set(), set()
 			def _extract_comm_code(c):
 				"""Extract numeric code prefix from community_name like '119-Olympus Waterford'."""
@@ -22305,7 +22305,6 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 							ye.append({'name': _name, 'value': round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None, 'expense': _c, 'prior_expense': _p})
 			except Exception as _enrich_exc:
 				print(f'[SNAPSHOT] YoY Revenue/Expense enrichment failed: {_enrich_exc}')
-
 			# ── MTD-mode ISA backfill for YoY Revenue / YoY Expense popups ──
 			# Predicate (all three must hold):
 			#   1. _enrich_kpi_date < latest  — KPI fell back because the
