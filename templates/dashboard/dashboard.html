@@ -5180,6 +5180,25 @@ function _showSnapshot(kpiKey) {
             var _thrStr = String(_throughBase.getMonth()+1).padStart(2,'0') + '-' + String(_throughBase.getDate()).padStart(2,'0') + '-' + _throughBase.getFullYear();
             asOfEl.textContent += '  \u2014  Through ' + _thrStr;
         }
+        // YoY Revenue / YoY Expense popup: replace the static "As of \u2026" with a
+        // period sub-label that matches the card sub-label wording. In MTD mode
+        // (backend ISA backfill triggered when current month + KPI fell back),
+        // first row carries is_mtd:true so we render "MTD <month> vs Full <prior
+        // year same month>". Otherwise we're in finalized-month mode \u2192 "Last
+        // closed month: <month>". `effective_month` / `effective_month_mm_yyyy`
+        // come from the backend snap[<key>] payload.
+        if (_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'yoy_operating_revenue') {
+            var _yoyCtx = (_snapshotData && _snapshotData[_snapCurrentKey]) || {};
+            var _yoyEffLabel = _yoyCtx.effective_month || '';
+            var _yoyRows = _yoyCtx.rows || [];
+            var _yoyIsMtd = _yoyRows.length > 0 && _yoyRows[0].is_mtd === true;
+            if (_yoyIsMtd && _yoyEffLabel) {
+                var _priorLabel = _yoyEffLabel.replace(/\d{4}/, function(y){ return String(parseInt(y) - 1); });
+                asOfEl.textContent = 'MTD ' + _yoyEffLabel + ' vs Full ' + _priorLabel;
+            } else if (_yoyEffLabel) {
+                asOfEl.textContent = 'Last closed month: ' + _yoyEffLabel;
+            }
+        }
     }
     renderSnapshotTable(kpi.rows);
     document.getElementById('property-snapshot-modal').style.display = 'flex';
@@ -5197,6 +5216,17 @@ function closePropertySnapshot() {
 }
 
 function renderSnapshotTable(rows) {
+    // YoY popup MTD-mode flag — set when the backend ISA backfill flagged any
+    // row with is_mtd:true (current calendar month + KPI fell back + ISA had
+    // data). Drives header text, hides the % column, and forces a dollar-sort
+    // fallback (without it, default sort by 'value' === null produces arbitrary
+    // ordering). is_mtd is stable across the snapshot build, so first row is
+    // sufficient.
+    var _isYoyMtd = (_snapCurrentKey === 'yoy_expense' || _snapCurrentKey === 'yoy_operating_revenue')
+                    && rows.length > 0 && rows[0].is_mtd === true;
+    if (_isYoyMtd && _snapSortKey === 'value') {
+        _snapSortKey = (_snapCurrentKey === 'yoy_expense') ? 'expense' : 'revenue';
+    }
     var sorted = rows.slice().sort(function(a, b) {
         var va = a[_snapSortKey], vb = b[_snapSortKey];
         if (_snapSortKey === 'name') {
@@ -5262,10 +5292,32 @@ function renderSnapshotTable(rows) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Opened <span class="sort-arrow">&#9660;</span></th><th data-sort="closed" onclick="sortSnapshot(\'closed\');" style="text-align:right;">Closed <span class="sort-arrow">&#9660;</span></th><th data-sort="avg_days" onclick="sortSnapshot(\'avg_days\');" style="text-align:right;">Avg Days <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasDelinquency) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="collections" onclick="sortSnapshot(\'collections\');" style="text-align:right;">Collections <span class="sort-arrow">&#9660;</span></th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">Delinq Balance <span class="sort-arrow">&#9660;</span></th><th data-sort="delinq_pct" onclick="sortSnapshot(\'delinq_pct\');" style="text-align:right;">Delinq % <span class="sort-arrow">&#9660;</span></th>';
-    } else if (hasYorRevenue) {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
-    } else if (hasYoyExpense) {
-        thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th style="text-align:right;">Current Year $</th><th style="text-align:right;">Prior Year $</th><th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
+    } else if (hasYorRevenue || hasYoyExpense) {
+        // MTD-mode column labels include the period (MM/YYYY) and explicitly
+        // distinguish current-month MTD from full prior-year. The % column is
+        // hidden because partial-vs-full % is misleading. Finalized-month mode
+        // keeps the existing three-column "Current Year $ / Prior Year $ / %"
+        // layout. effective_month_mm_yyyy comes from the backend.
+        var _yoyDollarSortKey = hasYoyExpense ? 'expense' : 'revenue';
+        var _yoyDollarLabel = hasYoyExpense ? '$ Expense' : '$ Revenue';
+        if (_isYoyMtd) {
+            var _yoyMM_YYYY = ((_snapshotData && _snapshotData[_snapCurrentKey] && _snapshotData[_snapCurrentKey].effective_month_mm_yyyy) || '');
+            var _yoyPriorMM_YYYY = '';
+            if (_yoyMM_YYYY) {
+                var _yoyMatch = _yoyMM_YYYY.match(/^(\d{2})\/(\d{4})$/);
+                if (_yoyMatch) _yoyPriorMM_YYYY = _yoyMatch[1] + '/' + (parseInt(_yoyMatch[2]) - 1);
+            }
+            thead.innerHTML = codeHdr +
+                '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th>' +
+                '<th data-sort="' + _yoyDollarSortKey + '" onclick="sortSnapshot(\'' + _yoyDollarSortKey + '\');" style="text-align:right;">Current (' + (_yoyMM_YYYY || '—') + ') MTD <span class="sort-arrow">&#9660;</span></th>' +
+                '<th data-sort="' + (hasYoyExpense ? 'prior_expense' : 'prior_revenue') + '" onclick="sortSnapshot(\'' + (hasYoyExpense ? 'prior_expense' : 'prior_revenue') + '\');" style="text-align:right;">Prior (' + (_yoyPriorMM_YYYY || '—') + ') Full Mo <span class="sort-arrow">&#9660;</span></th>';
+        } else {
+            thead.innerHTML = codeHdr +
+                '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th>' +
+                '<th style="text-align:right;">Current Year $</th>' +
+                '<th style="text-align:right;">Prior Year $</th>' +
+                '<th data-sort="value" onclick="sortSnapshot(\'value\');" style="text-align:right;">% <span class="sort-arrow">&#9660;</span></th>';
+        }
     } else if (hasRentDetail) {
         thead.innerHTML = codeHdr + '<th data-sort="name" onclick="sortSnapshot(\'name\');">Community <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_rent" onclick="sortSnapshot(\'eff_rent\');" style="text-align:right;">Eff Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_rent" onclick="sortSnapshot(\'gross_rent\');" style="text-align:right;">Gross Rent <span class="sort-arrow">&#9660;</span></th><th data-sort="eff_sqft" onclick="sortSnapshot(\'eff_sqft\');" style="text-align:right;">Eff/SqFt <span class="sort-arrow">&#9660;</span></th><th data-sort="gross_sqft" onclick="sortSnapshot(\'gross_sqft\');" style="text-align:right;">Gross/SqFt <span class="sort-arrow">&#9660;</span></th>';
     } else if (hasNoi) {
@@ -5397,7 +5449,12 @@ function renderSnapshotTable(rows) {
             html += '<td style="text-align:right;font-weight:600;color:#8E44AD;">' + (_gs != null ? '$' + _gs.toFixed(2) : '\u2014') + '</td>';
             html += '</tr>';
         }
-        if (!hasServiceReq && !hasRentDetail && !hasExecRentYoy && !isTradeOut && !hasDelinquency && !hasNoi) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+        // MTD-mode YoY popup hides the % column on every row. Without this, the
+        // generic fallback below adds a `<td>` for the % column even though no
+        // matching `<th>` exists, so the table grid goes off-by-one.
+        var _suppressPctCol = _isYoyMtd && (hasYorRevenue || hasYoyExpense);
+        if (!hasServiceReq && !hasRentDetail && !hasExecRentYoy && !isTradeOut && !hasDelinquency && !hasNoi && !_suppressPctCol) html += '<td style="text-align:right;font-weight:600;">' + displayVal + '</td></tr>';
+        else if (_suppressPctCol) html += '</tr>';
     }
 
     // Footer / total row
@@ -5466,7 +5523,8 @@ function renderSnapshotTable(rows) {
         html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + _yrSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yrSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
-        html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
+        // MTD mode: % column is hidden — match the row layout (3 dollar cols, no %).
+        if (!_isYoyMtd) html += '<td style="text-align:right;">' + _yrTotalPct + '%</td>';
     } else if (hasYoyExpense) {
         // Same-store Total — same rationale as YoY Revenue above. Properties
         // with no prior_expense (transitions or new acquisitions) are
@@ -5487,7 +5545,7 @@ function renderSnapshotTable(rows) {
         html += '<td>Total (' + sorted.length + ')</td>';
         html += '<td style="text-align:right;">' + _yeSumCurr.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
         html += '<td style="text-align:right;">' + _yeSumPrior.toLocaleString(undefined,{maximumFractionDigits:0}) + '</td>';
-        html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
+        if (!_isYoyMtd) html += '<td style="text-align:right;">' + _yeTotalPct + '%</td>';
     } else if (hasExecRentYoy) {
         // Prefer server-supplied same-store totals so the popup matches the
         // Executed Rent YoY card exactly. Fallback to client-side avg if the

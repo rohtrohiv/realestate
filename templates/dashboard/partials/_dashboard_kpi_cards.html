@@ -275,6 +275,9 @@
       {% if no_property_access %}No data &mdash; no property access{% elif kpi.current_revenue and kpi.prior_revenue %}{{ kpi.current_revenue }}{% if kpi.rev_yoy_label %} ({{ kpi.rev_yoy_label }}){% endif %} · {{ kpi.prior_revenue }} prior yr{% elif kpi.current_revenue %}{{ kpi.current_revenue }} current{% else %}Revenue change{% endif %}
       {% if not no_property_access and kpi.rev_yoy_prop_count %}<span style="color:#94A3B8;"> ({{ kpi.rev_yoy_prop_count }} properties)</span>{% endif %}
     </div>
+    {% if not no_property_access and kpi.yoy_effective_month %}
+    <div style="font-size:11px;color:#6D6A63;margin-top:2px;">Last closed month: {{ kpi.yoy_effective_month }}</div>
+    {% endif %}
   </div>
 
   <!-- YoY Expense -->
@@ -296,6 +299,9 @@
     </div>
     {% if not no_property_access and kpi.exp_yoy_dollar %}
     <div style="font-size:10px;color:#94A3B8;margin-top:4px;">{{ kpi.exp_yoy_dollar }} change</div>
+    {% endif %}
+    {% if not no_property_access and kpi.yoy_effective_month %}
+    <div style="font-size:11px;color:#6D6A63;margin-top:2px;">Last closed month: {{ kpi.yoy_effective_month }}</div>
     {% endif %}
   </div>
 

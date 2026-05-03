@@ -17240,6 +17240,12 @@ def dashboard(request):
 						_pop_curr_d.year - 1, _pop_curr_d.month,
 						_pop_cal.monthrange(_pop_curr_d.year - 1, _pop_curr_d.month)[1]
 					)
+					# Card pill sub-label: tells the user which month the YoY pill
+					# is anchored to (the latest finalized KPI month — same date the
+					# popup _enrich_curr/_enrich_prior maps use). Without this the
+					# pill silently uses last-closed-month vs same-month-prior-year
+					# while the user sees today's date elsewhere on the page.
+					finance_kpi_display['fin_yoy_effective_month'] = _pop_curr_d.strftime('%b %Y')
 					# Build name → (rev, exp) maps for both periods, by name
 					# (popup also keys by property_name).
 					_pop_curr = {
@@ -19244,6 +19250,7 @@ def dashboard(request):
 				'in_place_gross_sqft_yoy_up': 'in_place_gross_sqft_yoy_up',
 				'yoy_revenue': 'yoy_change_operating_revenue',
 				'yoy_expense': 'yoy_change_expense',
+				'yoy_effective_month': 'fin_yoy_effective_month',
 				'noi_pct': 'noi_percent_revenue',
 				'avg_rent': 'executed_rent_curr',
 				'rent_yoy_dollar': 'executed_rent_delta',
@@ -22298,6 +22305,138 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 							ye.append({'name': _name, 'value': round((_c - _p) / _p * 100, 2) if (_c > 0 and _p > 0) else None, 'expense': _c, 'prior_expense': _p})
 			except Exception as _enrich_exc:
 				print(f'[SNAPSHOT] YoY Revenue/Expense enrichment failed: {_enrich_exc}')
+
+			# ── MTD-mode ISA backfill for YoY Revenue / YoY Expense popups ──
+			# Predicate (all three must hold):
+			#   1. _enrich_kpi_date < latest  — KPI fell back because the
+			#      user's selected month has no revenue rows yet.
+			#   2. latest IS the current calendar month — guards against
+			#      historical-month selections (where KPI gaps are not "MTD").
+			#   3. ISA backfill returns at least one row for the property.
+			# Mirrors the per-property GL drill (views.py:27066+) and the card
+			# MTD branch (views.py:32402-32422). Replaces per-property KPI
+			# dollars with ISA dollars and flags is_mtd:True so the popup hides
+			# the % column and shows MTD/Full Mo column headers. Recap legacy
+			# codes are summed alongside current codes.
+			_yoy_isa_mtd_active = False
+			_yoy_eff_d = None
+			try:
+				_yoy_eff_d = _enrich_kpi_date  # may NameError if outer try aborted early
+			except NameError:
+				_yoy_eff_d = None
+			try:
+				from datetime import date as _isa_date_cls
+				_today_d = _isa_date_cls.today()
+				_is_curr_cal_month = bool(
+					latest is not None
+					and latest.year == _today_d.year
+					and latest.month == _today_d.month
+				)
+				if _yoy_eff_d and latest and _yoy_eff_d < latest and _is_curr_cal_month:
+					_isa_curr_year, _isa_curr_month = latest.year, latest.month
+					_isa_prior_year = latest.year - 1
+					_isa_prior_month = latest.month
+					_isa_recap_reverse = _snap_active.recap_reverse if _snap_active else {}
+					_isa_codes = set()
+					if _snap_active_codes:
+						for _c in _snap_active_codes:
+							try: _isa_codes.add(int(_c))
+							except (TypeError, ValueError): pass
+					# Also include legacy recap codes so old data ties forward.
+					for _nc in list(_isa_codes):
+						_oc = _isa_recap_reverse.get(_nc)
+						if _oc is not None:
+							try: _isa_codes.add(int(_oc))
+							except (TypeError, ValueError): pass
+					if _isa_codes:
+						_isa_ph = ','.join(['%s'] * len(_isa_codes))
+						_isa_codes_list = list(_isa_codes)
+						_isa_curr_rev = {}
+						_isa_curr_exp = {}
+						_isa_prior_rev = {}
+						_isa_prior_exp = {}
+						_isa_sql = (
+							"SELECT property_code::int, "
+							" SUM(CASE WHEN account_name='Total Operating Revenue' THEN amount ELSE 0 END) AS rev, "
+							" SUM(CASE WHEN account_name='Total Operating Expense' THEN amount ELSE 0 END) AS exp "
+							"FROM web_ai.income_statement_actual "
+							"WHERE year = %s AND month = %s AND is_mtd = false "
+							" AND account_name IN ('Total Operating Revenue','Total Operating Expense') "
+							f" AND property_code::int IN ({_isa_ph}) "
+							"GROUP BY property_code"
+						)
+						with connection.cursor() as _isa_q:
+							_isa_q.execute(_isa_sql, [_isa_curr_year, _isa_curr_month] + _isa_codes_list)
+							for _pc, _rev, _exp in _isa_q.fetchall():
+								if _rev is not None: _isa_curr_rev[int(_pc)] = float(_rev)
+								if _exp is not None: _isa_curr_exp[int(_pc)] = float(_exp)
+						with connection.cursor() as _isa_q:
+							_isa_q.execute(_isa_sql, [_isa_prior_year, _isa_prior_month] + _isa_codes_list)
+							for _pc, _rev, _exp in _isa_q.fetchall():
+								if _rev is not None: _isa_prior_rev[int(_pc)] = float(_rev)
+								if _exp is not None: _isa_prior_exp[int(_pc)] = float(_exp)
+						def _isa_lookup(by_code, code):
+							try:
+								_pc = int(code)
+							except (TypeError, ValueError):
+								return None
+							_v = 0.0
+							_has = False
+							if _pc in by_code:
+								_v += by_code[_pc]; _has = True
+							_legacy = _isa_recap_reverse.get(_pc)
+							if _legacy is not None:
+								try:
+									_lc = int(_legacy)
+									if _lc in by_code:
+										_v += by_code[_lc]; _has = True
+								except (TypeError, ValueError):
+									pass
+							return _v if _has else None
+						_any_backfilled = False
+						for r in yor:
+							_code = r.get('code') or _name_to_code.get(r.get('name'))
+							if _code in (None, ''):
+								continue
+							_c = _isa_lookup(_isa_curr_rev, _code)
+							_p = _isa_lookup(_isa_prior_rev, _code)
+							if _c is not None or _p is not None:
+								r['revenue'] = round(_c or 0.0)
+								r['prior_revenue'] = round(_p or 0.0)
+								r['value'] = None  # % hidden in MTD mode (partial-vs-full is misleading)
+								r['is_mtd'] = True
+								_any_backfilled = True
+						for r in ye:
+							_code = r.get('code') or _name_to_code.get(r.get('name'))
+							if _code in (None, ''):
+								continue
+							_c = _isa_lookup(_isa_curr_exp, _code)
+							_p = _isa_lookup(_isa_prior_exp, _code)
+							if _c is not None or _p is not None:
+								r['expense'] = round(_c or 0.0)
+								r['prior_expense'] = round(_p or 0.0)
+								r['value'] = None
+								r['is_mtd'] = True
+								_any_backfilled = True
+						if _any_backfilled:
+							_yoy_isa_mtd_active = True
+							_yoy_eff_d = latest
+							print(f'[SNAPSHOT] YoY ISA MTD backfill OK: {_isa_curr_month:02d}/{_isa_curr_year}')
+			except Exception as _isa_mtd_exc:
+				print(f'[SNAPSHOT] YoY ISA MTD backfill failed: {_isa_mtd_exc}')
+
+			# Always expose effective_month + MM/YYYY on both YoY snapshots so
+			# the popup template can render the period sub-label header
+			# ("Last closed month: Apr 2026" or "MTD May 2026 vs Full May 2025").
+			if _yoy_eff_d:
+				_yoy_eff_label = _yoy_eff_d.strftime('%b %Y')
+				_yoy_eff_mm_yyyy = _yoy_eff_d.strftime('%m/%Y')
+				if 'yoy_operating_revenue' in snap:
+					snap['yoy_operating_revenue']['effective_month'] = _yoy_eff_label
+					snap['yoy_operating_revenue']['effective_month_mm_yyyy'] = _yoy_eff_mm_yyyy
+				if 'yoy_expense' in snap:
+					snap['yoy_expense']['effective_month'] = _yoy_eff_label
+					snap['yoy_expense']['effective_month_mm_yyyy'] = _yoy_eff_mm_yyyy
 
 			# Fetch noi_as_%_of_revenue via raw SQL (% in column name breaks ORM)
 			noi = []
