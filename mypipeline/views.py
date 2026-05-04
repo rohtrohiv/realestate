@@ -1243,7 +1243,6 @@ def qa_approve(request, slug):
     data["status"] = "tester_approved"
     _save_item_json(item_path, data)
     _invalidate_stage_cache()
-    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
     log.info("mypipeline.qa_approve slug=%s by=%s", slug, qa["tester_approved_by"])
     return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
 
@@ -1284,7 +1283,6 @@ def qa_override(request, slug):
     data["status"] = "tester_approved"
     _save_item_json(item_path, data)
     _invalidate_stage_cache()
-    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
     log.info("mypipeline.qa_override slug=%s by=%s reason=%r",
              slug, qa["override_by"], reason[:120])
     return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
