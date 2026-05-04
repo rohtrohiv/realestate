@@ -22447,12 +22447,47 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				_noi_params.append(fin_latest)
 				# Quality filter: exclude extreme outliers (same as card query)
 				_noi_where.append('"noi_as_%%_of_revenue" BETWEEN -100 AND 100')
+				# URL-filter pipeline: investor / regional_manager / community
+				# filters from the page must constrain the popup the same way
+				# they constrain the subheader (insights_communities). Without
+				# this the popup shows JV/partner properties (PACLIFE / BX /
+				# Artemis / Developer) when the user has filtered to a single
+				# investor like Olympus.
+				if inv_list:
+					_noi_where.append("equity_partner = ANY(%s)")
+					_noi_params.append(list(inv_list))
+				if mgr_list:
+					_noi_where.append("regional_area_manager = ANY(%s)")
+					_noi_params.append(list(mgr_list))
 				if comm_list:
 					# psycopg3-safe ANY() pattern; same fix as the property
 					# page subheader (psycopg3 treats `IN %s` + tuple as a
 					# record cast and fails with a syntax error).
 					_noi_where.append("community_name = ANY(%s)")
 					_noi_params.append(list(comm_list))
+				# SOT-active filter: scorecard contains legacy + non-current
+				# rows (e.g. Union at Carrollton 182 is BX is_current_flag=N,
+				# Everett 160 is sold). Restrict to SOT's current-active set
+				# (expanded with recap legacy codes so historical data still
+				# joins). Mirrors what the YoY enrichment loop already does.
+				_noi_active_codes = set()
+				if _snap_active_codes:
+					for _ac in _snap_active_codes:
+						try:
+							_noi_active_codes.add(int(_ac))
+						except (TypeError, ValueError):
+							pass
+				if _snap_active and _noi_active_codes:
+					for _nc in list(_noi_active_codes):
+						_oc = _snap_active.recap_reverse.get(_nc)
+						if _oc is not None:
+							try:
+								_noi_active_codes.add(int(_oc))
+							except (TypeError, ValueError):
+								pass
+				if _noi_active_codes:
+					_noi_where.append("property_code = ANY(%s)")
+					_noi_params.append(list(_noi_active_codes))
 				with connection.cursor() as cur:
 					cur.execute(
 						'SELECT community_name, "noi_as_%%_of_revenue", property_code FROM web_ai.finance_kpi_scorecard WHERE '
@@ -22462,6 +22497,17 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					for row in cur.fetchall():
 						fname = _strip_comm_prefix(row[0])
 						_noi_code = str(int(row[2])) if row[2] is not None else _extract_comm_code(row[0])
+						# Recap-collapse: emit each property under its CURRENT
+						# code if scorecard returned the legacy code, so the
+						# row reconciles with the page-header / subheader
+						# (which always show the current code).
+						if _snap_active and row[2] is not None:
+							try:
+								_pc_int = int(row[2])
+								if _pc_int in _snap_active.recap_map:
+									_noi_code = str(_snap_active.recap_map[_pc_int])
+							except (TypeError, ValueError):
+								pass
 						if fname and row[1] is not None and fname not in _seen_noi:
 							_seen_noi.add(fname)
 							noi.append({'name': fname, 'code': _noi_code, 'value': round(float(row[1]), 2)})
