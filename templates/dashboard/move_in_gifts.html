@@ -55,18 +55,29 @@
     <button onclick="switchTab('history')" id="tabHistory" class="gift-tab" style="padding:8px 20px;font-size:12px;font-weight:600;border:1px solid #D1D5DB;border-radius:8px 8px 0 0;cursor:pointer;background:#F8FAFC;color:#6D6A63;border-bottom:none;">Gift History</button>
   </div>
 
+  <!-- Yardi data freshness caption -->
+  {% if yardi_meta.directory_path %}
+  <div id="yardiMeta" style="margin-bottom:8px;font-size:11px;color:{% if yardi_meta.directory_is_stale %}#D97706{% else %}#6D6A63{% endif %};">
+    Yardi data: <strong>{{ yardi_meta.directory_path }}</strong> (uploaded {{ yardi_meta.directory_mtime }}){% if yardi_meta.activity_path %} &middot; {{ yardi_meta.activity_path }} (uploaded {{ yardi_meta.activity_mtime }}){% endif %}{% if yardi_meta.directory_is_stale %} &middot; <strong>file is &gt; 7 days old</strong>{% endif %}
+  </div>
+  {% else %}
+  <div id="yardiMeta" style="margin-bottom:8px;font-size:11px;color:#D97706;">
+    Yardi data: no files found in <code>Loop &amp; Tie\Yardi Uploads</code>
+  </div>
+  {% endif %}
+
   <!-- Search, Filter & Date Range -->
   <div id="filterBar" style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
-    <input type="text" id="searchInput" placeholder="Search by name, property, email..." oninput="filterTable()"
+    <input type="text" id="searchInput" placeholder="Search by name, property, email..." oninput="applyFilters()"
       style="flex:1;min-width:200px;padding:8px 14px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;outline:none;">
-    <select id="propFilter" onchange="filterTable()" style="padding:8px 14px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;">
+    <select id="propFilter" onchange="applyFilters()" style="padding:8px 14px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;">
       <option value="">All Properties</option>
     </select>
     <div style="display:flex;align-items:center;gap:6px;">
       <label style="font-size:11px;color:#6D6A63;">From:</label>
-      <input type="date" id="dateFrom" onchange="filterTable()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:12px;">
+      <input type="date" id="dateFrom" onchange="applyFilters()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:12px;">
       <label style="font-size:11px;color:#6D6A63;">To:</label>
-      <input type="date" id="dateTo" onchange="filterTable()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:12px;">
+      <input type="date" id="dateTo" onchange="applyFilters()" style="padding:6px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:12px;">
     </div>
   </div>
 
@@ -151,7 +162,22 @@ function switchTab(tab) {
   document.getElementById('tabHistory').style.background = tab === 'history' ? '#fff' : '#F8FAFC';
   document.getElementById('tabHistory').style.color = tab === 'history' ? '#1D1B18' : '#6D6A63';
   document.getElementById('tabHistory').style.borderBottom = tab === 'history' ? '2px solid #6D28D9' : 'none';
-  if (tab === 'history' && historyData.length === 0) loadHistory(1);
+  // Re-apply current filters whenever the tab changes so a search typed
+  // on one tab carries over and immediately re-queries on the other.
+  applyFilters();
+}
+
+// Tab-aware filter dispatcher. The shared filter bar drives the in-memory
+// New Residents list directly, but the Gift History list lives server-side
+// and must be refetched (debounced for the search box).
+var historyFilterTimer = null;
+function applyFilters() {
+  if (activeTab === 'history') {
+    if (historyFilterTimer) clearTimeout(historyFilterTimer);
+    historyFilterTimer = setTimeout(function() { loadHistory(1); }, 300);
+  } else {
+    filterTable();
+  }
 }
 
 function getFiltered() {
@@ -220,7 +246,16 @@ function loadHistory(page) {
   if (page < 1) return;
   historyPage = page;
   document.getElementById('historyBody').innerHTML = '<tr><td colspan="7" style="padding:40px;text-align:center;color:#94A3B8;">Loading...</td></tr>';
-  fetch('/api/move-in-gifts/history/?page=' + page + '&search=' + encodeURIComponent(document.getElementById('searchInput').value) + '&sort=' + historySort.key + '&dir=' + historySort.dir)
+  var params = new URLSearchParams({
+    page: page,
+    search: document.getElementById('searchInput').value,
+    property: document.getElementById('propFilter').value,
+    date_from: document.getElementById('dateFrom').value,
+    date_to: document.getElementById('dateTo').value,
+    sort: historySort.key,
+    dir: historySort.dir,
+  });
+  fetch('/api/move-in-gifts/history/?' + params.toString())
     .then(function(r) { return r.json(); })
     .then(function(data) {
       historyData = data.results || [];
@@ -295,14 +330,8 @@ function sendToVendor() {
   });
 }
 
-// Set default date range from earliest move-in
-if (ALL_RESIDENTS.length) {
-  var dates = ALL_RESIDENTS.map(function(r) { return r.move_in; }).filter(Boolean).sort();
-  if (dates.length) {
-    document.getElementById('dateFrom').value = dates[0];
-    document.getElementById('dateTo').value = dates[dates.length - 1];
-  }
-}
+// Date pickers start empty so the History fetch isn't pre-filtered by
+// the New Residents date window when the user first clicks the tab.
 
 // Initial render
 renderTable(ALL_RESIDENTS);
