@@ -51100,7 +51100,7 @@ def move_in_gifts_page(request):
     new_residents = _move_in_gifts_get_new_residents(last_batch_date)
 
     # Get Yardi (LivCor) residents from uploaded files
-    yardi_residents, yardi_transfers = _move_in_gifts_get_yardi_residents(last_batch_date)
+    yardi_residents, yardi_transfers, yardi_meta = _move_in_gifts_get_yardi_residents(last_batch_date)
     new_residents.extend(yardi_residents)
 
     # Remove Yardi transfers from the combined list
@@ -51135,6 +51135,7 @@ def move_in_gifts_page(request):
         'since_date': since_date,
         'history_count': LoopTieHistory.objects.count(),
         'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),
+        'yardi_meta': yardi_meta,
         'page_title': 'Move-In Gift Fulfillment',
     }
     return render(request, 'dashboard/move_in_gifts.html', context)
@@ -51249,6 +51250,9 @@ def move_in_gifts_history_api(request):
     from dashboard.models import LoopTieHistory
     page = int(request.GET.get('page', 1))
     search = request.GET.get('search', '').strip().lower()
+    prop = request.GET.get('property', '').strip()
+    date_from_raw = request.GET.get('date_from', '').strip()
+    date_to_raw = request.GET.get('date_to', '').strip()
     sort_key = request.GET.get('sort', 'batch_date')
     sort_dir = request.GET.get('dir', 'desc')
     per_page = 50
@@ -51275,6 +51279,18 @@ def move_in_gifts_history_api(request):
             Q(first_name__icontains=search) | Q(last_name__icontains=search) |
             Q(property_name__icontains=search) | Q(email__icontains=search)
         )
+    if prop:
+        qs = qs.filter(property_name=prop)
+    if date_from_raw:
+        try:
+            qs = qs.filter(move_in_date__gte=datetime.strptime(date_from_raw, '%Y-%m-%d').date())
+        except ValueError:
+            pass
+    if date_to_raw:
+        try:
+            qs = qs.filter(move_in_date__lte=datetime.strptime(date_to_raw, '%Y-%m-%d').date())
+        except ValueError:
+            pass
 
     total = qs.count()
     total_pages = max(1, (total + per_page - 1) // per_page)

@@ -51,7 +51,14 @@ def _move_in_gifts_get_new_residents(last_batch_date):
 
 
 def _move_in_gifts_get_yardi_residents(last_batch_date):
-    """Read Yardi/LivCor resident directory file and return new move-ins."""
+    """Read Yardi/LivCor resident directory file and return new move-ins.
+
+    Returns (residents, transfers, meta) where meta describes the freshness
+    of the source files for display: {directory_path (basename),
+    directory_mtime (ISO 'YYYY-MM-DD HH:MM'), directory_is_stale (bool,
+    True if dir mtime is older than 7 days), activity_path, activity_mtime}.
+    Empty dict when no files are found.
+    """
     import openpyxl
 
     _YARDI_DIR = r'Z:\app\Loop & Tie\Yardi Uploads' if os.name == 'nt' else '/media/azure-report-storage/app/Loop & Tie/Yardi Uploads'
@@ -60,7 +67,7 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
     dir_files = sorted(glob.glob(os.path.join(_YARDI_DIR, 'Resident_Directory_*.xlsx')), key=os.path.getmtime, reverse=True)
     if not dir_files:
         print('[LOOP_TIE] No Yardi Resident Directory files found')
-        return [], set()
+        return [], set(), {}
 
     yardi_file = dir_files[0]
     print(f'[LOOP_TIE] Reading Yardi file: {yardi_file}')
@@ -198,4 +205,18 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
             print(f'[LOOP_TIE] Activity Detail error: {e}')
 
     print(f'[LOOP_TIE] Yardi residents found: {len(residents)}, transfers: {len(transfers)}')
-    return residents, transfers
+
+    # Build freshness metadata for the template caption
+    now = datetime.now()
+    dir_mtime_dt = datetime.fromtimestamp(os.path.getmtime(yardi_file))
+    meta = {
+        'directory_path': os.path.basename(yardi_file),
+        'directory_mtime': dir_mtime_dt.strftime('%Y-%m-%d %H:%M'),
+        'directory_is_stale': (now - dir_mtime_dt) > timedelta(days=7),
+    }
+    if act_files:
+        act_mtime_dt = datetime.fromtimestamp(os.path.getmtime(act_files[0]))
+        meta['activity_path'] = os.path.basename(act_files[0])
+        meta['activity_mtime'] = act_mtime_dt.strftime('%Y-%m-%d %H:%M')
+
+    return residents, transfers, meta
