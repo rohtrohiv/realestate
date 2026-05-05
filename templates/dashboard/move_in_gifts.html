@@ -2,8 +2,8 @@
 {% load humanize %}
 {% block title %}Move-In Gift Fulfillment — Olympus{% endblock %}
 {% block content %}
-<div style="max-width:1400px;margin:0 auto;padding:24px;">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;">
+<div style="max-width:1400px;margin:0 auto;padding:0 24px 24px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;margin-top:-16px;">
     <div>
       <div style="font-size:11px;color:#94A3B8;">Operations · Move-In Gift Fulfillment</div>
       <div style="font-size:18px;font-weight:700;color:#B8860B;text-transform:uppercase;letter-spacing:1px;margin:2px 0 0;">MOVE-IN GIFT FULFILLMENT</div>
@@ -143,6 +143,14 @@ var historyPage = 1;
 var historyData = [];
 var activeTab = 'new';
 
+// "YYYY-MM-DD" -> "MM/DD/YYYY". Pass through anything that doesn't match
+// (already-formatted strings, empty values) so callers can stay simple.
+function fmtDate(iso) {
+  if (!iso) return '';
+  var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? m[2] + '/' + m[3] + '/' + m[1] : iso;
+}
+
 // Populate property filter
 var propSelect = document.getElementById('propFilter');
 PROP_COUNTS.forEach(function(pc) {
@@ -227,7 +235,7 @@ function renderTable(data) {
       '<td style="padding:8px;font-weight:500;">' + r.first_name + ' ' + r.last_name + '</td>' +
       '<td style="padding:8px;color:#2E86C1;">' + (r.email || '—') + '</td>' +
       '<td style="padding:8px;">' + (r.phone || '—') + '</td>' +
-      '<td style="padding:8px;">' + r.move_in + '</td>' +
+      '<td style="padding:8px;">' + fmtDate(r.move_in) + '</td>' +
       '<td style="padding:8px;"><span style="font-size:10px;padding:2px 6px;border-radius:4px;background:' + (r.source==='yardi'?'#FEF3C7':'#E8F4FD') + ';color:' + (r.source==='yardi'?'#D97706':'#2E86C1') + ';">' + (r.source==='yardi'?'Yardi':'RealPage') + '</span></td>' +
     '</tr>';
   }).join('');
@@ -270,8 +278,8 @@ function loadHistory(page) {
           '<td style="padding:8px;">' + (r.unit_number||'') + '</td>' +
           '<td style="padding:8px;font-weight:500;">' + (r.first_name||'') + ' ' + (r.last_name||'') + '</td>' +
           '<td style="padding:8px;color:#2E86C1;">' + (r.email||'—') + '</td>' +
-          '<td style="padding:8px;">' + (r.move_in_date||'') + '</td>' +
-          '<td style="padding:8px;">' + (r.batch_date && r.batch_date !== 'None' ? r.batch_date : '<span style="color:#94A3B8;font-size:10px;">Prior to app</span>') + '</td>' +
+          '<td style="padding:8px;">' + fmtDate(r.move_in_date) + '</td>' +
+          '<td style="padding:8px;">' + (r.batch_date && r.batch_date !== 'None' ? fmtDate(r.batch_date) : '<span style="color:#94A3B8;font-size:10px;">Prior to app</span>') + '</td>' +
           '<td style="padding:8px;"><span style="font-size:10px;padding:2px 6px;border-radius:4px;background:#F3F4F6;color:#6D6A63;">' + (r.source||'realpage') + '</span></td>' +
         '</tr>';
       }).join('');
