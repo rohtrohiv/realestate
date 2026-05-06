@@ -114,7 +114,7 @@
             <th style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;">Email</th>
             <th onclick="sortHistory('move_in_date')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Move-in</th>
             <th onclick="sortHistory('batch_date')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Batch Sent</th>
-            <th onclick="sortTable('source')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Source <span class="sort-arrow" data-col="source">&#9650;&#9660;</span></th>
+            <th onclick="sortHistory('source')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Source <span class="sort-arrow" data-col="source">&#9650;&#9660;</span></th>
           </tr>
         </thead>
         <tbody id="historyBody"><tr><td colspan="7" style="padding:40px;text-align:center;color:#94A3B8;">Loading history...</td></tr></tbody>
@@ -137,6 +137,7 @@
 <script>
 var ALL_RESIDENTS = {{ residents_json|safe }};
 var PROP_COUNTS = {{ prop_counts_json|safe }};
+var ALL_ACTIVE_PROPERTIES = {{ all_active_properties_json|safe }};
 var currentSort = {key: 'move_in', dir: 'desc'};
 var historySort = {key: 'batch_date', dir: 'desc'};
 var historyPage = 1;
@@ -151,12 +152,17 @@ function fmtDate(iso) {
   return m ? m[2] + '/' + m[3] + '/' + m[1] : iso;
 }
 
-// Populate property filter
+// Populate property filter — always show the FULL alphabetical list of
+// active properties (independent of whether they have new residents).
+// Shows " (N)" next to properties with N new residents, plain name otherwise.
 var propSelect = document.getElementById('propFilter');
-PROP_COUNTS.forEach(function(pc) {
+var COUNT_BY_PROP = {};
+PROP_COUNTS.forEach(function(pc) { COUNT_BY_PROP[pc[0]] = pc[1]; });
+ALL_ACTIVE_PROPERTIES.forEach(function(name) {
   var opt = document.createElement('option');
-  opt.value = pc[0];
-  opt.textContent = pc[0] + ' (' + pc[1] + ')';
+  opt.value = name;
+  var n = COUNT_BY_PROP[name];
+  opt.textContent = n ? (name + ' (' + n + ')') : name;
   propSelect.appendChild(opt);
 });
 
@@ -316,6 +322,10 @@ function downloadCSV() {
 function sendToVendor() {
   var data = getFiltered();
   if (!data.length) { alert('No residents to send. Adjust your filters.'); return; }
+  // Pull the From/To dates from the filter inputs — they define the batch's
+  // covered date range (used in the email + stored as batch_date in history).
+  var dateFromVal = document.getElementById('dateFrom').value || '';
+  var dateToVal   = document.getElementById('dateTo').value   || '';
   if (!confirm('Send ' + data.length + ' residents to Loop & Tie vendor?\n\nThis will:\n• Email CSV to chandler.chesnut@olympusproperty.com (with attachment)\n• Record ' + data.length + ' residents in history (no duplicates next time)')) return;
   var btn = document.getElementById('sendBtn');
   btn.disabled = true;
@@ -324,7 +334,7 @@ function sendToVendor() {
   fetch('/api/move-in-gifts/send/', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
-    body: JSON.stringify({residents: data})
+    body: JSON.stringify({residents: data, date_from: dateFromVal, date_to: dateToVal})
   }).then(function(r) { return r.json(); }).then(function(resp) {
     btn.textContent = 'Sent!';
     btn.style.background = '#22915A';

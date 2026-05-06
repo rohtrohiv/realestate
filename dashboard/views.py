@@ -51092,9 +51092,16 @@ def move_in_gifts_page(request):
     from dashboard.models import LoopTieHistory
 
     last_batch = LoopTieHistory.objects.exclude(batch_date__isnull=True).exclude(batch_id='seed_from_csv').order_by('-batch_date').first()
-    last_batch_date = last_batch.batch_date if last_batch else date(2026, 3, 31)
+    # Cutoff = max move_in_date already gifted (in any past batch). Using the
+    # batch SEND date here was wrong: a batch sent today that only covered
+    # move-ins through 04/30 should still surface 05/01-05/05 move-ins as
+    # candidates next time the page loads. The dedupe by member key still
+    # protects against re-gifting anyone already in history. (2026-05-05)
+    from django.db.models import Max
+    _max_gifted = LoopTieHistory.objects.exclude(batch_id='seed_from_csv').exclude(move_in_date__isnull=True).aggregate(m=Max('move_in_date'))['m']
+    last_batch_date = _max_gifted or (last_batch.batch_date if last_batch else date(2026, 3, 31))
     from datetime import timedelta
-    since_date = last_batch_date + timedelta(days=1)  # Display: first day not yet sent
+    since_date = last_batch_date + timedelta(days=1)  # Display: first day not yet gifted
 
     # Get RealPage (non-LivCor) residents from database
     new_residents = _move_in_gifts_get_new_residents(last_batch_date)
@@ -51103,9 +51110,114 @@ def move_in_gifts_page(request):
     yardi_residents, yardi_transfers, yardi_meta = _move_in_gifts_get_yardi_residents(last_batch_date)
     new_residents.extend(yardi_residents)
 
-    # Remove Yardi transfers from the combined list
+    # Remove Yardi transfers from the combined list. Yardi residents have
+    # 'yardi_property_code' (the numeric property code from the directory
+    # section header) — aligns with the Activity Detail file's Property
+    # column. property_number for Yardi residents is the tenant code, not a
+    # property identifier (pre-existing bug, fixed 2026-05-05).
+    #
+    # Date normalization: the Activity Detail file emits M/D/YYYY ('5/21/2026')
+    # while Yardi resident dicts emit ISO ('2026-05-21'). Normalize both sides
+    # to ISO for the comparison.
+    def _to_iso_date(s):
+        s = (s or '').strip()
+        if not s: return ''
+        # ISO already?
+        if len(s) >= 10 and s[4] == '-' and s[7] == '-':
+            return s[:10]
+        # M/D/YYYY -> YYYY-MM-DD
+        from datetime import datetime as _dt
+        for fmt in ('%m/%d/%Y', '%m/%d/%y', '%m-%d-%Y'):
+            try:
+                return _dt.strptime(s[:10].rstrip('/').rstrip('-'), fmt).date().isoformat()
+            except Exception:
+                continue
+            try:
+                return _dt.strptime(s.split(' ')[0], fmt).date().isoformat()
+            except Exception:
+                continue
+        return s
     if yardi_transfers:
-        new_residents = [r for r in new_residents if (r.get('property_number',''), r.get('unit',''), r.get('move_in','')[:10]) not in yardi_transfers]
+        # Re-normalize the transfer set's dates to ISO so they align with resident dates
+        norm_transfers = set()
+        for prop, unit, mi in yardi_transfers:
+            norm_transfers.add((str(prop).strip(), str(unit).strip(), _to_iso_date(mi)))
+        def _xfer_key(r):
+            pc = r.get('yardi_property_code') or r.get('property_number','')
+            return (str(pc).strip(), r.get('unit',''), _to_iso_date(r.get('move_in','')))
+        before_xfer = len(new_residents)
+        new_residents = [r for r in new_residents if _xfer_key(r) not in norm_transfers]
+        print(f'[LOOP_TIE] transfer filter: removed {before_xfer - len(new_residents)} transfers ({len(new_residents)}/{before_xfer} kept)')
+
+    # Active-property filter — single source: analytics.dim_info_property.
+    # Display name = entity_name (the user-friendly name; property_name often
+    # has the LLC entity, e.g. "BREIT Olympus Cape House LLC" vs entity_name
+    # "Cape House"). entity_name suffixes like "_323" are alias artifacts and
+    # get stripped. Active set = status='active'. (2026-05-05)
+    all_active_property_names = []
+    try:
+        import re as _re
+        from django.db import connection as _conn
+        def _clean_name(s):
+            s = (s or '').strip()
+            # Strip "_NN" suffix that marks alias rows
+            return _re.sub(r'_\d+$', '', s).strip()
+        with _conn.cursor() as _cur:
+            _cur.execute("""
+                SELECT onsiteid, yardi_id, property_number, entity_name, property_name, status, investor
+                FROM analytics.dim_info_property
+                WHERE property_number IS NOT NULL
+            """)
+            _onesite_to_pnum = {}
+            _yardi_to_pnum = {}
+            _pnum_to_name = {}
+            _active_pnums = set()
+            _yardi_source_pnums = set()  # BX/LivCor properties — these are Yardi regardless of which file returned them
+            for onesite, yardi, pnum, ename, pname, status, investor in _cur.fetchall():
+                if pnum is None: continue
+                p = int(pnum)
+                display = _clean_name(ename) or _clean_name(pname)
+                if display: _pnum_to_name[p] = display
+                if (status or '').strip().lower() == 'active':
+                    _active_pnums.add(p)
+                if 'livcor' in (investor or '').lower() or 'bx' == (investor or '').strip().lower() or 'blackstone' in (investor or '').lower():
+                    _yardi_source_pnums.add(p)
+                if onesite: _onesite_to_pnum[str(onesite).strip()] = p
+                if yardi:   _yardi_to_pnum[str(yardi).strip()] = p
+
+        def _resident_property_number(r):
+            if r.get('source') == 'yardi':
+                return _yardi_to_pnum.get(str(r.get('yardi_property_code','')).strip())
+            return _onesite_to_pnum.get(str(r.get('property_number','')).strip())
+
+        before_active = len(new_residents)
+        kept = []
+        for r in new_residents:
+            pnum = _resident_property_number(r)
+            if pnum is not None and pnum in _active_pnums:
+                # Use dim_info_property.entity_name (cleaned) as the canonical
+                # display name; spelling matches between dropdown and rows.
+                canonical = _pnum_to_name.get(pnum)
+                if canonical:
+                    r['property_name'] = canonical
+                # Source is determined by the property's investor:
+                # BX/LivCor -> yardi, else realpage. This overrides whatever
+                # the source loader set, since residents at BX/LivCor
+                # properties are tracked through Yardi regardless of which
+                # data file initially surfaced them.
+                r['source'] = 'yardi' if pnum in _yardi_source_pnums else 'realpage'
+                kept.append(r)
+        new_residents = kept
+        print(f'[LOOP_TIE] active-property filter: kept {len(new_residents)}/{before_active} residents')
+
+        # Master alphabetical list of all active properties for the dropdown,
+        # independent of whether they currently have new residents.
+        all_active_property_names = sorted(
+            {_pnum_to_name[p] for p in _active_pnums if p in _pnum_to_name},
+            key=lambda s: s.lower(),
+        )
+    except Exception as e:
+        print(f'[LOOP_TIE] active-property filter failed (allowing all): {e}')
 
     # Dedupe against history
     history_keys = set()
@@ -51136,6 +51248,7 @@ def move_in_gifts_page(request):
         'history_count': LoopTieHistory.objects.count(),
         'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),
         'yardi_meta': yardi_meta,
+        'all_active_properties_json': _json.dumps(all_active_property_names),
         'page_title': 'Move-In Gift Fulfillment',
     }
     return render(request, 'dashboard/move_in_gifts.html', context)
@@ -51157,7 +51270,18 @@ def move_in_gifts_send_api(request):
         return JsonResponse({'error': 'No residents to send'}, status=400)
 
     today = date.today()
-    batch_id = 'batch_' + today.strftime('%Y%m%d') + '_' + request.user.username
+    # The UI's From/To filter values define the batch's coverage period.
+    # date_to is what gets stored as batch_date so the next page-load cutoff
+    # reflects what was actually covered, not when the email was sent.
+    date_from_str = (body.get('date_from') or '').strip()
+    date_to_str   = (body.get('date_to') or '').strip()
+    def _parse_iso(s):
+        try: return datetime.strptime(s, '%Y-%m-%d').date() if s else None
+        except Exception: return None
+    range_from = _parse_iso(date_from_str)
+    range_to   = _parse_iso(date_to_str)
+    batch_date_value = range_to or today
+    batch_id = 'batch_' + batch_date_value.strftime('%Y%m%d') + '_' + request.user.username
 
     saved = 0
     for r in residents:
@@ -51179,9 +51303,9 @@ def move_in_gifts_send_api(request):
                     'phone': r.get('phone', ''),
                     'household_status': r.get('status', ''),
                     'resident_since': mid,
-                    'batch_date': today,
+                    'batch_date': batch_date_value,
                     'batch_id': batch_id,
-                    'source': 'realpage',
+                    'source': r.get('source', 'realpage'),
                 }
             )
             saved += 1
@@ -51204,9 +51328,20 @@ def move_in_gifts_send_api(request):
     try:
         from dashboard.graph_api import send_mail
         user_email = request.user.email or 'revenuemanagement@olympusproperty.com'
-        move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
-        earliest = min(move_in_dates) if move_in_dates else str(today)
-        latest = max(move_in_dates) if move_in_dates else str(today)
+        # Prefer the UI's From/To filter dates; fall back to resident move-in
+        # min/max only if the user didn't set the filter.
+        def _iso_to_us(s):
+            s = (s or '').strip()
+            if len(s) >= 10 and s[4] == '-' and s[7] == '-':
+                return s[5:7] + '/' + s[8:10] + '/' + s[0:4]
+            return s
+        if range_from and range_to:
+            earliest = _iso_to_us(range_from.isoformat())
+            latest   = _iso_to_us(range_to.isoformat())
+        else:
+            move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
+            earliest = _iso_to_us(min(move_in_dates) if move_in_dates else str(today))
+            latest   = _iso_to_us(max(move_in_dates) if move_in_dates else str(today))
         subject = 'Loop & Tie Move-In Report (' + earliest + ' - ' + latest + ')'
         body_html = '<p>Hello Chandler,</p><p>Please find the move-in report for ' + earliest + ' - ' + latest + ' attached. ' + str(len(residents)) + ' new residents.</p><p>Sent from Olympus AI by ' + (request.user.get_full_name() or request.user.username) + '.</p>'
         email_sent = send_mail(
