@@ -63,8 +63,14 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
 
     _YARDI_DIR = r'Z:\app\Loop & Tie\Yardi Uploads' if os.name == 'nt' else '/media/azure-report-storage/app/Loop & Tie/Yardi Uploads'
 
-    # Find the most recent Resident Directory file
-    dir_files = sorted(glob.glob(os.path.join(_YARDI_DIR, 'Resident_Directory_*.xlsx')), key=os.path.getmtime, reverse=True)
+    # Static filename: ResidentDirectory.xlsx (overwritten by the daily Selenium
+    # export). Falls back to legacy Resident_Directory_*.xlsx glob for backward
+    # compatibility during the transition.
+    static_dir = os.path.join(_YARDI_DIR, 'ResidentDirectory.xlsx')
+    if os.path.exists(static_dir):
+        dir_files = [static_dir]
+    else:
+        dir_files = sorted(glob.glob(os.path.join(_YARDI_DIR, 'Resident_Directory_*.xlsx')), key=os.path.getmtime, reverse=True)
     if not dir_files:
         print('[LOOP_TIE] No Yardi Resident Directory files found')
         return [], set(), {}
@@ -81,6 +87,7 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
         header_row = None
         headers = {}
         current_property = ''
+        current_property_code = ''
         cutoff = last_batch_date
 
         for i, row in enumerate(ws.iter_rows(values_only=True), start=1):
@@ -101,6 +108,7 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
             prop_match = re.match(r'^(.+?)\s*\((\d+)\)', first_val)
             if prop_match and all(v == '' for v in vals[1:5]):
                 current_property = prop_match.group(1).strip()
+                current_property_code = prop_match.group(2).strip()
                 continue
 
             # Skip "Total" rows
@@ -148,18 +156,12 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
             if 'NONRES' in unit_clean:
                 continue
 
-            # Extract Yardi property ID from the section header
-            yardi_prop_match = re.search(r'\((\d+)\)', current_property) if current_property else None
-            yardi_id = ''
-            if not yardi_prop_match:
-                # Try the original first_val
-                yardi_prop_match = re.search(r'\((\d+)\)', first_val)
-            # Use the ID from the current_property context
             prop_name_clean = re.sub(r'\s*\(\d+\)\s*$', '', current_property).strip()
 
             residents.append({
                 'property_name': prop_name_clean or current_property,
-                'property_number': code,  # Yardi tenant code as member ID
+                'property_number': code,  # Yardi tenant code (used for history dedup)
+                'yardi_property_code': current_property_code,  # numeric property code (used for transfer + SOT filter)
                 'unit': unit.strip(),
                 'member_id': code,
                 'first_name': first_name,
@@ -176,9 +178,14 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
         print(f'[LOOP_TIE] Yardi file error: {e}')
         import traceback; traceback.print_exc()
 
-    # Load transfer filter from Activity Detail
+    # Load transfer filter from Activity Detail (static filename, falls back
+    # to legacy Resident_Activity_Detail_*.xlsx glob)
     transfers = set()
-    act_files = sorted(glob.glob(os.path.join(_YARDI_DIR, 'Resident_Activity_Detail_*.xlsx')), key=os.path.getmtime, reverse=True)
+    static_act = os.path.join(_YARDI_DIR, 'ResidentActivityDetail.xlsx')
+    if os.path.exists(static_act):
+        act_files = [static_act]
+    else:
+        act_files = sorted(glob.glob(os.path.join(_YARDI_DIR, 'Resident_Activity_Detail_*.xlsx')), key=os.path.getmtime, reverse=True)
     if act_files:
         try:
             wb2 = openpyxl.load_workbook(act_files[0], read_only=True, data_only=True)
@@ -211,12 +218,12 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
     dir_mtime_dt = datetime.fromtimestamp(os.path.getmtime(yardi_file))
     meta = {
         'directory_path': os.path.basename(yardi_file),
-        'directory_mtime': dir_mtime_dt.strftime('%Y-%m-%d %H:%M'),
+        'directory_mtime': dir_mtime_dt.strftime('%m/%d/%Y %H:%M'),
         'directory_is_stale': (now - dir_mtime_dt) > timedelta(days=7),
     }
     if act_files:
         act_mtime_dt = datetime.fromtimestamp(os.path.getmtime(act_files[0]))
         meta['activity_path'] = os.path.basename(act_files[0])
-        meta['activity_mtime'] = act_mtime_dt.strftime('%Y-%m-%d %H:%M')
+        meta['activity_mtime'] = act_mtime_dt.strftime('%m/%d/%Y %H:%M')
 
     return residents, transfers, meta
