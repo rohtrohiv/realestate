@@ -48028,10 +48028,12 @@ def site_visit_compliance_matrix_api(request):
 	  property optional property_code filter
 	  rm       optional RM-name substring filter
 
-	Each role cell has aggregate status (per the "all months pass" rule) plus
-	per-month breakdown. UI renders aggregate dots; modal uses per-month detail.
+	Active-property selection uses property_utils.get_active_properties_for_periods
+	(per feedback_drillthrough_sot_active_properties memory) — handles disposed
+	Olympus properties whose SOT is_current_flag is stale.
 	"""
 	from .site_visit_cadence import compute_property_matrix_window
+	from .property_utils import get_active_properties_for_periods
 	from datetime import date as _date
 
 	allowed_numbers, _ = _get_user_property_access(request)
@@ -48044,27 +48046,42 @@ def site_visit_compliance_matrix_api(request):
 	prop_filter = request.GET.get('property')
 	rm_filter = (request.GET.get('rm') or '').strip().lower()
 
-	with connection.cursor() as cur:
-		cur.execute(
-			"""
-			SELECT property_code, community_name, regional_area_manager
-			  FROM web_ai.vw_property_source_of_truth
-			 WHERE is_current_flag = 'Y'
-			   AND type <> 'Development'
-			   AND community_name IS NOT NULL
-			 ORDER BY community_name
-			"""
-		)
-		rows = cur.fetchall()
+	# Compute month-end dates for active-property selection — a property must
+	# have been active in at least one selected month to appear in the matrix.
+	from datetime import timedelta as _td
+	period_dates = []
+	for (y, m) in months:
+		first = _date(y, m, 1)
+		last = _date(y, 12, 31) if m == 12 else _date(y, m + 1, 1) - _td(days=1)
+		period_dates.append(last)
 
-	allowed = set(allowed_numbers) if allowed_numbers is not None else None
+	aps = get_active_properties_for_periods(
+		period_dates,
+		allowed_property_numbers=list(allowed_numbers) if allowed_numbers is not None else None,
+		exclude_livcor=False,        # Olympus visits LivCor too — include them
+	)
+
+	# Pull canonical names + RM names from SOT for the active set, in one query
+	rm_by_code: dict = {}
+	if aps.codes:
+		ph = ','.join(['%s'] * len(aps.codes))
+		with connection.cursor() as cur:
+			cur.execute(
+				f"""SELECT property_code, regional_area_manager
+				    FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
+				list(aps.codes),
+			)
+			rm_by_code = {int(r[0]): (r[1] or '') for r in cur.fetchall() if r[0] is not None}
+
+	# Build name list, sorted alphabetically
+	prop_list = sorted(aps.details, key=lambda d: (d.get('name') or '').lower())
+
 	out_rows = []
-	for pc, name, rm_name in rows:
-		if pc is None:
-			continue
-		code = int(pc)
-		if allowed is not None and code not in allowed:
-			continue
+	for d in prop_list:
+		code = d['code']
+		name = d['name']
+		rm_name = rm_by_code.get(code, '')
 		if prop_filter:
 			try:
 				if code != int(prop_filter):
