@@ -239,9 +239,15 @@ class Command(BaseCommand):
             return None
 
     def _lookup_display_name(self, email: str) -> Optional[str]:
-        """Try OllyEmployee for a display name; fall back to None."""
+        """Try OllyEmployee for a display name; prefer Active employees.
+        OllyEmployee has duplicate-email rows for terminated employees (e.g.
+        tracey.lohman@... has 6 records, 5 terminated). Without the Active
+        filter, .first() picks a terminated employee's name and that wrong
+        name shows up next to the RM email in the UI.
+        """
         from dashboard.models import OllyEmployee
-        e = OllyEmployee.objects.filter(email__iexact=email).first()
+        qs = OllyEmployee.objects.filter(email__iexact=email)
+        e = qs.filter(employment_status__iexact='Active').first() or qs.first()
         if e:
             return f"{e.first_name} {e.last_name}".strip()
         return None
