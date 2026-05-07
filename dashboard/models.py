@@ -1976,7 +1976,8 @@ class SiteVisitCadenceRule(models.Model):
     A CHECK constraint at the DB level enforces exactly-one-non-null."""
     ROLE_CHOICES = [
         ('President', 'President'),
-        ('SVP_RVP', 'Senior VP / Regional VP'),
+        ('SVP', 'Senior VP'),
+        ('RVP', 'Regional VP'),
         ('RM', 'Regional Manager'),
         ('BM', 'Business Manager'),
     ]

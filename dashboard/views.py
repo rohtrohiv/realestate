@@ -47877,8 +47877,15 @@ def site_visit_create_api(request):
 def site_visit_list_api(request):
 	"""GET: Return site visits as JSON for the calendar view.
 	Tombstoned events (deleted_in_outlook=True) are excluded.
+
+	Optional filters:
+	  property_number     int
+	  regional_manager    name substring (icontains)
+	  months              comma-separated 'YYYY-MM' list (e.g., '2026-05,2026-06')
+	  limit               1..2000, default 500
 	"""
 	from .models import SiteVisit
+	from datetime import date as _date
 
 	visits = SiteVisit.objects.exclude(deleted_in_outlook=True).order_by('-visit_date')
 
@@ -47893,6 +47900,29 @@ def site_visit_list_api(request):
 	manager = request.GET.get('regional_manager')
 	if manager:
 		visits = visits.filter(regional_manager__icontains=manager)
+
+	months_raw = request.GET.get('months')
+	if months_raw:
+		# Build a Q union across each YYYY-MM window
+		from django.db.models import Q
+		q = Q()
+		for tok in months_raw.split(','):
+			tok = tok.strip()
+			if not tok or len(tok) != 7 or tok[4] != '-':
+				continue
+			try:
+				y, m = int(tok[:4]), int(tok[5:7])
+			except ValueError:
+				continue
+			win_start = _date(y, m, 1)
+			if m == 12:
+				win_end = _date(y, 12, 31)
+			else:
+				from datetime import timedelta as _td
+				win_end = _date(y, m + 1, 1) - _td(days=1)
+			q |= Q(visit_date__date__gte=win_start, visit_date__date__lte=win_end)
+		if q:
+			visits = visits.filter(q)
 
 	limit = min(int(request.GET.get('limit', 500)), 2000)
 	visits = visits[:limit]
@@ -47967,6 +47997,161 @@ def site_visit_compliance_api(request):
 			'president_red_status': c.get('president_red_status'),
 		})
 	return JsonResponse({'properties': out})
+
+
+# ── Phase 3: Compliance Matrix + Drill-down ──
+
+def _parse_months_param(raw: str) -> list:
+	"""'2026-05,2026-06' -> [(2026,5), (2026,6)]. Skips invalid tokens."""
+	out = []
+	if not raw:
+		return out
+	for tok in raw.split(','):
+		tok = tok.strip()
+		if not tok or len(tok) != 7 or tok[4] != '-':
+			continue
+		try:
+			y, m = int(tok[:4]), int(tok[5:7])
+			if 1 <= m <= 12 and 2020 <= y <= 2100:
+				out.append((y, m))
+		except ValueError:
+			continue
+	return out
+
+
+@login_required
+def site_visit_compliance_matrix_api(request):
+	"""GET: per-property × per-role × per-month status grid for the Phase 3 matrix.
+
+	Query params:
+	  months   comma-separated 'YYYY-MM' list (default = current month)
+	  property optional property_code filter
+	  rm       optional RM-name substring filter
+
+	Each role cell has aggregate status (per the "all months pass" rule) plus
+	per-month breakdown. UI renders aggregate dots; modal uses per-month detail.
+	"""
+	from .site_visit_cadence import compute_property_matrix_window
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+
+	months = _parse_months_param(request.GET.get('months', ''))
+	if not months:
+		months = [(today.year, today.month)]
+
+	prop_filter = request.GET.get('property')
+	rm_filter = (request.GET.get('rm') or '').strip().lower()
+
+	with connection.cursor() as cur:
+		cur.execute(
+			"""
+			SELECT property_code, community_name, regional_area_manager
+			  FROM web_ai.vw_property_source_of_truth
+			 WHERE is_current_flag = 'Y'
+			   AND type <> 'Development'
+			   AND community_name IS NOT NULL
+			 ORDER BY community_name
+			"""
+		)
+		rows = cur.fetchall()
+
+	allowed = set(allowed_numbers) if allowed_numbers is not None else None
+	out_rows = []
+	for pc, name, rm_name in rows:
+		if pc is None:
+			continue
+		code = int(pc)
+		if allowed is not None and code not in allowed:
+			continue
+		if prop_filter:
+			try:
+				if code != int(prop_filter):
+					continue
+			except ValueError:
+				pass
+		if rm_filter and rm_filter not in (rm_name or '').lower():
+			continue
+		try:
+			m = compute_property_matrix_window(code, months, today)
+		except Exception:
+			logger.exception('compute_property_matrix_window failed for %s', code)
+			continue
+		out_rows.append({
+			'property_code': code,
+			'property_name': (name or '').strip(),
+			'red_now': bool(m.get('red_now')),
+			'rm':  m.get('rm', {}),
+			'rvp': m.get('rvp', {}),
+			'svp': m.get('svp', {}),
+		})
+
+	return JsonResponse({
+		'months': [f"{y:04d}-{mo:02d}" for (y, mo) in months],
+		'rows': out_rows,
+	})
+
+
+@login_required
+def site_visit_drilldown_api(request):
+	"""GET: drill-down detail for one (property, role[, month]) cell.
+
+	Query params:
+	  property_code  required
+	  role           required: 'RM' | 'RVP' | 'SVP' | 'President' | 'all'
+	  months         comma-separated 'YYYY-MM' list (multi-month: all roles
+	                 across all months, with one detail per (role, month))
+
+	Returns JSON suitable for direct modal rendering.
+	"""
+	from .site_visit_cadence import compute_property_gaps
+	from datetime import date as _date
+
+	try:
+		code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	role = (request.GET.get('role') or 'all').strip()
+	months = _parse_months_param(request.GET.get('months', ''))
+	if not months:
+		t = _date.today()
+		months = [(t.year, t.month)]
+
+	roles = ['RM', 'RVP', 'SVP'] if role == 'all' else [role]
+	if not all(r in {'RM', 'RVP', 'SVP', 'President'} for r in roles):
+		return JsonResponse({'error': 'invalid role'}, status=400)
+
+	# Property header
+	with connection.cursor() as cur:
+		cur.execute(
+			"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+			   WHERE property_code = %s AND is_current_flag = 'Y' LIMIT 1""",
+			[code],
+		)
+		row = cur.fetchone()
+	property_name = (row[0] or '').strip() if row else ''
+
+	sections = []  # one per (role, month)
+	for r in roles:
+		for (y, mo) in months:
+			try:
+				detail = compute_property_gaps(code, r, y, mo)
+			except Exception:
+				logger.exception('compute_property_gaps failed (%s, %s, %s, %s)', code, r, y, mo)
+				continue
+			# Skip sections with no person assigned (avoids empty modal noise)
+			if not detail.get('person', {}).get('email'):
+				continue
+			sections.append(detail)
+
+	return JsonResponse({
+		'property_code': code,
+		'property_name': property_name,
+		'months': [f"{y:04d}-{mo:02d}" for (y, mo) in months],
+		'sections': sections,
+	})
 
 
 # ── Cadence Rules admin endpoints ──

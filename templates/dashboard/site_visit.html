@@ -118,69 +118,142 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     <select id="filterProp" onchange="applyFilters()">
       <option value="">All Communities</option>
     </select>
-    <div style="display:flex;align-items:center;gap:4px;">
-      <label style="font-size:11px;color:var(--t3);font-weight:600;">FROM</label>
-      <input type="date" id="filterFrom" onchange="applyFilters()" title="From date">
-      <label style="font-size:11px;color:var(--t3);font-weight:600;">TO</label>
-      <input type="date" id="filterTo" onchange="applyFilters()" title="To date">
+    <div id="monthsPickerWrap" style="position:relative;">
+      <button type="button" id="monthsPickerBtn" onclick="toggleMonthsPicker(event)"
+        style="padding:8px 12px;border:1px solid var(--bdr2);border-radius:var(--radius-sm);font-size:13px;background:#fff;cursor:pointer;font-family:inherit;color:var(--t1);min-width:180px;text-align:left;">
+        <span id="monthsPickerLabel">May 2026</span> <span style="float:right;color:var(--t3);">▾</span>
+      </button>
+      <div id="monthsPickerMenu" style="display:none;position:absolute;top:100%;left:0;margin-top:4px;background:#fff;border:1px solid var(--bdr);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:8px;z-index:50;min-width:200px;max-height:280px;overflow-y:auto;">
+        <div style="display:flex;gap:6px;padding:0 4px 8px;border-bottom:1px solid var(--bdr);margin-bottom:6px;">
+          <button type="button" onclick="monthsPickerSelectAll()" style="flex:1;padding:4px 8px;background:var(--bg3);border:none;border-radius:4px;cursor:pointer;font-size:11px;">All</button>
+          <button type="button" onclick="monthsPickerClear()" style="flex:1;padding:4px 8px;background:var(--bg3);border:none;border-radius:4px;cursor:pointer;font-size:11px;">Clear</button>
+          <button type="button" onclick="monthsPickerCurrent()" style="flex:1;padding:4px 8px;background:var(--bg3);border:none;border-radius:4px;cursor:pointer;font-size:11px;">Current</button>
+        </div>
+        <div id="monthsPickerOptions"></div>
+      </div>
     </div>
     <button onclick="clearFilters()" style="padding:8px 14px;background:var(--bg3);border:1px solid var(--bdr);border-radius:var(--radius-sm);cursor:pointer;font-size:12px;color:var(--t2)">Clear</button>
   </div>
 
-  <!-- Calendar -->
-  <div class="sv-cal">
-    <div class="sv-cal-header">
-      <div class="sv-cal-nav"><button onclick="calNav(-1)">&larr;</button></div>
-      <h3 id="calTitle">March 2026</h3>
-      <div class="sv-cal-nav"><button onclick="calNav(1)">&rarr;</button></div>
+  <!-- Cadence Compliance Matrix (Phase 3 primary view) -->
+  <div class="sv-table-wrap" id="svComplianceMatrixWrap">
+    <div class="sv-table-header" style="display:flex;align-items:center;gap:10px;">
+      <h3>Property Cadence Compliance</h3>
+      <span style="font-size:11px;color:var(--t3);" id="matrixSubtitle">May 2026</span>
+      <span class="sv-table-count" id="matrixCount" style="margin-left:auto;">…</span>
     </div>
-    <div class="sv-cal-grid" id="calGrid"></div>
-  </div>
-
-  <!-- Table -->
-  <div class="sv-table-wrap">
-    <div class="sv-table-header">
-      <h3>Site Visit Schedule</h3>
-      <span class="sv-table-count" id="visitCount">0 visits</span>
-    </div>
-    <table class="sv-tbl">
+    <table class="sv-tbl" id="svComplianceMatrix">
       <thead>
         <tr>
-          <th>Date</th>
-          <th>Community #</th>
-          <th>Community Name</th>
-          <th>Regional Manager</th>
+          <th class="sv-sort" data-key="property" onclick="matrixSort('property')" style="cursor:pointer;">Property <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="rm" onclick="matrixSort('rm')" style="cursor:pointer;">Regional Manager <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="rvp" onclick="matrixSort('rvp')" style="cursor:pointer;">RVP <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="svp" onclick="matrixSort('svp')" style="cursor:pointer;">SVP <span class="sv-sort-arrow"></span></th>
         </tr>
       </thead>
-      <tbody id="visitTableBody">
-        <tr><td colspan="4" class="sv-no-data">Loading...</td></tr>
+      <tbody id="matrixTableBody">
+        <tr><td colspan="4" class="sv-no-data">Loading…</td></tr>
       </tbody>
     </table>
+    <div style="padding:10px 20px;font-size:11px;color:var(--t3);border-top:1px solid var(--bdr);">
+      🟢 on track  ·  🟡 drifting  ·  🔴 behind  ·  — no one assigned. Click a dot to see what's missing. Click a property name to drill into all roles.
+    </div>
   </div>
 
-  <!-- Property List with Last Visited -->
-  <div style="margin-top:24px;" class="sv-table-wrap">
-    <div class="sv-table-header">
-      <h3>All Communities</h3>
-      <span class="sv-table-count" id="propCount">0 communities</span>
+  <!-- Calendar (collapsed by default) -->
+  <details style="margin-top:24px;">
+    <summary style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;">
+      Calendar View
+    </summary>
+    <div class="sv-cal" style="margin-top:8px;">
+      <div class="sv-cal-header">
+        <div class="sv-cal-nav"><button onclick="calNav(-1)">&larr;</button></div>
+        <h3 id="calTitle">March 2026</h3>
+        <div class="sv-cal-nav"><button onclick="calNav(1)">&rarr;</button></div>
+      </div>
+      <div class="sv-cal-grid" id="calGrid"></div>
     </div>
-    <table class="sv-tbl">
-      <thead>
-        <tr>
-          <th title="Cadence status: green = on cadence, yellow = drifting, red = behind">RM</th>
-          <th>Community #</th>
-          <th>Community Name</th>
-          <th>Last Visited</th>
-          <th>Last Visited By</th>
-          <th>Total Visits</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody id="propTableBody">
-        <tr><td colspan="7" class="sv-no-data">Loading...</td></tr>
-      </tbody>
-    </table>
-  </div>
+  </details>
+
+  <!-- Site Visit Schedule (collapsed) -->
+  <details style="margin-top:12px;">
+    <summary style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;">
+      Site Visit Schedule
+    </summary>
+    <div class="sv-table-wrap" style="margin-top:8px;">
+      <div class="sv-table-header">
+        <span class="sv-table-count" id="visitCount">0 visits</span>
+      </div>
+      <table class="sv-tbl">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Community #</th>
+            <th>Community Name</th>
+            <th>Regional Manager</th>
+          </tr>
+        </thead>
+        <tbody id="visitTableBody">
+          <tr><td colspan="4" class="sv-no-data">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <!-- Visits in Selected Window (Phase 3) -->
+  <details style="margin-top:12px;">
+    <summary style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;">
+      Visits in Selected Window
+    </summary>
+    <div class="sv-table-wrap" style="margin-top:8px;">
+      <div class="sv-table-header">
+        <span style="font-size:11px;color:var(--t3);">Filtered by months / RM / community above</span>
+        <span class="sv-table-count" id="windowVisitCount">0 visits</span>
+      </div>
+      <table class="sv-tbl">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Community #</th>
+            <th>Community Name</th>
+            <th>Visited By</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody id="windowVisitsBody">
+          <tr><td colspan="5" class="sv-no-data">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <!-- All Communities (collapsed) -->
+  <details style="margin-top:12px;">
+    <summary style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;">
+      All Communities (legacy view)
+    </summary>
+    <div class="sv-table-wrap" style="margin-top:8px;">
+      <div class="sv-table-header">
+        <span class="sv-table-count" id="propCount">0 communities</span>
+      </div>
+      <table class="sv-tbl">
+        <thead>
+          <tr>
+            <th title="Cadence status: green = on cadence, yellow = drifting, red = behind">RM</th>
+            <th>Community #</th>
+            <th>Community Name</th>
+            <th>Last Visited</th>
+            <th>Last Visited By</th>
+            <th>Total Visits</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="propTableBody">
+          <tr><td colspan="7" class="sv-no-data">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
   </div><!-- /svDashboardPane -->
 
   {% if is_site_visit_admin %}
@@ -272,6 +345,20 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       </div>
     </div>
   </div>
+
+  <!-- Phase 3 Compliance Drill-down Modal -->
+  <div id="complianceDrillModal" style="position:fixed;z-index:1300;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:14px;width:920px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 24px 80px rgba(0,0,0,.35);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+        <div>
+          <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Cadence Compliance</div>
+          <h3 id="cdrillTitle" style="margin:4px 0 0;font-size:18px;color:#1D1B18;"></h3>
+        </div>
+        <button onclick="document.getElementById('complianceDrillModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+      </div>
+      <div id="cdrillBody" style="padding:18px 24px;"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -279,6 +366,10 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   let visits = [];
   let filteredVisits = [];
   let complianceByCode = {};   // property_code -> compliance dict from /api/site-visit/compliance/
+  let matrixRows = [];          // compliance matrix rows
+  let selectedMonths = [];      // ['2026-05', '2026-06']
+  let matrixSortKey = 'property';
+  let matrixSortDir = 'asc';
   let calYear, calMonth;
   const now = new Date();
   calYear = now.getFullYear();
@@ -336,36 +427,20 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   window.applyFilters = function() {
     const rm = document.getElementById('filterRM').value;
     const prop = document.getElementById('filterProp').value;
-    const fromDate = document.getElementById('filterFrom').value;
-    const toDate = document.getElementById('filterTo').value;
-
-    // Sync calendar to from date
-    if (fromDate) {
-      const parts = fromDate.split('-');
-      calYear = parseInt(parts[0]);
-      calMonth = parseInt(parts[1]) - 1;
-    }
 
     filteredVisits = visits.filter(v => {
       if (rm && v.regional_manager !== rm) return false;
       if (prop && String(v.property_number) !== prop) return false;
-      const vd = v.visit_date ? v.visit_date.slice(0, 10) : '';
-      if (fromDate && vd && vd < fromDate) return false;
-      if (toDate && vd && vd > toDate) return false;
       return true;
     });
 
-    // Collapse calendar when property + date range are both selected
-    const calEl = document.querySelector('.sv-cal');
-    if (prop && (fromDate || toDate)) {
-      calEl.style.display = 'none';
-    } else {
-      calEl.style.display = '';
-      renderCalendar();
-    }
-
+    renderCalendar();
     renderTable();
     updateStats();
+
+    // Phase 3: filter changes also drive the matrix + window-visits table
+    if (typeof loadComplianceMatrix === 'function') loadComplianceMatrix();
+    if (typeof loadWindowVisits === 'function') loadWindowVisits();
   };
 
   function updateStats() {
@@ -408,25 +483,11 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const dm = document.getElementById('statDaysMonth'); if (dm) dm.textContent = daysMonthSet.size;
     const dy = document.getElementById('statDaysYTD'); if (dy) dy.textContent = daysYTDSet.size;
 
-    // Update labels based on context
-    const fromDate = document.getElementById('filterFrom').value;
-    const toDate = document.getElementById('filterTo').value;
-    const statMonthLabel = document.querySelector('#statMonth + div');
-    const statPropsLabel = document.querySelector('#statProps + div');
-    if (fromDate || toDate) {
-      statMonthLabel.textContent = 'in date range';
-      statPropsLabel.textContent = 'communities in range';
-    } else {
-      statMonthLabel.textContent = 'site visits';
-      statPropsLabel.textContent = 'visited this month';
-    }
   }
 
   window.clearFilters = function() {
     document.getElementById('filterRM').value = '';
     document.getElementById('filterProp').value = '';
-    document.getElementById('filterFrom').value = '';
-    document.getElementById('filterTo').value = '';
     applyFilters();
   };
 
@@ -998,6 +1059,322 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       if (badge && n) { badge.textContent = n; badge.style.display = 'inline-block'; }
     })
     .catch(() => {});
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Phase 3: Multi-month picker + Compliance Matrix + Drill Modal
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const DATA_START_YEAR = 2026, DATA_START_MONTH = 3;  // March 2026
+
+  function initMonthsPicker() {
+    // Default = current month
+    const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+    selectedMonths = [ym];
+
+    // Build the options: data-start through current+3 months
+    const opts = document.getElementById('monthsPickerOptions');
+    if (!opts) return;
+    const out = [];
+    let y = DATA_START_YEAR, m = DATA_START_MONTH;
+    const endY = now.getFullYear(), endM = now.getMonth() + 1 + 3;
+    while (y < endY || (y === endY && m <= endM)) {
+      const key = `${y}-${String(m).padStart(2,'0')}`;
+      const label = `${MONTH_NAMES[m-1]} ${y}`;
+      out.push(`<label style="display:flex;align-items:center;padding:5px 8px;cursor:pointer;font-size:13px;border-radius:4px;" onmouseover="this.style.background='var(--bg2)'" onmouseout="this.style.background='transparent'">
+        <input type="checkbox" value="${key}" ${selectedMonths.includes(key)?'checked':''} onchange="onMonthCheckChange(event)" style="margin-right:8px;">${label}
+      </label>`);
+      m++;
+      if (m > 12) { m = 1; y++; }
+      if (y > endY + 1) break;
+    }
+    // Reverse so newest months appear at top
+    opts.innerHTML = out.reverse().join('');
+    updateMonthsPickerLabel();
+  }
+
+  function updateMonthsPickerLabel() {
+    const lbl = document.getElementById('monthsPickerLabel');
+    if (!lbl) return;
+    if (selectedMonths.length === 0) { lbl.textContent = 'No months'; return; }
+    if (selectedMonths.length === 1) {
+      const [y, m] = selectedMonths[0].split('-').map(s => parseInt(s,10));
+      lbl.textContent = `${MONTH_NAMES[m-1]} ${y}`;
+    } else {
+      lbl.textContent = `${selectedMonths.length} months selected`;
+    }
+  }
+
+  window.toggleMonthsPicker = function(ev) {
+    ev.stopPropagation();
+    const menu = document.getElementById('monthsPickerMenu');
+    menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+  };
+  document.addEventListener('click', function(ev) {
+    const wrap = document.getElementById('monthsPickerWrap');
+    if (wrap && !wrap.contains(ev.target)) {
+      const menu = document.getElementById('monthsPickerMenu');
+      if (menu) menu.style.display = 'none';
+    }
+  });
+
+  window.onMonthCheckChange = function(ev) {
+    const checked = ev.target.checked;
+    const val = ev.target.value;
+    if (checked && !selectedMonths.includes(val)) selectedMonths.push(val);
+    if (!checked) selectedMonths = selectedMonths.filter(x => x !== val);
+    selectedMonths.sort();
+    updateMonthsPickerLabel();
+    onSelectionChanged();
+  };
+
+  window.monthsPickerSelectAll = function() {
+    selectedMonths = [];
+    document.querySelectorAll('#monthsPickerOptions input[type=checkbox]').forEach(cb => {
+      cb.checked = true;
+      selectedMonths.push(cb.value);
+    });
+    selectedMonths.sort();
+    updateMonthsPickerLabel();
+    onSelectionChanged();
+  };
+  window.monthsPickerClear = function() {
+    selectedMonths = [];
+    document.querySelectorAll('#monthsPickerOptions input[type=checkbox]').forEach(cb => cb.checked = false);
+    updateMonthsPickerLabel();
+    onSelectionChanged();
+  };
+  window.monthsPickerCurrent = function() {
+    const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+    selectedMonths = [ym];
+    document.querySelectorAll('#monthsPickerOptions input[type=checkbox]').forEach(cb => {
+      cb.checked = (cb.value === ym);
+    });
+    updateMonthsPickerLabel();
+    onSelectionChanged();
+  };
+
+  function onSelectionChanged() {
+    loadComplianceMatrix();
+    loadWindowVisits();
+    // Existing rendering for legacy sections
+    if (typeof window.applyFilters === 'function') applyFilters();
+  }
+
+  // ── Compliance Matrix ──────────────────────────────────────────────────
+
+  function loadComplianceMatrix() {
+    const params = new URLSearchParams();
+    if (selectedMonths.length) params.set('months', selectedMonths.join(','));
+    const rm = document.getElementById('filterRM').value;
+    const prop = document.getElementById('filterProp').value;
+    if (rm) params.set('rm', rm);
+    if (prop) params.set('property', prop);
+    fetch('/api/site-visit/compliance-matrix/?' + params.toString(), {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        matrixRows = data.rows || [];
+        document.getElementById('matrixSubtitle').textContent =
+          (data.months || []).map(ym => {
+            const [y, m] = ym.split('-').map(s => parseInt(s,10));
+            return `${MONTH_NAMES[m-1]} ${y}`;
+          }).join(' · ');
+        renderMatrix();
+      })
+      .catch(e => {
+        document.getElementById('matrixTableBody').innerHTML =
+          `<tr><td colspan="4" class="sv-no-data">Failed to load matrix: ${e}</td></tr>`;
+      });
+  }
+
+  function dotSpan(status, label) {
+    const colors = { green: '#4F9D69', yellow: '#D4A24C', red: '#C16464' };
+    if (!status) return '<span style="color:var(--t3);">—</span>';
+    const c = colors[status] || '#D9D5CC';
+    return `<span style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" title="${label||status}">
+      <span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${c};border:1px solid rgba(0,0,0,0.06);"></span>
+      <span style="font-size:13px;">${label||''}</span>
+    </span>`;
+  }
+
+  function renderMatrix() {
+    const tbody = document.getElementById('matrixTableBody');
+    document.getElementById('matrixCount').textContent =
+      `${matrixRows.length} propert${matrixRows.length === 1 ? 'y' : 'ies'}`;
+
+    if (!matrixRows.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">No properties match the current filters</td></tr>';
+      return;
+    }
+
+    const rowsCopy = [...matrixRows];
+    rowsCopy.sort((a, b) => {
+      let av, bv;
+      if (matrixSortKey === 'property') {
+        av = (a.property_name || '').toLowerCase();
+        bv = (b.property_name || '').toLowerCase();
+      } else {
+        const k = matrixSortKey;
+        const orderRank = { red: 0, yellow: 1, green: 2, null: 3, undefined: 3 };
+        av = orderRank[(a[k] || {}).aggregate];
+        bv = orderRank[(b[k] || {}).aggregate];
+      }
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return matrixSortDir === 'asc' ? cmp : -cmp;
+    });
+
+    tbody.innerHTML = rowsCopy.map(r => {
+      const rmName = (r.rm && r.rm.name) || '<span style="color:var(--t3);">unassigned</span>';
+      const rvpName = (r.rvp && r.rvp.name) || '';
+      const svpName = (r.svp && r.svp.name) || '';
+      const redBadge = r.red_now
+        ? '<span title="Red Property" style="margin-left:6px;background:#FEE2E2;color:#B91C1C;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;vertical-align:middle;">RED</span>'
+        : '';
+      function cell(roleKey, label) {
+        const cellData = r[roleKey] || {};
+        const status = cellData.aggregate;
+        const personName = cellData.name || '';
+        if (!personName) return '<td><span style="color:var(--t3);">—</span></td>';
+        const onclick = `onclick="openComplianceDrill(${r.property_code}, '${roleKey.toUpperCase()}', '${(personName||'').replace(/'/g, "\\'")}')"`;
+        return `<td style="cursor:pointer;" ${onclick}>${dotSpan(status, personName)}</td>`;
+      }
+      return `<tr>
+        <td style="cursor:pointer;font-weight:600;color:var(--t1);" onclick="openComplianceDrill(${r.property_code}, 'all', '${(r.property_name||'').replace(/'/g, "\\'")}')">${r.property_name} (#${r.property_code})${redBadge}</td>
+        ${cell('rm', rmName)}
+        ${cell('rvp', rvpName)}
+        ${cell('svp', svpName)}
+      </tr>`;
+    }).join('');
+
+    // Update sort arrows
+    document.querySelectorAll('#svComplianceMatrix th.sv-sort').forEach(th => {
+      const arrow = th.querySelector('.sv-sort-arrow');
+      if (!arrow) return;
+      if (th.dataset.key === matrixSortKey) {
+        arrow.textContent = matrixSortDir === 'asc' ? ' ▲' : ' ▼';
+      } else {
+        arrow.textContent = '';
+      }
+    });
+  }
+
+  window.matrixSort = function(key) {
+    if (matrixSortKey === key) {
+      matrixSortDir = matrixSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      matrixSortKey = key;
+      matrixSortDir = 'asc';
+    }
+    renderMatrix();
+  };
+
+  // ── Compliance Drill Modal ─────────────────────────────────────────────
+
+  window.openComplianceDrill = function(propertyCode, role, label) {
+    const params = new URLSearchParams();
+    params.set('property_code', propertyCode);
+    params.set('role', role);
+    if (selectedMonths.length) params.set('months', selectedMonths.join(','));
+    document.getElementById('cdrillTitle').textContent = `Loading ${label}…`;
+    document.getElementById('cdrillBody').innerHTML = '<div class="sv-no-data">Loading…</div>';
+    document.getElementById('complianceDrillModal').style.display = 'flex';
+
+    fetch('/api/site-visit/drilldown/?' + params.toString(), {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => renderDrillModal(data))
+      .catch(e => {
+        document.getElementById('cdrillBody').innerHTML =
+          `<div class="sv-no-data">Failed to load: ${e}</div>`;
+      });
+  };
+
+  function renderDrillModal(data) {
+    document.getElementById('cdrillTitle').textContent =
+      `${data.property_name} (#${data.property_code})`;
+    if (!data.sections || !data.sections.length) {
+      document.getElementById('cdrillBody').innerHTML =
+        '<div class="sv-no-data">No assigned roles for this property in the selected period.</div>';
+      return;
+    }
+
+    const colors = { green: '#4F9D69', yellow: '#D4A24C', red: '#C16464' };
+    const sectionsHtml = data.sections.map(s => {
+      const color = colors[s.status_color] || '#888';
+      const counts = s.counts || {};
+      const rule = s.rule || {};
+      const summaryParagraph = rule.expectation
+        ? `${rule.expectation} rule expects ${rule.expected_count} visit${rule.expected_count===1?'':'s'} in ${s.month_label}. ${counts.actual} completed, ${counts.scheduled} scheduled.${counts.missing > 0 ? ' Missing: ' + counts.missing + ' visit' + (counts.missing===1?'':'s') + '.' : ''}`
+        : 'No cadence rule defined for this role.';
+      const bullets = (s.missing_slots || []).map(b => `<li>${b}</li>`).join('');
+      const visits = (s.visit_dates || []).map(d => {
+        const parts = d.split('-');
+        return `<tr><td>${parts[1]}/${parts[2]}/${parts[0]}</td></tr>`;
+      }).join('') || '<tr><td class="sv-no-data" style="text-align:left;padding:10px 16px;">No visits this period</td></tr>';
+
+      return `
+        <div style="margin-bottom:24px;padding-bottom:18px;border-bottom:1px solid var(--bdr);">
+          <div style="display:flex;align-items:baseline;gap:12px;margin-bottom:6px;">
+            <strong style="font-size:16px;color:var(--t1);">${(s.person && s.person.name) || ''}</strong>
+            <span style="font-size:12px;color:var(--t3);">${(s.person && s.person.role) || ''}</span>
+            <span style="font-weight:700;font-size:12px;color:${color};margin-left:auto;">${s.status_word || ''}</span>
+            <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${color};"></span>
+          </div>
+          <div style="font-size:14px;color:var(--t1);margin-bottom:10px;line-height:1.4;">${summaryParagraph}</div>
+          ${bullets ? `<ul style="margin:0 0 12px 20px;padding:0;font-size:12px;color:var(--t2);">${bullets}</ul>` : ''}
+          <table class="sv-tbl" style="margin-top:8px;">
+            <thead><tr><th>Visit Date</th></tr></thead>
+            <tbody>${visits}</tbody>
+          </table>
+        </div>
+      `;
+    }).join('');
+
+    document.getElementById('cdrillBody').innerHTML = sectionsHtml;
+  }
+
+  // ── Visits in Selected Window table ────────────────────────────────────
+
+  function loadWindowVisits() {
+    const params = new URLSearchParams();
+    if (selectedMonths.length) params.set('months', selectedMonths.join(','));
+    const rm = document.getElementById('filterRM').value;
+    const prop = document.getElementById('filterProp').value;
+    if (rm) params.set('regional_manager', rm);
+    if (prop) params.set('property_number', prop);
+    params.set('limit', '500');
+    fetch('/api/site-visit/list/?' + params.toString(), {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const rows = data.visits || [];
+        document.getElementById('windowVisitCount').textContent =
+          `${rows.length} visit${rows.length === 1 ? '' : 's'}`;
+        const tbody = document.getElementById('windowVisitsBody');
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="sv-no-data">No visits match the selected filters</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(v => {
+          const p = (v.visit_date || '').slice(0,10).split('-');
+          const date = p.length === 3 ? `${p[1]}/${p[2]}/${p[0]}` : '—';
+          return `<tr>
+            <td>${date}</td>
+            <td style="font-weight:600;color:var(--t2)">${v.property_number || '—'}</td>
+            <td>${v.property_name || '—'}</td>
+            <td>${v.regional_manager || '—'}</td>
+            <td style="font-size:11px;color:var(--t3);">${v.source || ''}</td>
+          </tr>`;
+        }).join('');
+      })
+      .catch(e => {
+        document.getElementById('windowVisitsBody').innerHTML =
+          `<tr><td colspan="5" class="sv-no-data">Failed to load: ${e}</td></tr>`;
+      });
+  }
+
+  // ── Init ──
+  initMonthsPicker();
+  loadComplianceMatrix();
+  loadWindowVisits();
 
 })();
 </script>
