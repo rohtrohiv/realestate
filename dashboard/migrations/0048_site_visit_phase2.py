@@ -239,7 +239,7 @@ class Migration(migrations.Migration):
               web_ai.site_visit_alias,
               web_ai.site_visit_unmatched,
               web_ai.site_visit_sync_state
-            TO olympus_developer;
+            TO developers;
             """,
             reverse_sql=r"""
             ALTER TABLE web_ai.site_visit_cadence_rule
