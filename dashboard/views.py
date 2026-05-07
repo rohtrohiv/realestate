@@ -47737,24 +47737,18 @@ def site_visit_app(request):
 
 
 def _is_site_visit_admin(request) -> bool:
-	"""True if the user can edit cadence rules / red list / aliases.
-	Group: 'site_visit_admins' (created in Azure AD by Quinton at launch).
-	'spdeveloper' is also granted for break-glass access by Theresa pre-launch.
-	Uses _get_user_group_slugs() so Azure UUIDs resolve to friendly slugs
-	(otherwise direct user.groups returns raw UUIDs and never matches).
+	"""Per Theresa 2026-05-07: anyone with page access can edit admin tabs.
+	Page-level access is enforced by AccessControlMiddleware + GroupAccessPolicy
+	(see /access-management/), so we trust that gate and don't add a second one.
 	"""
-	try:
-		slugs = _get_user_group_slugs(request)
-	except Exception:
-		slugs = set()
-	return bool(slugs & {'site_visit_admins', 'spdeveloper'})
+	return bool(request.user and request.user.is_authenticated)
 
 
 def _require_site_visit_admin(request):
 	"""Returns None on success, JsonResponse(403) on failure."""
 	if _is_site_visit_admin(request):
 		return None
-	return JsonResponse({'error': 'site_visit_admins group required'}, status=403)
+	return JsonResponse({'error': 'authentication required'}, status=403)
 
 
 @csrf_exempt
