@@ -51689,47 +51689,66 @@ def concessions_dashboard(request):
 	# the projection horizon.
 	trend_total = sum(trend_values)
 
-	# ── Historical concession actuals (trailing 24 months) ─────────────────
-	# Source: web_ai.private_rental_income_property — GL booking of concession
-	# dollars actually applied each month. This is the FLOW counterpart to the
-	# current STOCK in concession_by_unit and tells us whether the portfolio is
-	# bleeding more or less concession now than a year ago.
-	# concession_actual is stored as a negative number (revenue offset); ABS
-	# normalizes it to positive dollars-given-up. RLS column is asset_name.
-	hist_rls = ''
-	hist_params: list = []
-	if rls_active and allowed_names:
-		hist_rls = ' AND asset_name = ANY(%s)'
-		hist_params = [list(allowed_names)]
+	# ── Historical concession actuals + budget (trailing 24 months) ────────
+	# Source: web_ai.income_statement_actual + web_ai.budget_line_item, scoped
+	# to the same property universe as concession_by_unit (Olympus-managed
+	# non-Livcor) so the history chart matches the rest of the page.
+	# Filter to "Rent Concession - *" account_names — these are the lines the
+	# unit ledger covers. Parking/storage/garage concessions are excluded.
+	# Amounts are stored as negatives (revenue offset); ABS normalizes them.
 	hist_labels: list = []
 	hist_actual: list = []
 	hist_budget: list = []
 	hist_ttm_actual = 0.0
 	hist_ttm_prior = 0.0
+	# RLS for ISA / budget_line_item — both use property_name like the unit
+	# ledger, so the existing rls_clause/rls_params can be reused directly.
 	try:
 		with connection.cursor() as cur:
 			cur.execute(f"""
-				SELECT period,
-				       COALESCE(SUM(ABS(concession_actual)), 0) AS actual,
-				       COALESCE(SUM(ABS(concession_budget)), 0) AS budget
-				FROM web_ai.private_rental_income_property
-				WHERE period IS NOT NULL
-				  AND concession_actual IS NOT NULL
-				  {hist_rls}
-				GROUP BY period
-				ORDER BY period DESC
-				LIMIT 24
-			""", hist_params)
+				WITH scope AS (
+					SELECT DISTINCT property_name
+					FROM web_ai.concession_by_unit
+					WHERE is_current = true {rls_clause}
+				),
+				months AS (
+					SELECT DISTINCT year, month
+					FROM web_ai.income_statement_actual
+					WHERE LOWER(account_name) LIKE 'rent concession%%'
+					ORDER BY year DESC, month DESC
+					LIMIT 24
+				),
+				actuals AS (
+					SELECT i.year, i.month, SUM(ABS(i.amount)) AS amt
+					FROM web_ai.income_statement_actual i
+					JOIN scope s ON LOWER(TRIM(i.property_name)) = LOWER(TRIM(s.property_name))
+					JOIN months m ON i.year = m.year AND i.month = m.month
+					WHERE LOWER(i.account_name) LIKE 'rent concession%%'
+					GROUP BY i.year, i.month
+				),
+				budgets AS (
+					SELECT b.year, b.month, SUM(ABS(b.amount)) AS amt
+					FROM web_ai.budget_line_item b
+					JOIN scope s ON LOWER(TRIM(b.property_name)) = LOWER(TRIM(s.property_name))
+					JOIN months m ON b.year = m.year AND b.month = m.month
+					WHERE LOWER(b.account_name) LIKE 'rent concession%%'
+					GROUP BY b.year, b.month
+				)
+				SELECT m.year, m.month,
+				       COALESCE(a.amt, 0) AS actual,
+				       COALESCE(b.amt, 0) AS budget
+				FROM months m
+				LEFT JOIN actuals a ON a.year = m.year AND a.month = m.month
+				LEFT JOIN budgets b ON b.year = m.year AND b.month = m.month
+				ORDER BY m.year, m.month
+			""", rls_params)
 			hist_rows = list(cur.fetchall())
-		hist_rows.reverse()  # oldest → newest
+		import calendar as _cal_h
 		for r in hist_rows:
-			try:
-				lbl = r[0].strftime('%b %y') if hasattr(r[0], 'strftime') else str(r[0])
-			except Exception:
-				lbl = str(r[0])
+			lbl = f"{_cal_h.month_abbr[int(r[1])]} {int(r[0]) % 100:02d}"
 			hist_labels.append(lbl)
-			hist_actual.append(float(r[1] or 0))
-			hist_budget.append(float(r[2] or 0))
+			hist_actual.append(float(r[2] or 0))
+			hist_budget.append(float(r[3] or 0))
 		if len(hist_actual) >= 12:
 			hist_ttm_actual = sum(hist_actual[-12:])
 		if len(hist_actual) >= 24:
@@ -51739,6 +51758,170 @@ def concessions_dashboard(request):
 	hist_ttm_change_pct = (
 		((hist_ttm_actual - hist_ttm_prior) / hist_ttm_prior * 100.0)
 		if hist_ttm_prior else 0.0
+	)
+
+	# ── Current-month tie banner: GL MTD vs unit-ledger projection ─────────
+	# Two parallel cohorts — Resident concessions tie to GL "Rent Concession"
+	# lines; Employee leases tie to "Service Units / Employee" + "Courtesy
+	# Officer Units". Both are fetched in one round trip per cohort.
+	from datetime import date as _date_tie
+	_today_tie = _date_tie.today()
+	_cur_y, _cur_m = _today_tie.year, _today_tie.month
+
+	# GL-account filter expressions used throughout the tie/recon code.
+	GL_RES_LIKE = "rent concession%"
+	# Employee mapping: service-units & courtesy-officer GL lines collectively
+	# represent the cohort the unit ledger flags via conc_end_date >= 2099.
+	GL_EMP_PRED = "(i.account_name ILIKE '%%service%%employee%%' OR i.account_name ILIKE '%%courtesy%%')"
+	GL_EMP_PRED_NOPREFIX = "(account_name ILIKE '%%service%%employee%%' OR account_name ILIKE '%%courtesy%%')"
+
+	def _fetch_tie(account_pred: str, params_extra: list):
+		"""Fetch trailing GL months (current MTD + closed prior). Returns a tuple
+		(current_mtd, closed_y, closed_m, closed_total, closed_label)."""
+		mtd = 0.0
+		c_y = c_m = None
+		c_total = 0.0
+		c_label = ''
+		try:
+			with connection.cursor() as cur:
+				cur.execute(f"""
+					WITH scope AS (
+						SELECT DISTINCT property_name
+						FROM web_ai.concession_by_unit
+						WHERE is_current = true {rls_clause}
+					)
+					SELECT i.year, i.month, COALESCE(SUM(ABS(i.amount)), 0)
+					FROM web_ai.income_statement_actual i
+					JOIN scope s ON LOWER(TRIM(i.property_name)) = LOWER(TRIM(s.property_name))
+					WHERE {account_pred}
+					  AND ((i.year = %s AND i.month = %s)
+					       OR (i.year * 100 + i.month) < (%s * 100 + %s))
+					GROUP BY i.year, i.month
+					ORDER BY i.year DESC, i.month DESC
+					LIMIT 6
+				""", rls_params + params_extra + [_cur_y, _cur_m, _cur_y, _cur_m])
+				rows = list(cur.fetchall())
+			import calendar as _cal_tie
+			for ry, rm, amt in rows:
+				if int(ry) == _cur_y and int(rm) == _cur_m:
+					mtd = float(amt or 0)
+				elif c_y is None:
+					c_y, c_m = int(ry), int(rm)
+					c_total = float(amt or 0)
+					c_label = f"{_cal_tie.month_name[c_m]} {c_y}"
+		except Exception as _tie_e:
+			print(f'concessions: tie query failed: {_tie_e}')
+		return mtd, c_y, c_m, c_total, c_label
+
+	# Resident cohort
+	gl_current_mtd, gl_closed_y, gl_closed_m, gl_closed_total, gl_closed_period_label = (
+		_fetch_tie("LOWER(i.account_name) LIKE %s", [GL_RES_LIKE])
+	)
+	# Employee cohort (Service Units / Employee + Courtesy Officer Units)
+	gl_current_mtd_emp, gl_closed_y_emp, gl_closed_m_emp, gl_closed_total_emp, gl_closed_period_label_emp = (
+		_fetch_tie(GL_EMP_PRED, [])
+	)
+
+	# Days-into-month context for the MTD-vs-projection narrative
+	import calendar as _cal_dim
+	_days_in_cur_month = _cal_dim.monthrange(_cur_y, _cur_m)[1]
+	tie_day_of_month = _today_tie.day
+	tie_pct_of_month = (tie_day_of_month / _days_in_cur_month * 100.0) if _days_in_cur_month else 0.0
+
+	def _pace(mtd: float) -> float:
+		return mtd / (tie_day_of_month / _days_in_cur_month) if mtd and tie_day_of_month else 0.0
+
+	gl_pace_projection      = _pace(gl_current_mtd)
+	gl_pace_projection_emp  = _pace(gl_current_mtd_emp)
+	tie_current_month_label = f"{_cal_dim.month_name[_cur_m]} {_cur_y}"
+
+	# ── Per-property reconciliation: latest closed GL month vs unit-ledger ─
+	# Built for both cohorts:
+	#   Resident → ledger filter `RES_EXPR`, GL "Rent Concession - *" lines.
+	#   Employee → ledger filter `EMP_EXPR`, GL "Service Units / Employee" +
+	#              "Courtesy Officer Units" lines.
+	# Honest caveat: the unit ledger is "now"; GL is the closed prior month.
+	# Per-property variance flags properties whose concession composition
+	# shifted between GL close and now (new lease-up, burn-off, or GL anomaly).
+	def _build_recon(ledger_where: str, gl_account_pred: str, gl_params_extra: list,
+	                 closed_y, closed_m):
+		rows_out: list = []
+		if closed_y is None or closed_m is None:
+			return rows_out
+		try:
+			with connection.cursor() as cur:
+				cur.execute(f"""
+					WITH ledger AS (
+						SELECT property_name,
+						       COUNT(*) AS units_active,
+						       COALESCE(SUM(current_month_conc), 0) AS ledger_amt
+						FROM web_ai.concession_by_unit
+						{ledger_where}
+						GROUP BY property_name
+					), gl AS (
+						SELECT property_name,
+						       COALESCE(SUM(ABS(amount)), 0) AS gl_amt
+						FROM web_ai.income_statement_actual
+						WHERE {gl_account_pred}
+						  AND year = %s AND month = %s
+						GROUP BY property_name
+					)
+					SELECT COALESCE(l.property_name, g.property_name) AS prop,
+					       COALESCE(l.units_active, 0)               AS units_active,
+					       COALESCE(l.ledger_amt, 0)                 AS ledger_amt,
+					       COALESCE(g.gl_amt, 0)                     AS gl_amt
+					FROM ledger l
+					FULL OUTER JOIN gl g
+					  ON LOWER(TRIM(g.property_name)) = LOWER(TRIM(l.property_name))
+					WHERE COALESCE(l.property_name, g.property_name) IS NOT NULL
+					ORDER BY ABS(COALESCE(l.ledger_amt, 0) - COALESCE(g.gl_amt, 0)) DESC
+				""", rls_params + gl_params_extra + [closed_y, closed_m])
+				for r in cur.fetchall():
+					ledger_amt = float(r[2] or 0)
+					gl_amt     = float(r[3] or 0)
+					variance   = ledger_amt - gl_amt
+					base       = max(gl_amt, 1.0)
+					rows_out.append({
+						'property':     r[0] or '',
+						'units_active': int(r[1] or 0),
+						'ledger':       ledger_amt,
+						'gl':           gl_amt,
+						'variance':     variance,
+						'variance_pct': (variance / base * 100.0) if gl_amt else None,
+					})
+		except Exception as _re:
+			print(f'concessions: reconciliation query failed: {_re}')
+		return rows_out
+
+	# Employee ledger filter mirrors the resident base_where_res but flipped.
+	base_where_emp = f"WHERE is_current = true AND {EMP_EXPR} {rls_clause}"
+
+	recon_rows = _build_recon(
+		base_where_res,
+		"LOWER(account_name) LIKE %s",
+		[GL_RES_LIKE],
+		gl_closed_y, gl_closed_m,
+	)
+	recon_rows_emp = _build_recon(
+		base_where_emp,
+		GL_EMP_PRED_NOPREFIX,
+		[],
+		gl_closed_y_emp, gl_closed_m_emp,
+	)
+
+	def _summarize_recon(rows):
+		top = rows[:25]
+		total_ledger = sum(r['ledger'] for r in rows)
+		total_gl     = sum(r['gl']     for r in rows)
+		total_var    = total_ledger - total_gl
+		total_var_pct = (total_var / total_gl * 100.0) if total_gl else 0.0
+		return top, total_ledger, total_gl, total_var, total_var_pct
+
+	recon_top, recon_total_ledger, recon_total_gl, recon_total_var, recon_total_var_pct = (
+		_summarize_recon(recon_rows)
+	)
+	recon_top_emp, recon_total_ledger_emp, recon_total_gl_emp, recon_total_var_emp, recon_total_var_pct_emp = (
+		_summarize_recon(recon_rows_emp)
 	)
 
 	# ── Active portfolio count (denominator for "X of Y communities") ──
@@ -51990,6 +52173,33 @@ def concessions_dashboard(request):
 		'hist_ttm_actual':    hist_ttm_actual,
 		'hist_ttm_prior':     hist_ttm_prior,
 		'hist_ttm_change_pct': hist_ttm_change_pct,
+		# Current-month tie banner: GL MTD vs unit-ledger projection
+		'tie_current_month_label':  tie_current_month_label,
+		'tie_day_of_month':         tie_day_of_month,
+		'tie_days_in_month':        _days_in_cur_month,
+		'tie_pct_of_month':         tie_pct_of_month,
+		# Resident cohort
+		'gl_current_mtd':           gl_current_mtd,
+		'gl_pace_projection':       gl_pace_projection,
+		# Employee cohort (Service Units / Employee + Courtesy Officer)
+		'gl_current_mtd_emp':       gl_current_mtd_emp,
+		'gl_pace_projection_emp':   gl_pace_projection_emp,
+		# Closed-month reconciliation — Resident
+		'recon_top':                recon_top,
+		'recon_period_label':       gl_closed_period_label,
+		'recon_total_ledger':       recon_total_ledger,
+		'recon_total_gl':           recon_total_gl,
+		'recon_total_var':          recon_total_var,
+		'recon_total_var_pct':      recon_total_var_pct,
+		'recon_has_data':           bool(recon_top),
+		# Closed-month reconciliation — Employee
+		'recon_top_emp':            recon_top_emp,
+		'recon_period_label_emp':   gl_closed_period_label_emp,
+		'recon_total_ledger_emp':   recon_total_ledger_emp,
+		'recon_total_gl_emp':       recon_total_gl_emp,
+		'recon_total_var_emp':      recon_total_var_emp,
+		'recon_total_var_pct_emp':  recon_total_var_pct_emp,
+		'recon_has_data_emp':       bool(recon_top_emp),
 		# Density + cuts
 		'density_top':        density_top_full,
 		'density_labels':     json.dumps(density_labels),
