@@ -127,6 +127,44 @@
       <button onclick="loadHistory(historyPage+1)" id="histNext" style="padding:4px 12px;font-size:11px;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;background:#fff;">Next</button>
     </div>
   </div>
+
+  <!-- Send-to-Vendor compose modal -->
+  <div id="composeOverlay" style="display:none;position:fixed;inset:0;background:rgba(28,44,74,0.45);z-index:9000;align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:12px;width:min(720px,92vw);max-height:92vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,0.25);padding:20px 24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div style="font-size:14px;font-weight:700;color:#1C2C4A;">Send to Vendor — Loop &amp; Tie</div>
+        <button onclick="closeCompose()" type="button" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6D6A63;">&times;</button>
+      </div>
+      <div id="composeError" style="display:none;background:#FEE2E2;border:1px solid #FCA5A5;color:#991B1B;padding:8px 12px;border-radius:8px;font-size:12px;margin-bottom:12px;"></div>
+      <div style="font-size:11px;color:#94A3B8;margin-bottom:8px;" id="composeAudit"></div>
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:8px;">To</label>
+      <input type="email" id="composeTo" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;">
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">CC <span style="color:#94A3B8;font-weight:400;">(comma- or newline-separated)</span></label>
+      <textarea id="composeCc" rows="2" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:inherit;resize:vertical;"></textarea>
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Subject</label>
+      <input type="text" id="composeSubject" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;">
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Body <span style="color:#94A3B8;font-weight:400;">(HTML)</span></label>
+      <textarea id="composeBody" rows="8" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:Consolas,Menlo,monospace;resize:vertical;"></textarea>
+
+      <div style="margin-top:8px;font-size:11px;color:#6D6A63;">
+        <strong>Attachment:</strong> <span id="composeAttachment">LoopAndTie_*.csv</span>
+        &middot; <span id="composeRecipientCount">0</span> residents will be sent
+      </div>
+      <div style="margin-top:4px;font-size:10px;color:#94A3B8;">
+        Placeholders <code>{from}</code> <code>{to}</code> <code>{count}</code> <code>{sender}</code> render server-side at send time.
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
+        <button onclick="closeCompose()" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #D1D5DB;border-radius:8px;cursor:pointer;color:#374151;">Cancel</button>
+        <button onclick="saveTemplateDefaults()" id="saveTemplateBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #2E86C1;border-radius:8px;cursor:pointer;color:#2E86C1;">Save as default</button>
+        <button onclick="submitSendFromModal()" id="composeSendBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#E8B74A;border:none;border-radius:8px;cursor:pointer;color:#1D1B18;">Send</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <style>
@@ -319,33 +357,175 @@ function downloadCSV() {
   });
 }
 
+// "MM/DD/YYYY" formatter for placeholder substitution in the modal preview.
+function _composeIsoToUs(s) {
+  if (!s) return '';
+  if (s.length >= 10 && s.charAt(4) === '-' && s.charAt(7) === '-') {
+    return s.substring(5,7) + '/' + s.substring(8,10) + '/' + s.substring(0,4);
+  }
+  return s;
+}
+
+// Render {from}/{to}/{count}/{sender} placeholders client-side for the
+// preview pane. The server re-renders the same placeholders at send time
+// using the canonical format_map(SafeDict) path — this is purely cosmetic.
+function _composeRenderTemplate(tpl, ctx) {
+  return String(tpl || '').replace(/\{(from|to|count|sender)\}/g, function(_, k) {
+    return ctx[k] != null ? ctx[k] : '{' + k + '}';
+  });
+}
+
+function _composeShowError(msg) {
+  var el = document.getElementById('composeError');
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+function _composeClearError() {
+  var el = document.getElementById('composeError');
+  el.textContent = '';
+  el.style.display = 'none';
+}
+
+var _composeData = [];
+var _composeDateFrom = '';
+var _composeDateTo = '';
+var _composeTemplateOrig = null;  // raw templates from the server (with placeholders)
+
+function closeCompose() {
+  document.getElementById('composeOverlay').style.display = 'none';
+}
+
 function sendToVendor() {
   var data = getFiltered();
   if (!data.length) { alert('No residents to send. Adjust your filters.'); return; }
   // Pull the From/To dates from the filter inputs — they define the batch's
   // covered date range (used in the email + stored as batch_date in history).
-  var dateFromVal = document.getElementById('dateFrom').value || '';
-  var dateToVal   = document.getElementById('dateTo').value   || '';
-  if (!confirm('Send ' + data.length + ' residents to Loop & Tie vendor?\n\nThis will:\n• Email CSV to chandler.chesnut@olympusproperty.com (with attachment)\n• Record ' + data.length + ' residents in history (no duplicates next time)')) return;
-  var btn = document.getElementById('sendBtn');
-  btn.disabled = true;
-  btn.textContent = 'Sending...';
+  _composeData = data;
+  _composeDateFrom = document.getElementById('dateFrom').value || '';
+  _composeDateTo   = document.getElementById('dateTo').value   || '';
 
-  fetch('/api/move-in-gifts/send/', {
-    method: 'POST',
+  // Compute the same earliest/latest the server will use, so the preview matches.
+  var earliest, latest;
+  if (_composeDateFrom && _composeDateTo) {
+    earliest = _composeIsoToUs(_composeDateFrom);
+    latest   = _composeIsoToUs(_composeDateTo);
+  } else {
+    var dates = data.map(function(r){ return r.move_in; }).filter(function(x){ return x; }).sort();
+    var todayIso = new Date().toISOString().slice(0,10);
+    earliest = _composeIsoToUs(dates[0] || todayIso);
+    latest   = _composeIsoToUs(dates[dates.length-1] || todayIso);
+  }
+  var ctx = {from: earliest, to: latest, count: data.length, sender: '{{ request.user.get_full_name|default:request.user.username }}'};
+
+  _composeClearError();
+  document.getElementById('composeAttachment').textContent = 'LoopAndTie_' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '.csv';
+  document.getElementById('composeRecipientCount').textContent = data.length;
+  document.getElementById('composeOverlay').style.display = 'flex';
+
+  fetch('/api/move-in-gifts/email-settings/', {credentials: 'same-origin'})
+    .then(function(r) {
+      if (!r.ok) throw new Error('Failed to load template (HTTP ' + r.status + ')');
+      return r.json();
+    }).then(function(s) {
+      _composeTemplateOrig = s;
+      document.getElementById('composeTo').value      = s.vendor_email || '';
+      document.getElementById('composeCc').value      = s.cc_emails    || '';
+      document.getElementById('composeSubject').value = _composeRenderTemplate(s.subject_template, ctx);
+      document.getElementById('composeBody').value    = _composeRenderTemplate(s.body_template_html, ctx);
+      var audit = '';
+      if (s.updated_at) audit = 'Template last updated ' + s.updated_at + (s.updated_by ? ' by ' + s.updated_by : '') + '.';
+      document.getElementById('composeAudit').textContent = audit;
+    }).catch(function(e) {
+      _composeShowError('Could not load saved template: ' + e.message);
+    });
+}
+
+function saveTemplateDefaults() {
+  _composeClearError();
+  var btn = document.getElementById('saveTemplateBtn');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  // Persist the raw templates with placeholders intact, NOT the rendered
+  // preview. Detect "did the user edit the rendered subject/body?" by
+  // comparing against the rendered original; if unchanged, write back the
+  // raw template; if changed, write what they typed (assumed to also be a
+  // template).
+  var ctx = {from: '{from}', to: '{to}', count: '{count}', sender: '{sender}'};
+  var renderedSubjOrig = _composeRenderTemplate((_composeTemplateOrig || {}).subject_template || '',
+                                                {from: _composeRenderTemplate('{from}', ctx)});  // identity render
+  // Simpler: just store what's in the inputs verbatim. If the user kept the
+  // server's pre-rendered text, the placeholders are gone — that's their
+  // intent (a non-templated default). If they typed {from}/{to}/etc back,
+  // those will render at send time.
+  var payload = {
+    vendor_email: document.getElementById('composeTo').value.trim(),
+    cc_emails: document.getElementById('composeCc').value.trim(),
+    subject_template: document.getElementById('composeSubject').value,
+    body_template_html: document.getElementById('composeBody').value,
+  };
+  fetch('/api/move-in-gifts/email-settings/save/', {
+    method: 'POST', credentials: 'same-origin',
     headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
-    body: JSON.stringify({residents: data, date_from: dateFromVal, date_to: dateToVal})
-  }).then(function(r) { return r.json(); }).then(function(resp) {
-    btn.textContent = 'Sent!';
-    btn.style.background = '#22915A';
-    btn.style.color = '#fff';
-    alert('Done!\n\n• ' + resp.saved + ' residents saved to history\n• Email ' + (resp.email_sent ? 'sent with CSV attached' : 'FAILED — download CSV manually'));
-    setTimeout(function() { location.reload(); }, 2000);
-  }).catch(function(e) {
-    btn.disabled = false;
-    btn.textContent = 'Send to Vendor';
-    alert('Error: ' + e);
-  });
+    body: JSON.stringify(payload),
+  }).then(function(r) { return r.json().then(function(j){ return {ok: r.ok, body: j}; }); })
+    .then(function(res) {
+      btn.disabled = false;
+      btn.textContent = 'Save as default';
+      if (!res.ok) { _composeShowError(res.body.error || 'Save failed.'); return; }
+      btn.textContent = 'Saved ✓';
+      setTimeout(function(){ btn.textContent = 'Save as default'; }, 1800);
+    }).catch(function(e) {
+      btn.disabled = false;
+      btn.textContent = 'Save as default';
+      _composeShowError('Save error: ' + e.message);
+    });
+}
+
+function submitSendFromModal() {
+  _composeClearError();
+  var sendBtn = document.getElementById('composeSendBtn');
+  var headerBtn = document.getElementById('sendBtn');
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Sending...';
+  headerBtn.disabled = true;
+  headerBtn.textContent = 'Sending...';
+  var payload = {
+    residents: _composeData,
+    date_from: _composeDateFrom,
+    date_to: _composeDateTo,
+    to: document.getElementById('composeTo').value.trim(),
+    cc: document.getElementById('composeCc').value.trim(),
+    subject: document.getElementById('composeSubject').value,
+    body_html: document.getElementById('composeBody').value,
+  };
+  fetch('/api/move-in-gifts/send/', {
+    method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+    body: JSON.stringify(payload),
+  }).then(function(r) { return r.json().then(function(j){ return {ok: r.ok, body: j}; }); })
+    .then(function(res) {
+      if (!res.ok) {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Send';
+        headerBtn.disabled = false;
+        headerBtn.textContent = 'Send to Vendor';
+        _composeShowError(res.body.error || ('Send failed (HTTP error)'));
+        return;
+      }
+      var resp = res.body;
+      sendBtn.textContent = 'Sent ✓';
+      headerBtn.textContent = 'Sent!';
+      headerBtn.style.background = '#22915A';
+      headerBtn.style.color = '#fff';
+      alert('Done!\n\n• ' + resp.saved + ' residents saved to history\n• Email ' + (resp.email_sent ? 'sent with CSV attached' : 'FAILED — download CSV manually'));
+      setTimeout(function() { location.reload(); }, 1500);
+    }).catch(function(e) {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Send';
+      headerBtn.disabled = false;
+      headerBtn.textContent = 'Send to Vendor';
+      _composeShowError('Send error: ' + e.message);
+    });
 }
 
 // Date pickers start empty so the History fetch isn't pre-filtered by

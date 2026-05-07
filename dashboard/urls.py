@@ -137,6 +137,8 @@ urlpatterns = [
     path('api/move-in-gifts/send/', views.move_in_gifts_send_api, name='move_in_gifts_send'),
     path('api/move-in-gifts/download/', views.move_in_gifts_download_api, name='move_in_gifts_download'),
     path('api/move-in-gifts/history/', views.move_in_gifts_history_api, name='move_in_gifts_history'),
+    path('api/move-in-gifts/email-settings/', views.move_in_gifts_email_settings_get, name='move_in_gifts_email_settings_get'),
+    path('api/move-in-gifts/email-settings/save/', views.move_in_gifts_email_settings_save, name='move_in_gifts_email_settings_save'),
 
     # Expense Management API
     path('api/expenses/', views.expense_list_api, name='expense_list_api'),
