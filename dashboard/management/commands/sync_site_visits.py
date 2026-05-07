@@ -16,6 +16,7 @@ web_ai.site_visit_unmatched (admin tab triages).
 from __future__ import annotations
 
 import logging
+import re
 import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -195,6 +196,16 @@ class Command(BaseCommand):
 
     # ── Upsert one event ────────────────────────────────────────────────────
 
+    # Subjects that mention "site visit" but aren't actual visits — admin
+    # reminders, planning rituals, status meetings, etc.
+    _NOT_A_VISIT_PATTERNS = [
+        re.compile(r"^\s*(reminder|fyi|note)[\s:]+", re.IGNORECASE),
+        re.compile(r"weekly\s+site\s+visit\s+plan", re.IGNORECASE),
+        re.compile(r"site\s+visit\s+(plan|recap|debrief|review|report|summary|notes?)\b", re.IGNORECASE),
+        re.compile(r"site\s+visit\s+(prep|preparation|template|form|checklist)\b", re.IGNORECASE),
+        re.compile(r"\bsubmit\s+.*site\s+visit", re.IGNORECASE),
+    ]
+
     def _upsert_event(self, mailbox_email: str, ev: dict, *, dry: bool) -> str:
         """Returns 'matched' | 'unmatched' | 'skipped'."""
         subject = (ev.get('subject') or '').strip()
@@ -203,6 +214,11 @@ class Command(BaseCommand):
         # Skip events that don't even claim to be a site visit
         if 'site visit' not in subject.lower():
             return 'skipped'
+        # Skip admin / planning / reminder events — they mention "site visit"
+        # but are NOT actual visits
+        for pat in self._NOT_A_VISIT_PATTERNS:
+            if pat.search(subject):
+                return 'skipped'
 
         property_code, property_name, debug = match_property(subject)
         event_id = ev['id']
