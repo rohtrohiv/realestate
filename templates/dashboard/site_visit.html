@@ -65,7 +65,9 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     <button class="sv-tab" data-tab="cadence" onclick="svSwitchTab('cadence')">Cadence Rules</button>
     <button class="sv-tab" data-tab="redlist" onclick="svSwitchTab('redlist')">Red List</button>
     <button class="sv-tab" data-tab="unmatched" onclick="svSwitchTab('unmatched')">Unmatched Events <span id="unmatchedBadge" style="display:none;background:#C16464;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;"></span></button>
-    <button class="sv-tab" data-tab="sync" onclick="svSwitchTab('sync')">Sync Status</button>
+    {% if is_site_visit_developer %}
+    <button class="sv-tab" data-tab="sync" onclick="svSwitchTab('sync')" title="Developer-only">Sync Status</button>
+    {% endif %}
   </div>
   <style>
     .sv-tab{background:transparent;border:none;border-bottom:2px solid transparent;padding:10px 16px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t3);font-family:inherit}
@@ -267,7 +269,8 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     </table>
   </div>
 
-  <!-- Admin: Sync Status -->
+  {% if is_site_visit_developer %}
+  <!-- Admin: Sync Status (developers only) -->
   <div id="svSyncPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
     <div class="sv-table-header"><h3>Per-Mailbox Sync Status</h3></div>
     <table class="sv-tbl">
@@ -275,6 +278,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       <tbody id="syncTableBody"><tr><td colspan="4" class="sv-no-data">Loading...</td></tr></tbody>
     </table>
   </div>
+  {% endif %}
   {% endif %}
 
   <!-- Property Drill-down Modal -->

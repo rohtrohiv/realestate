@@ -31,7 +31,7 @@ from dashboard.site_visit_cadence import (
     _find_email_by_full_name,
     get_president_email,
 )
-from dashboard.site_visit_matcher import match_property
+from dashboard.site_visit_matcher import is_weekly_plan_subject, parse_weekly_plan
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +161,9 @@ class Command(BaseCommand):
             'startDateTime': win_start.strftime('%Y-%m-%dT%H:%M:%SZ'),
             'endDateTime': win_end.strftime('%Y-%m-%dT%H:%M:%SZ'),
             '$top': 100,
-            '$select': 'id,subject,start,end,isAllDay,bodyPreview',
+            # Need full body (HTML) to parse the Weekly Site Visit Plan table.
+            # bodyPreview is truncated to ~255 chars and useless for table extraction.
+            '$select': 'id,subject,start,end,isAllDay,body',
             '$orderby': 'start/dateTime',
         }
         headers = {'Authorization': f'Bearer {token}', 'Prefer': 'outlook.timezone="UTC"'}
@@ -197,82 +199,91 @@ class Command(BaseCommand):
 
     # ── Upsert one event ────────────────────────────────────────────────────
 
-    # Subjects that mention "site visit" but aren't actual visits — admin
-    # reminders, planning rituals, status meetings, etc.
-    _NOT_A_VISIT_PATTERNS = [
-        re.compile(r"^\s*(reminder|fyi|note)[\s:]+", re.IGNORECASE),
-        re.compile(r"weekly\s+site\s+visit\s+plan", re.IGNORECASE),
-        re.compile(r"site\s+visit\s+(plan|recap|debrief|review|report|summary|notes?)\b", re.IGNORECASE),
-        re.compile(r"site\s+visit\s+(prep|preparation|template|form|checklist)\b", re.IGNORECASE),
-        re.compile(r"\bsubmit\s+.*site\s+visit", re.IGNORECASE),
-    ]
-
     def _upsert_event(self, mailbox_email: str, ev: dict, *, dry: bool) -> tuple[str, list[str]]:
-        """Returns (status, extra_event_ids).
-        status: 'matched' | 'unmatched' | 'skipped'
-        extra_event_ids: synthesized IDs created for multi-property visits
-        (must be added to seen_ids to avoid spurious tombstones).
+        """Phase 4: hard cutover to Weekly Site Visit Plan format.
+
+        Only events titled "Weekly Site Visit Plan" are ingested. The body
+        contains a 5-row table; each row with a property # / name produces
+        one SiteVisit row dated to that day-of-the-week.
+
+        Returns (status, extra_event_ids).
+          status:           'matched' | 'unmatched' | 'skipped'
+          extra_event_ids:  synth IDs created (one per parsed row), added to
+                            seen_ids to prevent tombstone false-positives.
         """
         subject = (ev.get('subject') or '').strip()
         if not subject:
             return 'skipped', []
-        # Skip events that don't even claim to be a site visit
-        if 'site visit' not in subject.lower():
+        if not is_weekly_plan_subject(subject):
             return 'skipped', []
-        # Skip admin / planning / reminder events
-        for pat in self._NOT_A_VISIT_PATTERNS:
-            if pat.search(subject):
-                return 'skipped', []
 
-        property_code, property_name, debug = match_property(subject)
         event_id = ev['id']
         start_dt = self._parse_iso(ev.get('start', {}).get('dateTime'))
         end_dt = self._parse_iso(ev.get('end', {}).get('dateTime'))
         is_all_day = bool(ev.get('isAllDay'))
 
-        # ── Multi-property fallback ─────────────────────────────────────────
-        # If single match failed AND the subject looks like a multi-property
-        # event ("X, Y and Z Site Visits"), try resolving against the RM's
-        # portfolio. Each matched property becomes its own SiteVisit row.
-        if property_code is None:
-            from dashboard.site_visit_matcher import match_multi_properties
-            multi = match_multi_properties(subject, mailbox_email)
-            if multi:
-                if dry:
-                    return 'matched', []  # report 1 even if multi resolves to N
-                rm_display = self._lookup_display_name(mailbox_email) or mailbox_email
-                synth_ids: list[str] = []
-                with transaction.atomic():
-                    for code, name, _info in multi:
-                        synth_id = f"{event_id}::p{code}"
-                        synth_ids.append(synth_id)
-                        v = self._upsert_site_visit(
-                            synth_id, mailbox_email, rm_display,
-                            code, name, start_dt, end_dt, is_all_day,
-                        )
-                        self._rebuild_days(v['id'], mailbox_email, code,
-                                           start_dt, end_dt, is_all_day)
-                    self._clear_unmatched(event_id)
-                return 'matched', synth_ids
-            # Genuinely unmatched
+        # Body is dict {'contentType': 'html'|'text', 'content': '...'}
+        body_obj = ev.get('body') or {}
+        body_html = body_obj.get('content') or ''
+
+        if start_dt is None:
+            return 'skipped', []
+
+        # Determine the Monday of this week (week_start). Outlook all-day events
+        # start at 00:00 of the first day; week_start = start_date.
+        # For non-all-day events, use start_dt.date() and walk back to Monday.
+        start_date = start_dt.date()
+        weekday_idx = start_date.weekday()  # Mon=0
+        week_start = start_date - timedelta(days=weekday_idx)
+
+        matched, unmatched_rows = parse_weekly_plan(subject, body_html, week_start)
+
+        if not matched and not unmatched_rows:
+            # No table rows could be parsed — log to unmatched once for triage
             if not dry:
                 self._upsert_unmatched(event_id, mailbox_email, subject, start_dt, end_dt)
             return 'unmatched', []
 
         if dry:
-            return 'matched', []
+            return ('matched' if matched else 'unmatched'), []
 
-        # Single-property match
         rm_display = self._lookup_display_name(mailbox_email) or mailbox_email
+        synth_ids: list[str] = []
         with transaction.atomic():
-            visit = self._upsert_site_visit(
-                event_id, mailbox_email, rm_display,
-                property_code, property_name,
-                start_dt, end_dt, is_all_day,
-            )
-            self._rebuild_days(visit['id'], mailbox_email, property_code, start_dt, end_dt, is_all_day)
+            for row in matched:
+                day_idx = row['visit_date'].weekday()
+                synth_id = f"{event_id}::wd{day_idx}::p{row['property_code']}"
+                synth_ids.append(synth_id)
+                # Per-row visit_date is the specific weekday at midnight UTC.
+                vdate = datetime.combine(row['visit_date'], datetime.min.time(),
+                                          tzinfo=timezone.utc)
+                vend = vdate
+                visit = self._upsert_site_visit(
+                    synth_id, mailbox_email, rm_display,
+                    row['property_code'], row['property_name'],
+                    vdate, vend, True,
+                    visit_type=(row.get('description') or 'Site Visit')[:30],
+                )
+                self._rebuild_days(visit['id'], mailbox_email,
+                                   row['property_code'], vdate, vend, True)
+
+            # Log unmatched table rows individually so admin can resolve via aliases.
+            # Use synth IDs so multiple unmatched rows from one event don't collide.
+            for u in unmatched_rows:
+                synth_unm_id = f"{event_id}::wd{u['visit_date'].weekday()}::unmatched"
+                vdate = datetime.combine(u['visit_date'], datetime.min.time(),
+                                          tzinfo=timezone.utc)
+                self._upsert_unmatched(
+                    synth_unm_id, mailbox_email,
+                    f"Weekly plan row [{u['day_name']}]: # '{u['property_token']}' name '{u['property_name_token']}' desc '{u['description']}'",
+                    vdate, vdate,
+                )
+
+            # Clear the bare event_id from unmatched in case it was logged before
+            # we knew how to parse the body.
             self._clear_unmatched(event_id)
-        return 'matched', []
+
+        return ('matched' if matched else 'unmatched'), synth_ids
 
     @staticmethod
     def _parse_iso(s: Optional[str]) -> Optional[datetime]:
@@ -300,8 +311,25 @@ class Command(BaseCommand):
             return f"{e.first_name} {e.last_name}".strip()
         return None
 
-    def _upsert_site_visit(self, event_id, email, rm_display, code, name, start_dt, end_dt, is_all_day):
-        """Returns dict with id of the upserted row."""
+    def _upsert_site_visit(self, event_id, email, rm_display, code, name,
+                            start_dt, end_dt, is_all_day, *,
+                            visit_type: str = 'Routine'):
+        """Returns dict with id of the upserted row.
+        visit_type comes from the Description column of the weekly plan body.
+        We store the *full text* in notes (TEXT, unbounded) and put a
+        short tag in visit_type (CharField(30)). For arbitrary descriptions
+        the visit_type stays 'Routine'; only known choice values are kept.
+        """
+        # Bucket the free-text description into a short visit_type
+        VISIT_TYPE_CHOICES = {'Routine', 'Follow-up', 'Audit', 'Move-in Inspection', 'Other'}
+        vt_short = 'Routine'
+        notes = (visit_type or '').strip()
+        if notes:
+            for choice in VISIT_TYPE_CHOICES:
+                if notes.lower() == choice.lower():
+                    vt_short = choice
+                    break
+
         with connection.cursor() as c:
             c.execute(
                 """
@@ -310,13 +338,15 @@ class Command(BaseCommand):
                    is_all_day, visit_type, notes, regional_manager, regional_manager_email,
                    outlook_event_id, source, last_synced_at, deleted_in_outlook, created_at)
                 VALUES
-                  (%s, %s, %s, %s, %s, 'Routine', '', %s, %s, %s, 'outlook_pull', NOW(), FALSE, NOW())
+                  (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'outlook_pull', NOW(), FALSE, NOW())
                 ON CONFLICT (outlook_event_id) DO UPDATE SET
                   property_number = EXCLUDED.property_number,
                   property_name   = EXCLUDED.property_name,
                   visit_date      = EXCLUDED.visit_date,
                   visit_end_date  = EXCLUDED.visit_end_date,
                   is_all_day      = EXCLUDED.is_all_day,
+                  visit_type      = EXCLUDED.visit_type,
+                  notes           = EXCLUDED.notes,
                   regional_manager       = EXCLUDED.regional_manager,
                   regional_manager_email = EXCLUDED.regional_manager_email,
                   source = 'outlook_pull',
@@ -324,7 +354,8 @@ class Command(BaseCommand):
                   deleted_in_outlook = FALSE
                 RETURNING id
                 """,
-                [code, name or '', start_dt, end_dt, is_all_day, rm_display, email, event_id],
+                [code, name or '', start_dt, end_dt, is_all_day,
+                 vt_short, notes, rm_display, email, event_id],
             )
             row_id = c.fetchone()[0]
         return {'id': row_id}

@@ -47733,15 +47733,27 @@ def site_visit_app(request):
 		logger.exception('compute_president_portfolio_coverage failed')
 		context['president_coverage'] = None
 	context['is_site_visit_admin'] = _is_site_visit_admin(request)
+	context['is_site_visit_developer'] = _is_site_visit_developer(request)
 	return render(request, 'dashboard/site_visit.html', context)
 
 
 def _is_site_visit_admin(request) -> bool:
-	"""Per Theresa 2026-05-07: anyone with page access can edit admin tabs.
-	Page-level access is enforced by AccessControlMiddleware + GroupAccessPolicy
-	(see /access-management/), so we trust that gate and don't add a second one.
+	"""Per Theresa 2026-05-07: anyone with page access can edit Cadence Rules,
+	Red List, and Unmatched Events. Page-level access is the only gate.
 	"""
 	return bool(request.user and request.user.is_authenticated)
+
+
+def _is_site_visit_developer(request) -> bool:
+	"""Per Theresa 2026-05-07: Sync Status tab is developer-only.
+	Sync Status exposes infrastructure detail (per-mailbox errors, Graph
+	throttling messages) that's noise for executives.
+	"""
+	try:
+		slugs = _get_user_group_slugs(request)
+	except Exception:
+		slugs = set()
+	return 'spdeveloper' in slugs
 
 
 def _require_site_visit_admin(request):
@@ -47749,6 +47761,13 @@ def _require_site_visit_admin(request):
 	if _is_site_visit_admin(request):
 		return None
 	return JsonResponse({'error': 'authentication required'}, status=403)
+
+
+def _require_site_visit_developer(request):
+	"""Returns None on success, JsonResponse(403) on failure (developer-only)."""
+	if _is_site_visit_developer(request):
+		return None
+	return JsonResponse({'error': 'spdeveloper group required'}, status=403)
 
 
 @csrf_exempt
@@ -48482,8 +48501,8 @@ def site_visit_unmatched_alias_api(request, unmatched_id: int):
 
 @login_required
 def site_visit_sync_status_api(request):
-	"""GET per-RM sync state (admin only)."""
-	denied = _require_site_visit_admin(request)
+	"""GET per-RM sync state (developers only — exposes Graph errors / infra detail)."""
+	denied = _require_site_visit_developer(request)
 	if denied:
 		return denied
 	from .models import SiteVisitSyncState
