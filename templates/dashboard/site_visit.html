@@ -76,40 +76,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   </style>
   {% endif %}
 
-  <!-- Stats -->
   <div id="svDashboardPane" class="sv-tab-pane active" style="display:block;">
-  <div style="display:flex;gap:16px;margin-bottom:20px;flex-wrap:wrap;">
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">This Month</div>
-      <div id="statMonth" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
-      <div style="font-size:11px;color:var(--t3);">site visits</div>
-    </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">YTD</div>
-      <div id="statYTD" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
-      <div style="font-size:11px;color:var(--t3);">site visits</div>
-    </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">Days in Field</div>
-      <div style="display:flex;gap:18px;align-items:flex-end;">
-        <div><div id="statDaysMonth" style="font-size:24px;font-weight:700;color:var(--t1);line-height:1.2;">0</div><div style="font-size:10px;color:var(--t3);">this month</div></div>
-        <div><div id="statDaysYTD" style="font-size:24px;font-weight:700;color:var(--t1);line-height:1.2;">0</div><div style="font-size:10px;color:var(--t3);">YTD</div></div>
-      </div>
-    </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">Unique Properties</div>
-      <div id="statProps" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
-      <div style="font-size:11px;color:var(--t3);">visited this month</div>
-    </div>
-    {% if president_coverage %}
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:200px;border-left:4px solid {% if president_coverage.status == 'green' %}#4F9D69{% elif president_coverage.status == 'yellow' %}#D4A24C{% else %}#C16464{% endif %};">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">President Portfolio Coverage</div>
-      <div style="font-size:24px;font-weight:700;color:var(--t1);line-height:1.2;">{{ president_coverage.pct_visited_365d }}%</div>
-      <div style="font-size:11px;color:var(--t3);">{{ president_coverage.visited_count }} of {{ president_coverage.active_count }} properties &middot; target {{ president_coverage.target_pct }}%</div>
-    </div>
-    {% endif %}
-  </div>
-
   <!-- Filter -->
   <div class="sv-filter">
     <select id="filterRM" onchange="applyFilters()">
@@ -477,12 +444,12 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       });
     });
 
-    document.getElementById('statMonth').textContent = filteredVisits.length;
-    document.getElementById('statYTD').textContent = ytdVisits.length;
-    document.getElementById('statProps').textContent = uniqueProps.size;
+    // Stats cards were removed in Phase 3 cleanup; guard against missing elements.
+    const sm = document.getElementById('statMonth'); if (sm) sm.textContent = filteredVisits.length;
+    const sy = document.getElementById('statYTD'); if (sy) sy.textContent = ytdVisits.length;
+    const sp = document.getElementById('statProps'); if (sp) sp.textContent = uniqueProps.size;
     const dm = document.getElementById('statDaysMonth'); if (dm) dm.textContent = daysMonthSet.size;
     const dy = document.getElementById('statDaysYTD'); if (dy) dy.textContent = daysYTDSet.size;
-
   }
 
   window.clearFilters = function() {
