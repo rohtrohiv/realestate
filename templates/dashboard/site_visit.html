@@ -212,9 +212,17 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   <!-- Admin: Unmatched Events -->
   <div id="svUnmatchedPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
     <div class="sv-table-header"><h3>Unmatched Calendar Events</h3></div>
-    <div style="padding:8px 20px 0;font-size:12px;color:var(--t3);">Events whose subject couldn't be auto-matched. Pick a Community # to create an alias and re-ingest.</div>
+    <div style="padding:8px 20px 0;font-size:12px;color:var(--t3);">Events whose subject couldn't be auto-matched. Pick a Community # to create an alias and re-ingest. Click a column header to sort.</div>
     <table class="sv-tbl">
-      <thead><tr><th>Event Date</th><th>RM</th><th>Subject</th><th>Map to Community #</th><th></th></tr></thead>
+      <thead>
+        <tr>
+          <th class="sv-sort" data-key="event_date" onclick="unmatchedSort('event_date')" style="cursor:pointer;user-select:none;">Event Date <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="rm" onclick="unmatchedSort('rm')" style="cursor:pointer;user-select:none;">RM <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="subject" onclick="unmatchedSort('subject')" style="cursor:pointer;user-select:none;">Subject <span class="sv-sort-arrow"></span></th>
+          <th>Map to Community #</th>
+          <th></th>
+        </tr>
+      </thead>
       <tbody id="unmatchedTableBody"><tr><td colspan="5" class="sv-no-data">Loading...</td></tr></tbody>
     </table>
   </div>
@@ -863,38 +871,84 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   };
 
   // ── Unmatched ──
+  // Unmatched sort state — defaults: event_date, descending (newest first)
+  let unmatchedRows = [];
+  let unmatchedSortKey = 'event_date';
+  let unmatchedSortDir = 'desc';
+
   function loadUnmatched() {
     fetch('/api/site-visit/unmatched/', {credentials: 'same-origin'})
       .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
       .then(data => {
-        const tbody = document.getElementById('unmatchedTableBody');
-        const rows = data.unmatched || [];
+        unmatchedRows = data.unmatched || [];
         const badge = document.getElementById('unmatchedBadge');
         if (badge) {
-          badge.textContent = rows.length;
-          badge.style.display = rows.length ? 'inline-block' : 'none';
+          badge.textContent = unmatchedRows.length;
+          badge.style.display = unmatchedRows.length ? 'inline-block' : 'none';
         }
-        if (!rows.length) { tbody.innerHTML = '<tr><td colspan="5" class="sv-no-data">No unmatched events 🎉</td></tr>'; return; }
-        // Sort newest event first
-        rows.sort((a, b) => (b.start_dt || '').localeCompare(a.start_dt || ''));
-        tbody.innerHTML = rows.map(r => {
-          let dateCell = '—';
-          if (r.start_dt) {
-            const p = r.start_dt.slice(0, 10).split('-');
-            dateCell = `${p[1]}/${p[2]}/${p[0]}`;
-          }
-          return `
-          <tr>
-            <td>${dateCell}</td>
-            <td style="font-size:12px;">${r.regional_manager_email || ''}</td>
-            <td>${r.raw_subject || ''}</td>
-            <td><input type="number" id="aliasCode_${r.id}" placeholder="Property #" style="width:120px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
-            <td><button onclick="aliasResolve(${r.id})" style="padding:5px 12px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">Resolve</button></td>
-          </tr>`;
-        }).join('');
+        renderUnmatched();
       })
       .catch(e => { document.getElementById('unmatchedTableBody').innerHTML = `<tr><td colspan="5" class="sv-no-data">Failed: ${e}</td></tr>`; });
   }
+
+  function renderUnmatched() {
+    const tbody = document.getElementById('unmatchedTableBody');
+    if (!unmatchedRows.length) { tbody.innerHTML = '<tr><td colspan="5" class="sv-no-data">No unmatched events 🎉</td></tr>'; return; }
+
+    const sorted = [...unmatchedRows].sort((a, b) => {
+      let av, bv;
+      if (unmatchedSortKey === 'event_date') {
+        av = a.start_dt || '';
+        bv = b.start_dt || '';
+      } else if (unmatchedSortKey === 'rm') {
+        av = (a.regional_manager_email || '').toLowerCase();
+        bv = (b.regional_manager_email || '').toLowerCase();
+      } else { // subject
+        av = (a.raw_subject || '').toLowerCase();
+        bv = (b.raw_subject || '').toLowerCase();
+      }
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return unmatchedSortDir === 'asc' ? cmp : -cmp;
+    });
+
+    tbody.innerHTML = sorted.map(r => {
+      let dateCell = '—';
+      if (r.start_dt) {
+        const p = r.start_dt.slice(0, 10).split('-');
+        dateCell = `${p[1]}/${p[2]}/${p[0]}`;
+      }
+      return `
+        <tr>
+          <td>${dateCell}</td>
+          <td style="font-size:12px;">${r.regional_manager_email || ''}</td>
+          <td>${r.raw_subject || ''}</td>
+          <td><input type="number" id="aliasCode_${r.id}" placeholder="Property #" style="width:120px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+          <td><button onclick="aliasResolve(${r.id})" style="padding:5px 12px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">Resolve</button></td>
+        </tr>`;
+    }).join('');
+
+    // Update arrow indicators on headers
+    document.querySelectorAll('#svUnmatchedPane th.sv-sort').forEach(th => {
+      const arrow = th.querySelector('.sv-sort-arrow');
+      if (!arrow) return;
+      if (th.dataset.key === unmatchedSortKey) {
+        arrow.textContent = unmatchedSortDir === 'asc' ? ' ▲' : ' ▼';
+        arrow.style.color = 'var(--accent-gold)';
+      } else {
+        arrow.textContent = '';
+      }
+    });
+  }
+
+  window.unmatchedSort = function(key) {
+    if (unmatchedSortKey === key) {
+      unmatchedSortDir = unmatchedSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      unmatchedSortKey = key;
+      unmatchedSortDir = (key === 'event_date') ? 'desc' : 'asc';
+    }
+    renderUnmatched();
+  };
   window.aliasResolve = function(unmatchedId) {
     const code = parseInt(document.getElementById('aliasCode_' + unmatchedId).value);
     if (!code) { alert('Property # required'); return; }
