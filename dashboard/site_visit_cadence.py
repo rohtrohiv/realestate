@@ -42,8 +42,8 @@ def get_role_for_email(email: str, property_code: int) -> Optional[str]:
     or None if the email isn't assigned any role for that property in SOT.
     Tiers: 'President' | 'SVP' | 'RVP' | 'RM' | 'BM'.
 
-    The SVP vs RVP split comes from OllyEmployee.job_title of the person in
-    the SOT regional_vp_sr_vp column.
+    SVP and RVP are now separate columns in SOT ("Senior VP" and "Regional VP").
+    No more job-title heuristic.
     """
     if not email:
         return None
@@ -55,55 +55,37 @@ def get_role_for_email(email: str, property_code: int) -> Optional[str]:
 
     with connection.cursor() as c:
         c.execute(
-            """
+            '''
             SELECT business_manager, bm_email_address,
-                   regional_area_manager, regional_vp_sr_vp
+                   regional_area_manager, "Regional VP", "Senior VP"
               FROM web_ai.vw_property_source_of_truth
              WHERE property_code = %s
                AND is_current_flag = 'Y'
              LIMIT 1
-            """,
+            ''',
             [property_code],
         )
         row = c.fetchone()
     if not row:
         return None
-    bm, bm_email, rm, rvp_or_svp = row
+    bm, bm_email, rm_name, rvp_name, svp_name = row
 
     if bm_email and bm_email.strip().lower() == email_lower:
         return 'BM'
 
-    if rm:
-        e = _find_email_by_full_name(rm)
+    if rm_name:
+        e = _find_email_by_full_name(rm_name)
         if e and e == email_lower:
             return 'RM'
-    if rvp_or_svp:
-        e = _find_email_by_full_name(rvp_or_svp)
+    if rvp_name:
+        e = _find_email_by_full_name(rvp_name)
         if e and e == email_lower:
-            return _classify_vp_tier(rvp_or_svp) or 'RVP'
+            return 'RVP'
+    if svp_name:
+        e = _find_email_by_full_name(svp_name)
+        if e and e == email_lower:
+            return 'SVP'
     return None
-
-
-def _classify_vp_tier(full_name: str) -> Optional[str]:
-    """Returns 'SVP' or 'RVP' based on the person's OllyEmployee.job_title.
-    Defaults to 'RVP' when title is missing or unrecognized — RVP is the
-    far more common assignment.
-    """
-    from .models import OllyEmployee
-    if not full_name or not full_name.strip():
-        return None
-    parts = full_name.strip().split()
-    if len(parts) < 2:
-        return None
-    first, last = parts[0], parts[-1]
-    qs = OllyEmployee.objects.filter(first_name__iexact=first, last_name__iexact=last)
-    e = qs.filter(employment_status__iexact='Active').first() or qs.first()
-    if not e or not e.job_title:
-        return 'RVP'
-    title = e.job_title.lower()
-    if 'senior vp' in title or 'sr. vp' in title or 'sr vp' in title or 'svp' in title:
-        return 'SVP'
-    return 'RVP'
 
 
 def _find_email_by_full_name(full_name: str) -> Optional[str]:
@@ -220,10 +202,10 @@ def compute_property_compliance(property_code: int, on_date: Optional[date] = No
         'president_last_visit': None,
     }
 
-    rm_name, vp_name = _lookup_rm_and_vp(property_code)
+    rm_name, rvp_name, svp_name = _lookup_rm_rvp_svp(property_code)
     rm_email = _find_email_by_full_name(rm_name) if rm_name else None
-    vp_email = _find_email_by_full_name(vp_name) if vp_name else None
-    vp_tier = _classify_vp_tier(vp_name) if vp_name else None
+    rvp_email = _find_email_by_full_name(rvp_name) if rvp_name else None
+    svp_email = _find_email_by_full_name(svp_name) if svp_name else None
     out['rm_email'] = rm_email
     out['rm_name'] = rm_name
 
@@ -233,19 +215,21 @@ def compute_property_compliance(property_code: int, on_date: Optional[date] = No
             property_code, rm_email, on_date, rm_rule
         )
 
-    if vp_email and vp_tier:
-        # Populate the column matching the VP's actual tier (RVP or SVP)
-        rule = get_count_rule(vp_tier, status)
-        if rule:
-            dot_status, dot_last = _compute_dot(property_code, vp_email, on_date, rule)
-            if vp_tier == 'SVP':
-                out['svp_status'], out['svp_last_visit'] = dot_status, dot_last
-                out['svp_email'] = vp_email
-                out['svp_name'] = vp_name
-            else:
-                out['rvp_status'], out['rvp_last_visit'] = dot_status, dot_last
-                out['rvp_email'] = vp_email
-                out['rvp_name'] = vp_name
+    rvp_rule = get_count_rule('RVP', status)
+    if rvp_email and rvp_rule:
+        out['rvp_status'], out['rvp_last_visit'] = _compute_dot(
+            property_code, rvp_email, on_date, rvp_rule
+        )
+        out['rvp_email'] = rvp_email
+        out['rvp_name'] = rvp_name
+
+    svp_rule = get_count_rule('SVP', status)
+    if svp_email and svp_rule:
+        out['svp_status'], out['svp_last_visit'] = _compute_dot(
+            property_code, svp_email, on_date, svp_rule
+        )
+        out['svp_email'] = svp_email
+        out['svp_name'] = svp_name
 
     if red:
         pres_email = get_president_email()
@@ -257,23 +241,30 @@ def compute_property_compliance(property_code: int, on_date: Optional[date] = No
     return out
 
 
-def _lookup_rm_and_vp(property_code: int) -> tuple[Optional[str], Optional[str]]:
-    """Returns (regional_area_manager_name, regional_vp_sr_vp_name) for a property."""
+def _lookup_rm_rvp_svp(property_code: int) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Returns (RM name, RVP name, SVP name) for a property from SOT.
+    Reads the now-separate Regional VP / Senior VP columns directly."""
     with connection.cursor() as c:
         c.execute(
-            """
-            SELECT regional_area_manager, regional_vp_sr_vp
+            '''
+            SELECT regional_area_manager, "Regional VP", "Senior VP"
               FROM web_ai.vw_property_source_of_truth
              WHERE property_code = %s
                AND is_current_flag = 'Y'
              LIMIT 1
-            """,
+            ''',
             [property_code],
         )
         row = c.fetchone()
     if not row:
-        return (None, None)
-    return (row[0], row[1])
+        return (None, None, None)
+    return (row[0], row[1], row[2])
+
+
+def _lookup_rm_and_vp(property_code: int) -> tuple[Optional[str], Optional[str]]:
+    """Backwards-compat shim — returns (rm, rvp_or_svp). Prefer _lookup_rm_rvp_svp."""
+    rm, rvp, svp = _lookup_rm_rvp_svp(property_code)
+    return (rm, rvp or svp)
 
 
 def _compute_dot(property_code: int, email: str, on_date: date, rule: dict) -> tuple[str, Optional[date]]:
@@ -480,21 +471,17 @@ def compute_property_matrix_window(property_code: int,
     if not months:
         months = [(on_date.year, on_date.month)]
 
-    rm_name, vp_name = _lookup_rm_and_vp(property_code)
+    rm_name, rvp_name, svp_name = _lookup_rm_rvp_svp(property_code)
     rm_email = _find_email_by_full_name(rm_name) if rm_name else None
-    vp_email = _find_email_by_full_name(vp_name) if vp_name else None
-    vp_tier = _classify_vp_tier(vp_name) if vp_name else None  # 'SVP' or 'RVP'
+    rvp_email = _find_email_by_full_name(rvp_name) if rvp_name else None
+    svp_email = _find_email_by_full_name(svp_name) if svp_name else None
 
     out = {
         'red_now': is_red_property(property_code, on_date),
-        'rm':  {'name': rm_name, 'email': rm_email, 'aggregate': None, 'by_month': {}},
-        'rvp': {'name': None,    'email': None,    'aggregate': None, 'by_month': {}},
-        'svp': {'name': None,    'email': None,    'aggregate': None, 'by_month': {}},
+        'rm':  {'name': rm_name,  'email': rm_email,  'aggregate': None, 'by_month': {}},
+        'rvp': {'name': rvp_name, 'email': rvp_email, 'aggregate': None, 'by_month': {}},
+        'svp': {'name': svp_name, 'email': svp_email, 'aggregate': None, 'by_month': {}},
     }
-    if vp_tier == 'SVP':
-        out['svp'] = {'name': vp_name, 'email': vp_email, 'aggregate': None, 'by_month': {}}
-    elif vp_tier == 'RVP':
-        out['rvp'] = {'name': vp_name, 'email': vp_email, 'aggregate': None, 'by_month': {}}
 
     today = on_date
 
@@ -518,10 +505,8 @@ def compute_property_matrix_window(property_code: int,
         out[role_key]['aggregate'] = _aggregate_status(out[role_key]['by_month'])
 
     fill_role('rm', 'RM', rm_email)
-    if vp_tier == 'SVP':
-        fill_role('svp', 'SVP', vp_email)
-    elif vp_tier == 'RVP':
-        fill_role('rvp', 'RVP', vp_email)
+    fill_role('rvp', 'RVP', rvp_email)
+    fill_role('svp', 'SVP', svp_email)
     return out
 
 
@@ -547,21 +532,19 @@ def compute_property_gaps(property_code: int, role: str,
     win_start, win_end = _month_window(year, month)
     month_label = f"{date(year, month, 1):%B %Y}"
 
-    # Resolve person from SOT for this role
-    rm_name, vp_name = _lookup_rm_and_vp(property_code)
+    # Resolve person from SOT for this role (RVP and SVP are now separate columns)
+    rm_name, rvp_name, svp_name = _lookup_rm_rvp_svp(property_code)
     person_name = None
     person_email = None
     if role == 'RM':
         person_name = rm_name
         person_email = _find_email_by_full_name(rm_name) if rm_name else None
     elif role == 'RVP':
-        if _classify_vp_tier(vp_name) == 'RVP':
-            person_name = vp_name
-            person_email = _find_email_by_full_name(vp_name) if vp_name else None
+        person_name = rvp_name
+        person_email = _find_email_by_full_name(rvp_name) if rvp_name else None
     elif role == 'SVP':
-        if _classify_vp_tier(vp_name) == 'SVP':
-            person_name = vp_name
-            person_email = _find_email_by_full_name(vp_name) if vp_name else None
+        person_name = svp_name
+        person_email = _find_email_by_full_name(svp_name) if svp_name else None
     elif role == 'President':
         person_name = 'Lisa Clark'
         person_email = get_president_email()

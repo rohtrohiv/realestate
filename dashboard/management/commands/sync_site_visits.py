@@ -72,27 +72,27 @@ class Command(BaseCommand):
     # ── Email roster ────────────────────────────────────────────────────────
 
     def _get_sync_emails(self) -> set[str]:
-        """RM and RVP/SVP emails to scan.
+        """RM + RVP + SVP emails to scan.
         EXCLUDED per Theresa 2026-05-07:
           - President (Lisa Clark) mailbox — do not read calendar at this time
           - Business Manager mailboxes — do not pull BM calendars
-        Only RM and RVP/SVP calendars are scanned.
+        Reads the now-separate "Regional VP" and "Senior VP" columns.
         """
         out: set[str] = set()
         with connection.cursor() as c:
             c.execute(
-                """
-                SELECT DISTINCT regional_area_manager, regional_vp_sr_vp
+                '''
+                SELECT DISTINCT regional_area_manager, "Regional VP", "Senior VP"
                   FROM web_ai.vw_property_source_of_truth
                  WHERE is_current_flag = 'Y'
-                """
+                '''
             )
-            for rm, rvp in c.fetchall():
-                for nm in (rm, rvp):
+            for rm, rvp, svp in c.fetchall():
+                for nm in (rm, rvp, svp):
                     em = _find_email_by_full_name(nm) if nm else None
                     if em:
                         out.add(em)
-        # Defensive: drop any BM/President emails that somehow leaked via name overlap
+        # Defensive: drop President + BM emails that might have leaked via overlap
         pres = get_president_email()
         if pres:
             out.discard(pres)
