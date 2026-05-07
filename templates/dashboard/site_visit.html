@@ -315,10 +315,10 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   <!-- Phase 3 Compliance Drill-down Modal -->
   <div id="complianceDrillModal" style="position:fixed;z-index:1300;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;">
-    <div style="background:#fff;border-radius:14px;width:920px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 24px 80px rgba(0,0,0,.35);">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;">
+    <div id="cdrillCard" style="background:#fff;border-radius:14px;width:920px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 24px 80px rgba(0,0,0,.35);position:relative;">
+      <div id="cdrillHeader" style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;cursor:move;user-select:none;" title="Drag to move">
         <div>
-          <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Cadence Compliance</div>
+          <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Cadence Compliance &nbsp;·&nbsp; <span style="text-transform:none;color:#9aa0a6;font-weight:400;">drag header to move</span></div>
           <h3 id="cdrillTitle" style="margin:4px 0 0;font-size:18px;color:#1D1B18;"></h3>
         </div>
         <button onclick="document.getElementById('complianceDrillModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
@@ -1206,7 +1206,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         return `<td style="cursor:pointer;" ${onclick}>${dotSpan(status, personName)}</td>`;
       }
       return `<tr>
-        <td style="cursor:pointer;font-weight:600;color:var(--t1);" onclick="openComplianceDrill(${r.property_code}, 'all', '${(r.property_name||'').replace(/'/g, "\\'")}')">${r.property_name} (#${r.property_code})${redBadge}</td>
+        <td style="cursor:pointer;font-weight:600;color:var(--t1);" onclick="openComplianceDrill(${r.property_code}, 'all', '${(r.property_name||'').replace(/'/g, "\\'")}')">${r.property_name}${redBadge}</td>
         ${cell('rm', rmName)}
         ${cell('rvp', rvpName)}
         ${cell('svp', svpName)}
@@ -1244,7 +1244,11 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     if (selectedMonths.length) params.set('months', selectedMonths.join(','));
     document.getElementById('cdrillTitle').textContent = `Loading ${label}…`;
     document.getElementById('cdrillBody').innerHTML = '<div class="sv-no-data">Loading…</div>';
-    document.getElementById('complianceDrillModal').style.display = 'flex';
+    const modal = document.getElementById('complianceDrillModal');
+    modal.style.display = 'flex';
+    // Reset card position each time the modal opens (in case dragged from prior open)
+    const card = document.getElementById('cdrillCard');
+    if (card) { card.style.position = ''; card.style.left = ''; card.style.top = ''; card.style.transform = ''; }
 
     fetch('/api/site-visit/drilldown/?' + params.toString(), {credentials:'same-origin'})
       .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
@@ -1255,9 +1259,55 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       });
   };
 
+  // Drag-to-move on the modal header
+  (function() {
+    const header = document.getElementById('cdrillHeader');
+    const card = document.getElementById('cdrillCard');
+    if (!header || !card) return;
+    const modal = document.getElementById('complianceDrillModal');
+    let dragging = false, startX = 0, startY = 0, originLeft = 0, originTop = 0;
+
+    header.addEventListener('mousedown', function(ev) {
+      // Don't start a drag from the close button
+      if (ev.target.tagName === 'BUTTON') return;
+      const rect = card.getBoundingClientRect();
+      // Switch to absolute positioning at the current visual location, then drag
+      modal.style.alignItems = 'flex-start';
+      modal.style.justifyContent = 'flex-start';
+      card.style.position = 'absolute';
+      card.style.margin = '0';
+      card.style.left = rect.left + 'px';
+      card.style.top = rect.top + 'px';
+      originLeft = rect.left;
+      originTop = rect.top;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      dragging = true;
+      document.body.style.userSelect = 'none';
+      ev.preventDefault();
+    });
+
+    document.addEventListener('mousemove', function(ev) {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      // Keep the card on screen
+      const newLeft = Math.max(8, Math.min(window.innerWidth  - 60, originLeft + dx));
+      const newTop  = Math.max(8, Math.min(window.innerHeight - 60, originTop  + dy));
+      card.style.left = newLeft + 'px';
+      card.style.top  = newTop + 'px';
+    });
+
+    document.addEventListener('mouseup', function() {
+      if (dragging) {
+        dragging = false;
+        document.body.style.userSelect = '';
+      }
+    });
+  })();
+
   function renderDrillModal(data) {
-    document.getElementById('cdrillTitle').textContent =
-      `${data.property_name} (#${data.property_code})`;
+    document.getElementById('cdrillTitle').textContent = data.property_name || '';
     if (!data.sections || !data.sections.length) {
       document.getElementById('cdrillBody').innerHTML =
         '<div class="sv-no-data">No assigned roles for this property in the selected period.</div>';
