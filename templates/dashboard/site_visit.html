@@ -1265,12 +1265,26 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     }
 
     const colors = { green: '#4F9D69', yellow: '#D4A24C', red: '#C16464' };
+    const ROLE_LABELS = { RM: 'Regional Manager', RVP: 'Regional VP', SVP: 'Senior VP', President: 'President' };
     const sectionsHtml = data.sections.map(s => {
       const color = colors[s.status_color] || '#888';
       const counts = s.counts || {};
       const rule = s.rule || {};
+      const roleKey = (s.person && s.person.role) || '';
+      const roleFull = ROLE_LABELS[roleKey] || roleKey;
+      // Cadence line — prominent, separate from the summary paragraph
+      let cadenceLine = '';
+      if (rule.expectation) {
+        const periodText = rule.period_days
+          ? ` &nbsp;·&nbsp; <span style="color:var(--t3);font-weight:400;">${rule.expected_count} visit${rule.expected_count===1?'':'s'} per ${rule.period_days} days</span>`
+          : '';
+        cadenceLine = `<div style="margin:6px 0 10px;font-size:13px;color:var(--t2);">
+          <span style="font-weight:600;color:var(--t1);">Cadence:</span>
+          <span style="display:inline-block;background:rgba(198,146,20,.10);color:#8a6610;padding:2px 10px;border-radius:12px;font-weight:700;font-size:12px;margin-left:6px;">${rule.expectation}</span>${periodText}
+        </div>`;
+      }
       const summaryParagraph = rule.expectation
-        ? `${rule.expectation} rule expects ${rule.expected_count} visit${rule.expected_count===1?'':'s'} in ${s.month_label}. ${counts.actual} completed, ${counts.scheduled} scheduled.${counts.missing > 0 ? ' Missing: ' + counts.missing + ' visit' + (counts.missing===1?'':'s') + '.' : ''}`
+        ? `Expects ${rule.expected_count} visit${rule.expected_count===1?'':'s'} in ${s.month_label}. ${counts.actual} completed, ${counts.scheduled} scheduled.${counts.missing > 0 ? ' Missing: ' + counts.missing + ' visit' + (counts.missing===1?'':'s') + '.' : ''}`
         : 'No cadence rule defined for this role.';
       const bullets = (s.missing_slots || []).map(b => `<li>${b}</li>`).join('');
       const visits = (s.visit_dates || []).map(d => {
@@ -1280,12 +1294,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
       return `
         <div style="margin-bottom:24px;padding-bottom:18px;border-bottom:1px solid var(--bdr);">
-          <div style="display:flex;align-items:baseline;gap:12px;margin-bottom:6px;">
+          <div style="display:flex;align-items:baseline;gap:12px;margin-bottom:2px;">
             <strong style="font-size:16px;color:var(--t1);">${(s.person && s.person.name) || ''}</strong>
-            <span style="font-size:12px;color:var(--t3);">${(s.person && s.person.role) || ''}</span>
+            <span style="font-size:12px;color:var(--t3);">${roleFull}</span>
             <span style="font-weight:700;font-size:12px;color:${color};margin-left:auto;">${s.status_word || ''}</span>
             <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${color};"></span>
           </div>
+          ${cadenceLine}
           <div style="font-size:14px;color:var(--t1);margin-bottom:10px;line-height:1.4;">${summaryParagraph}</div>
           ${bullets ? `<ul style="margin:0 0 12px 20px;padding:0;font-size:12px;color:var(--t2);">${bullets}</ul>` : ''}
           <table class="sv-tbl" style="margin-top:8px;">

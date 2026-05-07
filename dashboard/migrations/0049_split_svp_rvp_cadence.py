@@ -40,8 +40,8 @@ class Migration(migrations.Migration):
             VALUES
               ('SVP','standard','1x Annually',365,1,NULL,NULL,'seed-phase3',NOW()),
               ('SVP','red',     '4x Annually',365,4,NULL,NULL,'seed-phase3',NOW()),
-              ('RVP','standard','1x Annually',365,1,NULL,NULL,'seed-phase3',NOW()),
-              ('RVP','red',     '4x Annually',365,4,NULL,NULL,'seed-phase3',NOW())
+              ('RVP','standard','1x Quarterly',91,1,NULL,'1 visit per quarter (~91 days)','seed-phase3',NOW()),
+              ('RVP','red',     'Monthly',     30,1,NULL,'1 visit per month','seed-phase3',NOW())
             ON CONFLICT (role, status) DO NOTHING;
 
             DELETE FROM web_ai.site_visit_cadence_rule WHERE role='SVP_RVP';
