@@ -123,7 +123,8 @@ class Command(BaseCommand):
             if not event_id:
                 continue
             seen_ids.add(event_id)
-            res = self._upsert_event(email, ev, dry=dry)
+            res, extra_ids = self._upsert_event(email, ev, dry=dry)
+            seen_ids.update(extra_ids or [])
             if res == 'matched':
                 ingested += 1
             elif res == 'unmatched':
@@ -206,19 +207,22 @@ class Command(BaseCommand):
         re.compile(r"\bsubmit\s+.*site\s+visit", re.IGNORECASE),
     ]
 
-    def _upsert_event(self, mailbox_email: str, ev: dict, *, dry: bool) -> str:
-        """Returns 'matched' | 'unmatched' | 'skipped'."""
+    def _upsert_event(self, mailbox_email: str, ev: dict, *, dry: bool) -> tuple[str, list[str]]:
+        """Returns (status, extra_event_ids).
+        status: 'matched' | 'unmatched' | 'skipped'
+        extra_event_ids: synthesized IDs created for multi-property visits
+        (must be added to seen_ids to avoid spurious tombstones).
+        """
         subject = (ev.get('subject') or '').strip()
         if not subject:
-            return 'skipped'
+            return 'skipped', []
         # Skip events that don't even claim to be a site visit
         if 'site visit' not in subject.lower():
-            return 'skipped'
-        # Skip admin / planning / reminder events — they mention "site visit"
-        # but are NOT actual visits
+            return 'skipped', []
+        # Skip admin / planning / reminder events
         for pat in self._NOT_A_VISIT_PATTERNS:
             if pat.search(subject):
-                return 'skipped'
+                return 'skipped', []
 
         property_code, property_name, debug = match_property(subject)
         event_id = ev['id']
@@ -226,15 +230,39 @@ class Command(BaseCommand):
         end_dt = self._parse_iso(ev.get('end', {}).get('dateTime'))
         is_all_day = bool(ev.get('isAllDay'))
 
+        # ── Multi-property fallback ─────────────────────────────────────────
+        # If single match failed AND the subject looks like a multi-property
+        # event ("X, Y and Z Site Visits"), try resolving against the RM's
+        # portfolio. Each matched property becomes its own SiteVisit row.
         if property_code is None:
+            from dashboard.site_visit_matcher import match_multi_properties
+            multi = match_multi_properties(subject, mailbox_email)
+            if multi:
+                if dry:
+                    return 'matched', []  # report 1 even if multi resolves to N
+                rm_display = self._lookup_display_name(mailbox_email) or mailbox_email
+                synth_ids: list[str] = []
+                with transaction.atomic():
+                    for code, name, _info in multi:
+                        synth_id = f"{event_id}::p{code}"
+                        synth_ids.append(synth_id)
+                        v = self._upsert_site_visit(
+                            synth_id, mailbox_email, rm_display,
+                            code, name, start_dt, end_dt, is_all_day,
+                        )
+                        self._rebuild_days(v['id'], mailbox_email, code,
+                                           start_dt, end_dt, is_all_day)
+                    self._clear_unmatched(event_id)
+                return 'matched', synth_ids
+            # Genuinely unmatched
             if not dry:
                 self._upsert_unmatched(event_id, mailbox_email, subject, start_dt, end_dt)
-            return 'unmatched'
+            return 'unmatched', []
 
         if dry:
-            return 'matched'
+            return 'matched', []
 
-        # Resolve regional_manager display name from mailbox
+        # Single-property match
         rm_display = self._lookup_display_name(mailbox_email) or mailbox_email
         with transaction.atomic():
             visit = self._upsert_site_visit(
@@ -243,9 +271,8 @@ class Command(BaseCommand):
                 start_dt, end_dt, is_all_day,
             )
             self._rebuild_days(visit['id'], mailbox_email, property_code, start_dt, end_dt, is_all_day)
-            # If this id was previously in unmatched, clear it
             self._clear_unmatched(event_id)
-        return 'matched'
+        return 'matched', []
 
     @staticmethod
     def _parse_iso(s: Optional[str]) -> Optional[datetime]:
