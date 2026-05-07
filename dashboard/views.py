@@ -47740,13 +47740,14 @@ def _is_site_visit_admin(request) -> bool:
 	"""True if the user can edit cadence rules / red list / aliases.
 	Group: 'site_visit_admins' (created in Azure AD by Quinton at launch).
 	'spdeveloper' is also granted for break-glass access by Theresa pre-launch.
+	Uses _get_user_group_slugs() so Azure UUIDs resolve to friendly slugs
+	(otherwise direct user.groups returns raw UUIDs and never matches).
 	"""
 	try:
-		groups = set((request.session.get('sso_group_names') or []))
-		groups |= set(request.user.groups.values_list('name', flat=True))
+		slugs = _get_user_group_slugs(request)
 	except Exception:
-		groups = set()
-	return bool(groups & {'site_visit_admins', 'spdeveloper'})
+		slugs = set()
+	return bool(slugs & {'site_visit_admins', 'spdeveloper'})
 
 
 def _require_site_visit_admin(request):
