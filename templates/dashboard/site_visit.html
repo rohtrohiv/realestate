@@ -54,27 +54,60 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   <div class="sv-header">
     <div>
       <h1>Site Visits</h1>
-      <div class="sv-sync-info">Synced from Outlook calendars · Events matching "Site Visit - {property #}"</div>
+      <div class="sv-sync-info" id="svSyncInfo">Synced from Outlook calendars · Events matching "Site Visit - &lt;property&gt;"</div>
     </div>
   </div>
 
+  {% if is_site_visit_admin %}
+  <!-- Admin tab nav (gated to site_visit_admins / spdeveloper) -->
+  <div id="svTabNav" style="display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--bdr);">
+    <button class="sv-tab active" data-tab="dashboard" onclick="svSwitchTab('dashboard')">Dashboard</button>
+    <button class="sv-tab" data-tab="cadence" onclick="svSwitchTab('cadence')">Cadence Rules</button>
+    <button class="sv-tab" data-tab="redlist" onclick="svSwitchTab('redlist')">Red List</button>
+    <button class="sv-tab" data-tab="unmatched" onclick="svSwitchTab('unmatched')">Unmatched Events <span id="unmatchedBadge" style="display:none;background:#C16464;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;"></span></button>
+    <button class="sv-tab" data-tab="sync" onclick="svSwitchTab('sync')">Sync Status</button>
+  </div>
+  <style>
+    .sv-tab{background:transparent;border:none;border-bottom:2px solid transparent;padding:10px 16px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t3);font-family:inherit}
+    .sv-tab:hover{color:var(--t1)}
+    .sv-tab.active{color:var(--t1);border-bottom-color:var(--accent-gold)}
+    .sv-tab-pane{display:none}
+    .sv-tab-pane.active{display:block}
+  </style>
+  {% endif %}
+
   <!-- Stats -->
+  <div id="svDashboardPane" class="sv-tab-pane active" style="display:block;">
   <div style="display:flex;gap:16px;margin-bottom:20px;flex-wrap:wrap;">
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:180px;">
+    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
       <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">This Month</div>
       <div id="statMonth" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
       <div style="font-size:11px;color:var(--t3);">site visits</div>
     </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:180px;">
+    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
       <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">YTD</div>
       <div id="statYTD" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
       <div style="font-size:11px;color:var(--t3);">site visits</div>
     </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:180px;">
+    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
+      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">Days in Field</div>
+      <div style="display:flex;gap:18px;align-items:flex-end;">
+        <div><div id="statDaysMonth" style="font-size:24px;font-weight:700;color:var(--t1);line-height:1.2;">0</div><div style="font-size:10px;color:var(--t3);">this month</div></div>
+        <div><div id="statDaysYTD" style="font-size:24px;font-weight:700;color:var(--t1);line-height:1.2;">0</div><div style="font-size:10px;color:var(--t3);">YTD</div></div>
+      </div>
+    </div>
+    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:160px;">
       <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">Unique Properties</div>
       <div id="statProps" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
       <div style="font-size:11px;color:var(--t3);">visited this month</div>
     </div>
+    {% if president_coverage %}
+    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:200px;border-left:4px solid {% if president_coverage.status == 'green' %}#4F9D69{% elif president_coverage.status == 'yellow' %}#D4A24C{% else %}#C16464{% endif %};">
+      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">President Portfolio Coverage</div>
+      <div style="font-size:24px;font-weight:700;color:var(--t1);line-height:1.2;">{{ president_coverage.pct_visited_365d }}%</div>
+      <div style="font-size:11px;color:var(--t3);">{{ president_coverage.visited_count }} of {{ president_coverage.active_count }} properties &middot; target {{ president_coverage.target_pct }}%</div>
+    </div>
+    {% endif %}
   </div>
 
   <!-- Filter -->
@@ -134,6 +167,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     <table class="sv-tbl">
       <thead>
         <tr>
+          <th title="Cadence status: green = on cadence, yellow = drifting, red = behind">RM</th>
           <th>Community #</th>
           <th>Community Name</th>
           <th>Last Visited</th>
@@ -143,10 +177,57 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         </tr>
       </thead>
       <tbody id="propTableBody">
-        <tr><td colspan="6" class="sv-no-data">Loading...</td></tr>
+        <tr><td colspan="7" class="sv-no-data">Loading...</td></tr>
       </tbody>
     </table>
   </div>
+  </div><!-- /svDashboardPane -->
+
+  {% if is_site_visit_admin %}
+  <!-- Admin: Cadence Rules -->
+  <div id="svCadencePane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header"><h3>Cadence Rules — 2026 Travel & Site Visit Expectations</h3></div>
+    <table class="sv-tbl">
+      <thead><tr><th>Role</th><th>Status</th><th>Expectation</th><th>Period (days)</th><th>Expected count</th><th>Portfolio %</th><th>Notes</th><th></th></tr></thead>
+      <tbody id="cadenceTableBody"><tr><td colspan="8" class="sv-no-data">Loading...</td></tr></tbody>
+    </table>
+    <div style="padding:14px 20px;font-size:12px;color:var(--t3);">Edits write an audit row. Either <em>Expected count</em> OR <em>Portfolio %</em> per rule, not both.</div>
+  </div>
+
+  <!-- Admin: Red List -->
+  <div id="svRedlistPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header" style="display:flex;align-items:center;gap:14px;">
+      <h3 style="margin:0;flex:1;">Red Property List</h3>
+      <input type="number" id="redlistAddCode" placeholder="Property #" style="padding:6px 10px;border:1px solid var(--bdr);border-radius:6px;font-size:13px;width:120px;">
+      <input type="date" id="redlistAddFrom" style="padding:6px 10px;border:1px solid var(--bdr);border-radius:6px;font-size:13px;">
+      <input type="text" id="redlistAddNote" placeholder="Note (optional)" style="padding:6px 10px;border:1px solid var(--bdr);border-radius:6px;font-size:13px;flex:1;">
+      <button onclick="redlistAdd()" style="padding:7px 16px;background:var(--accent-gold);color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;">Add</button>
+    </div>
+    <table class="sv-tbl">
+      <thead><tr><th>Property #</th><th>Effective From</th><th>Effective To</th><th>Added By</th><th>Note</th><th></th></tr></thead>
+      <tbody id="redlistTableBody"><tr><td colspan="6" class="sv-no-data">Loading...</td></tr></tbody>
+    </table>
+  </div>
+
+  <!-- Admin: Unmatched Events -->
+  <div id="svUnmatchedPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header"><h3>Unmatched Calendar Events</h3></div>
+    <div style="padding:8px 20px 0;font-size:12px;color:var(--t3);">Events whose subject couldn't be auto-matched. Pick a Community # to create an alias and re-ingest.</div>
+    <table class="sv-tbl">
+      <thead><tr><th>Last Seen</th><th>RM</th><th>Subject</th><th>Map to Community #</th><th></th></tr></thead>
+      <tbody id="unmatchedTableBody"><tr><td colspan="5" class="sv-no-data">Loading...</td></tr></tbody>
+    </table>
+  </div>
+
+  <!-- Admin: Sync Status -->
+  <div id="svSyncPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header"><h3>Per-Mailbox Sync Status</h3></div>
+    <table class="sv-tbl">
+      <thead><tr><th>Mailbox</th><th>Last Sync</th><th>Events Ingested (cum.)</th><th>Last Error</th></tr></thead>
+      <tbody id="syncTableBody"><tr><td colspan="4" class="sv-no-data">Loading...</td></tr></tbody>
+    </table>
+  </div>
+  {% endif %}
 
   <!-- Property Drill-down Modal -->
   <div id="propDrillModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
@@ -189,14 +270,11 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 (function(){
   let visits = [];
   let filteredVisits = [];
+  let complianceByCode = {};   // property_code -> compliance dict from /api/site-visit/compliance/
   let calYear, calMonth;
   const now = new Date();
   calYear = now.getFullYear();
   calMonth = now.getMonth();
-
-  // Set month filter to current
-  const monthInput = document.getElementById('filterMonth');
-  monthInput.value = `${calYear}-${String(calMonth+1).padStart(2,'0')}`;
 
   // ── Load Visits ──
   function loadVisits() {
@@ -291,9 +369,36 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const ytdVisits = filteredVisits.filter(v => v.visit_date && v.visit_date.startsWith(currentYear));
     const uniqueProps = new Set(filteredVisits.map(v => v.property_number).filter(Boolean));
 
+    // Days in Field = distinct (RM, property, day) tuples across visit_date..visit_end_date
+    function expandDays(visit) {
+      const out = [];
+      if (!visit.visit_date) return out;
+      const startStr = visit.visit_date.slice(0, 10);
+      const endStr = (visit.visit_end_date || visit.visit_date).slice(0, 10);
+      let cur = new Date(startStr + 'T00:00:00');
+      const endD = new Date(endStr + 'T00:00:00');
+      if (visit.is_all_day && endStr > startStr) endD.setDate(endD.getDate() - 1);
+      while (cur <= endD) {
+        out.push(`${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`);
+        cur.setDate(cur.getDate() + 1);
+      }
+      return out;
+    }
+    const daysMonthSet = new Set();
+    const daysYTDSet = new Set();
+    filteredVisits.forEach(v => {
+      const key = (v.regional_manager_email || v.regional_manager || '').toLowerCase() + '|' + v.property_number + '|';
+      expandDays(v).forEach(d => {
+        if (d.startsWith(currentMonth)) daysMonthSet.add(key + d);
+        if (d.startsWith(currentYear))  daysYTDSet.add(key + d);
+      });
+    });
+
     document.getElementById('statMonth').textContent = filteredVisits.length;
     document.getElementById('statYTD').textContent = ytdVisits.length;
     document.getElementById('statProps').textContent = uniqueProps.size;
+    const dm = document.getElementById('statDaysMonth'); if (dm) dm.textContent = daysMonthSet.size;
+    const dy = document.getElementById('statDaysYTD'); if (dy) dy.textContent = daysYTDSet.size;
 
     // Update labels based on context
     const fromDate = document.getElementById('filterFrom').value;
@@ -322,7 +427,6 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     calMonth += dir;
     if (calMonth < 0) { calMonth = 11; calYear--; }
     if (calMonth > 11) { calMonth = 0; calYear++; }
-    document.getElementById('filterMonth').value = `${calYear}-${String(calMonth+1).padStart(2,'0')}`;
     applyFilters();
   };
 
@@ -341,16 +445,27 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const today = new Date();
     const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
 
-    // Build visit lookup by date - show ALL visits for the visible calendar month
+    // Build visit lookup by date — expand visit_end_date so multi-day events
+    // render on every day they cover (Tue-Thu becomes 3 grid cells).
     const rm = document.getElementById('filterRM').value;
-    const calMonthStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}`;
     const visitsByDate = {};
     visits.forEach(v => {
       if (!v.visit_date) return;
       if (rm && v.regional_manager !== rm) return;
-      const d = v.visit_date.slice(0, 10);
-      if (!visitsByDate[d]) visitsByDate[d] = [];
-      visitsByDate[d].push(v);
+      const startStr = v.visit_date.slice(0, 10);
+      const endStr = (v.visit_end_date || v.visit_date).slice(0, 10);
+      let cur = new Date(startStr + 'T00:00:00');
+      const endD = new Date(endStr + 'T00:00:00');
+      // Outlook all-day events have end at next-day 00:00; collapse that case
+      if (v.is_all_day && endStr > startStr) {
+        endD.setDate(endD.getDate() - 1);
+      }
+      while (cur <= endD) {
+        const d = `${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`;
+        if (!visitsByDate[d]) visitsByDate[d] = [];
+        visitsByDate[d].push(v);
+        cur.setDate(cur.getDate() + 1);
+      }
     });
 
     // Previous month days
@@ -452,8 +567,15 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     document.getElementById('propCount').textContent = propList.length + ' communit' + (propList.length !== 1 ? 'ies' : 'y');
 
     if (!propList.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="sv-no-data">No communities found</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="sv-no-data">No communities found</td></tr>';
       return;
+    }
+
+    function dotHtml(status, label) {
+      const colors = { green: '#4F9D69', yellow: '#D4A24C', red: '#C16464' };
+      const c = colors[status] || '#D9D5CC';
+      const tip = label || status || 'no rule';
+      return `<span title="${tip}" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${c};"></span>`;
     }
 
     tbody.innerHTML = propList.map(p => {
@@ -468,8 +590,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       const lastBy = last ? (last.regional_manager || '—') : '—';
       const total = p.visits.length;
       const totalStyle = total === 0 ? 'background:#FEF2F2;color:#D44040;' : 'background:var(--bg3);';
+      // Cadence dot from /api/site-visit/compliance/ (loaded async; falls back to grey)
+      const comp = complianceByCode[p.number] || {};
+      const isRed = !!comp.red;
+      const dot = dotHtml(comp.rm_status, 'RM cadence: ' + (comp.rm_status || 'n/a'));
+      const redBadge = isRed ? `<span title="Red Property — elevated cadence" style="margin-left:6px;background:#FEE2E2;color:#B91C1C;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;">RED</span>` : '';
       return `<tr style="cursor:pointer" onclick="openPropDrill(${p.number}, '${(p.name || '').replace(/'/g, "\\'")}')">
-        <td style="font-weight:600;color:var(--t2)">${p.number}</td>
+        <td style="text-align:center">${dot}</td>
+        <td style="font-weight:600;color:var(--t2)">${p.number}${redBadge}</td>
         <td>${p.name || '—'}</td>
         <td style="${dateStyle}">${lastDate}</td>
         <td>${lastBy}</td>
@@ -478,6 +606,20 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       </tr>`;
     }).join('');
   }
+
+  // ── Compliance fetch (cadence dots + red badges) ──
+  function loadCompliance() {
+    fetch('/api/site-visit/compliance/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const map = {};
+        (data.properties || []).forEach(p => { map[p.property_code] = p; });
+        complianceByCode = map;
+        renderPropertyTable();
+      })
+      .catch(e => console.warn('compliance load failed:', e));
+  }
+  loadCompliance();
 
   // ── Property Drill-down ──
   let drillYear, drillMonth, drillPropNum, drillPropName;
@@ -577,6 +719,223 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     origApply();
     renderPropertyTable();
   };
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Admin tabs (Cadence / Red List / Unmatched / Sync) — lazy loaded
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const TAB_PANE_ID = {
+    dashboard: 'svDashboardPane',
+    cadence:   'svCadencePane',
+    redlist:   'svRedlistPane',
+    unmatched: 'svUnmatchedPane',
+    sync:      'svSyncPane',
+  };
+  const tabLoaded = {};
+
+  window.svSwitchTab = function(name) {
+    Object.entries(TAB_PANE_ID).forEach(([n, id]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.style.display = (n === name) ? 'block' : 'none';
+    });
+    document.querySelectorAll('.sv-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === name);
+    });
+    if (!tabLoaded[name]) {
+      tabLoaded[name] = true;
+      if (name === 'cadence') loadCadenceRules();
+      if (name === 'redlist') loadRedList();
+      if (name === 'unmatched') loadUnmatched();
+      if (name === 'sync') loadSyncStatus();
+    }
+  };
+
+  function csrf() {
+    const m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  // ── Cadence Rules ──
+  function loadCadenceRules() {
+    fetch('/api/site-visit/cadence-rules/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const tbody = document.getElementById('cadenceTableBody');
+        const rules = (data.rules || []).sort((a, b) =>
+          (a.role + a.status).localeCompare(b.role + b.status));
+        if (!rules.length) {
+          tbody.innerHTML = '<tr><td colspan="8" class="sv-no-data">No rules</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rules.map(r => `
+          <tr>
+            <td><strong>${r.role}</strong></td>
+            <td><span style="background:${r.status === 'red' ? '#FEE2E2' : 'var(--bg3)'};color:${r.status === 'red' ? '#B91C1C' : 'var(--t2)'};padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;text-transform:uppercase;">${r.status}</span></td>
+            <td><input value="${r.expectation || ''}" data-field="expectation" data-id="${r.id}" style="width:140px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+            <td><input type="number" value="${r.period_days || 0}" data-field="period_days" data-id="${r.id}" style="width:70px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+            <td><input type="number" value="${r.expected_count == null ? '' : r.expected_count}" data-field="expected_count" data-id="${r.id}" placeholder="—" style="width:60px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+            <td><input type="number" step="0.01" value="${r.portfolio_pct == null ? '' : r.portfolio_pct}" data-field="portfolio_pct" data-id="${r.id}" placeholder="—" style="width:70px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+            <td><input value="${(r.notes || '').replace(/"/g, '&quot;')}" data-field="notes" data-id="${r.id}" style="width:100%;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+            <td><button onclick="saveCadenceRule(${r.id}, '${r.role}', '${r.status}')" style="padding:5px 12px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">Save</button></td>
+          </tr>
+        `).join('');
+      })
+      .catch(e => {
+        document.getElementById('cadenceTableBody').innerHTML =
+          `<tr><td colspan="8" class="sv-no-data">Failed to load: ${e}</td></tr>`;
+      });
+  }
+
+  window.saveCadenceRule = function(id, role, status) {
+    const inputs = document.querySelectorAll(`[data-id="${id}"]`);
+    const body = { role: role, status: status };
+    inputs.forEach(i => {
+      const v = i.value.trim();
+      if (i.dataset.field === 'period_days') body.period_days = parseInt(v) || 0;
+      else if (i.dataset.field === 'expected_count') body.expected_count = v === '' ? null : parseInt(v);
+      else if (i.dataset.field === 'portfolio_pct') body.portfolio_pct = v === '' ? null : parseFloat(v);
+      else body[i.dataset.field] = v;
+    });
+    if ((body.expected_count == null) === (body.portfolio_pct == null)) {
+      alert('Set exactly one of Expected count OR Portfolio % (not both).');
+      return;
+    }
+    fetch('/api/site-visit/cadence-rules/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify(body),
+    }).then(r => r.json()).then(d => {
+      if (d.success) { tabLoaded.cadence = false; svSwitchTab('cadence'); loadCompliance(); }
+      else alert('Save failed: ' + (d.error || 'unknown'));
+    }).catch(e => alert('Save failed: ' + e));
+  };
+
+  // ── Red List ──
+  function loadRedList() {
+    fetch('/api/site-visit/red-list/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const tbody = document.getElementById('redlistTableBody');
+        const rows = data.entries || [];
+        if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="sv-no-data">No red properties on file</td></tr>'; return; }
+        tbody.innerHTML = rows.map(r => `
+          <tr style="${r.active ? '' : 'opacity:0.5;'}">
+            <td style="font-weight:600;">${r.property_code}</td>
+            <td>${r.effective_from || '—'}</td>
+            <td>${r.effective_to || (r.active ? '<em style="color:var(--t3);">active</em>' : '—')}</td>
+            <td style="font-size:11px;color:var(--t3);">${r.added_by || ''}</td>
+            <td>${r.source_note || ''}</td>
+            <td>${r.active ? `<button onclick="redlistExpire(${r.id})" style="padding:4px 10px;background:#FEE2E2;color:#B91C1C;border:none;border-radius:4px;cursor:pointer;font-size:12px;">Expire</button>` : ''}</td>
+          </tr>
+        `).join('');
+      })
+      .catch(e => { document.getElementById('redlistTableBody').innerHTML = `<tr><td colspan="6" class="sv-no-data">Failed: ${e}</td></tr>`; });
+  }
+  window.redlistAdd = function() {
+    const code = parseInt(document.getElementById('redlistAddCode').value);
+    const ef = document.getElementById('redlistAddFrom').value || new Date().toISOString().slice(0, 10);
+    const note = document.getElementById('redlistAddNote').value;
+    if (!code) { alert('Property # required'); return; }
+    fetch('/api/site-visit/red-list/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({action: 'add', property_code: code, effective_from: ef, source_note: note}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) {
+        document.getElementById('redlistAddCode').value = '';
+        document.getElementById('redlistAddNote').value = '';
+        loadRedList();
+        loadCompliance();
+      } else alert('Add failed: ' + (d.error || 'unknown'));
+    }).catch(e => alert('Add failed: ' + e));
+  };
+  window.redlistExpire = function(id) {
+    if (!confirm('Expire this red list entry?')) return;
+    fetch('/api/site-visit/red-list/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({action: 'expire', id: id}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) { loadRedList(); loadCompliance(); }
+      else alert('Expire failed: ' + (d.error || 'unknown'));
+    });
+  };
+
+  // ── Unmatched ──
+  function loadUnmatched() {
+    fetch('/api/site-visit/unmatched/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const tbody = document.getElementById('unmatchedTableBody');
+        const rows = data.unmatched || [];
+        const badge = document.getElementById('unmatchedBadge');
+        if (badge) {
+          badge.textContent = rows.length;
+          badge.style.display = rows.length ? 'inline-block' : 'none';
+        }
+        if (!rows.length) { tbody.innerHTML = '<tr><td colspan="5" class="sv-no-data">No unmatched events 🎉</td></tr>'; return; }
+        tbody.innerHTML = rows.map(r => `
+          <tr>
+            <td style="font-size:11px;color:var(--t3);">${r.last_seen_at ? r.last_seen_at.slice(0, 16).replace('T', ' ') : '—'}</td>
+            <td style="font-size:12px;">${r.regional_manager_email || ''}</td>
+            <td>${r.raw_subject || ''}</td>
+            <td><input type="number" id="aliasCode_${r.id}" placeholder="Property #" style="width:120px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+            <td><button onclick="aliasResolve(${r.id})" style="padding:5px 12px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">Resolve</button></td>
+          </tr>
+        `).join('');
+      })
+      .catch(e => { document.getElementById('unmatchedTableBody').innerHTML = `<tr><td colspan="5" class="sv-no-data">Failed: ${e}</td></tr>`; });
+  }
+  window.aliasResolve = function(unmatchedId) {
+    const code = parseInt(document.getElementById('aliasCode_' + unmatchedId).value);
+    if (!code) { alert('Property # required'); return; }
+    fetch(`/api/site-visit/unmatched/${unmatchedId}/alias/`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({property_code: code}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) {
+        loadUnmatched();
+        loadVisits();      // pull the newly-matched visit into the calendar
+        loadCompliance();
+      } else alert('Resolve failed: ' + (d.error || 'unknown'));
+    });
+  };
+
+  // ── Sync Status ──
+  function loadSyncStatus() {
+    fetch('/api/site-visit/sync-status/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const tbody = document.getElementById('syncTableBody');
+        const rows = data.sync_states || [];
+        if (!rows.length) { tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">No sync activity yet — first run pending</td></tr>'; return; }
+        tbody.innerHTML = rows.map(r => {
+          const errCell = r.last_error
+            ? `<td style="color:#C16464;font-size:11px;">${r.last_error.slice(0, 200)}</td>`
+            : '<td style="color:var(--t3);">—</td>';
+          return `<tr>
+            <td>${r.regional_manager_email}</td>
+            <td>${r.last_sync_at ? r.last_sync_at.slice(0, 16).replace('T', ' ') : 'never'}</td>
+            <td style="text-align:right;">${r.events_ingested}</td>
+            ${errCell}
+          </tr>`;
+        }).join('');
+      })
+      .catch(e => { document.getElementById('syncTableBody').innerHTML = `<tr><td colspan="4" class="sv-no-data">Failed: ${e}</td></tr>`; });
+  }
+
+  // Background-load the unmatched count so the badge appears even on the dashboard tab
+  fetch('/api/site-visit/unmatched/', {credentials: 'same-origin'})
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      if (!d) return;
+      const badge = document.getElementById('unmatchedBadge');
+      const n = (d.unmatched || []).length;
+      if (badge && n) { badge.textContent = n; badge.style.display = 'inline-block'; }
+    })
+    .catch(() => {});
 
 })();
 </script>

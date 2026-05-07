@@ -47718,10 +47718,42 @@ def renewal_pipeline(request):
 @register_page('site_visit', 'Site Visit', url_prefix='/site-visit/')
 @login_required
 def site_visit_app(request):
-	"""Render the Site Visit PWA page."""
+	"""Render the Site Visit PWA page.
+
+	Injects president_coverage (portfolio-pct KPI for the header card) and
+	is_site_visit_admin (gates the 4 admin tabs) into context.
+	"""
+	from .site_visit_cadence import compute_president_portfolio_coverage
+
 	context = {}
 	_apply_sso_context(context, request)
+	try:
+		context['president_coverage'] = compute_president_portfolio_coverage()
+	except Exception:
+		logger.exception('compute_president_portfolio_coverage failed')
+		context['president_coverage'] = None
+	context['is_site_visit_admin'] = _is_site_visit_admin(request)
 	return render(request, 'dashboard/site_visit.html', context)
+
+
+def _is_site_visit_admin(request) -> bool:
+	"""True if the user can edit cadence rules / red list / aliases.
+	Group: 'site_visit_admins' (created in Azure AD by Quinton at launch).
+	'spdeveloper' is also granted for break-glass access by Theresa pre-launch.
+	"""
+	try:
+		groups = set((request.session.get('sso_group_names') or []))
+		groups |= set(request.user.groups.values_list('name', flat=True))
+	except Exception:
+		groups = set()
+	return bool(groups & {'site_visit_admins', 'spdeveloper'})
+
+
+def _require_site_visit_admin(request):
+	"""Returns None on success, JsonResponse(403) on failure."""
+	if _is_site_visit_admin(request):
+		return None
+	return JsonResponse({'error': 'site_visit_admins group required'}, status=403)
 
 
 @csrf_exempt
@@ -47766,69 +47798,77 @@ def site_visit_create_api(request):
 	visit.save()
 
 	# ── Create Outlook calendar event via MS Graph ──
+	# Reuses graph_api.get_access_token() which caches the token for ~55min
+	# rather than fetching a fresh one per submit.
 	outlook_event_id = None
 	outlook_error = None
 	if regional_manager_email:
 		try:
-			tenant_id = os.environ.get('tenant_id', '')
-			client_id = os.environ.get('client_id', '')
-			client_secret = os.environ.get('MS_GRAPH_CLIENT_SECRET', '')
-
-			if tenant_id and client_id and client_secret:
-				token_url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-				token_resp = requests.post(token_url, data={
-					'grant_type': 'client_credentials',
-					'client_id': client_id,
-					'client_secret': client_secret,
-					'scope': 'https://graph.microsoft.com/.default',
+			from .graph_api import get_access_token
+			access_token = get_access_token()
+			if access_token:
+				end_date = visit_date + timedelta(hours=1)
+				event_body = {
+					'subject': f'Site Visit - {property_name}',
+					'body': {
+						'contentType': 'HTML',
+						'content': (
+							f'<b>Visit Type:</b> {visit_type}<br>'
+							f'<b>Property:</b> {property_name} (#{property_number})<br>'
+							f'<b>Notes:</b> {notes or "N/A"}'
+						),
+					},
+					'start': {
+						'dateTime': visit_date.strftime('%Y-%m-%dT%H:%M:%S'),
+						'timeZone': 'America/Chicago',
+					},
+					'end': {
+						'dateTime': end_date.strftime('%Y-%m-%dT%H:%M:%S'),
+						'timeZone': 'America/Chicago',
+					},
+					'location': {'displayName': property_name},
+					'isReminderOn': True,
+					'reminderMinutesBeforeStart': 30,
+				}
+				cal_url = f"https://graph.microsoft.com/v1.0/users/{regional_manager_email}/calendar/events"
+				cal_resp = requests.post(cal_url, json=event_body, headers={
+					'Authorization': f'Bearer {access_token}',
+					'Content-Type': 'application/json',
 				}, timeout=15)
 
-				if token_resp.status_code == 200:
-					access_token = token_resp.json().get('access_token')
-					end_date = visit_date + timedelta(hours=1)
-					event_body = {
-						'subject': f'Site Visit - {property_name}',
-						'body': {
-							'contentType': 'HTML',
-							'content': (
-								f'<b>Visit Type:</b> {visit_type}<br>'
-								f'<b>Property:</b> {property_name} (#{property_number})<br>'
-								f'<b>Notes:</b> {notes or "N/A"}'
-							),
-						},
-						'start': {
-							'dateTime': visit_date.strftime('%Y-%m-%dT%H:%M:%S'),
-							'timeZone': 'America/Chicago',
-						},
-						'end': {
-							'dateTime': end_date.strftime('%Y-%m-%dT%H:%M:%S'),
-							'timeZone': 'America/Chicago',
-						},
-						'location': {'displayName': property_name},
-						'isReminderOn': True,
-						'reminderMinutesBeforeStart': 30,
-					}
-					cal_url = f"https://graph.microsoft.com/v1.0/users/{regional_manager_email}/calendar/events"
-					cal_resp = requests.post(cal_url, json=event_body, headers={
-						'Authorization': f'Bearer {access_token}',
-						'Content-Type': 'application/json',
-					}, timeout=15)
-
-					if cal_resp.status_code in (200, 201):
-						outlook_event_id = cal_resp.json().get('id')
-						visit.outlook_event_id = outlook_event_id
-						visit.save(update_fields=['outlook_event_id'])
-					else:
-						outlook_error = f'Calendar API returned {cal_resp.status_code}'
-						logger.warning("Graph calendar create failed: %s | %s", cal_resp.status_code, cal_resp.text[:500])
+				if cal_resp.status_code in (200, 201):
+					outlook_event_id = cal_resp.json().get('id')
+					visit.outlook_event_id = outlook_event_id
+					visit.save(update_fields=['outlook_event_id'])
 				else:
-					outlook_error = f'Token request returned {token_resp.status_code}'
-					logger.warning("Graph token request failed: %s", token_resp.status_code)
+					# Fail loud: delete the row so the puller doesn't later create
+					# a duplicate when the same calendar event reappears via pull.
+					outlook_error = f'Calendar API returned {cal_resp.status_code}'
+					logger.warning("Graph calendar create failed: %s | %s", cal_resp.status_code, cal_resp.text[:500])
+					visit.delete()
+					return JsonResponse({
+						'success': False,
+						'error': 'Outlook calendar create failed; visit not saved.',
+						'outlook_error': outlook_error,
+					}, status=502)
 			else:
-				outlook_error = 'MS Graph credentials not configured'
+				outlook_error = 'MS Graph access token unavailable'
+				logger.warning("get_access_token() returned None")
+				visit.delete()
+				return JsonResponse({
+					'success': False,
+					'error': 'MS Graph token unavailable; visit not saved.',
+					'outlook_error': outlook_error,
+				}, status=502)
 		except Exception as exc:
 			outlook_error = str(exc)
 			logger.exception("Outlook calendar event creation failed")
+			visit.delete()
+			return JsonResponse({
+				'success': False,
+				'error': 'Outlook calendar create exception; visit not saved.',
+				'outlook_error': outlook_error,
+			}, status=502)
 
 	return JsonResponse({
 		'success': True,
@@ -47840,10 +47880,12 @@ def site_visit_create_api(request):
 
 @login_required
 def site_visit_list_api(request):
-	"""GET: Return site visits as JSON for the calendar view."""
+	"""GET: Return site visits as JSON for the calendar view.
+	Tombstoned events (deleted_in_outlook=True) are excluded.
+	"""
 	from .models import SiteVisit
 
-	visits = SiteVisit.objects.all().order_by('-visit_date')
+	visits = SiteVisit.objects.exclude(deleted_in_outlook=True).order_by('-visit_date')
 
 	# Optional filters
 	prop = request.GET.get('property_number')
@@ -47867,15 +47909,395 @@ def site_visit_list_api(request):
 			'property_number': v.property_number,
 			'property_name': v.property_name,
 			'visit_date': v.visit_date.isoformat() if v.visit_date else None,
+			'visit_end_date': v.visit_end_date.isoformat() if v.visit_end_date else None,
+			'is_all_day': v.is_all_day,
 			'visit_type': v.visit_type,
 			'notes': v.notes,
 			'regional_manager': v.regional_manager,
 			'regional_manager_email': v.regional_manager_email,
 			'outlook_event_id': v.outlook_event_id,
+			'source': v.source,
 			'created_at': v.created_at.isoformat() if v.created_at else None,
 		})
 
 	return JsonResponse({'visits': results})
+
+
+@login_required
+def site_visit_compliance_api(request):
+	"""GET: Per-property compliance dots + last-visit dates for the All Communities table.
+	One row per active non-development property; cadence engine handles role lookup
+	and Red List membership.
+	"""
+	from .site_visit_cadence import compute_property_compliance
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+
+	with connection.cursor() as cur:
+		cur.execute(
+			"""
+			SELECT property_code, community_name
+			  FROM web_ai.vw_property_source_of_truth
+			 WHERE is_current_flag = 'Y'
+			   AND type <> 'Development'
+			   AND community_name IS NOT NULL
+			 ORDER BY community_name
+			"""
+		)
+		rows = cur.fetchall()
+
+	out = []
+	allowed = set(allowed_numbers) if allowed_numbers is not None else None
+	for pc, name in rows:
+		if pc is None:
+			continue
+		code = int(pc)
+		if allowed is not None and code not in allowed:
+			continue
+		try:
+			c = compute_property_compliance(code, today)
+		except Exception:
+			logger.exception('compute_property_compliance failed for %s', code)
+			c = {}
+		out.append({
+			'property_code': code,
+			'property_name': (name or '').strip(),
+			'red': bool(c.get('red')),
+			'rm_status': c.get('rm_status'),
+			'rm_last_visit': c.get('rm_last_visit').isoformat() if c.get('rm_last_visit') else None,
+			'svp_status': c.get('svp_status'),
+			'svp_last_visit': c.get('svp_last_visit').isoformat() if c.get('svp_last_visit') else None,
+			'president_red_status': c.get('president_red_status'),
+		})
+	return JsonResponse({'properties': out})
+
+
+# ── Cadence Rules admin endpoints ──
+
+@login_required
+def site_visit_cadence_rules_api(request):
+	"""GET list rules; POST upsert one rule (admin only, audit-logged)."""
+	from .models import SiteVisitCadenceRule, SiteVisitCadenceAudit
+
+	if request.method == 'GET':
+		rules = list(SiteVisitCadenceRule.objects.values(
+			'id', 'role', 'status', 'expectation', 'period_days',
+			'expected_count', 'portfolio_pct', 'notes', 'updated_by', 'updated_at',
+		))
+		for r in rules:
+			r['portfolio_pct'] = float(r['portfolio_pct']) if r['portfolio_pct'] is not None else None
+			r['updated_at'] = r['updated_at'].isoformat() if r['updated_at'] else None
+		return JsonResponse({'rules': rules})
+
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	role = data.get('role')
+	status = data.get('status')
+	if role not in {'President', 'SVP_RVP', 'RM', 'BM'} or status not in {'standard', 'red'}:
+		return JsonResponse({'error': 'invalid role/status'}, status=400)
+
+	expectation = (data.get('expectation') or '').strip()
+	period_days = int(data.get('period_days') or 0)
+	expected_count = data.get('expected_count')
+	portfolio_pct = data.get('portfolio_pct')
+	notes = data.get('notes') or None
+
+	if (expected_count is None) == (portfolio_pct is None):
+		return JsonResponse({'error': 'Exactly one of expected_count / portfolio_pct must be set'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+	existing = SiteVisitCadenceRule.objects.filter(role=role, status=status).first()
+	before = None
+	if existing:
+		before = {
+			'role': existing.role, 'status': existing.status,
+			'expectation': existing.expectation, 'period_days': existing.period_days,
+			'expected_count': existing.expected_count,
+			'portfolio_pct': float(existing.portfolio_pct) if existing.portfolio_pct is not None else None,
+			'notes': existing.notes,
+		}
+		existing.expectation = expectation
+		existing.period_days = period_days
+		existing.expected_count = int(expected_count) if expected_count is not None else None
+		existing.portfolio_pct = portfolio_pct
+		existing.notes = notes
+		existing.updated_by = editor
+		existing.save()
+		rule_id = existing.id
+	else:
+		obj = SiteVisitCadenceRule.objects.create(
+			role=role, status=status, expectation=expectation, period_days=period_days,
+			expected_count=int(expected_count) if expected_count is not None else None,
+			portfolio_pct=portfolio_pct, notes=notes, updated_by=editor,
+		)
+		rule_id = obj.id
+	after = {
+		'role': role, 'status': status, 'expectation': expectation, 'period_days': period_days,
+		'expected_count': int(expected_count) if expected_count is not None else None,
+		'portfolio_pct': float(portfolio_pct) if portfolio_pct is not None else None,
+		'notes': notes,
+	}
+	SiteVisitCadenceAudit.objects.create(
+		rule_id=rule_id, changed_by=editor, before_json=before, after_json=after,
+	)
+	return JsonResponse({'success': True, 'id': rule_id})
+
+
+# ── Red List admin endpoints ──
+
+@login_required
+def site_visit_red_list_api(request):
+	"""GET active red entries; POST add/expire (admin only)."""
+	from .models import SiteVisitRedList, SiteVisitRedListAudit
+	from datetime import date as _date
+
+	if request.method == 'GET':
+		today = _date.today()
+		qs = SiteVisitRedList.objects.filter(effective_from__lte=today).order_by('-effective_from')
+		entries = []
+		for r in qs:
+			# Active means effective_to is null or >= today
+			active = (r.effective_to is None) or (r.effective_to >= today)
+			entries.append({
+				'id': r.id,
+				'property_code': r.property_code,
+				'effective_from': r.effective_from.isoformat() if r.effective_from else None,
+				'effective_to': r.effective_to.isoformat() if r.effective_to else None,
+				'added_by': r.added_by,
+				'source_note': r.source_note,
+				'created_at': r.created_at.isoformat() if r.created_at else None,
+				'active': active,
+			})
+		return JsonResponse({'entries': entries})
+
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+	action = (data.get('action') or 'add').lower()
+	if action == 'add':
+		try:
+			pc = int(data.get('property_code'))
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid property_code'}, status=400)
+		from datetime import date as _date2
+		ef = data.get('effective_from')
+		try:
+			ef_date = _date2.fromisoformat(ef) if ef else _date2.today()
+		except ValueError:
+			return JsonResponse({'error': 'invalid effective_from'}, status=400)
+		obj = SiteVisitRedList.objects.create(
+			property_code=pc, effective_from=ef_date,
+			added_by=editor, source_note=(data.get('source_note') or ''),
+		)
+		SiteVisitRedListAudit.objects.create(
+			red_list_id=obj.id, action='add', changed_by=editor,
+			before_json=None,
+			after_json={'property_code': pc, 'effective_from': ef_date.isoformat()},
+		)
+		return JsonResponse({'success': True, 'id': obj.id})
+
+	if action == 'expire':
+		try:
+			rid = int(data.get('id'))
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid id'}, status=400)
+		from datetime import date as _date2
+		entry = SiteVisitRedList.objects.filter(id=rid).first()
+		if not entry:
+			return JsonResponse({'error': 'not found'}, status=404)
+		before = {'effective_to': entry.effective_to.isoformat() if entry.effective_to else None}
+		entry.effective_to = _date2.today()
+		entry.save(update_fields=['effective_to'])
+		SiteVisitRedListAudit.objects.create(
+			red_list_id=entry.id, action='expire', changed_by=editor,
+			before_json=before,
+			after_json={'effective_to': entry.effective_to.isoformat()},
+		)
+		return JsonResponse({'success': True})
+
+	return JsonResponse({'error': 'unknown action'}, status=400)
+
+
+# ── Unmatched events admin endpoints ──
+
+@login_required
+def site_visit_unmatched_api(request):
+	"""GET list of unmatched calendar events (admin only — they reveal subjects/RMs)."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+	rows = SiteVisitUnmatched.objects.order_by('-last_seen_at')[:500]
+	out = [{
+		'id': r.id,
+		'outlook_event_id': r.outlook_event_id,
+		'regional_manager_email': r.regional_manager_email,
+		'raw_subject': r.raw_subject,
+		'start_dt': r.start_dt.isoformat() if r.start_dt else None,
+		'end_dt': r.end_dt.isoformat() if r.end_dt else None,
+		'last_seen_at': r.last_seen_at.isoformat() if r.last_seen_at else None,
+	} for r in rows]
+	return JsonResponse({'unmatched': out})
+
+
+@login_required
+def site_visit_unmatched_alias_api(request, unmatched_id: int):
+	"""POST: create an alias and re-ingest the unmatched event.
+	Body: {'property_code': 138}.
+	Lifecycle: insert alias -> upsert SiteVisit (using the unmatched row's outlook_event_id)
+	-> rebuild site_visit_day -> delete the unmatched row.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+	try:
+		pc = int(data.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'invalid property_code'}, status=400)
+
+	from .models import (
+		SiteVisitUnmatched, SiteVisitAlias, SiteVisitAliasAudit, SiteVisit,
+	)
+	from .site_visit_matcher import invalidate_caches
+	import re as _re
+
+	u = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not u:
+		return JsonResponse({'error': 'unmatched row not found'}, status=404)
+
+	# Confirm property exists and is active non-dev
+	with connection.cursor() as cur:
+		cur.execute(
+			"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+			   WHERE property_code = %s AND is_current_flag = 'Y' AND type <> 'Development'""",
+			[pc],
+		)
+		row = cur.fetchone()
+	if not row:
+		return JsonResponse({'error': 'property_code not active'}, status=400)
+	property_name = (row[0] or '').strip()
+
+	# Compute alias_text from the raw subject (strip 'Site Visit -' prefix)
+	subject = u.raw_subject or ''
+	alias_text = _re.sub(r'^\s*site\s*visit\s*[-–:]\s*', '', subject, flags=_re.IGNORECASE).strip().lower()
+	if not alias_text:
+		return JsonResponse({'error': 'cannot derive alias_text from subject'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+
+	with transaction.atomic():
+		alias, created = SiteVisitAlias.objects.get_or_create(
+			alias_text=alias_text,
+			defaults={'property_code': pc, 'created_by': editor},
+		)
+		if not created and alias.property_code != pc:
+			# Update existing alias to new code
+			before = {'property_code': alias.property_code}
+			alias.property_code = pc
+			alias.save(update_fields=['property_code'])
+			SiteVisitAliasAudit.objects.create(
+				alias_id=alias.id, action='update', changed_by=editor,
+				before_json=before, after_json={'property_code': pc},
+			)
+		elif created:
+			SiteVisitAliasAudit.objects.create(
+				alias_id=alias.id, action='create', changed_by=editor,
+				before_json=None,
+				after_json={'alias_text': alias_text, 'property_code': pc},
+			)
+		invalidate_caches()
+
+		# Upsert SiteVisit using the unmatched event's id (we already have outlook_event_id)
+		with connection.cursor() as cur:
+			cur.execute(
+				"""
+				INSERT INTO web_ai.site_visit
+				  (property_number, property_name, visit_date, visit_end_date,
+				   is_all_day, visit_type, notes, regional_manager, regional_manager_email,
+				   outlook_event_id, source, last_synced_at, deleted_in_outlook, created_at)
+				VALUES
+				  (%s, %s, %s, %s, FALSE, 'Routine', '', %s, %s, %s, 'outlook_pull', NOW(), FALSE, NOW())
+				ON CONFLICT (outlook_event_id) DO UPDATE SET
+				  property_number = EXCLUDED.property_number,
+				  property_name = EXCLUDED.property_name,
+				  visit_date = EXCLUDED.visit_date,
+				  visit_end_date = EXCLUDED.visit_end_date,
+				  source = 'outlook_pull',
+				  last_synced_at = NOW(),
+				  deleted_in_outlook = FALSE
+				RETURNING id
+				""",
+				[pc, property_name, u.start_dt, u.end_dt,
+				 u.regional_manager_email, u.regional_manager_email, u.outlook_event_id],
+			)
+			vid = cur.fetchone()[0]
+
+			# Rebuild day rows
+			cur.execute("DELETE FROM web_ai.site_visit_day WHERE visit_id = %s", [vid])
+			from datetime import timedelta as _td
+			d = (u.start_dt or u.end_dt).date() if (u.start_dt or u.end_dt) else None
+			d_end = (u.end_dt or u.start_dt).date() if (u.end_dt or u.start_dt) else d
+			if d:
+				cur_d = d
+				while cur_d <= d_end:
+					cur.execute(
+						"""INSERT INTO web_ai.site_visit_day
+						   (visit_id, regional_manager_email, property_code, visit_date_only)
+						   VALUES (%s, %s, %s, %s)
+						   ON CONFLICT (regional_manager_email, property_code, visit_date_only) DO NOTHING""",
+						[vid, (u.regional_manager_email or '').lower(), pc, cur_d],
+					)
+					cur_d = cur_d + _td(days=1)
+
+		# Delete the unmatched row
+		u.delete()
+
+	return JsonResponse({'success': True, 'visit_id': vid, 'alias_id': alias.id})
+
+
+@login_required
+def site_visit_sync_status_api(request):
+	"""GET per-RM sync state (admin only)."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitSyncState
+	rows = SiteVisitSyncState.objects.order_by('regional_manager_email')
+	out = [{
+		'regional_manager_email': r.regional_manager_email,
+		'last_sync_at': r.last_sync_at.isoformat() if r.last_sync_at else None,
+		'events_ingested': r.events_ingested,
+		'last_error': r.last_error,
+	} for r in rows]
+	return JsonResponse({'sync_states': out})
 
 
 @login_required

@@ -1847,15 +1847,24 @@ class SiteVisit(models.Model):
         ('Move-in Inspection', 'Move-in Inspection'),
         ('Other', 'Other'),
     ]
+    SOURCE_CHOICES = [
+        ('outlook_pull', 'Outlook Pull'),
+        ('manual_form', 'Manual Form'),
+    ]
 
     property_number = models.IntegerField()
     property_name = models.CharField(max_length=255)
     visit_date = models.DateTimeField()
+    visit_end_date = models.DateTimeField(null=True, blank=True)
+    is_all_day = models.BooleanField(default=False)
     visit_type = models.CharField(max_length=30, choices=VISIT_TYPE_CHOICES, default='Routine')
     notes = models.TextField(blank=True, default='')
     regional_manager = models.CharField(max_length=255)
     regional_manager_email = models.CharField(max_length=255)
-    outlook_event_id = models.CharField(max_length=255, blank=True, null=True)
+    outlook_event_id = models.CharField(max_length=512, unique=True, blank=True, null=True)
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='manual_form')
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    deleted_in_outlook = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(
         'auth.User', on_delete=models.SET_NULL, null=True, blank=True,
@@ -1865,9 +1874,153 @@ class SiteVisit(models.Model):
     class Meta:
         db_table = '"web_ai"."site_visit"'
         ordering = ['-visit_date']
+        indexes = [
+            models.Index(fields=['regional_manager_email', 'visit_date']),
+        ]
 
     def __str__(self):
         return f"Site Visit: {self.property_name} on {self.visit_date:%Y-%m-%d}"
+
+
+class SiteVisitDay(models.Model):
+    """Derived per-day fact table — one row per (RM, property, date)
+    covered by a SiteVisit. Powers cadence counters and 'days in field'."""
+    visit = models.ForeignKey(SiteVisit, on_delete=models.CASCADE, related_name='days')
+    regional_manager_email = models.CharField(max_length=255)
+    property_code = models.IntegerField()
+    visit_date_only = models.DateField()
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_day"'
+        unique_together = ('regional_manager_email', 'property_code', 'visit_date_only')
+        indexes = [
+            models.Index(fields=['property_code', 'visit_date_only']),
+            models.Index(fields=['regional_manager_email', 'visit_date_only']),
+        ]
+
+
+class SiteVisitRedList(models.Model):
+    """Red Property List — properties Wade has flagged for elevated cadence.
+    Effective-dated so historical compliance can be reconstructed."""
+    property_code = models.IntegerField()
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    added_by = models.CharField(max_length=255)
+    source_note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_red_list"'
+        indexes = [
+            models.Index(fields=['property_code', 'effective_from']),
+        ]
+
+
+class SiteVisitRedListAudit(models.Model):
+    """Audit log for Red List changes — who added/removed which property when."""
+    red_list_id = models.BigIntegerField(null=True, blank=True)
+    action = models.CharField(max_length=20)
+    changed_by = models.CharField(max_length=255)
+    changed_at = models.DateTimeField(auto_now_add=True)
+    before_json = models.JSONField(null=True, blank=True)
+    after_json = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_red_list_audit"'
+
+
+class SiteVisitUnmatched(models.Model):
+    """Calendar events whose subject couldn't be matched to a property.
+    Surfaces in admin Unmatched Events tab so Theresa can create aliases."""
+    outlook_event_id = models.CharField(max_length=512, unique=True)
+    regional_manager_email = models.CharField(max_length=255)
+    raw_subject = models.TextField()
+    start_dt = models.DateTimeField(null=True, blank=True)
+    end_dt = models.DateTimeField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_unmatched"'
+
+
+class SiteVisitAlias(models.Model):
+    """Maps free-text subject fragments (after stripping 'Site Visit -') to a
+    specific property_code. Used by the matcher when strict-regex and fuzzy
+    name match both miss."""
+    alias_text = models.CharField(max_length=255, unique=True)
+    property_code = models.IntegerField()
+    created_by = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_alias"'
+
+
+class SiteVisitAliasAudit(models.Model):
+    """Audit log for alias additions/removals."""
+    alias_id = models.BigIntegerField(null=True, blank=True)
+    action = models.CharField(max_length=20)
+    changed_by = models.CharField(max_length=255)
+    changed_at = models.DateTimeField(auto_now_add=True)
+    before_json = models.JSONField(null=True, blank=True)
+    after_json = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_alias_audit"'
+
+
+class SiteVisitCadenceRule(models.Model):
+    """The 2026 Travel & Site Visit Expectations matrix. Editable from /site-visit/
+    Cadence Rules admin tab. Two rule shapes: count-based (expected_count) for
+    most rows, portfolio-pct (portfolio_pct) for President-standard.
+    A CHECK constraint at the DB level enforces exactly-one-non-null."""
+    ROLE_CHOICES = [
+        ('President', 'President'),
+        ('SVP_RVP', 'Senior VP / Regional VP'),
+        ('RM', 'Regional Manager'),
+        ('BM', 'Business Manager'),
+    ]
+    STATUS_CHOICES = [
+        ('standard', 'Standard'),
+        ('red', 'Red Property'),
+    ]
+
+    role = models.CharField(max_length=50, choices=ROLE_CHOICES)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES)
+    expectation = models.CharField(max_length=100)
+    period_days = models.IntegerField()
+    expected_count = models.IntegerField(null=True, blank=True)
+    portfolio_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    notes = models.TextField(null=True, blank=True)
+    updated_by = models.CharField(max_length=255, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_cadence_rule"'
+        unique_together = ('role', 'status')
+
+
+class SiteVisitCadenceAudit(models.Model):
+    """Audit log for cadence rule edits."""
+    rule_id = models.BigIntegerField(null=True, blank=True)
+    changed_by = models.CharField(max_length=255)
+    changed_at = models.DateTimeField(auto_now_add=True)
+    before_json = models.JSONField(null=True, blank=True)
+    after_json = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_cadence_audit"'
+
+
+class SiteVisitSyncState(models.Model):
+    """Per-RM sync watermark + last error. One row per email."""
+    regional_manager_email = models.CharField(max_length=255, primary_key=True)
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    events_ingested = models.IntegerField(default=0)
+    last_error = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"web_ai"."site_visit_sync_state"'
 
 
 # ═══════════════════════════════════════════════════════════════════════
