@@ -71,7 +71,11 @@ class Command(BaseCommand):
     # ── Email roster ────────────────────────────────────────────────────────
 
     def _get_sync_emails(self) -> set[str]:
-        """RM, BM, RVP, and President emails to scan."""
+        """RM, BM, and RVP emails to scan.
+        President mailbox is intentionally EXCLUDED per Theresa 2026-05-07 —
+        do not read Lisa Clark's calendar at this time. The President's
+        portfolio-coverage KPI card will read 0% until that decision is reversed.
+        """
         out: set[str] = set()
         with connection.cursor() as c:
             c.execute(
@@ -89,9 +93,10 @@ class Command(BaseCommand):
                     em = _find_email_by_full_name(nm) if nm else None
                     if em:
                         out.add(em)
+        # Defensive: if a President email somehow leaked in via being also a BM/RM/RVP, drop it.
         pres = get_president_email()
         if pres:
-            out.add(pres)
+            out.discard(pres)
         return out
 
     # ── Per-mailbox sync ────────────────────────────────────────────────────
