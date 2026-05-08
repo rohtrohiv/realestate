@@ -518,9 +518,9 @@ function buildPortfolioProp(){
 const _portfolioProp=buildPortfolioProp();
 
 function App(){
-  const[view,setView]=useState({page:"portfolio",propId:null});
+  const[view,setView]=useState({page:"portfolio",propId:null,tab:null});
   const[showCommModal,setShowCommModal]=useState(false);
-  const go=(page,propId=null)=>setView({page,propId});
+  const go=(page,propId=null,tab=null)=>setView({page,propId,tab});
   const prop=view.propId==='__portfolio__'?_portfolioProp:view.propId?D.props.find(p=>p.id===view.propId):null;
 
   return(<div style={{background:C.bg,fontFamily:"'DM Sans',system-ui,-apple-system,sans-serif",color:C.tx,WebkitFontSmoothing:"antialiased"}}>
@@ -539,6 +539,10 @@ function App(){
           </div>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+          <button onClick={()=>go("variance")} style={{display:"flex",alignItems:"center",gap:5,padding:"6px 14px",borderRadius:8,background:"#fff",border:"1px solid #273B56",color:"#273B56",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',system-ui,sans-serif",transition:"all .15s"}} onMouseEnter={e=>{e.currentTarget.style.background="#F4F1EC"}} onMouseLeave={e=>{e.currentTarget.style.background="#fff"}}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            Variance Analysis
+          </button>
           <button onClick={()=>go("property","__portfolio__")} style={{display:"flex",alignItems:"center",gap:5,padding:"6px 14px",borderRadius:8,background:"#273B56",border:"1px solid #273B56",color:"#fff",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',system-ui,sans-serif",transition:"all .15s"}} onMouseEnter={e=>{e.currentTarget.style.background="#1C2C4A"}} onMouseLeave={e=>{e.currentTarget.style.background="#273B56"}}>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             Consolidated View
@@ -553,7 +557,8 @@ function App(){
     </div>}
     <div style={{padding:"24px 32px 60px"}}>
       {view.page==="portfolio"&&<Portfolio onSelect={id=>go("property",id)}/>}
-      {view.page==="property"&&prop&&<Property prop={prop} onBack={()=>go("portfolio")}/>}
+      {view.page==="property"&&prop&&<Property prop={prop} onBack={()=>go("portfolio")} initialTab={view.tab}/>}
+      {view.page==="variance"&&<PortfolioVariance onBack={()=>go("portfolio")} onSelectProp={id=>go("property",id,"budgetvar")}/>}
     </div>
   </div>);
 }
@@ -1366,8 +1371,8 @@ function Portfolio({onSelect}){
   </div>);
 }
 
-function Property({prop,onBack}){
-  const[tab,setTab]=useState("summary");
+function Property({prop,onBack,initialTab}){
+  const[tab,setTab]=useState(initialTab||"summary");
   const k=prop.kpis;
   const pi=D.props.findIndex(p=>p.id===prop.id);
   const pc=PAL[pi>=0?pi%PAL.length:0];
@@ -2530,14 +2535,20 @@ function PropBudgetVariance({prop,pc}){
   const toggleSec=name=>setOpenSections(p=>({...p,[name]:!p[name]}));
   const toggleSubSec=key=>setOpenSubSections(p=>({...p,[key]:!p[key]}));
 
-  // Determine current month index (last month with actual data)
-  const curMonthIdx=useMemo(()=>{
-    for(let i=months.length-1;i>=0;i--){
+  // Months with actual data (for the picker)
+  const availMonths=useMemo(()=>{
+    const out=[];
+    months.forEach((label,i)=>{
       const hasData=stmt.some(l=>(l.t==='grand')&&l.m&&l.m[i]!=null&&l.m[i]!==0);
-      if(hasData)return i;
-    }
-    return months.length-1;
+      if(hasData)out.push({idx:i,label});
+    });
+    return out;
   },[stmt,months]);
+  // Default to latest month with actual data
+  const defaultMonthIdx=availMonths.length>0?availMonths[availMonths.length-1].idx:months.length-1;
+  // User-picked month (null = use default)
+  const[userMonthIdx,setUserMonthIdx]=useState(null);
+  const curMonthIdx=(userMonthIdx!==null&&userMonthIdx>=0&&userMonthIdx<months.length)?userMonthIdx:defaultMonthIdx;
   const curMonthLabel=months[curMonthIdx]||'Current';
 
   // Build budget lookup by line name
@@ -2664,7 +2675,13 @@ function PropBudgetVariance({prop,pc}){
     {/* Controls */}
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
       <div style={{fontSize:11,color:C.txL}}>Actuals vs 2026 budget{viewMode==='month'?` \u00B7 ${curMonthLabel}`:` \u00B7 YTD through ${curMonthLabel}`}</div>
-      <div style={{display:"flex",gap:8}}>
+      <div style={{display:"flex",gap:8,alignItems:"center"}}>
+        {availMonths.length>1&&<div style={{display:"flex",alignItems:"center",gap:6}}>
+          <span style={{fontSize:11,color:C.txL,fontWeight:500}}>As of:</span>
+          <select value={curMonthIdx} onChange={e=>setUserMonthIdx(parseInt(e.target.value,10))} style={{padding:"6px 8px",fontSize:11,fontWeight:600,fontFamily:"inherit",color:C.navy,background:C.card,border:`1px solid ${C.border}`,borderRadius:7,cursor:"pointer"}}>
+            {availMonths.map(m=>(<option key={m.idx} value={m.idx}>{m.label}</option>))}
+          </select>
+        </div>}
         <button onClick={toggleAll} style={{padding:"6px 12px",fontSize:11,background:allOpen?C.navy:C.card,border:`1px solid ${allOpen?C.navy:C.border}`,borderRadius:7,cursor:"pointer",fontFamily:"inherit",color:allOpen?"#fff":C.txM,fontWeight:500}}>
           {allOpen?"Collapse All":"Expand All"}</button>
         <div style={{display:"flex",gap:0,border:`1px solid ${C.border}`,borderRadius:8,overflow:"hidden"}}>
@@ -2753,6 +2770,216 @@ function PropBudgetVariance({prop,pc}){
                 })}
                 {sec.grandLine&&<VarRow line={sec.grandLine} indent={10} fw={700} fs={12} isSummary/>}
               </React.Fragment>);
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  </div>);
+}
+
+function PortfolioVariance({onBack,onSelectProp}){
+  const allProps=D.props.filter(p=>p.budget);
+  const months=allProps[0]?.months||[];
+  const THRESHOLD=5;
+
+  const[viewMode,setViewMode]=useState('ytd');
+  const[userMonthIdx,setUserMonthIdx]=useState(null);
+  const[stateFilter,setStateFilter]=useState('all');
+  const[searchQ,setSearchQ]=useState('');
+  const[sortCol,setSortCol]=useState('var_dollar');
+  const[sortDir,setSortDir]=useState('asc');
+
+  // Months with actual data across the portfolio
+  const availMonths=useMemo(()=>{
+    const out=[];
+    months.forEach((label,i)=>{
+      const hasData=allProps.some(p=>(p.stmt||[]).some(l=>l.t==='grand'&&l.m&&l.m[i]!=null&&l.m[i]!==0));
+      if(hasData)out.push({idx:i,label});
+    });
+    return out;
+  },[allProps,months]);
+  const defaultMonthIdx=availMonths.length>0?availMonths[availMonths.length-1].idx:months.length-1;
+  const curMonthIdx=(userMonthIdx!==null&&userMonthIdx>=0&&userMonthIdx<months.length)?userMonthIdx:defaultMonthIdx;
+  const curMonthLabel=months[curMonthIdx]||'Current';
+
+  // Compute per-property variance rows
+  const rows=useMemo(()=>{
+    return allProps.map(p=>{
+      const stmt=p.stmt||[];
+      const bStmt=p.budget?.stmt||[];
+      const bMap={};bStmt.forEach(l=>{bMap[l.n]=l;});
+      const sliceSum=m=>m?m.slice(0,curMonthIdx+1).reduce((s,v)=>s+(v||0),0):0;
+      const monthVal=m=>m?(m[curMonthIdx]||0):0;
+
+      // Locate NOI line (grand total)
+      const noiActLine=stmt.find(l=>(l.t==='grand'||l.t==='sub')&&/Net Operating Income/i.test(l.n||''));
+      const noiBudLine=noiActLine?bMap[noiActLine.n]:null;
+
+      let actMo=0,budMo=0,actYtd=0,budYtd=0;
+      if(noiActLine){actMo=monthVal(noiActLine.m);actYtd=sliceSum(noiActLine.m);}
+      if(noiBudLine){budMo=monthVal(noiBudLine.m);budYtd=sliceSum(noiBudLine.m);}
+      const act=viewMode==='month'?actMo:actYtd;
+      const bud=viewMode==='month'?budMo:budYtd;
+      const diff=act-bud;
+      const pct=bud?(diff/Math.abs(bud))*100:0;
+
+      // Worst flagged sub-category (largest negative NOI impact)
+      let worstLine=null,worstNoiImpact=0,flaggedCount=0;
+      stmt.forEach(l=>{
+        if(!(l.t==='grand'||l.t==='sub'||l.t==='total'))return;
+        if(noiActLine&&l.n===noiActLine.n)return;
+        const bLine=bMap[l.n];if(!bLine)return;
+        const lAct=viewMode==='month'?monthVal(l.m):sliceSum(l.m);
+        const lBud=viewMode==='month'?monthVal(bLine.m):sliceSum(bLine.m);
+        const lDiff=lAct-lBud;
+        const lBudAbs=Math.abs(lBud);
+        const lPct=lBudAbs?(lDiff/lBudAbs)*100:0;
+        if(lBudAbs>0&&Math.abs(lPct)>=THRESHOLD)flaggedCount++;
+        // For worst-line picker, restrict to sub-totals (most actionable grain)
+        if(l.t!=='sub')return;
+        const isExpense=/expense|payroll|management|marketing|contract|repair|turnover|utility|utilities|insurance|capital|administrative|maintenance/i.test(l.n||'');
+        const noiImpact=isExpense?-lDiff:lDiff;
+        if(lBudAbs>0&&Math.abs(lPct)>=THRESHOLD&&noiImpact<worstNoiImpact){
+          worstNoiImpact=noiImpact;worstLine=l.n;
+        }
+      });
+      return{prop:p,act,bud,diff,pct,worstLine,worstNoiImpact,flaggedCount};
+    });
+  },[allProps,curMonthIdx,viewMode]);
+
+  // Apply search + state filters
+  const filteredRows=useMemo(()=>{
+    let r=rows;
+    if(searchQ.trim()){
+      const q=searchQ.toLowerCase();
+      r=r.filter(x=>(x.prop.name||'').toLowerCase().includes(q)||(x.prop.city||'').toLowerCase().includes(q)||(x.prop.state||'').toLowerCase().includes(q));
+    }
+    if(stateFilter!=='all')r=r.filter(x=>x.prop.state===stateFilter);
+    return r;
+  },[rows,searchQ,stateFilter]);
+
+  // Sort
+  const sortedRows=useMemo(()=>{
+    const r=[...filteredRows];
+    r.sort((a,b)=>{
+      let av,bv;
+      if(sortCol==='name'){av=a.prop.name||'';bv=b.prop.name||'';}
+      else if(sortCol==='units'){av=a.prop.units||0;bv=b.prop.units||0;}
+      else if(sortCol==='act'){av=a.act;bv=b.act;}
+      else if(sortCol==='bud'){av=a.bud;bv=b.bud;}
+      else if(sortCol==='var_dollar'){av=a.diff;bv=b.diff;}
+      else if(sortCol==='var_pct'){av=a.pct;bv=b.pct;}
+      else if(sortCol==='worst'){av=a.worstNoiImpact;bv=b.worstNoiImpact;}
+      else if(sortCol==='flagged'){av=a.flaggedCount;bv=b.flaggedCount;}
+      else{av=0;bv=0;}
+      if(typeof av==='string')return sortDir==='asc'?av.localeCompare(bv):bv.localeCompare(av);
+      return sortDir==='asc'?av-bv:bv-av;
+    });
+    return r;
+  },[filteredRows,sortCol,sortDir]);
+
+  const overBudget=useMemo(()=>rows.filter(r=>r.diff<0).sort((a,b)=>a.diff-b.diff),[rows]);
+  const underBudget=useMemo(()=>rows.filter(r=>r.diff>0).sort((a,b)=>b.diff-a.diff),[rows]);
+  const flaggedPropCount=rows.filter(r=>Math.abs(r.pct)>=THRESHOLD).length;
+  const states=useMemo(()=>Array.from(new Set(allProps.map(p=>p.state).filter(Boolean))).sort(),[allProps]);
+
+  const handleSort=col=>{
+    if(sortCol===col)setSortDir(d=>d==='asc'?'desc':'asc');
+    else{setSortCol(col);setSortDir(col==='name'||col==='worst'||col==='var_dollar'||col==='var_pct'?'asc':'desc');}
+  };
+  const arrow=col=>sortCol===col?(sortDir==='asc'?' ▲':' ▼'):'';
+  const SortTh=({col,align,children,style:st})=>(
+    <th onClick={()=>handleSort(col)} style={{padding:"11px 12px",textAlign:align||"left",color:sortCol===col?C.navy:C.txL,fontWeight:600,fontSize:9.5,textTransform:"uppercase",letterSpacing:"1.2px",whiteSpace:"nowrap",borderBottom:`2px solid ${C.border}`,background:C.alt,cursor:"pointer",userSelect:"none",position:"sticky",top:0,zIndex:1,...st}}>
+      {children}{arrow(col)}
+    </th>
+  );
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
+    {/* Header */}
+    <div style={{display:"flex",alignItems:"center",gap:12}}>
+      <button onClick={onBack} style={{padding:"6px 12px",fontSize:12,background:C.card,border:`1px solid ${C.border}`,borderRadius:8,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>← Portfolio</button>
+      <div>
+        <div style={{fontSize:18,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif"}}>Portfolio Variance</div>
+        <div style={{fontSize:11,color:C.txL,marginTop:1}}>{allProps.length} properties · {viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel} · Actuals vs 2026 budget</div>
+      </div>
+    </div>
+
+    {/* Top callouts */}
+    {overBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.red+"08",borderLeft:`3px solid ${C.red}`,borderRadius:"0 8px 8px 0"}}>
+      <span style={{fontSize:13,flexShrink:0}}>{"⚠️"}</span>
+      <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
+        <strong style={{color:C.red}}>{overBudget.length} propert{overBudget.length===1?"y":"ies"} missing NOI budget:</strong>{" "}
+        {overBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong style={{color:C.navy,cursor:"pointer",textDecoration:"underline",textDecorationStyle:"dotted"}} onClick={()=>onSelectProp(r.prop.id)}>{r.prop.name}</strong> ({fF(r.diff)})</span>)}
+      </div>
+    </div>}
+    {underBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.green+"08",borderLeft:`3px solid ${C.green}`,borderRadius:"0 8px 8px 0"}}>
+      <span style={{fontSize:13,flexShrink:0}}>{"⭐"}</span>
+      <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
+        <strong style={{color:C.green}}>{underBudget.length} propert{underBudget.length===1?"y":"ies"} beating NOI budget:</strong>{" "}
+        {underBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong style={{color:C.navy,cursor:"pointer",textDecoration:"underline",textDecorationStyle:"dotted"}} onClick={()=>onSelectProp(r.prop.id)}>{r.prop.name}</strong> (+{fF(r.diff)})</span>)}
+      </div>
+    </div>}
+
+    {/* Filters bar */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+      <div style={{fontSize:11,color:C.txL}}>{flaggedPropCount} of {allProps.length} flagged at ±{THRESHOLD}% NOI · Click any row for full property variance detail</div>
+      <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+        <input type="text" placeholder="Search property…" value={searchQ} onChange={e=>setSearchQ(e.target.value)} style={{padding:"6px 10px",fontSize:11,fontFamily:"inherit",color:C.tx,background:C.card,border:`1px solid ${C.border}`,borderRadius:7,width:180,outline:"none"}}/>
+        {states.length>1&&<select value={stateFilter} onChange={e=>setStateFilter(e.target.value)} style={{padding:"6px 8px",fontSize:11,fontWeight:600,fontFamily:"inherit",color:C.navy,background:C.card,border:`1px solid ${C.border}`,borderRadius:7,cursor:"pointer"}}>
+          <option value="all">All states</option>
+          {states.map(s=><option key={s} value={s}>{s}</option>)}
+        </select>}
+        {availMonths.length>1&&<select value={curMonthIdx} onChange={e=>setUserMonthIdx(parseInt(e.target.value,10))} style={{padding:"6px 8px",fontSize:11,fontWeight:600,fontFamily:"inherit",color:C.navy,background:C.card,border:`1px solid ${C.border}`,borderRadius:7,cursor:"pointer"}}>
+          {availMonths.map(m=><option key={m.idx} value={m.idx}>As of: {m.label}</option>)}
+        </select>}
+        <div style={{display:"flex",gap:0,border:`1px solid ${C.border}`,borderRadius:8,overflow:"hidden"}}>
+          <button onClick={()=>setViewMode('month')} style={{padding:"6px 14px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",fontFamily:"inherit",background:viewMode==='month'?C.navy:"#fff",color:viewMode==='month'?"#fff":C.txM}}>{curMonthLabel}</button>
+          <button onClick={()=>setViewMode('ytd')} style={{padding:"6px 14px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",borderLeft:`1px solid ${C.border}`,fontFamily:"inherit",background:viewMode==='ytd'?C.navy:"#fff",color:viewMode==='ytd'?"#fff":C.txM}}>Year-to-Date</button>
+        </div>
+      </div>
+    </div>
+
+    {/* Ranked table */}
+    <Card title="Properties Ranked by NOI Variance" sub={`${sortedRows.length} of ${allProps.length} properties · ${viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel}`} noPad>
+      <div style={{overflow:"auto",maxHeight:"75vh"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",minWidth:1100}}>
+          <thead><tr>
+            <th style={{padding:"11px 12px",textAlign:"left",color:C.txL,fontWeight:600,fontSize:9.5,textTransform:"uppercase",letterSpacing:"1.2px",borderBottom:`2px solid ${C.border}`,background:C.alt,position:"sticky",top:0,zIndex:1,width:36}}>#</th>
+            <SortTh col="name">Property</SortTh>
+            <SortTh col="units" align="right">Units</SortTh>
+            <SortTh col="act" align="right">NOI Actual</SortTh>
+            <SortTh col="bud" align="right">NOI Budget</SortTh>
+            <SortTh col="var_dollar" align="right">NOI Var $</SortTh>
+            <SortTh col="var_pct" align="right">NOI Var %</SortTh>
+            <SortTh col="worst">Worst Line Item</SortTh>
+            <SortTh col="flagged" align="center">Flagged</SortTh>
+          </tr></thead>
+          <tbody>
+            {sortedRows.length===0&&<tr><td colSpan={9} style={{padding:"40px 20px",textAlign:"center",color:C.txL,fontSize:12}}>No properties match the current filters.</td></tr>}
+            {sortedRows.map((r,i)=>{
+              const isNeg=r.diff<0;
+              const pillBg=isNeg?C.red:C.green;
+              return(<tr key={r.prop.id} onClick={()=>onSelectProp(r.prop.id)} style={{cursor:"pointer"}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+                <td style={{padding:"9px 12px",fontSize:11,fontWeight:600,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{i+1}</td>
+                <td style={{padding:"9px 12px",fontSize:12,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>
+                  <span style={{fontWeight:600,color:C.navy}}>{r.prop.name}</span>
+                  <span style={{fontSize:10.5,color:C.txL,marginLeft:6,fontWeight:400}}>{r.prop.city}{r.prop.state?", "+r.prop.state:""}</span>
+                </td>
+                <td style={{padding:"9px 12px",fontSize:12,textAlign:"right",color:C.txM,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{r.prop.units?r.prop.units.toLocaleString():"–"}</td>
+                <td style={{padding:"9px 12px",fontSize:12,textAlign:"right",color:r.act<0?C.red:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(r.act)}</td>
+                <td style={{padding:"9px 12px",fontSize:12,textAlign:"right",color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{fF(r.bud)}</td>
+                <td style={{padding:"9px 12px",fontSize:12,textAlign:"right",color:isNeg?C.red:C.green,fontWeight:600,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{r.diff>=0?"+":""}{fF(r.diff)}</td>
+                <td style={{padding:"9px 12px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}>
+                  <span style={{display:"inline-block",padding:"2px 8px",borderRadius:99,fontSize:10,fontWeight:600,background:pillBg+"18",color:pillBg,fontVariantNumeric:"tabular-nums"}}>{r.pct>=0?"+":""}{r.pct.toFixed(1)}%</span>
+                </td>
+                <td style={{padding:"9px 12px",fontSize:11,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>
+                  {r.worstLine?<span>{r.worstLine}<span style={{color:C.red,fontWeight:600,marginLeft:6,fontVariantNumeric:"tabular-nums"}}>{fF(r.worstNoiImpact)}</span></span>:<span style={{color:C.txL}}>—</span>}
+                </td>
+                <td style={{padding:"9px 12px",textAlign:"center",borderBottom:`1px solid ${C.borderL}`}}>
+                  <span style={{display:"inline-block",padding:"2px 8px",borderRadius:99,fontSize:10.5,fontWeight:600,background:r.flaggedCount===0?C.green+"14":C.red+"14",color:r.flaggedCount===0?C.green:C.red,fontVariantNumeric:"tabular-nums"}}>{r.flaggedCount}</span>
+                </td>
+              </tr>);
             })}
           </tbody>
         </table>

@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Portfolio Variance — Mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#FDFCFA; --card:#FFFFFF; --alt:#F9F8F5;
+    --border:#ECEAE5; --borderL:#F3F2EE;
+    --tx:#1D1B18; --txM:#6D6A63; --txL:#A8A49D;
+    --navy:#273B56; --navyL:#3D587A;
+    --gold:#C69214; --goldBg:rgba(198,146,20,0.04);
+    --green:#2B8E52; --red:#CC3D3D; --orange:#D47418;
+    --aqua:#59E6F6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; }
+  body {
+    font-family:'DM Sans',-apple-system,sans-serif;
+    background:var(--bg);
+    color:var(--tx);
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap { max-width:1480px; margin:0 auto; padding:24px 32px 48px; }
+  .mono { font-family:'JetBrains Mono',monospace; font-variant-numeric:tabular-nums; }
+
+  /* Header */
+  .hdr-row { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:18px; }
+  .back-btn {
+    display:inline-block; padding:6px 12px; font-size:11.5px; color:var(--txM);
+    background:var(--card); border:1px solid var(--border); border-radius:8px;
+    text-decoration:none; font-weight:500; margin-bottom:10px;
+  }
+  .back-btn:hover { background:var(--alt); }
+  .title { font-size:22px; font-weight:700; color:var(--navy); letter-spacing:-0.01em; margin:0; }
+  .subtitle { font-size:12px; color:var(--txL); margin-top:4px; }
+  .ai-btn {
+    display:flex; align-items:center; gap:8px; padding:8px 16px; font-size:12px; font-weight:600;
+    background:var(--navy); color:#fff; border:none; border-radius:10px; cursor:pointer;
+    font-family:inherit;
+  }
+  .ai-btn::before { content:"✦"; color:var(--aqua); font-size:13px; }
+  .ai-btn::after { content:""; width:6px; height:6px; border-radius:50%; background:var(--aqua); }
+
+  /* Tabs */
+  .tabs {
+    display:flex; gap:4px; border-bottom:1px solid var(--border);
+    margin-bottom:24px; overflow-x:auto;
+  }
+  .tab {
+    padding:10px 18px 12px; font-size:13px; font-weight:500; color:var(--txM);
+    border-bottom:2px solid transparent; cursor:pointer; white-space:nowrap;
+    transition:all .15s;
+  }
+  .tab:hover { color:var(--navy); }
+  .tab.active { color:var(--navy); border-bottom-color:var(--navy); font-weight:600; }
+
+  /* Subtitle line */
+  .as-of {
+    display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;
+    margin-bottom:14px;
+  }
+  .as-of-label { font-size:11px; color:var(--txL); }
+
+  /* Filters */
+  .filters {
+    display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+  }
+  .filters select, .filters input, .filters .btn-group button {
+    padding:6px 10px; font-size:11px; font-weight:500; font-family:inherit;
+    color:var(--txM); background:var(--card);
+    border:1px solid var(--border); border-radius:7px; cursor:pointer;
+  }
+  .filters select { font-weight:600; color:var(--navy); }
+  .filters input { width:200px; cursor:text; }
+  .btn-group { display:flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+  .btn-group button {
+    border:none; border-radius:0; padding:6px 14px; background:#fff; color:var(--txM);
+    border-left:1px solid var(--border);
+  }
+  .btn-group button:first-child { border-left:none; }
+  .btn-group button.on { background:var(--navy); color:#fff; }
+
+  /* Callouts */
+  .callout {
+    display:flex; gap:10px; padding:12px 16px; border-radius:0 8px 8px 0;
+    margin-bottom:10px;
+  }
+  .callout.red { background:rgba(204,61,61,0.05); border-left:3px solid var(--red); }
+  .callout.green { background:rgba(43,142,82,0.05); border-left:3px solid var(--green); }
+  .callout-icon { font-size:14px; flex-shrink:0; }
+  .callout-body { font-size:12px; color:var(--tx); line-height:1.5; }
+  .callout strong.r { color:var(--red); }
+  .callout strong.g { color:var(--green); }
+
+  /* Card */
+  .card {
+    background:var(--card); border:1px solid var(--border); border-radius:14px; overflow:hidden;
+    margin-top:18px;
+  }
+  .card-hd { padding:20px 24px 14px; border-bottom:1px solid var(--borderL); }
+  .card-title { font-size:13.5px; font-weight:650; color:var(--navy); }
+  .card-sub { font-size:11px; color:var(--txL); margin-top:2px; }
+
+  /* Table */
+  .tbl-wrap { overflow:auto; max-height:75vh; }
+  table { width:100%; border-collapse:collapse; }
+  thead { position:sticky; top:0; z-index:2; }
+  th {
+    padding:11px 12px; text-align:left;
+    color:var(--txL); font-weight:600; font-size:9.5px; text-transform:uppercase; letter-spacing:1.2px;
+    background:var(--alt); border-bottom:2px solid var(--border); white-space:nowrap;
+    user-select:none;
+  }
+  th.sortable { cursor:pointer; }
+  th.sortable:hover { color:var(--navy); }
+  th.right { text-align:right; }
+  th.center { text-align:center; }
+  th .arrow { color:var(--navy); margin-left:3px; }
+
+  td {
+    padding:9px 12px; font-size:12px; color:var(--tx);
+    border-bottom:1px solid var(--borderL); white-space:nowrap;
+  }
+  td.right { text-align:right; }
+  td.center { text-align:center; }
+  td.muted { color:var(--txM); }
+  td.dim { color:var(--txL); }
+  tr.row:hover { background:var(--alt); cursor:pointer; }
+
+  .rank { color:var(--txL); font-size:11px; font-weight:600; width:36px; }
+  .prop-name { font-weight:600; color:var(--navy); }
+  .prop-loc { font-size:10.5px; color:var(--txL); margin-left:6px; font-weight:400; }
+  .neg { color:var(--red); font-weight:600; }
+  .pos { color:var(--green); font-weight:600; }
+  .pill {
+    display:inline-block; padding:2px 8px; border-radius:99px; font-size:10px; font-weight:600;
+    font-variant-numeric:tabular-nums;
+  }
+  .pill.r { background:rgba(204,61,61,0.10); color:var(--red); }
+  .pill.g { background:rgba(43,142,82,0.10); color:var(--green); }
+  .pill.amber { background:rgba(212,116,24,0.10); color:var(--orange); }
+
+  .flag-cnt {
+    display:inline-block; padding:2px 8px; border-radius:99px; font-size:10.5px; font-weight:600;
+    font-variant-numeric:tabular-nums;
+    background:rgba(204,61,61,0.08); color:var(--red);
+  }
+  .flag-cnt.zero { background:rgba(43,142,82,0.08); color:var(--green); }
+
+  .worst-line { font-size:11px; color:var(--txM); }
+  .worst-line .delta { font-weight:600; margin-left:4px; }
+
+  .footer-note {
+    font-size:11px; color:var(--txL); padding:14px 24px; background:var(--alt);
+    border-top:1px solid var(--border);
+  }
+
+  /* Mockup banner */
+  .mock-banner {
+    background:rgba(198,146,20,0.08); border:1px dashed var(--gold); color:var(--gold);
+    padding:10px 14px; border-radius:10px; font-size:11.5px; font-weight:600;
+    margin-bottom:18px; text-align:center;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="mock-banner">
+    🎨 PREVIEW MOCKUP — sample data only · this is what the new "Portfolio Variance" page would look like
+  </div>
+
+  <div class="hdr-row">
+    <div>
+      <a href="#" class="back-btn">← Portfolio</a>
+      <h1 class="title">Portfolio Variance</h1>
+      <div class="subtitle">76 properties · YTD through May 26 · Actuals vs 2026 budget</div>
+    </div>
+    <button class="ai-btn">Olympus AI</button>
+  </div>
+
+  <div class="tabs">
+    <div class="tab">Summary</div>
+    <div class="tab">Income Statement</div>
+    <div class="tab">Budget Variance</div>
+    <div class="tab active">Portfolio Variance</div>
+    <div class="tab">Balance Sheet</div>
+    <div class="tab">Annual Trend</div>
+    <div class="tab">2026 Budget</div>
+    <div class="tab">Budget Builder</div>
+    <div class="tab">Export Statements</div>
+  </div>
+
+  <div class="callout red">
+    <span class="callout-icon">⚠️</span>
+    <div class="callout-body">
+      <strong class="r">12 properties missing NOI budget by $100k+ YTD:</strong>
+      <strong>Olympus Sierra Lakes</strong> (-$487k), <strong>Olympus Falls</strong> (-$342k),
+      <strong>Olympus Bay</strong> (-$298k), <strong>Olympus Stone Oak</strong> (-$241k),
+      <strong>Olympus Harbour Island</strong> (-$53k)…
+    </div>
+  </div>
+
+  <div class="callout green">
+    <span class="callout-icon">⭐</span>
+    <div class="callout-body">
+      <strong class="g">8 properties beating NOI budget by $100k+ YTD:</strong>
+      <strong>Olympus Boulevard</strong> (+$412k), <strong>Olympus Highlands</strong> (+$298k),
+      <strong>Olympus Encore</strong> (+$214k)…
+    </div>
+  </div>
+
+  <div class="as-of">
+    <div class="as-of-label">17 of 76 properties flagged at ±5% NOI variance · Click a row for full property variance detail</div>
+    <div class="filters">
+      <input type="text" placeholder="Search property…" />
+      <select>
+        <option>All investors</option>
+        <option>Olympus</option>
+        <option>BlackRock</option>
+        <option>Carlyle</option>
+        <option>LivCor</option>
+      </select>
+      <select>
+        <option>All regions</option>
+        <option>Texas</option>
+        <option>Florida</option>
+        <option>Carolinas</option>
+        <option>Southwest</option>
+      </select>
+      <select>
+        <option>As of: May 26</option>
+        <option>Apr 26</option>
+        <option>Mar 26</option>
+        <option>Feb 26</option>
+        <option>Jan 26</option>
+      </select>
+      <div class="btn-group">
+        <button>May 26</button>
+        <button class="on">Year-to-Date</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">
+      <div class="card-title">Properties Ranked by NOI Variance</div>
+      <div class="card-sub">Sorted by NOI Var $ ascending (worst first) · YTD through May 26</div>
+    </div>
+    <div class="tbl-wrap">
+      <table id="t">
+        <thead>
+          <tr>
+            <th class="rank">#</th>
+            <th class="sortable">Property</th>
+            <th class="right sortable">Units</th>
+            <th class="right sortable">NOI Actual</th>
+            <th class="right sortable">NOI Budget</th>
+            <th class="right sortable">NOI Var $ <span class="arrow">▲</span></th>
+            <th class="right sortable">NOI Var %</th>
+            <th class="sortable">Worst Line Item</th>
+            <th class="center sortable">Flagged</th>
+          </tr>
+        </thead>
+        <tbody id="tb"></tbody>
+      </table>
+    </div>
+    <div class="footer-note">
+      Showing 25 of 76 properties · Click "Load all" to expand · Export to CSV available
+    </div>
+  </div>
+
+</div>
+
+<script>
+const data = [
+  {n:"Olympus Sierra Lakes",     loc:"Houston, TX",       u:312, a:1842000, b:2329000, w:"Total Repair & Maint", wd:-184000, f:7},
+  {n:"Olympus Falls",             loc:"Charlotte, NC",     u:284, a:1567000, b:1909000, w:"Total Payroll & Bnf",  wd:-142000, f:6},
+  {n:"Olympus Bay",               loc:"Tampa, FL",         u:296, a:1734000, b:2032000, w:"Total Marketing",      wd:-118000, f:5},
+  {n:"Olympus Stone Oak",         loc:"San Antonio, TX",   u:268, a:1389000, b:1630000, w:"Total Utilities",      wd:-92000,  f:5},
+  {n:"Olympus Greenway",          loc:"Austin, TX",        u:240, a:1198000, b:1421000, w:"Total Repair & Maint", wd:-87000,  f:5},
+  {n:"Olympus Vista Pointe",      loc:"Phoenix, AZ",       u:204, a:1045000, b:1241000, w:"Total General & Admn", wd:-71000,  f:4},
+  {n:"Olympus Riverside",         loc:"Jacksonville, FL",  u:226, a:1156000, b:1331000, w:"Total Payroll & Bnf",  wd:-78000,  f:4},
+  {n:"Olympus Cedar Park",        loc:"Cedar Park, TX",    u:212, a:1076000, b:1234000, w:"Total Contract Svcs",  wd:-64000,  f:4},
+  {n:"Olympus Magnolia",          loc:"Raleigh, NC",       u:188, a:967000,  b:1108000, w:"Total Marketing",      wd:-58000,  f:3},
+  {n:"Olympus Park Place",        loc:"Atlanta, GA",       u:312, a:1689000, b:1827000, w:"Total Repair & Maint", wd:-52000,  f:3},
+  {n:"Olympus Northpoint",        loc:"Denver, CO",        u:198, a:1023000, b:1102000, w:"Total Utilities",      wd:-41000,  f:3},
+  {n:"Olympus Harbour Island",    loc:"Tampa, FL",         u:340, a:1789000, b:1842000, w:"Total Adjustment",     wd:-23000,  f:3},
+  {n:"Olympus Westgate",          loc:"Las Vegas, NV",     u:256, a:1334000, b:1378000, w:"Total Marketing",      wd:-18000,  f:2},
+  {n:"Olympus Heights",           loc:"Nashville, TN",     u:180, a:945000,  b:967000,  w:"Total Contract Svcs",  wd:-12000,  f:2},
+  {n:"Olympus Crossings",         loc:"Dallas, TX",        u:230, a:1198000, b:1212000, w:"Total General & Admn", wd:-8000,   f:2},
+  {n:"Olympus Tradition",         loc:"Port St. Lucie, FL",u:248, a:1287000, b:1289000, w:"Total Payroll & Bnf",  wd:-3000,   f:1},
+  {n:"Olympus Lakeshore",         loc:"Orlando, FL",       u:264, a:1356000, b:1342000, w:"—",                    wd:14000,   f:1},
+  {n:"Olympus Stoneybrook",       loc:"Sarasota, FL",      u:218, a:1142000, b:1098000, w:"—",                    wd:44000,   f:1},
+  {n:"Olympus Steelyard",         loc:"Birmingham, AL",    u:204, a:1067000, b:1012000, w:"—",                    wd:55000,   f:1},
+  {n:"Olympus Encore",            loc:"Chandler, AZ",      u:312, a:1734000, b:1520000, w:"—",                    wd:214000,  f:1},
+  {n:"Olympus Towne Center",      loc:"Memphis, TN",       u:192, a:998000,  b:912000,  w:"—",                    wd:86000,   f:1},
+  {n:"Olympus Highlands",         loc:"Salt Lake City, UT",u:220, a:1287000, b:989000,  w:"—",                    wd:298000,  f:1},
+  {n:"Olympus Carrington",        loc:"Charleston, SC",    u:198, a:1098000, b:967000,  w:"—",                    wd:131000,  f:1},
+  {n:"Olympus Boulevard",         loc:"Plano, TX",         u:284, a:1856000, b:1444000, w:"—",                    wd:412000,  f:0},
+  {n:"Olympus Mansfield",         loc:"Mansfield, TX",     u:240, a:1342000, b:1278000, w:"—",                    wd:64000,   f:0},
+];
+
+function fmtMoney(n) {
+  if (n == null) return "–";
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
+  return s + "$" + Math.round(a).toLocaleString();
+}
+function fmtMoneyShort(n) {
+  if (n == null) return "–";
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
+  if (a >= 1e6) return s + "$" + (a / 1e6).toFixed(2) + "M";
+  if (a >= 1e3) return s + "$" + Math.round(a / 1e3) + "K";
+  return s + "$" + a;
+}
+
+function render(rows) {
+  const tb = document.getElementById("tb");
+  tb.innerHTML = "";
+  rows.forEach((r, i) => {
+    const v = r.a - r.b;
+    const pct = r.b ? (v / Math.abs(r.b)) * 100 : 0;
+    const isNeg = v < 0;
+    const tr = document.createElement("tr");
+    tr.className = "row";
+    tr.innerHTML = `
+      <td class="rank mono">${i + 1}</td>
+      <td>
+        <span class="prop-name">${r.n}</span>
+        <span class="prop-loc">${r.loc}</span>
+      </td>
+      <td class="right muted mono">${r.u}</td>
+      <td class="right mono">${fmtMoney(r.a)}</td>
+      <td class="right dim mono">${fmtMoney(r.b)}</td>
+      <td class="right mono ${isNeg ? "neg" : "pos"}">${v >= 0 ? "+" : ""}${fmtMoney(v)}</td>
+      <td class="right">
+        <span class="pill ${isNeg ? "r" : "g"}">${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%</span>
+      </td>
+      <td class="worst-line">
+        ${r.w === "—" ? '<span class="dim">—</span>' :
+          `${r.w} <span class="delta ${r.wd < 0 ? "neg" : "pos"}">${r.wd >= 0 ? "+" : ""}${fmtMoneyShort(r.wd)}</span>`}
+      </td>
+      <td class="center">
+        <span class="flag-cnt ${r.f === 0 ? "zero" : ""}">${r.f}</span>
+      </td>
+    `;
+    tb.appendChild(tr);
+  });
+}
+
+// Initial sort: NOI Var $ ascending (most negative first)
+data.sort((a, b) => (a.a - a.b) - (b.a - b.b));
+render(data);
+
+// Sortable headers (basic)
+const cols = [null, "n", "u", "a", "b", "v", "p", "w", "f"];
+let sortIdx = 5, asc = true;
+document.querySelectorAll("th.sortable").forEach((th, i) => {
+  th.addEventListener("click", () => {
+    const realIdx = i + 1;
+    if (sortIdx === realIdx) asc = !asc; else { sortIdx = realIdx; asc = realIdx === 1 || realIdx === 7; }
+    const sorted = [...data].sort((x, y) => {
+      let xv, yv;
+      if (sortIdx === 1) { xv = x.n; yv = y.n; }
+      else if (sortIdx === 2) { xv = x.u; yv = y.u; }
+      else if (sortIdx === 3) { xv = x.a; yv = y.a; }
+      else if (sortIdx === 4) { xv = x.b; yv = y.b; }
+      else if (sortIdx === 5) { xv = x.a - x.b; yv = y.a - y.b; }
+      else if (sortIdx === 6) { xv = x.b ? (x.a - x.b) / Math.abs(x.b) : 0; yv = y.b ? (y.a - y.b) / Math.abs(y.b) : 0; }
+      else if (sortIdx === 7) { xv = x.w; yv = y.w; }
+      else if (sortIdx === 8) { xv = x.f; yv = y.f; }
+      if (typeof xv === "string") return asc ? xv.localeCompare(yv) : yv.localeCompare(xv);
+      return asc ? xv - yv : yv - xv;
+    });
+    document.querySelectorAll("th.sortable .arrow").forEach(a => a.remove());
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    arrow.textContent = asc ? " ▲" : " ▼";
+    th.appendChild(arrow);
+    render(sorted);
+  });
+});
+
+// Search filter
+document.querySelector("input[type=text]").addEventListener("input", e => {
+  const q = e.target.value.toLowerCase();
+  const filtered = data.filter(r => r.n.toLowerCase().includes(q) || r.loc.toLowerCase().includes(q));
+  filtered.sort((a, b) => (a.a - a.b) - (b.a - b.b));
+  render(filtered);
+});
+</script>
+</body>
+</html>
