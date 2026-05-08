@@ -48125,12 +48125,10 @@ def site_visit_compliance_matrix_api(request):
 		except Exception:
 			logger.exception('compute_property_matrix_window failed for %s', code)
 			continue
-		# Skip properties with NO role assignments at all (BX / 3rd-party / unassigned).
-		# Nothing to track cadence on — surface these only when one of RM/RVP/SVP is filled.
-		if (not (m.get('rm')  or {}).get('name') and
-		    not (m.get('rvp') or {}).get('name') and
-		    not (m.get('svp') or {}).get('name')):
-			continue
+		# Note: properties with NO role assignments (mostly BX 3rd-party) still
+		# appear in the matrix — they show grey dots in all three columns since
+		# there's no cadence rule to evaluate, but RMs do visit them and the
+		# visit history is still available via the calendar / window table.
 		out_rows.append({
 			'property_code': code,
 			'property_name': (name or '').strip(),
@@ -48575,8 +48573,9 @@ def site_visit_properties_api(request):
 					continue
 				if ptype and ptype not in allowed_types:
 					continue
-				if not (rm or rvp or svp):
-					continue
+				# Keep BX/3rd-party properties even when no role is assigned —
+				# RMs visit them (LivCor blocks etc.) and the matrix should
+				# show them with grey dots, not hide them.
 				properties.append({
 					'property_number': int(pn),
 					'property_name': (pname or '').strip(),
