@@ -48080,18 +48080,25 @@ def site_visit_compliance_matrix_api(request):
 		exclude_livcor=False,        # Olympus visits LivCor too — include them
 	)
 
-	# Pull canonical names + RM names from SOT for the active set, in one query
+	# Pull canonical names + RM names + type for the active set, in one query.
+	# Per Theresa: only include type IN ('Owned/Managed', '3rd Party'). The
+	# active-property helper excludes Development but allows 'Owned/Not Managed'
+	# (75 West etc.), which we don't want on this dashboard.
 	rm_by_code: dict = {}
+	allowed_types = {'Owned/Managed', '3rd Party'}
 	if aps.codes:
 		ph = ','.join(['%s'] * len(aps.codes))
 		with connection.cursor() as cur:
 			cur.execute(
-				f"""SELECT property_code, regional_area_manager
+				f"""SELECT property_code, regional_area_manager, type
 				    FROM web_ai.vw_property_source_of_truth
 				    WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
 				list(aps.codes),
 			)
-			rm_by_code = {int(r[0]): (r[1] or '') for r in cur.fetchall() if r[0] is not None}
+			rm_by_code = {
+				int(r[0]): {'rm': (r[1] or ''), 'type': (r[2] or '')}
+				for r in cur.fetchall() if r[0] is not None
+			}
 
 	# Build name list, sorted alphabetically
 	prop_list = sorted(aps.details, key=lambda d: (d.get('name') or '').lower())
@@ -48100,7 +48107,11 @@ def site_visit_compliance_matrix_api(request):
 	for d in prop_list:
 		code = d['code']
 		name = d['name']
-		rm_name = rm_by_code.get(code, '')
+		meta = rm_by_code.get(code) or {}
+		# Type filter — keep only Owned/Managed and 3rd Party
+		if meta.get('type') and meta['type'] not in allowed_types:
+			continue
+		rm_name = meta.get('rm', '')
 		if prop_filter:
 			try:
 				if code != int(prop_filter):

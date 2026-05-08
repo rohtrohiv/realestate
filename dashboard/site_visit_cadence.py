@@ -412,6 +412,29 @@ def _count_visits_in_window(property_code: int, email: str,
     return int(actual or 0), int(scheduled or 0), last_visit
 
 
+def _resolve_window_for_rule(year: int, month: int, rule: dict) -> tuple[date, date, int]:
+    """Pick the right (window_start, window_end, expected_count) for evaluating
+    a monthly cell against the rule.
+
+    Two cases:
+      - Tight cadence (rule fits in a month, e.g. bi-weekly = 1 per 14 days):
+        Use the calendar month as the window; pro-rate expected_count by
+        (month_days / period_days). Bi-weekly in May → expect 2.
+      - Loose cadence (rule period >= a month, e.g. quarterly / annual):
+        Use a rolling window from end-of-month back period_days; expected
+        stays as the rule's expected_count. RVP quarterly evaluated in May
+        means: did they visit in the 91 days ending May 31?
+    """
+    first, last = _month_window(year, month)
+    month_days = (last - first).days + 1
+    pro_rated = round(month_days / rule['period_days'] * rule['expected_count'])
+    if pro_rated >= 1:
+        return first, last, pro_rated
+    # Loose cadence — rolling window
+    rolling_start = last - timedelta(days=rule['period_days'] - 1)
+    return rolling_start, last, rule['expected_count']
+
+
 def _month_dot_status(actual: int, scheduled: int, expected: int,
                       win_end: date, today: date) -> str:
     """Per-month rule:
@@ -490,17 +513,18 @@ def compute_property_matrix_window(property_code: int,
             return
         for (yr, mo) in months:
             month_key = f"{yr:04d}-{mo:02d}"
-            win_start, win_end = _month_window(yr, mo)
+            _, month_end = _month_window(yr, mo)
             # Red List status at end-of-window
-            status_word = 'red' if is_red_property(property_code, win_end) else 'standard'
+            status_word = 'red' if is_red_property(property_code, month_end) else 'standard'
             rule = get_count_rule(role, status_word)
             if not rule:
                 continue
+            win_start, win_end, expected = _resolve_window_for_rule(yr, mo, rule)
             actual, scheduled, _last = _count_visits_in_window(
                 property_code, email, win_start, win_end
             )
             out[role_key]['by_month'][month_key] = _month_dot_status(
-                actual, scheduled, rule['expected_count'], win_end, today
+                actual, scheduled, expected, win_end, today
             )
         out[role_key]['aggregate'] = _aggregate_status(out[role_key]['by_month'])
 
@@ -564,12 +588,16 @@ def compute_property_gaps(property_code: int, role: str,
             'month_label': month_label,
         }
 
+    # Use the same window-resolution as the matrix dot — pro-rate for tight
+    # cadences (bi-weekly = 2/month), rolling window for loose (quarterly/annual).
+    eff_win_start, eff_win_end, expected = _resolve_window_for_rule(year, month, rule)
+
     actual = scheduled = 0
     last_visit = None
     visit_dates: list[str] = []
     if person_email:
         actual, scheduled, last_visit = _count_visits_in_window(
-            property_code, person_email, win_start, win_end
+            property_code, person_email, eff_win_start, eff_win_end
         )
         with connection.cursor() as c:
             c.execute(
@@ -584,28 +612,27 @@ def compute_property_gaps(property_code: int, role: str,
                    AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
                  ORDER BY d.visit_date_only
                 """,
-                [property_code, person_email.lower(), win_start, win_end],
+                [property_code, person_email.lower(), eff_win_start, eff_win_end],
             )
             visit_dates = [r[0].isoformat() for r in c.fetchall()]
 
-    expected = rule['expected_count']
     combined = actual + scheduled
     missing = max(0, expected - combined)
-    status_color = _month_dot_status(actual, scheduled, expected, win_end, today)
+    status_color = _month_dot_status(actual, scheduled, expected, eff_win_end, today)
     status_word = {'green': 'ON TRACK', 'yellow': 'DRIFTING', 'red': 'BEHIND'}.get(status_color, '—')
 
     days_ago = None
     if last_visit:
         days_ago = (today - last_visit).days
 
-    # Generate human-readable missing-slot bullets
-    missing_slots = _missing_slots(rule, visit_dates, win_start, win_end, today)
+    # Generate human-readable missing-slot bullets (uses the effective window)
+    missing_slots = _missing_slots(rule, visit_dates, eff_win_start, eff_win_end, today)
 
     return {
         'person': {'name': person_name, 'email': person_email, 'role': role},
         'rule': {
             'expectation': rule['expectation'],
-            'expected_count': rule['expected_count'],
+            'expected_count': expected,        # pro-rated for the displayed month
             'period_days': rule['period_days'],
         },
         'counts': {'actual': actual, 'scheduled': scheduled, 'missing': missing},
