@@ -48535,26 +48535,47 @@ def site_visit_sync_status_api(request):
 
 @login_required
 def site_visit_properties_api(request):
-	"""GET: Return properties visible to the current user for the site visit form."""
-	allowed_numbers, _ = _get_user_property_access(request)
+	"""GET: Active properties for the Communities filter dropdown.
 
-	sql = """
-		SELECT property_code, community_name, city, state
-		FROM web_ai.vw_property_source_of_truth
-		WHERE community_name IS NOT NULL
-		  AND is_current_flag = 'Y'
-		ORDER BY community_name
+	Uses the same filter as the compliance matrix:
+	  - get_active_properties_for_period (canonical helper, drops disposed)
+	  - type IN ('Owned/Managed', '3rd Party')
+	  - at least one role assigned (RM, RVP, or SVP)
 	"""
+	from .property_utils import get_active_properties_for_period
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+	allowed_types = {'Owned/Managed', '3rd Party'}
+
+	aps = get_active_properties_for_period(
+		today,
+		allowed_property_numbers=list(allowed_numbers) if allowed_numbers is not None else None,
+		exclude_livcor=False,
+	)
+
 	properties = []
+	if not aps.codes:
+		return JsonResponse({'properties': properties})
+
+	ph = ','.join(['%s'] * len(aps.codes))
 	try:
 		with connection.cursor() as cur:
-			cur.execute(sql)
+			cur.execute(
+				f'''SELECT property_code, community_name, city, state, type,
+				          regional_area_manager, "Regional VP", "Senior VP"
+				    FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code IN ({ph}) AND is_current_flag = 'Y' ''',
+				list(aps.codes),
+			)
 			for row in cur.fetchall():
-				pn, pname, city, state = row
+				pn, pname, city, state, ptype, rm, rvp, svp = row
 				if pn is None:
 					continue
-				# If user has restricted access, filter to their properties
-				if allowed_numbers is not None and int(pn) not in set(allowed_numbers):
+				if ptype and ptype not in allowed_types:
+					continue
+				if not (rm or rvp or svp):
 					continue
 				properties.append({
 					'property_number': int(pn),
@@ -48566,6 +48587,7 @@ def site_visit_properties_api(request):
 		logger.exception("site_visit_properties_api failed")
 		return JsonResponse({'error': str(exc)}, status=500)
 
+	properties.sort(key=lambda p: p['property_name'].lower())
 	return JsonResponse({'properties': properties})
 
 
