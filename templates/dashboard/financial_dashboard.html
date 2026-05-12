@@ -2789,6 +2789,28 @@ function PortfolioVariance({onBack,onSelectProp}){
   const[searchQ,setSearchQ]=useState('');
   const[sortCol,setSortCol]=useState('var_dollar');
   const[sortDir,setSortDir]=useState('asc');
+  const[selectedCats,setSelectedCats]=useState(()=>new Set());
+  const[catRerank,setCatRerank]=useState(false);
+  const[showCatMenu,setShowCatMenu]=useState(false);
+  const[catSearch,setCatSearch]=useState('');
+  const[toast,setToast]=useState('');
+  const catMenuRef=useRef(null);
+
+  useEffect(()=>{
+    if(!showCatMenu)return;
+    const h=e=>{if(catMenuRef.current&&!catMenuRef.current.contains(e.target))setShowCatMenu(false);};
+    document.addEventListener('mousedown',h);
+    return()=>document.removeEventListener('mousedown',h);
+  },[showCatMenu]);
+
+  useEffect(()=>{
+    if(!toast)return;
+    const t=setTimeout(()=>setToast(''),2200);
+    return()=>clearTimeout(t);
+  },[toast]);
+
+  const isExpenseLine=name=>/expense|payroll|management|marketing|contract|repair|turnover|utility|utilities|insurance|capital|administrative|maintenance/i.test(name||'');
+  const useRerank=catRerank&&selectedCats.size>0;
 
   // Months with actual data across the portfolio
   const availMonths=useMemo(()=>{
@@ -2803,6 +2825,17 @@ function PortfolioVariance({onBack,onSelectProp}){
   const curMonthIdx=(userMonthIdx!==null&&userMonthIdx>=0&&userMonthIdx<months.length)?userMonthIdx:defaultMonthIdx;
   const curMonthLabel=months[curMonthIdx]||'Current';
 
+  // Distinct sub-total names across portfolio (excluding NOI grand)
+  const categoryOptions=useMemo(()=>{
+    const set=new Set();
+    allProps.forEach(p=>{
+      (p.stmt||[]).forEach(l=>{
+        if(l.t==='sub'&&l.n&&!/Net Operating Income/i.test(l.n))set.add(l.n);
+      });
+    });
+    return Array.from(set).sort();
+  },[allProps]);
+
   // Compute per-property variance rows
   const rows=useMemo(()=>{
     return allProps.map(p=>{
@@ -2811,44 +2844,73 @@ function PortfolioVariance({onBack,onSelectProp}){
       const bMap={};bStmt.forEach(l=>{bMap[l.n]=l;});
       const sliceSum=m=>m?m.slice(0,curMonthIdx+1).reduce((s,v)=>s+(v||0),0):0;
       const monthVal=m=>m?(m[curMonthIdx]||0):0;
+      const valOf=line=>viewMode==='month'?monthVal(line.m):sliceSum(line.m);
 
-      // Locate NOI line (grand total)
       const noiActLine=stmt.find(l=>(l.t==='grand'||l.t==='sub')&&/Net Operating Income/i.test(l.n||''));
       const noiBudLine=noiActLine?bMap[noiActLine.n]:null;
 
-      let actMo=0,budMo=0,actYtd=0,budYtd=0;
-      if(noiActLine){actMo=monthVal(noiActLine.m);actYtd=sliceSum(noiActLine.m);}
-      if(noiBudLine){budMo=monthVal(noiBudLine.m);budYtd=sliceSum(noiBudLine.m);}
-      const act=viewMode==='month'?actMo:actYtd;
-      const bud=viewMode==='month'?budMo:budYtd;
-      const diff=act-bud;
-      const pct=bud?(diff/Math.abs(bud))*100:0;
-
-      // Worst flagged sub-category (largest negative NOI impact)
-      let worstLine=null,worstNoiImpact=0,flaggedCount=0;
+      // Flagged count over full statement (independent of re-rank)
+      let flaggedCount=0;
       stmt.forEach(l=>{
         if(!(l.t==='grand'||l.t==='sub'||l.t==='total'))return;
         if(noiActLine&&l.n===noiActLine.n)return;
         const bLine=bMap[l.n];if(!bLine)return;
-        const lAct=viewMode==='month'?monthVal(l.m):sliceSum(l.m);
-        const lBud=viewMode==='month'?monthVal(bLine.m):sliceSum(bLine.m);
-        const lDiff=lAct-lBud;
+        const lAct=valOf(l),lBud=valOf(bLine);
         const lBudAbs=Math.abs(lBud);
-        const lPct=lBudAbs?(lDiff/lBudAbs)*100:0;
-        if(lBudAbs>0&&Math.abs(lPct)>=THRESHOLD)flaggedCount++;
-        // For worst-line picker, restrict to sub-totals (most actionable grain)
-        if(l.t!=='sub')return;
-        const isExpense=/expense|payroll|management|marketing|contract|repair|turnover|utility|utilities|insurance|capital|administrative|maintenance/i.test(l.n||'');
-        const noiImpact=isExpense?-lDiff:lDiff;
-        if(lBudAbs>0&&Math.abs(lPct)>=THRESHOLD&&noiImpact<worstNoiImpact){
-          worstNoiImpact=noiImpact;worstLine=l.n;
-        }
+        if(lBudAbs<=0)return;
+        const lPct=((lAct-lBud)/lBudAbs)*100;
+        if(Math.abs(lPct)>=THRESHOLD)flaggedCount++;
       });
+
+      let act=0,bud=0,diff=0,pct=0,worstLine=null,worstNoiImpact=0;
+
+      if(useRerank){
+        // Variance driven by user-selected categories (NOI-impact sign convention)
+        selectedCats.forEach(catName=>{
+          const aLine=stmt.find(l=>l.n===catName);
+          const bLine=bMap[catName];
+          if(!aLine||!bLine)return;
+          const lAct=valOf(aLine),lBud=valOf(bLine);
+          act+=lAct;bud+=lBud;
+          const noiImpact=isExpenseLine(catName)?-(lAct-lBud):(lAct-lBud);
+          diff+=noiImpact;
+          if(Math.abs(noiImpact)>Math.abs(worstNoiImpact)){
+            worstNoiImpact=noiImpact;worstLine=catName;
+          }
+        });
+        pct=bud?(diff/Math.abs(bud))*100:0;
+      }else{
+        if(noiActLine)act=valOf(noiActLine);
+        if(noiBudLine)bud=valOf(noiBudLine);
+        diff=act-bud;
+        pct=bud?(diff/Math.abs(bud))*100:0;
+        // Worst sub-total. If user picked categories (filter mode), narrow the
+        // search to those and pick by largest |impact| with no threshold so any
+        // movement surfaces. Otherwise, default to most-negative-impact >=5%.
+        const useCats=selectedCats.size>0;
+        stmt.forEach(l=>{
+          if(l.t!=='sub')return;
+          if(noiActLine&&l.n===noiActLine.n)return;
+          if(useCats&&!selectedCats.has(l.n))return;
+          const bLine=bMap[l.n];if(!bLine)return;
+          const lAct=valOf(l),lBud=valOf(bLine);
+          const lBudAbs=Math.abs(lBud);
+          if(lBudAbs<=0)return;
+          const lPct=((lAct-lBud)/lBudAbs)*100;
+          if(!useCats&&Math.abs(lPct)<THRESHOLD)return;
+          const noiImpact=isExpenseLine(l.n)?-(lAct-lBud):(lAct-lBud);
+          if(useCats){
+            if(Math.abs(noiImpact)>Math.abs(worstNoiImpact)){worstNoiImpact=noiImpact;worstLine=l.n;}
+          }else{
+            if(noiImpact<worstNoiImpact){worstNoiImpact=noiImpact;worstLine=l.n;}
+          }
+        });
+      }
       return{prop:p,act,bud,diff,pct,worstLine,worstNoiImpact,flaggedCount};
     });
-  },[allProps,curMonthIdx,viewMode]);
+  },[allProps,curMonthIdx,viewMode,selectedCats,catRerank,useRerank]);
 
-  // Apply search + state filters
+  // Apply search + state + category filters
   const filteredRows=useMemo(()=>{
     let r=rows;
     if(searchQ.trim()){
@@ -2856,8 +2918,12 @@ function PortfolioVariance({onBack,onSelectProp}){
       r=r.filter(x=>(x.prop.name||'').toLowerCase().includes(q)||(x.prop.city||'').toLowerCase().includes(q)||(x.prop.state||'').toLowerCase().includes(q));
     }
     if(stateFilter!=='all')r=r.filter(x=>x.prop.state===stateFilter);
+    // Category filter (worst-line match) — only when NOT re-ranking
+    if(selectedCats.size>0&&!catRerank){
+      r=r.filter(x=>x.worstLine&&selectedCats.has(x.worstLine));
+    }
     return r;
-  },[rows,searchQ,stateFilter]);
+  },[rows,searchQ,stateFilter,selectedCats,catRerank]);
 
   // Sort
   const sortedRows=useMemo(()=>{
@@ -2895,13 +2961,68 @@ function PortfolioVariance({onBack,onSelectProp}){
     </th>
   );
 
-  return(<div style={{display:"flex",flexDirection:"column",gap:18}}>
+  // Category multi-select helpers
+  const toggleCat=name=>setSelectedCats(prev=>{
+    const next=new Set(prev);
+    if(next.has(name))next.delete(name);else next.add(name);
+    if(next.size===0)setCatRerank(false);
+    return next;
+  });
+  const clearCats=()=>{setSelectedCats(new Set());setCatRerank(false);};
+  const filteredCatOptions=catSearch.trim()?categoryOptions.filter(c=>c.toLowerCase().includes(catSearch.toLowerCase())):categoryOptions;
+
+  // Labels (shift when re-ranking)
+  const budgetNoun=useRerank?(selectedCats.size===1?Array.from(selectedCats)[0]:`${selectedCats.size} categories`):'NOI';
+  const actLabel=useRerank?'Actual':'NOI Actual';
+  const budLabel=useRerank?'Budget':'NOI Budget';
+  const varLabel=useRerank?'NOI Impact $':'NOI Var $';
+  const varPctLabel=useRerank?'Impact %':'NOI Var %';
+  const cardTitle=useRerank?`Properties Ranked by ${selectedCats.size===1?Array.from(selectedCats)[0]:'Selected Categories'} Impact`:'Properties Ranked by NOI Variance';
+
+  // TSV export
+  const buildTsv=rowSet=>{
+    const headers=['Rank','Property','City','State','Units',actLabel,budLabel,varLabel,varPctLabel,'Worst Line Item','Worst Impact','Flagged Count'];
+    const lines=[headers.join('\t')];
+    rowSet.forEach((r,i)=>{
+      lines.push([
+        i+1,
+        r.prop.name||'',
+        r.prop.city||'',
+        r.prop.state||'',
+        r.prop.units||'',
+        Math.round(r.act||0),
+        Math.round(r.bud||0),
+        Math.round(r.diff||0),
+        (r.pct||0).toFixed(1),
+        r.worstLine||'',
+        r.worstLine?Math.round(r.worstNoiImpact||0):'',
+        r.flaggedCount||0
+      ].join('\t'));
+    });
+    return lines.join('\n');
+  };
+  const copyTsv=async(rowSet,label)=>{
+    const tsv=buildTsv(rowSet);
+    try{
+      await navigator.clipboard.writeText(tsv);
+      setToast(`Copied ${rowSet.length} rows (${label}) to clipboard`);
+    }catch(e){
+      const ta=document.createElement('textarea');
+      ta.value=tsv;ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();
+      try{document.execCommand('copy');setToast(`Copied ${rowSet.length} rows (${label}) to clipboard`);}
+      catch(_){setToast('Copy failed — clipboard blocked');}
+      document.body.removeChild(ta);
+    }
+  };
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:18,position:"relative"}}>
     {/* Header */}
     <div style={{display:"flex",alignItems:"center",gap:12}}>
       <button onClick={onBack} style={{padding:"6px 12px",fontSize:12,background:C.card,border:`1px solid ${C.border}`,borderRadius:8,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>← Portfolio</button>
       <div>
         <div style={{fontSize:18,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif"}}>Portfolio Variance</div>
-        <div style={{fontSize:11,color:C.txL,marginTop:1}}>{allProps.length} properties · {viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel} · Actuals vs 2026 budget</div>
+        <div style={{fontSize:11,color:C.txL,marginTop:1}}>{allProps.length} properties · {viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel} · Actuals vs 2026 budget{useRerank?` · Re-ranked by ${budgetNoun}`:''}</div>
       </div>
     </div>
 
@@ -2909,14 +3030,14 @@ function PortfolioVariance({onBack,onSelectProp}){
     {overBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.red+"08",borderLeft:`3px solid ${C.red}`,borderRadius:"0 8px 8px 0"}}>
       <span style={{fontSize:13,flexShrink:0}}>{"⚠️"}</span>
       <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
-        <strong style={{color:C.red}}>{overBudget.length} propert{overBudget.length===1?"y":"ies"} missing NOI budget:</strong>{" "}
+        <strong style={{color:C.red}}>{overBudget.length} propert{overBudget.length===1?"y":"ies"} missing {budgetNoun} budget:</strong>{" "}
         {overBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong style={{color:C.navy,cursor:"pointer",textDecoration:"underline",textDecorationStyle:"dotted"}} onClick={()=>onSelectProp(r.prop.id)}>{r.prop.name}</strong> ({fF(r.diff)})</span>)}
       </div>
     </div>}
     {underBudget.length>0&&<div style={{display:"flex",gap:10,padding:"10px 14px",background:C.green+"08",borderLeft:`3px solid ${C.green}`,borderRadius:"0 8px 8px 0"}}>
       <span style={{fontSize:13,flexShrink:0}}>{"⭐"}</span>
       <div style={{fontSize:12,color:C.tx,lineHeight:1.5}}>
-        <strong style={{color:C.green}}>{underBudget.length} propert{underBudget.length===1?"y":"ies"} beating NOI budget:</strong>{" "}
+        <strong style={{color:C.green}}>{underBudget.length} propert{underBudget.length===1?"y":"ies"} beating {budgetNoun} budget:</strong>{" "}
         {underBudget.slice(0,5).map((r,i)=><span key={i}>{i>0?", ":""}<strong style={{color:C.navy,cursor:"pointer",textDecoration:"underline",textDecorationStyle:"dotted"}} onClick={()=>onSelectProp(r.prop.id)}>{r.prop.name}</strong> (+{fF(r.diff)})</span>)}
       </div>
     </div>}
@@ -2930,6 +3051,33 @@ function PortfolioVariance({onBack,onSelectProp}){
           <option value="all">All states</option>
           {states.map(s=><option key={s} value={s}>{s}</option>)}
         </select>}
+        {/* Category multi-select */}
+        <div ref={catMenuRef} style={{position:"relative"}}>
+          <button onClick={()=>setShowCatMenu(s=>!s)} style={{padding:"6px 10px",fontSize:11,fontWeight:600,fontFamily:"inherit",color:selectedCats.size>0?"#fff":C.navy,background:selectedCats.size>0?C.navy:C.card,border:`1px solid ${selectedCats.size>0?C.navy:C.border}`,borderRadius:7,cursor:"pointer",display:"flex",alignItems:"center",gap:6}}>
+            <span>Categories{selectedCats.size>0?` (${selectedCats.size})`:""}</span>
+            <span style={{fontSize:9}}>{showCatMenu?"▲":"▼"}</span>
+          </button>
+          {showCatMenu&&<div style={{position:"absolute",top:"calc(100% + 4px)",right:0,minWidth:280,maxWidth:340,background:C.card,border:`1px solid ${C.border}`,borderRadius:10,boxShadow:"0 8px 28px rgba(0,0,0,0.10)",zIndex:20,padding:10}}>
+            <div style={{display:"flex",gap:6,marginBottom:8,alignItems:"center"}}>
+              <input type="text" placeholder="Filter categories…" value={catSearch} onChange={e=>setCatSearch(e.target.value)} style={{flex:1,padding:"5px 8px",fontSize:11,fontFamily:"inherit",color:C.tx,background:C.alt,border:`1px solid ${C.border}`,borderRadius:6,outline:"none"}}/>
+              {selectedCats.size>0&&<button onClick={clearCats} style={{padding:"4px 8px",fontSize:10,fontWeight:600,fontFamily:"inherit",color:C.red,background:"transparent",border:"none",cursor:"pointer"}}>Clear</button>}
+            </div>
+            <label style={{display:"flex",alignItems:"center",gap:8,padding:"6px 4px",borderBottom:`1px solid ${C.borderL}`,marginBottom:4,cursor:selectedCats.size>0?"pointer":"not-allowed",opacity:selectedCats.size>0?1:0.45}}>
+              <input type="checkbox" checked={catRerank} disabled={selectedCats.size===0} onChange={e=>setCatRerank(e.target.checked)}/>
+              <span style={{fontSize:11,fontWeight:600,color:C.navy}}>Re-rank by selected categories</span>
+            </label>
+            <div style={{maxHeight:260,overflow:"auto",display:"flex",flexDirection:"column",gap:1}}>
+              {filteredCatOptions.length===0&&<div style={{padding:"10px 4px",fontSize:11,color:C.txL,textAlign:"center"}}>No matching categories</div>}
+              {filteredCatOptions.map(cat=>{
+                const checked=selectedCats.has(cat);
+                return(<label key={cat} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 4px",cursor:"pointer",borderRadius:4,background:checked?C.alt:"transparent"}} onMouseEnter={e=>{if(!checked)e.currentTarget.style.background=C.alt;}} onMouseLeave={e=>{if(!checked)e.currentTarget.style.background="transparent";}}>
+                  <input type="checkbox" checked={checked} onChange={()=>toggleCat(cat)}/>
+                  <span style={{fontSize:11,color:C.tx}}>{cat}</span>
+                </label>);
+              })}
+            </div>
+          </div>}
+        </div>
         {availMonths.length>1&&<select value={curMonthIdx} onChange={e=>setUserMonthIdx(parseInt(e.target.value,10))} style={{padding:"6px 8px",fontSize:11,fontWeight:600,fontFamily:"inherit",color:C.navy,background:C.card,border:`1px solid ${C.border}`,borderRadius:7,cursor:"pointer"}}>
           {availMonths.map(m=><option key={m.idx} value={m.idx}>As of: {m.label}</option>)}
         </select>}
@@ -2937,21 +3085,26 @@ function PortfolioVariance({onBack,onSelectProp}){
           <button onClick={()=>setViewMode('month')} style={{padding:"6px 14px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",fontFamily:"inherit",background:viewMode==='month'?C.navy:"#fff",color:viewMode==='month'?"#fff":C.txM}}>{curMonthLabel}</button>
           <button onClick={()=>setViewMode('ytd')} style={{padding:"6px 14px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",borderLeft:`1px solid ${C.border}`,fontFamily:"inherit",background:viewMode==='ytd'?C.navy:"#fff",color:viewMode==='ytd'?"#fff":C.txM}}>Year-to-Date</button>
         </div>
+        {/* Copy to clipboard (TSV) */}
+        <div style={{display:"flex",gap:0,border:`1px solid ${C.border}`,borderRadius:8,overflow:"hidden"}}>
+          <button onClick={()=>copyTsv(sortedRows,'view')} title="Copy filtered/sorted rows as TSV — paste into Excel" style={{padding:"6px 12px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",fontFamily:"inherit",background:"#fff",color:C.navy}}>Copy view</button>
+          <button onClick={()=>copyTsv(rows,'all')} title="Copy all rows as TSV (ignores filters)" style={{padding:"6px 12px",fontSize:11,fontWeight:600,cursor:"pointer",border:"none",borderLeft:`1px solid ${C.border}`,fontFamily:"inherit",background:"#fff",color:C.navy}}>Copy all</button>
+        </div>
       </div>
     </div>
 
     {/* Ranked table */}
-    <Card title="Properties Ranked by NOI Variance" sub={`${sortedRows.length} of ${allProps.length} properties · ${viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel}`} noPad>
+    <Card title={cardTitle} sub={`${sortedRows.length} of ${allProps.length} properties · ${viewMode==='month'?curMonthLabel:'YTD through '+curMonthLabel}`} noPad>
       <div style={{overflow:"auto",maxHeight:"75vh"}}>
         <table style={{width:"100%",borderCollapse:"collapse",minWidth:1100}}>
           <thead><tr>
             <th style={{padding:"11px 12px",textAlign:"left",color:C.txL,fontWeight:600,fontSize:9.5,textTransform:"uppercase",letterSpacing:"1.2px",borderBottom:`2px solid ${C.border}`,background:C.alt,position:"sticky",top:0,zIndex:1,width:36}}>#</th>
             <SortTh col="name">Property</SortTh>
             <SortTh col="units" align="right">Units</SortTh>
-            <SortTh col="act" align="right">NOI Actual</SortTh>
-            <SortTh col="bud" align="right">NOI Budget</SortTh>
-            <SortTh col="var_dollar" align="right">NOI Var $</SortTh>
-            <SortTh col="var_pct" align="right">NOI Var %</SortTh>
+            <SortTh col="act" align="right">{actLabel}</SortTh>
+            <SortTh col="bud" align="right">{budLabel}</SortTh>
+            <SortTh col="var_dollar" align="right">{varLabel}</SortTh>
+            <SortTh col="var_pct" align="right">{varPctLabel}</SortTh>
             <SortTh col="worst">Worst Line Item</SortTh>
             <SortTh col="flagged" align="center">Flagged</SortTh>
           </tr></thead>
@@ -2960,6 +3113,7 @@ function PortfolioVariance({onBack,onSelectProp}){
             {sortedRows.map((r,i)=>{
               const isNeg=r.diff<0;
               const pillBg=isNeg?C.red:C.green;
+              const worstColor=r.worstNoiImpact<0?C.red:C.green;
               return(<tr key={r.prop.id} onClick={()=>onSelectProp(r.prop.id)} style={{cursor:"pointer"}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
                 <td style={{padding:"9px 12px",fontSize:11,fontWeight:600,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums"}}>{i+1}</td>
                 <td style={{padding:"9px 12px",fontSize:12,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>
@@ -2974,7 +3128,7 @@ function PortfolioVariance({onBack,onSelectProp}){
                   <span style={{display:"inline-block",padding:"2px 8px",borderRadius:99,fontSize:10,fontWeight:600,background:pillBg+"18",color:pillBg,fontVariantNumeric:"tabular-nums"}}>{r.pct>=0?"+":""}{r.pct.toFixed(1)}%</span>
                 </td>
                 <td style={{padding:"9px 12px",fontSize:11,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>
-                  {r.worstLine?<span>{r.worstLine}<span style={{color:C.red,fontWeight:600,marginLeft:6,fontVariantNumeric:"tabular-nums"}}>{fF(r.worstNoiImpact)}</span></span>:<span style={{color:C.txL}}>—</span>}
+                  {r.worstLine?<span>{r.worstLine}<span style={{color:worstColor,fontWeight:600,marginLeft:6,fontVariantNumeric:"tabular-nums"}}>{r.worstNoiImpact>=0?"+":""}{fF(r.worstNoiImpact)}</span></span>:<span style={{color:C.txL}}>—</span>}
                 </td>
                 <td style={{padding:"9px 12px",textAlign:"center",borderBottom:`1px solid ${C.borderL}`}}>
                   <span style={{display:"inline-block",padding:"2px 8px",borderRadius:99,fontSize:10.5,fontWeight:600,background:r.flaggedCount===0?C.green+"14":C.red+"14",color:r.flaggedCount===0?C.green:C.red,fontVariantNumeric:"tabular-nums"}}>{r.flaggedCount}</span>
@@ -2985,6 +3139,8 @@ function PortfolioVariance({onBack,onSelectProp}){
         </table>
       </div>
     </Card>
+
+    {toast&&<div style={{position:"fixed",bottom:24,left:"50%",transform:"translateX(-50%)",background:C.navy,color:"#fff",padding:"10px 18px",borderRadius:10,fontSize:12,fontWeight:600,boxShadow:"0 8px 24px rgba(0,0,0,0.18)",zIndex:50}}>{toast}</div>}
   </div>);
 }
 
