@@ -274,487 +274,39 @@
   <div class="no-data-msg">No concession data available.</div>
   {% else %}
 
-  <!-- ═══ HEADLINE NARRATIVE ═══ -->
-  <div class="cc-headline">
-    <div class="hl-eyebrow">Concession Story &mdash; At a Glance</div>
-    <div class="hl-text">
-      Resident concessions total <strong>${{ res_remaining|floatformat:0|intcomma }}</strong>
-      across <strong>{{ res_prop_count }}{% if portfolio_prop_count %} of {{ portfolio_prop_count }}{% endif %} communities</strong>
-      ({{ res_unit_count|intcomma }} units).
-      Over the next 12 months <strong>${{ trend_total|floatformat:0|intcomma }}</strong> burns off,
-      restoring an estimated <strong>${{ terminal_runrate|floatformat:0|intcomma }}/yr</strong>
-      of revenue run-rate as the schedule unwinds.
-    </div>
-    <div class="hl-asof">As of {{ as_of|date:"M j, Y" }}</div>
-  </div>
-
-  <!-- ═══ RESIDENT KPI SNAPSHOT ═══ -->
+  <!-- ═══ Concession activity + burn-down (side-by-side) ═══ -->
+  {% if amort_has_data %}
   <div class="section-hdr" style="margin-top:0;">
-    <div class="section-title">Resident Concession Snapshot</div>
-    <div class="section-sub">Market-rate concessions that burn off over the lease term</div>
+    <div class="section-title">Concession Activity &amp; Burn-Down</div>
+    <div class="section-sub">Closed-month GL actuals + projection &middot; remaining liability drain on current leases</div>
   </div>
-  <div class="metrics-grid">
-    <div class="card-dark kpi-card" style="--accent:#273B56;">
-      <div class="kpi-label">Total Granted</div>
-      <div class="kpi-value">${{ res_granted|floatformat:0|intcomma }}</div>
-      <div class="kpi-sub">Lifetime on active leases</div>
-    </div>
-    <div class="card-dark kpi-card" style="--accent:#D44040;">
-      <div class="kpi-label">Remaining Liability</div>
-      <div class="kpi-value">${{ res_remaining|floatformat:0|intcomma }}</div>
-      <div class="kpi-sub">Still to burn off</div>
-    </div>
-    <div class="card-dark kpi-card" style="--accent:#D47820;">
-      <div class="kpi-label">Current-Month Burn</div>
-      <div class="kpi-value">${{ res_curr_month|floatformat:0|intcomma }}</div>
-      <div class="kpi-sub">Applied this month</div>
-    </div>
-    <div class="card-dark kpi-card" style="--accent:#6366F1;">
-      <div class="kpi-label">Properties w/ Concessions</div>
-      <div class="kpi-value">
-        {{ res_prop_count }}{% if portfolio_prop_count %} <span style="color:#94A3B8;font-weight:500;font-size:18px;">/ {{ portfolio_prop_count }}</span>{% endif %}
-      </div>
-      <div class="kpi-sub">{{ res_unit_count|intcomma }} units on concession</div>
-    </div>
-    <div class="card-dark kpi-card" style="--accent:#22915A;">
-      <div class="kpi-label">Loss to Lease</div>
-      <div class="kpi-value">{{ loss_to_lease_pct|floatformat:1 }}%</div>
-      <div class="kpi-sub">Market vs effective lease rent</div>
-    </div>
-  </div>
-
-  <!-- ═══ Lease-up flag ═══ -->
-  <div class="health-grid" style="grid-template-columns:1fr;">
-    <div class="health-card {% if leaseup_share_pct >= 40 %}health-red{% elif leaseup_share_pct >= 20 %}health-amber{% else %}health-ok{% endif %}">
-      <div class="h-label">Lease-Up Concentration</div>
-      <div class="h-value">{{ leaseup_count }} communit{{ leaseup_count|pluralize:"y,ies" }} &middot; {{ leaseup_share_pct|floatformat:0 }}% of resident liability</div>
-      <div class="h-note">Communities carrying &ge; $5,000 remaining concession per unit account for ${{ leaseup_rem|floatformat:0|intcomma }} of resident remaining liability. Typically active lease-ups or heavy move-in concession programs.</div>
-    </div>
-  </div>
-
-  <!-- ═══ ROLL-OFF ACTION ROW ═══ -->
-  <div class="section-hdr">
-    <div class="section-title">Renewal Pipeline Overlap</div>
-    <div class="section-sub">Resident concessions ending soon &mdash; renewals can be priced without re-creating drag</div>
-  </div>
-  <div class="rolloff-grid">
-    <div class="rolloff-card clickable" data-days="30" role="button" tabindex="0" aria-label="Open 30-day roll-off detail">
-      <div class="rc-label">Ending in 30 Days</div>
-      <div class="rc-headline">{{ rolloff_30_units|intcomma }} <em>unit{{ rolloff_30_units|pluralize }}</em></div>
-      <div class="rc-sub">${{ rolloff_30_rem|floatformat:0|intcomma }} of remaining liability rolls off</div>
-      <div class="rc-hint">Click for details &rarr;</div>
-    </div>
-    <div class="rolloff-card clickable" data-days="60" role="button" tabindex="0" aria-label="Open 60-day roll-off detail">
-      <div class="rc-label">Ending in 60 Days</div>
-      <div class="rc-headline">{{ rolloff_60_units|intcomma }} <em>unit{{ rolloff_60_units|pluralize }}</em></div>
-      <div class="rc-sub">${{ rolloff_60_rem|floatformat:0|intcomma }} of remaining liability rolls off</div>
-      <div class="rc-hint">Click for details &rarr;</div>
-    </div>
-    <div class="rolloff-card clickable" data-days="90" role="button" tabindex="0" aria-label="Open 90-day roll-off detail">
-      <div class="rc-label">Ending in 90 Days</div>
-      <div class="rc-headline">{{ rolloff_90_units|intcomma }} <em>unit{{ rolloff_90_units|pluralize }}</em></div>
-      <div class="rc-sub">${{ rolloff_90_rem|floatformat:0|intcomma }} of remaining liability rolls off</div>
-      <div class="rc-hint">Click for details &rarr;</div>
-    </div>
-  </div>
-
-  <!-- Roll-off cohort detail modal (populated by JS from unit_details) -->
-  <div class="cc-modal-overlay" id="rolloffModal" aria-hidden="true">
-    <div class="cc-modal" role="dialog" aria-modal="true" aria-labelledby="rolloffModalTitle">
-      <div class="cc-modal-header">
-        <div>
-          <div class="mh-eyebrow">Renewal Pipeline Overlap</div>
-          <div class="mh-title" id="rolloffModalTitle">Concessions ending in &mdash;</div>
-          <div class="mh-meta" id="rolloffModalMeta">&mdash;</div>
-        </div>
-        <button type="button" class="cc-modal-close" id="rolloffModalClose" aria-label="Close">&times;</button>
-      </div>
-      <div class="cc-modal-toolbar">
-        <input type="search" class="f-input" id="rolloffModalSearch" placeholder="Filter by property or resident&hellip;" />
-        <span class="f-count" id="rolloffModalCount">0 units</span>
-      </div>
-      <div class="cc-modal-body">
-        <table class="cc-table" id="rolloffModalTable">
-          <thead>
-            <tr>
-              <th class="left-col" data-sort-col="0" data-sort-type="str">Property <span class="sort-arrow">&#8597;</span></th>
-              <th class="left-col" data-sort-col="1" data-sort-type="str">Unit <span class="sort-arrow">&#8597;</span></th>
-              <th class="left-col" data-sort-col="2" data-sort-type="str">Resident <span class="sort-arrow">&#8597;</span></th>
-              <th class="left-col" data-sort-col="3" data-sort-type="date">Conc. End <span class="sort-arrow">&#8597;</span></th>
-              <th data-sort-col="4" data-sort-type="num">Days Left <span class="sort-arrow">&#8597;</span></th>
-              <th data-sort-col="5" data-sort-type="num">Remaining <span class="sort-arrow">&#8597;</span></th>
-              <th data-sort-col="6" data-sort-type="num">Curr. Month <span class="sort-arrow">&#8597;</span></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <div class="cc-modal-empty" id="rolloffModalEmpty" style="display:none;">No units match the current filter.</div>
-      </div>
-      <div class="cc-modal-footer">
-        <span><strong id="rolloffModalSumUnits">0</strong> units</span>
-        <span><strong id="rolloffModalSumRem">$0</strong> remaining liability</span>
-        <span><strong id="rolloffModalSumCurr">$0</strong> current-month drag</span>
-      </div>
-    </div>
-  </div>
-
-  <!-- ═══ FORWARD STORY: snowball + monthly burn vs uplift ═══ -->
-  <div class="section-hdr">
-    <div class="section-title">How the Liability Burns Off</div>
-    <div class="section-sub">
-      Cumulative balance collapses as monthly burn unwinds.
-      By month 12: <strong>${{ terminal_uplift|floatformat:0|intcomma }}/mo</strong> uplift
-      (<strong>${{ terminal_runrate|floatformat:0|intcomma }}/yr</strong> annualized).
-    </div>
-  </div>
-  <div class="charts-row">
-    <div class="card-dark chart-card">
-      <div class="chart-title">Remaining Liability Burn-Down</div>
-      <div class="chart-sub">SNOWBALL &mdash; CUMULATIVE $ STILL ON THE BOOKS</div>
-      <div class="chart-wrap" style="height:300px;">
-        <canvas id="snowballChart"></canvas>
-      </div>
-    </div>
-    <div class="card-dark chart-card">
-      <div class="chart-title">Monthly Burn vs Revenue Uplift</div>
-      <div class="chart-sub">CONCESSION DRAG (BARS) &middot; UPLIFT VS TODAY (LINE)</div>
-      <div class="chart-wrap" style="height:300px;">
-        <canvas id="burnVsUpliftChart"></canvas>
-      </div>
-    </div>
-  </div>
-
-  <!-- ═══ HISTORICAL FLOW: 24-month actual vs budget ═══ -->
-  {% if hist_has_data %}
-  <div class="section-hdr">
-    <div class="section-title">
-      Concession Spend &mdash; 24-Month History
-      {% if hist_ttm_prior %}
-        {% if hist_ttm_change_pct > 5 %}
-          <span class="trend-pill up">&#9650; {{ hist_ttm_change_pct|floatformat:0 }}% TTM</span>
-        {% elif hist_ttm_change_pct < -5 %}
-          <span class="trend-pill down">&#9660; {{ hist_ttm_change_pct|floatformat:0 }}% TTM</span>
-        {% else %}
-          <span class="trend-pill flat">{{ hist_ttm_change_pct|floatformat:0 }}% TTM</span>
-        {% endif %}
-      {% endif %}
-    </div>
-    <div class="section-sub">
-      Actual GL booking by month, sourced from <code>income_statement_actual</code> (Rent Concession lines), scoped to the unit-ledger property universe
-      {% if hist_ttm_actual %}&mdash; trailing 12 months: <strong>${{ hist_ttm_actual|floatformat:0|intcomma }}</strong>{% endif %}
-      {% if hist_ttm_prior %}&middot; prior 12 months: ${{ hist_ttm_prior|floatformat:0|intcomma }}{% endif %}
-    </div>
-  </div>
-
-  <!-- Current-month tie banner: GL MTD vs unit-ledger projection -->
-  <!-- Resident cohort -->
-  <div class="tie-banner">
-    <div class="tb-headline">
-      <span class="tb-cohort">Resident</span>
-      <div class="tb-eyebrow">{{ tie_current_month_label }} &middot; Day {{ tie_day_of_month }} of {{ tie_days_in_month }} ({{ tie_pct_of_month|floatformat:0 }}%)</div>
-      <div class="tb-value">Unit ledger projects <strong>${{ res_curr_month|floatformat:0|intcomma }}</strong> for the month</div>
-      <div class="tb-sub">vs GL booked <strong>${{ gl_current_mtd|floatformat:0|intcomma }}</strong> MTD &mdash; <code>Rent Concession - *</code> lines</div>
-    </div>
-    <div>
-      <div class="tb-label">GL MTD</div>
-      <div class="tb-value">${{ gl_current_mtd|floatformat:0|intcomma }}</div>
-      <div class="tb-sub">booked through day {{ tie_day_of_month }}</div>
-    </div>
-    <div>
-      <div class="tb-label">GL pace projection</div>
-      <div class="tb-value">${{ gl_pace_projection|floatformat:0|intcomma }}</div>
-      <div class="tb-sub">if today's burn rate holds</div>
-    </div>
-    <div>
-      <div class="tb-label">Unit-ledger projection</div>
-      <div class="tb-value">${{ res_curr_month|floatformat:0|intcomma }}</div>
-      <div class="tb-sub">sum of <code>current_month_conc</code></div>
-    </div>
-  </div>
-
-  <!-- Employee cohort (Service Units / Employee + Courtesy Officer) -->
-  <div class="tie-banner tie-emp">
-    <div class="tb-headline">
-      <span class="tb-cohort">Employee</span>
-      <div class="tb-eyebrow">{{ tie_current_month_label }} &middot; staff units, courtesy officer</div>
-      <div class="tb-value">Unit ledger projects <strong>${{ emp_curr_month|floatformat:0|intcomma }}</strong> for the month</div>
-      <div class="tb-sub">vs GL booked <strong>${{ gl_current_mtd_emp|floatformat:0|intcomma }}</strong> MTD &mdash; <code>Service Units / Employee</code> + <code>Courtesy Officer Units</code></div>
-    </div>
-    <div>
-      <div class="tb-label">GL MTD</div>
-      <div class="tb-value">${{ gl_current_mtd_emp|floatformat:0|intcomma }}</div>
-      <div class="tb-sub">flat monthly post — usually full</div>
-    </div>
-    <div>
-      <div class="tb-label">GL pace projection</div>
-      <div class="tb-value">${{ gl_pace_projection_emp|floatformat:0|intcomma }}</div>
-      <div class="tb-sub">if today's burn rate holds</div>
-    </div>
-    <div>
-      <div class="tb-label">Unit-ledger projection</div>
-      <div class="tb-value">${{ emp_curr_month|floatformat:0|intcomma }}</div>
-      <div class="tb-sub">{{ emp_unit_count }} employee units</div>
-    </div>
-  </div>
-
-  <div class="card-dark chart-card" style="margin-bottom:16px;">
-    <div class="chart-wrap" style="height:300px;">
-      <canvas id="historyChart"></canvas>
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- ═══ CLOSED-MONTH RECONCILIATION: ledger vs GL by property ═══ -->
-  {% if recon_has_data or recon_has_data_emp %}
-  <div class="section-hdr">
-    <div class="section-title">Tie-Out: {{ recon_period_label }} GL vs Unit Ledger</div>
-    <div class="section-sub">
-      Most recent fully-closed month, per-property &mdash; resident and employee cohorts shown separately
-    </div>
-  </div>
-
-  {# ── Resident reconciliation ── #}
-  {% if recon_has_data %}
-  <div class="card-dark" style="padding: 18px 20px; margin-bottom: 16px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-      <div style="font-size:13px;font-weight:700;color:#1C2C4A;text-transform:uppercase;letter-spacing:.08em;">
-        Resident concessions
-        {% if recon_total_gl %}
-          {% if recon_total_var_pct > 5 %}
-            <span class="trend-pill up" style="margin-left:8px;">&#9650; {{ recon_total_var_pct|floatformat:0 }}%</span>
-          {% elif recon_total_var_pct < -5 %}
-            <span class="trend-pill down" style="margin-left:8px;">&#9660; {{ recon_total_var_pct|floatformat:0 }}%</span>
-          {% else %}
-            <span class="trend-pill flat" style="margin-left:8px;">{{ recon_total_var_pct|floatformat:0 }}%</span>
-          {% endif %}
-        {% endif %}
-      </div>
-      <div style="font-size:11.5px;color:#6D6A63;">
-        Ledger <strong>${{ recon_total_ledger|floatformat:0|intcomma }}</strong>
-        &middot; GL <strong>${{ recon_total_gl|floatformat:0|intcomma }}</strong>
-        &middot; Var <strong>${{ recon_total_var|floatformat:0|intcomma }}</strong>
-      </div>
-    </div>
-    <div style="font-size: 12px; color: #6D6A63; line-height: 1.5; margin-bottom: 12px;">
-      Ledger = sum of <code>current_month_conc</code> for resident leases (<code>conc_end_date &lt; 2099</code>).
-      GL = <code>Rent Concession - *</code> lines from the {{ recon_period_label }} income statement.
-      A positive variance usually means new lease-ups since {{ recon_period_label }}; a large outlier flags GL booking lumpiness worth investigating.
-    </div>
-    <div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
-      <table class="cc-table">
-        <thead>
-          <tr>
-            <th class="left-col">Property</th>
-            <th>Active Units</th>
-            <th>Unit Ledger ($)</th>
-            <th>GL {{ recon_period_label|slice:":3" }} ($)</th>
-            <th>Variance ($)</th>
-            <th>Variance (%)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for r in recon_top %}
-          <tr>
-            <td class="left-col">{{ r.property }}</td>
-            <td>{{ r.units_active }}</td>
-            <td>${{ r.ledger|floatformat:0|intcomma }}</td>
-            <td>${{ r.gl|floatformat:0|intcomma }}</td>
-            <td>
-              {% if r.variance > 0 %}
-                <span class="var-pill var-pos">+${{ r.variance|floatformat:0|intcomma }}</span>
-              {% elif r.variance < 0 %}
-                <span class="var-pill var-neg">&minus;${{ r.variance|floatformat:"-0"|cut:"-"|intcomma }}</span>
-              {% else %}
-                <span class="var-pill var-flat">$0</span>
-              {% endif %}
-            </td>
-            <td>
-              {% if r.variance_pct == None %}
-                <span class="var-pill var-pos">new</span>
-              {% elif r.variance_pct > 5 %}
-                <span class="var-pill var-pos">+{{ r.variance_pct|floatformat:0 }}%</span>
-              {% elif r.variance_pct < -5 %}
-                <span class="var-pill var-neg">{{ r.variance_pct|floatformat:0 }}%</span>
-              {% else %}
-                <span class="var-pill var-flat">{{ r.variance_pct|floatformat:0 }}%</span>
-              {% endif %}
-            </td>
-          </tr>
+  <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
+    <div class="card-dark" style="padding: 20px;">
+      <div style="font-size:12px; font-weight:600; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-bottom:10px;">Activity by Month</div>
+      <div class="filter-bar">
+        <select id="amortCommunityFilter" class="f-input">
+          <option value="">All communities</option>
+          {% for c in amort_communities %}
+          <option value="{{ c }}">{{ c }}</option>
           {% endfor %}
-        </tbody>
-      </table>
+        </select>
+        <span class="f-count" id="amortTotal"></span>
+      </div>
+      <div style="position:relative; height: 360px;">
+        <canvas id="amortChart"></canvas>
+      </div>
+    </div>
+    <div class="card-dark" style="padding: 20px;">
+      <div style="font-size:12px; font-weight:600; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-bottom:10px;">Remaining Liability Burn-Down</div>
+      <div class="filter-bar">
+        <span class="f-count">Today: ${{ res_remaining|floatformat:0|intcomma }} &middot; excludes future grants</span>
+      </div>
+      <div style="position:relative; height: 360px;">
+        <canvas id="burndownChart"></canvas>
+      </div>
     </div>
   </div>
   {% endif %}
-
-  {# ── Employee reconciliation ── #}
-  {% if recon_has_data_emp %}
-  <div class="card-dark" style="padding: 18px 20px; margin-bottom: 16px; background:#F9F8F5;">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-      <div style="font-size:13px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.08em;">
-        Employee &amp; courtesy-officer units
-        {% if recon_total_gl_emp %}
-          {% if recon_total_var_pct_emp > 5 %}
-            <span class="trend-pill up" style="margin-left:8px;">&#9650; {{ recon_total_var_pct_emp|floatformat:0 }}%</span>
-          {% elif recon_total_var_pct_emp < -5 %}
-            <span class="trend-pill down" style="margin-left:8px;">&#9660; {{ recon_total_var_pct_emp|floatformat:0 }}%</span>
-          {% else %}
-            <span class="trend-pill flat" style="margin-left:8px;">{{ recon_total_var_pct_emp|floatformat:0 }}%</span>
-          {% endif %}
-        {% endif %}
-      </div>
-      <div style="font-size:11.5px;color:#6D6A63;">
-        Ledger <strong>${{ recon_total_ledger_emp|floatformat:0|intcomma }}</strong>
-        &middot; GL <strong>${{ recon_total_gl_emp|floatformat:0|intcomma }}</strong>
-        &middot; Var <strong>${{ recon_total_var_emp|floatformat:0|intcomma }}</strong>
-      </div>
-    </div>
-    <div style="font-size: 12px; color: #6D6A63; line-height: 1.5; margin-bottom: 12px;">
-      Ledger = sum of <code>current_month_conc</code> for employee leases (<code>conc_end_date &gt;= 2099</code>).
-      GL = <code>Service Units / Employee</code> + <code>Courtesy Officer Units</code> lines from the {{ recon_period_label_emp|default:recon_period_label }} income statement.
-      Employee concessions are usually flat monthly posts &mdash; large variances typically indicate a property-name mismatch between the unit ledger and GL.
-    </div>
-    <div style="overflow-x:auto;max-height:380px;overflow-y:auto;">
-      <table class="cc-table">
-        <thead>
-          <tr>
-            <th class="left-col">Property</th>
-            <th>Employee Units</th>
-            <th>Unit Ledger ($)</th>
-            <th>GL {{ recon_period_label_emp|default:recon_period_label|slice:":3" }} ($)</th>
-            <th>Variance ($)</th>
-            <th>Variance (%)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for r in recon_top_emp %}
-          <tr>
-            <td class="left-col">{{ r.property }}</td>
-            <td>{{ r.units_active }}</td>
-            <td>${{ r.ledger|floatformat:0|intcomma }}</td>
-            <td>${{ r.gl|floatformat:0|intcomma }}</td>
-            <td>
-              {% if r.variance > 0 %}
-                <span class="var-pill var-pos">+${{ r.variance|floatformat:0|intcomma }}</span>
-              {% elif r.variance < 0 %}
-                <span class="var-pill var-neg">&minus;${{ r.variance|floatformat:"-0"|cut:"-"|intcomma }}</span>
-              {% else %}
-                <span class="var-pill var-flat">$0</span>
-              {% endif %}
-            </td>
-            <td>
-              {% if r.variance_pct == None %}
-                <span class="var-pill var-pos">new</span>
-              {% elif r.variance_pct > 5 %}
-                <span class="var-pill var-pos">+{{ r.variance_pct|floatformat:0 }}%</span>
-              {% elif r.variance_pct < -5 %}
-                <span class="var-pill var-neg">{{ r.variance_pct|floatformat:0 }}%</span>
-              {% else %}
-                <span class="var-pill var-flat">{{ r.variance_pct|floatformat:0 }}%</span>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-  {% endif %}
-  {% endif %}
-
-  <!-- ═══ FLOORPLAN + REGION CUTS ═══ -->
-  <div class="section-hdr">
-    <div class="section-title">Where Is the Stress?</div>
-    <div class="section-sub">Concentration of remaining liability by floorplan and by region</div>
-  </div>
-  <div class="charts-row">
-    <div class="card-dark chart-card">
-      <div class="chart-title">By Floorplan</div>
-      <div class="chart-sub">REMAINING $ &mdash; TOP 12 FLOORPLANS</div>
-      <div class="chart-wrap-tall">
-        <canvas id="floorplanChart"></canvas>
-      </div>
-    </div>
-    <div class="card-dark chart-card">
-      <div class="chart-title">By Region</div>
-      <div class="chart-sub">REMAINING $ &mdash; REGIONAL ROLL-UP (OLTA)</div>
-      <div class="chart-wrap-tall">
-        <canvas id="regionChart"></canvas>
-      </div>
-    </div>
-  </div>
-
-  <!-- ═══ DENSITY: % of property's units on concession ═══ -->
-  {% if density_top %}
-  <div class="section-hdr">
-    <div class="section-title">Concession Density</div>
-    <div class="section-sub">Share of each community's total units carrying an active concession</div>
-  </div>
-  <div class="card-dark" style="padding: 20px;">
-    <div style="overflow-x:auto;max-height:420px;overflow-y:auto;">
-      <table class="cc-table">
-        <thead>
-          <tr>
-            <th class="left-col">Property</th>
-            <th class="left-col">Region</th>
-            <th>Units on Conc.</th>
-            <th>Total Units</th>
-            <th>Density %</th>
-            <th>Remaining $</th>
-            <th>Curr-Month $</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for d in density_top %}
-          <tr>
-            <td class="left-col">{{ d.property }}</td>
-            <td class="left-col">{{ d.region }}</td>
-            <td>{{ d.units_on_conc|intcomma }}</td>
-            <td>{{ d.total_units|intcomma }}</td>
-            <td>
-              <span class="density-bar-wrap">
-                <span class="density-bar" style="width: {% if d.density_pct > 100 %}100{% else %}{{ d.density_pct|floatformat:0 }}{% endif %}%;"></span>
-              </span>
-              {{ d.density_pct|floatformat:1 }}%
-            </td>
-            <td>${{ d.remaining|floatformat:0|intcomma }}</td>
-            <td>${{ d.curr_month|floatformat:0|intcomma }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- ═══ Property rankings ═══ -->
-  <div class="section-hdr">
-    <div class="section-title">Property Rankings</div>
-    <div class="section-sub">Where the concession dollars are concentrated</div>
-  </div>
-  <div class="charts-row-3">
-    <div class="card-dark chart-card">
-      <div class="chart-title">Top 10 &mdash; Remaining Liability</div>
-      <div class="chart-sub">LARGEST REMAINING $ TOTAL</div>
-      <div class="chart-wrap-tall">
-        <canvas id="rankRemChart"></canvas>
-      </div>
-    </div>
-    <div class="card-dark chart-card">
-      <div class="chart-title">Top 10 &mdash; Remaining / Unit</div>
-      <div class="chart-sub">LEASE-UP INTENSITY &mdash; MIN 5 UNITS</div>
-      <div class="chart-wrap-tall">
-        <canvas id="rankRpuChart"></canvas>
-      </div>
-    </div>
-    <div class="card-dark chart-card">
-      <div class="chart-title">Top 10 &mdash; Current-Month Burn</div>
-      <div class="chart-sub">HIGHEST SPEND THIS MONTH</div>
-      <div class="chart-wrap-tall">
-        <canvas id="rankCmChart"></canvas>
-      </div>
-    </div>
-  </div>
 
   <!-- ═══ Unit-level drill-down ═══ -->
   <div class="section-hdr">
@@ -769,7 +321,7 @@
         <option value="">All lease types</option>
       </select>
       <select id="propertyFilter" class="f-input" onchange="filterUnits()">
-        <option value="">All properties</option>
+        <option value="">All communities</option>
         {% for p in filter_properties %}
         <option value="{{ p }}">{{ p }}</option>
         {% endfor %}
@@ -817,37 +369,6 @@
       </table>
     </div>
   </div>
-
-  <!-- ═══ EMPLOYEE LEASES (footer / reference) ═══ -->
-  <div class="emp-footer">
-    <div class="emp-title">Employee Lease Discounts &mdash; Reference Only</div>
-    <div class="emp-sub">Ongoing benefit, not a market concession. Does not burn off. Reported separately to keep drag/uplift math clean.</div>
-    <div class="emp-grid">
-      <div class="emp-cell">
-        <div class="ec-label">Employee Units</div>
-        <div class="ec-value">{{ emp_unit_count|intcomma }}</div>
-        <div class="ec-sub">Across {{ emp_prop_count }} communit{{ emp_prop_count|pluralize:"y,ies" }}</div>
-      </div>
-      <div class="emp-cell">
-        <div class="ec-label">Remaining Benefit</div>
-        <div class="ec-value">${{ emp_remaining|floatformat:0|intcomma }}</div>
-        <div class="ec-sub">Lifetime balance (no burn-off)</div>
-      </div>
-      <div class="emp-cell">
-        <div class="ec-label">Current-Month Discount</div>
-        <div class="ec-value">${{ emp_curr_month|floatformat:0|intcomma }}</div>
-        <div class="ec-sub">Applied this month</div>
-      </div>
-      <div class="emp-cell">
-        <div class="ec-label">Annualized Cost</div>
-        <div class="ec-value">${{ emp_annualized_cost|floatformat:0|intcomma }}</div>
-        <div class="ec-sub">12 &times; current-month discount</div>
-      </div>
-    </div>
-  </div>
-
-  {{ unit_details|json_script:"rolloffAllUnitsData" }}
-
   {% endif %}
 </div>
 {% endblock %}
@@ -857,161 +378,101 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-  const fmt = v => '$' + Math.round(v).toLocaleString();
-  const fmtPct = v => v.toFixed(1) + '%';
+  const fmt$ = v => '$' + Math.round(Number(v) || 0).toLocaleString();
   const chartFont = { family: "'DM Sans', system-ui, sans-serif" };
 
-  // Server-rendered data (declared inside DOMContentLoaded so other scripts on
-  // the page can't race the JSON decode)
-  const trendLabels   = {{ trend_labels|safe }};
-  const trendValues   = {{ trend_values|safe }};
-  const upliftValues  = {{ uplift_values|safe }};
-  const snowballVals  = {{ snowball_values|safe }};
-  const histLabels    = {{ hist_labels|safe }};
-  const histActual    = {{ hist_actual|safe }};
-  const histBudget    = {{ hist_budget|safe }};
-  const fpLabels      = {{ fp_labels|safe }};
-  const fpValues      = {{ fp_values|safe }};
-  const regionLabels  = {{ region_labels|safe }};
-  const regionValues  = {{ region_values|safe }};
-  const rankRemLabels = {{ rank_rem_labels|safe }};
-  const rankRemValues = {{ rank_rem_values|safe }};
-  const rankRpuLabels = {{ rank_rpu_labels|safe }};
-  const rankRpuValues = {{ rank_rpu_values|safe }};
-  const rankCmLabels  = {{ rank_cm_labels|safe }};
-  const rankCmValues  = {{ rank_cm_values|safe }};
-
-  // ── Snowball: cumulative remaining liability burn-down ──
-  new Chart(document.getElementById('snowballChart').getContext('2d'), {
-    type: 'line',
-    data: {
-      labels: trendLabels,
-      datasets: [{
-        label: 'Remaining Liability',
-        data: snowballVals,
-        borderColor: '#1C2C4A',
-        backgroundColor: 'rgba(89, 230, 246, 0.18)',
-        borderWidth: 2.5,
-        pointRadius: 3,
-        pointBackgroundColor: '#1C2C4A',
-        fill: true,
-        tension: 0.25,
-      }]
-    },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: ctx => 'Remaining: ' + fmt(ctx.parsed.y) } }
-      },
-      scales: {
-        y: { beginAtZero: true, ticks: { callback: v => fmt(v), font: chartFont }, grid: { color: '#F1F5F9' } },
-        x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
+  // ── Amortized concession schedule: monthly totals, filterable by community ──
+  const amortLabels      = {{ amort_month_labels|safe }};
+  const amortByProperty  = {{ amort_by_property|safe }};
+  const amortCanvas      = document.getElementById('amortChart');
+  const amortFilter      = document.getElementById('amortCommunityFilter');
+  const amortTotalEl     = document.getElementById('amortTotal');
+  if (amortCanvas && amortLabels.length) {
+    function amortValuesFor(community) {
+      if (community && amortByProperty[community]) {
+        return amortByProperty[community].slice();
       }
+      // sum across all communities for each month
+      const totals = new Array(amortLabels.length).fill(0);
+      Object.values(amortByProperty).forEach(arr => {
+        arr.forEach((v, i) => { totals[i] += v; });
+      });
+      return totals.map(v => Math.round(v * 100) / 100);
     }
-  });
-
-  // ── Burn vs Uplift: monthly drag (bars) + uplift line ──
-  new Chart(document.getElementById('burnVsUpliftChart').getContext('2d'), {
-    data: {
-      labels: trendLabels,
-      datasets: [
-        {
-          type: 'bar', label: 'Concession Burn', data: trendValues,
-          backgroundColor: 'rgba(212, 64, 64, 0.78)', borderRadius: 4,
-          barPercentage: 0.6, order: 2,
-        },
-        {
-          type: 'line', label: 'Revenue Uplift vs Today', data: upliftValues,
-          borderColor: '#22915A', backgroundColor: 'rgba(34, 145, 90, 0.10)',
-          borderWidth: 2.5, pointRadius: 3, pointBackgroundColor: '#22915A',
-          fill: false, tension: 0.25, order: 1,
-        }
-      ]
-    },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: {
-        legend: { position: 'bottom', labels: { font: chartFont, boxWidth: 12 } },
-        tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + fmt(ctx.parsed.y) } }
-      },
-      scales: {
-        y: { beginAtZero: true, ticks: { callback: v => fmt(v), font: chartFont }, grid: { color: '#F1F5F9' } },
-        x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
-      }
+    function setTotalLabel(values) {
+      const sum = values.reduce((s, v) => s + v, 0);
+      amortTotalEl.textContent = 'Total: ' + fmt$(sum);
     }
-  });
-
-  // ── 24-month historical actual vs budget ──
-  if (histLabels.length) {
-    new Chart(document.getElementById('historyChart').getContext('2d'), {
+    const initialValues = amortValuesFor('');
+    setTotalLabel(initialValues);
+    const amortChart = new Chart(amortCanvas.getContext('2d'), {
+      type: 'bar',
       data: {
-        labels: histLabels,
-        datasets: [
-          {
-            type: 'bar', label: 'Concession Actual', data: histActual,
-            backgroundColor: 'rgba(39, 59, 86, 0.82)', borderRadius: 3,
-            barPercentage: 0.7, order: 2,
-          },
-          {
-            type: 'line', label: 'Budget', data: histBudget,
-            borderColor: '#D47820', backgroundColor: 'rgba(212, 120, 32, 0.08)',
-            borderWidth: 2, borderDash: [6, 4], pointRadius: 0,
-            fill: false, tension: 0.2, order: 1,
-          }
-        ]
+        labels: amortLabels,
+        datasets: [{
+          label: 'Concession amount',
+          data: initialValues,
+          backgroundColor: '#1C2C4A',
+          borderRadius: 3,
+          barPercentage: 0.75,
+        }]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
         plugins: {
-          legend: { position: 'bottom', labels: { font: chartFont, boxWidth: 12 } },
-          tooltip: { callbacks: { label: ctx => ctx.dataset.label + ': ' + fmt(ctx.parsed.y) } }
+          legend: { display: false },
+          tooltip: { callbacks: { label: ctx => fmt$(ctx.parsed.y) } }
         },
         scales: {
-          y: { beginAtZero: true, ticks: { callback: v => fmt(v), font: chartFont }, grid: { color: '#F1F5F9' } },
-          x: { ticks: { font: chartFont, maxRotation: 45 }, grid: { display: false } }
+          x: { ticks: { font: chartFont, maxRotation: 60, minRotation: 0, autoSkip: true, maxTicksLimit: 24 }, grid: { display: false } },
+          y: { beginAtZero: true, ticks: { callback: v => fmt$(v), font: chartFont }, grid: { color: '#F1F5F9' } }
         }
       }
     });
+    amortFilter.addEventListener('change', function() {
+      const values = amortValuesFor(this.value);
+      amortChart.data.datasets[0].data = values;
+      amortChart.update();
+      setTotalLabel(values);
+    });
   }
 
-  // ── Shared horizontal-bar chart factory ──
-  const palette = [
-    'rgba(39, 59, 86, 0.85)', 'rgba(99, 102, 241, 0.8)',
-    'rgba(212, 120, 32, 0.8)', 'rgba(34, 145, 90, 0.8)',
-    'rgba(148, 163, 184, 0.8)', 'rgba(168, 85, 247, 0.8)',
-    'rgba(236, 72, 153, 0.8)', 'rgba(14, 165, 233, 0.8)',
-    'rgba(245, 158, 11, 0.8)', 'rgba(107, 114, 128, 0.8)',
-    'rgba(20, 184, 166, 0.8)', 'rgba(244, 114, 182, 0.8)',
-  ];
-  function hbar(canvasId, labels, values, formatter) {
-    const el = document.getElementById(canvasId);
-    if (!el || !labels.length) return;
-    const fmtFn = formatter || (v => fmt(v));
-    new Chart(el.getContext('2d'), {
-      type: 'bar',
-      data: { labels: labels, datasets: [{ data: values, backgroundColor: palette, borderRadius: 3, barPercentage: 0.75 }] },
+  // ── Burn-down: today's remaining liability draining as projection unwinds ──
+  const burndownCanvas = document.getElementById('burndownChart');
+  const burndownLabels = {{ trend_labels|safe }};
+  const burndownValues = {{ snowball_values|safe }};
+  if (burndownCanvas && burndownLabels.length) {
+    new Chart(burndownCanvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: burndownLabels,
+        datasets: [{
+          label: 'Remaining liability',
+          data: burndownValues,
+          borderColor: '#1C2C4A',
+          backgroundColor: 'rgba(89, 230, 246, 0.18)',
+          fill: true,
+          tension: 0.25,
+          pointBackgroundColor: '#1C2C4A',
+          pointRadius: 3,
+          pointHoverRadius: 5,
+        }]
+      },
       options: {
-        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => fmtFn(ctx.parsed.x) } } },
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: ctx => 'Remaining: ' + fmt$(ctx.parsed.y) } }
+        },
         scales: {
-          x: { ticks: { callback: fmtFn, font: chartFont }, grid: { color: '#F1F5F9' } },
-          y: { ticks: { font: { ...chartFont, size: 11 } }, grid: { display: false } }
+          x: { ticks: { font: chartFont, maxRotation: 60, autoSkip: true, maxTicksLimit: 12 }, grid: { display: false } },
+          y: { beginAtZero: true, ticks: { callback: v => fmt$(v), font: chartFont }, grid: { color: '#F1F5F9' } }
         }
       }
     });
   }
-
-  hbar('floorplanChart', fpLabels,      fpValues);
-  hbar('regionChart',    regionLabels,  regionValues);
-  hbar('rankRemChart',   rankRemLabels, rankRemValues);
-  hbar('rankRpuChart',   rankRpuLabels, rankRpuValues);
-  hbar('rankCmChart',    rankCmLabels,  rankCmValues);
 
   // ── Unit table: CSV export of currently-visible rows ──
-  // Pulls headers from the table <thead>; uses raw numeric values from
-  // data-v attributes so the export has plain numbers (no $ or commas).
-  // Filename embeds today's date and a hint of which filters are active.
   window.exportUnitsCsv = function() {
     const table = document.getElementById('unitTable');
     if (!table) return;
@@ -1042,7 +503,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const tag = [ltype, prop.replace(/[^a-z0-9]+/gi, '-').toLowerCase()].filter(Boolean).join('_');
     const filename = `concessions_${tag || 'all'}_${stamp}.csv`;
 
-    // Excel reads UTF-8 correctly when a BOM is present.
     const blob = new Blob(['﻿' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1097,152 +557,6 @@ document.addEventListener('DOMContentLoaded', function() {
       el.innerHTML = i === col ? (sortState.asc ? '&#9650;' : '&#9660;') : '&#8597;';
     });
   };
-
-  // ── Roll-off cohort modal ──
-  // Pulls from the same unit_details list rendered in the page-level table
-  // (resident-only, conc_end_date in the next N days). One shared modal
-  // serves the 30/60/90 cards via data-days.
-  const _allUnitsEl = document.getElementById('rolloffAllUnitsData');
-  const allUnits = _allUnitsEl ? JSON.parse(_allUnitsEl.textContent) : [];
-  const today = new Date(); today.setHours(0,0,0,0);
-  const dayMs = 86400000;
-  const fmt$ = v => '$' + Math.round(Number(v) || 0).toLocaleString();
-  const fmt$2 = v => '$' + (Number(v) || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-  const modal      = document.getElementById('rolloffModal');
-  if (modal) {
-    const modalTitle = document.getElementById('rolloffModalTitle');
-    const modalMeta  = document.getElementById('rolloffModalMeta');
-    const modalSearch= document.getElementById('rolloffModalSearch');
-    const modalCount = document.getElementById('rolloffModalCount');
-    const modalTbody = document.querySelector('#rolloffModalTable tbody');
-    const modalEmpty = document.getElementById('rolloffModalEmpty');
-    const sumUnits   = document.getElementById('rolloffModalSumUnits');
-    const sumRem     = document.getElementById('rolloffModalSumRem');
-    const sumCurr    = document.getElementById('rolloffModalSumCurr');
-
-    let cohortRows = [];          // current cohort (filtered by days)
-    let modalSort = { col: 3, asc: true };  // default sort: conc end ascending
-
-    function buildCohort(days) {
-      const cutoff = new Date(today.getTime() + days * dayMs);
-      return allUnits.filter(u => {
-        if (u.lease_type !== 'resident') return false;
-        if (!u.conc_end) return false;
-        const d = new Date(u.conc_end + 'T00:00:00');
-        return d >= today && d <= cutoff;
-      }).map(u => {
-        const d = new Date(u.conc_end + 'T00:00:00');
-        const daysLeft = Math.round((d - today) / dayMs);
-        return Object.assign({}, u, { days_left: daysLeft });
-      });
-    }
-
-    function applySort(rows) {
-      const c = modalSort.col, asc = modalSort.asc;
-      const cols = ['property','unit','resident','conc_end','days_left','remaining','curr_month'];
-      const types = ['str','str','str','date','num','num','num'];
-      const key = cols[c]; const t = types[c];
-      return rows.slice().sort((a, b) => {
-        let va = a[key], vb = b[key];
-        if (t === 'num') { va = Number(va)||0; vb = Number(vb)||0; }
-        else { va = (va||'').toString().toLowerCase(); vb = (vb||'').toString().toLowerCase(); }
-        if (va < vb) return asc ? -1 : 1;
-        if (va > vb) return asc ? 1 : -1;
-        return 0;
-      });
-    }
-
-    function render() {
-      const q = (modalSearch.value || '').trim().toLowerCase();
-      const filtered = q
-        ? cohortRows.filter(u =>
-            (u.property || '').toLowerCase().indexOf(q) !== -1 ||
-            (u.resident || '').toLowerCase().indexOf(q) !== -1)
-        : cohortRows;
-      const sorted = applySort(filtered);
-
-      modalTbody.innerHTML = sorted.map(u => `
-        <tr>
-          <td class="left-col">${escapeHtml(u.property)}</td>
-          <td class="left-col">${escapeHtml(u.unit)}</td>
-          <td class="left-col">${escapeHtml(u.resident) || '<span style="color:#94A3B8;">&mdash;</span>'}</td>
-          <td class="left-col">${escapeHtml(u.conc_end)}</td>
-          <td>${u.days_left}</td>
-          <td>${fmt$(u.remaining)}</td>
-          <td>${fmt$2(u.curr_month)}</td>
-        </tr>
-      `).join('');
-
-      modalEmpty.style.display = sorted.length === 0 ? '' : 'none';
-      modalCount.textContent = sorted.length.toLocaleString() + ' unit' + (sorted.length === 1 ? '' : 's');
-      const totalRem  = filtered.reduce((s, u) => s + (Number(u.remaining)  || 0), 0);
-      const totalCurr = filtered.reduce((s, u) => s + (Number(u.curr_month) || 0), 0);
-      sumUnits.textContent = filtered.length.toLocaleString();
-      sumRem.textContent   = fmt$(totalRem);
-      sumCurr.textContent  = fmt$(totalCurr);
-
-      document.querySelectorAll('#rolloffModalTable th').forEach((th, i) => {
-        const arrow = th.querySelector('.sort-arrow');
-        if (!arrow) return;
-        const isActive = i === modalSort.col;
-        arrow.classList.toggle('active', isActive);
-        arrow.innerHTML = isActive ? (modalSort.asc ? '&#9650;' : '&#9660;') : '&#8597;';
-      });
-    }
-
-    function escapeHtml(s) {
-      return (s == null ? '' : String(s))
-        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-        .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-    }
-
-    function openModal(days) {
-      cohortRows = buildCohort(days);
-      modalTitle.textContent = `Concessions ending in next ${days} days`;
-      const totalRem = cohortRows.reduce((s,u) => s + (Number(u.remaining)||0), 0);
-      modalMeta.textContent = `${cohortRows.length.toLocaleString()} resident unit${cohortRows.length===1?'':'s'} · ${fmt$(totalRem)} of remaining liability rolls off`;
-      modalSearch.value = '';
-      modalSort = { col: 3, asc: true };
-      render();
-      modal.classList.add('open');
-      modal.setAttribute('aria-hidden', 'false');
-      document.body.style.overflow = 'hidden';
-      setTimeout(() => modalSearch.focus(), 50);
-    }
-
-    function closeModal() {
-      modal.classList.remove('open');
-      modal.setAttribute('aria-hidden', 'true');
-      document.body.style.overflow = '';
-    }
-
-    document.querySelectorAll('.rolloff-card.clickable').forEach(card => {
-      const days = parseInt(card.dataset.days, 10);
-      card.addEventListener('click', () => openModal(days));
-      card.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openModal(days); }
-      });
-    });
-
-    document.getElementById('rolloffModalClose').addEventListener('click', closeModal);
-    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && modal.classList.contains('open')) closeModal();
-    });
-
-    modalSearch.addEventListener('input', render);
-
-    document.querySelectorAll('#rolloffModalTable th[data-sort-col]').forEach(th => {
-      th.style.cursor = 'pointer';
-      th.addEventListener('click', () => {
-        const c = parseInt(th.dataset.sortCol, 10);
-        if (modalSort.col === c) modalSort.asc = !modalSort.asc;
-        else { modalSort.col = c; modalSort.asc = true; }
-        render();
-      });
-    });
-  }
 });
 </script>
 {% endif %}

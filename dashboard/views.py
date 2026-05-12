@@ -51651,12 +51651,20 @@ def concessions_dashboard(request):
 	# current_month_conc forward for past-dated and NULL-end-date units, which
 	# inflates the front of the curve (~$1M of phantom April burn) and breaks
 	# coherence with the remaining-liability total in the headline narrative.
+	# Use latest report_date PER property (not a global MAX): each property's
+	# OneSite file is dated independently, so a single straggler with a newer
+	# report_date would otherwise collapse the chart to that one property.
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT p.projection_year, p.projection_month, COALESCE(SUM(p.amount), 0)
 			FROM web_ai.concession_projection_by_unit p
 			JOIN web_ai.concession_by_unit c
 			  ON c.pms_id = p.pms_id AND c.bldg_unit = p.bldg_unit AND c.is_current = true
+			JOIN (
+			    SELECT pms_id, MAX(report_date) AS rd
+			    FROM web_ai.concession_projection_by_unit
+			    GROUP BY pms_id
+			) latest ON latest.pms_id = p.pms_id AND latest.rd = p.report_date
 			WHERE p.is_future = false
 			  AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')}
 			  AND c.conc_end_date >= CURRENT_DATE
@@ -52126,6 +52134,108 @@ def concessions_dashboard(request):
 	} for r in unit_rows]
 	filter_properties = sorted({u['property'] for u in unit_details if u['property']})
 
+	# ── Concession schedule by month × property (actual, not modeled) ──
+	# Source: web_ai.concession_projection_by_unit — Yardi's per-unit, per-month
+	# scheduled concession amount. Joined to concession_by_unit for the resident
+	# filter; is_future=false drops the 9999 catch-all bucket.
+	from collections import defaultdict as _amort_dd
+	prop_month: dict = _amort_dd(float)
+	all_months: set = set()
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT p.property_name, p.projection_year, p.projection_month,
+			       COALESCE(SUM(p.amount), 0)
+			FROM web_ai.concession_projection_by_unit p
+			JOIN web_ai.concession_by_unit c
+			  ON c.pms_id = p.pms_id
+			 AND c.bldg_unit = p.bldg_unit
+			 AND c.is_current = true
+			JOIN (
+			    SELECT pms_id, MAX(report_date) AS rd
+			    FROM web_ai.concession_projection_by_unit
+			    GROUP BY pms_id
+			) latest ON latest.pms_id = p.pms_id AND latest.rd = p.report_date
+			WHERE p.is_future = false
+			  AND p.projection_year BETWEEN 2020 AND 2098
+			  AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')}
+			  {rls_clause.replace('property_name','p.property_name')}
+			GROUP BY p.property_name, p.projection_year, p.projection_month
+		""", rls_params)
+		for _row in cur.fetchall():
+			_p = _row[0] or '—'
+			_ym = (int(_row[1]), int(_row[2]))
+			_v = float(_row[3] or 0)
+			if _v <= 0:
+				continue
+			prop_month[(_p, _ym)] += _v
+			all_months.add(_ym)
+
+	# YTD historical actuals — all closed months of current year.
+	# Source: ISA "Rent Concession*" lines (rent-only; employee benefits live in
+	# separate GLs — Service Units/Employee, Courtesy Officer Units — so this
+	# filter is already resident-only). The unit-ledger snapshot's
+	# current_month_conc was found to mislabel concessions across months and is
+	# not used for closed-month attribution.
+	_proj_year = latest_date.year
+	_proj_month = latest_date.month
+	if _proj_month > 1:
+		try:
+			with connection.cursor() as cur:
+				cur.execute(f"""
+					WITH scope AS (
+						SELECT DISTINCT property_name
+						FROM web_ai.concession_by_unit
+						WHERE is_current = true {rls_clause}
+					)
+					SELECT s.property_name, i.year, i.month,
+					       COALESCE(SUM(ABS(i.amount)), 0) AS amt
+					FROM web_ai.income_statement_actual i
+					JOIN scope s ON LOWER(TRIM(i.property_name)) = LOWER(TRIM(s.property_name))
+					WHERE LOWER(i.account_name) LIKE 'rent concession%%'
+					  AND i.year = %s
+					  AND i.month < %s
+					GROUP BY s.property_name, i.year, i.month
+				""", rls_params + [_proj_year, _proj_month])
+				for _row in cur.fetchall():
+					_p = _row[0] or '—'
+					_ym = (int(_row[1]), int(_row[2]))
+					_v = float(_row[3] or 0)
+					if _v <= 0:
+						continue
+					prop_month[(_p, _ym)] += _v
+					all_months.add(_ym)
+		except Exception:
+			pass  # graceful: chart renders with projection-only data on failure
+
+	_sorted_months = sorted(all_months)
+	_month_idx = {_ym: _i for _i, _ym in enumerate(_sorted_months)}
+	# {property: [value_per_month_aligned_to amort_month_labels]}
+	amort_by_property: dict = {}
+	for (_p, _ym), _v in prop_month.items():
+		if _p not in amort_by_property:
+			amort_by_property[_p] = [0.0] * len(_sorted_months)
+		amort_by_property[_p][_month_idx[_ym]] = round(_v, 2)
+
+	# Trim leading/trailing months whose portfolio total is below 2% of peak —
+	# strips stragglers from old leases that drag the schedule years backward.
+	if _sorted_months:
+		_totals = [0.0] * len(_sorted_months)
+		for _vals in amort_by_property.values():
+			for _i, _v in enumerate(_vals):
+				_totals[_i] += _v
+		_peak = max(_totals) if _totals else 0.0
+		_thr = _peak * 0.02
+		_lo = next((_i for _i, _t in enumerate(_totals) if _t >= _thr), 0)
+		_hi = next((_i for _i in range(len(_totals) - 1, -1, -1) if _totals[_i] >= _thr), len(_totals) - 1)
+		if _lo > 0 or _hi < len(_totals) - 1:
+			_sorted_months = _sorted_months[_lo:_hi + 1]
+			amort_by_property = {_p: _v[_lo:_hi + 1] for _p, _v in amort_by_property.items()}
+		# Drop properties that have no activity within the trimmed window.
+		amort_by_property = {_p: _v for _p, _v in amort_by_property.items() if any(_v)}
+
+	amort_month_labels = [f"{_m:02d}-{_y}" for (_y, _m) in _sorted_months]
+	amort_communities = sorted(amort_by_property.keys())
+
 	# Headline-strip narrative numbers (precomputed for template clarity)
 	res_prop_pct = (res['prop_ct'] / portfolio_prop_count * 100.0) if portfolio_prop_count else 0.0
 
@@ -52219,6 +52329,11 @@ def concessions_dashboard(request):
 		'unit_details':       unit_details,
 		'unit_row_count':     len(unit_details),
 		'filter_properties':  filter_properties,
+		# Amortized schedule (granted spread lease_start → conc_end)
+		'amort_month_labels': json.dumps(amort_month_labels),
+		'amort_by_property':  json.dumps(amort_by_property),
+		'amort_communities':  amort_communities,
+		'amort_has_data':     bool(amort_month_labels and amort_by_property),
 	}
 	context.update(_get_insights_subheader(request))
 	# Concessions is a point-in-time current-state ledger, not period-dependent:
