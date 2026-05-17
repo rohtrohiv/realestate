@@ -176,7 +176,7 @@ _BS_TOTAL_KEYS = {
 def _load_balance_sheet_from_db():
     """Load comparative balance sheet data from the database.
 
-    Returns dict keyed by *slugified* property name → {
+    Returns dict keyed by *property_code* (str) → {
         'as_of': str,             # e.g. '03/12/2026'
         'prior_label': str,       # prior month label
         'units': int,
@@ -305,8 +305,7 @@ def _load_balance_sheet_from_db():
                     'total': total,
                 })
 
-        slug = _slugify(prop_name)
-        result[slug] = {
+        result[str(prop_code)] = {
             'property_name': prop_name,
             'as_of': as_of,
             'prior_label': '',
@@ -650,10 +649,10 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
 
     # ── 6b. Load balance sheet data from database ──────────────────────────
     try:
-        bs_by_slug = _load_balance_sheet_from_db()
+        bs_by_code = _load_balance_sheet_from_db()
     except Exception:
         logger.warning('build_financial_data: failed to load balance sheet from DB', exc_info=True)
-        bs_by_slug = {}
+        bs_by_code = {}
 
     # ── 7. Index data by property ─────────────────────────────────────────
     actual_by_prop = defaultdict(list)
@@ -738,9 +737,12 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
             t12_rows=prop_t12,
         )
 
-        # Attach balance sheet data (match by slugified property name)
-        prop_slug = _slugify(pname)
-        bs_data = bs_by_slug.get(prop_slug)
+        # Attach balance sheet data — join by property_code with recap fallback.
+        # Joining by name slug was fragile when accounting's name drifted from
+        # the dashboard's (e.g. "Alleia Luxury" vs "Alleia Luxury Apartments").
+        bs_data = bs_by_code.get(code) or (
+            bs_by_code.get(_RECAP_CODE_MAP.get(code)) if code in _RECAP_CODE_MAP else None
+        )
         if bs_data:
             prop_data['bs'] = bs_data
 

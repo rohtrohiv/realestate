@@ -137,9 +137,25 @@
 .cc-modal-tbl tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .cc-modal-tbl tbody td.muted { color: #6D6A63; }
 .cc-modal-tbl tbody tr:hover td { background: #F9F8F5; }
+.cc-modal-tbl tbody tr.clickable { cursor: pointer; }
+.cc-modal-tbl tbody tr.clickable:hover td { background: #F1F4F9; }
+.cc-modal-tbl tbody tr.active td {
+  background: #EAF1FA; color: #1C2C4A; font-weight: 600;
+  box-shadow: inset 3px 0 0 #1C2C4A;
+}
 .cc-modal-tbl tbody tr.total-row td {
   background: #F9F8F5; border-top: 2px solid #ECEAE5;
   font-weight: 700; color: #273B56;
+}
+.cc-modal-filter-banner {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 4px 0 0; padding: 6px 10px; background: #EAF1FA;
+  border-left: 3px solid #1C2C4A; border-radius: 4px;
+  font-size: 12px; color: #1C2C4A;
+}
+.cc-modal-filter-banner button {
+  background: none; border: none; color: #1C2C4A; font: inherit;
+  text-decoration: underline; cursor: pointer; padding: 0;
 }
 .cc-modal-footer {
   padding: 12px 24px; border-top: 1px solid #ECEAE5; background: #fff;
@@ -280,13 +296,6 @@
 
   <!-- ── Header ── -->
   <div class="cc-header">
-    <div class="page-crumb">
-      <a href="/overview/">Dashboard</a>
-      <span class="page-crumb-sep">/</span>
-      Insights &amp; Analytics
-      <span class="page-crumb-sep">/</span>
-      Concessions
-    </div>
     <div class="page-title-text">Concessions</div>
     {% include 'dashboard/partials/_insights_subheader.html' %}
   </div>
@@ -300,27 +309,29 @@
   <!-- ═══ Concession activity + burn-down (side-by-side) ═══ -->
   {% if amort_has_data %}
   <div class="section-hdr" style="margin-top:0;">
-    <div class="section-title">Concession Activity &amp; Burn-Down</div>
+    <div class="section-title">Concession Activity &amp; Burn-Off</div>
     <div class="section-sub">Closed-month GL actuals + projection &middot; remaining liability drain on current leases</div>
   </div>
   <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
     <div class="card-dark" style="padding: 20px;">
-      <div style="font-size:12px; font-weight:600; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-bottom:10px;">Activity by Month</div>
-      <div class="filter-bar">
-        <select id="amortCommunityFilter" class="f-input">
-          <option value="">All communities</option>
-          {% for c in amort_communities %}
-          <option value="{{ c }}">{{ c }}</option>
-          {% endfor %}
-        </select>
-        <span class="f-count" id="amortTotal"></span>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px;">
+        <div style="font-size:12px; font-weight:600; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em;">Activity by Month</div>
+        <div class="filter-bar" style="margin:0;">
+          <span class="f-count" id="amortTotal"></span>
+          <select id="amortCommunityFilter" class="f-input">
+            <option value="">All communities</option>
+            {% for c in amort_communities %}
+            <option value="{{ c }}">{{ c }}</option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
       <div style="position:relative; height: 360px;">
         <canvas id="amortChart"></canvas>
       </div>
     </div>
     <div class="card-dark" style="padding: 20px;">
-      <div style="font-size:12px; font-weight:600; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-bottom:10px;">Remaining Liability Burn-Down</div>
+      <div style="font-size:12px; font-weight:600; color:#6D6A63; text-transform:uppercase; letter-spacing:.08em; margin-bottom:10px;">Remaining Liability Burn-Off</div>
       <div class="filter-bar">
         <span class="f-count">Today: ${{ res_remaining|floatformat:0|intcomma }} &middot; excludes future grants</span>
       </div>
@@ -512,6 +523,78 @@ document.addEventListener('DOMContentLoaded', function() {
   monthModal.addEventListener('click', e => { if (e.target === monthModal) closeMonthModal(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && monthModal.classList.contains('open')) closeMonthModal(); });
 
+  // Drill-down state: per-property filtering of the per-unit table inside the modal.
+  // Stored at module scope so the click handler attaches once (avoids leaks on reopen).
+  let modalUnits = [];
+  let modalUnitsCapped = false;
+  let modalActiveProp = '';
+
+  function buildModalUnitsHtml(filterProp) {
+    const filtered = filterProp ? modalUnits.filter(u => u.property === filterProp) : modalUnits;
+    const filteredTotal = filtered.reduce((s, u) => s + (u.amount || 0), 0);
+    const banner = filterProp ? `
+      <div class="cc-modal-filter-banner">
+        <span>Filtered to <strong>${escapeHtml(filterProp)}</strong> · ${filtered.length.toLocaleString()} ${filtered.length === 1 ? 'unit' : 'units'} · ${fmt$(filteredTotal)}</span>
+        <button type="button" data-clear-prop="1">Show all units</button>
+      </div>` : '';
+    const rowsHtml = filtered.map(u => `
+      <tr>
+        <td>${escapeHtml(u.property)}</td>
+        <td class="muted">${escapeHtml(u.unit)}</td>
+        <td class="muted">${escapeHtml(u.floorplan)}</td>
+        <td>${escapeHtml(u.resident)}</td>
+        <td class="muted">${escapeHtml(u.lease_start)}</td>
+        <td class="muted">${escapeHtml(u.conc_end)}</td>
+        <td class="num">${fmt$(u.amount)}</td>
+      </tr>`).join('');
+    const capNote = (!filterProp && modalUnitsCapped) ? ' (capped — refine by community)' : '';
+    return `
+      <div class="cc-modal-section" data-section="units">
+        ${banner}
+        <div class="cc-modal-section-title">Per Unit · ${filtered.length.toLocaleString()} ${filtered.length === 1 ? 'unit' : 'units'}${capNote}</div>
+        <table class="cc-modal-tbl">
+          <thead>
+            <tr>
+              <th>Community</th>
+              <th>Unit</th>
+              <th>Floorplan</th>
+              <th>Resident</th>
+              <th>Lease Start</th>
+              <th>Conc. End</th>
+              <th class="num">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="7" style="text-align:center;color:#A8A49D;padding:18px;">No scheduled per-unit data${filterProp ? ' for this property' : ' for this month'}</td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  function applyModalFilter(prop) {
+    modalActiveProp = prop || '';
+    const unitsSection = monthModalBody.querySelector('[data-section="units"]');
+    if (unitsSection) unitsSection.outerHTML = buildModalUnitsHtml(modalActiveProp);
+    monthModalBody.querySelectorAll('[data-section="props"] tr.clickable').forEach(tr => {
+      tr.classList.toggle('active', tr.dataset.prop === modalActiveProp);
+    });
+    // Auto-scroll the modal body so the user lands on the filtered unit list.
+    if (modalActiveProp) {
+      const newUnits = monthModalBody.querySelector('[data-section="units"]');
+      if (newUnits) newUnits.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      monthModalBody.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  monthModalBody.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-clear-prop]')) { applyModalFilter(''); return; }
+    const tr = ev.target.closest('tr.clickable[data-prop]');
+    if (!tr) return;
+    const prop = tr.dataset.prop;
+    applyModalFilter(tr.classList.contains('active') ? '' : prop);
+  });
+
   window.openMonthModal = function(idx, label, community) {
     const ym = labelToYm(label);
     const human = labelToHuman(label);
@@ -534,14 +617,14 @@ document.addEventListener('DOMContentLoaded', function() {
       rows.sort((a, b) => b.v - a.v);
       propRowCount = rows.length;
       const tableRows = rows.map(r => `
-        <tr>
+        <tr class="clickable" data-prop="${escapeHtml(r.prop)}" title="Click to filter units below">
           <td>${escapeHtml(r.prop)}</td>
           <td class="num">${fmt$(r.v)}</td>
           <td class="num muted">${chartMonthTotal ? (r.v/chartMonthTotal*100).toFixed(1)+'%' : '—'}</td>
         </tr>`).join('');
       propertyHtml = `
-        <div class="cc-modal-section">
-          <div class="cc-modal-section-title">Per Property · ${rows.length} ${rows.length === 1 ? 'community' : 'communities'}</div>
+        <div class="cc-modal-section" data-section="props">
+          <div class="cc-modal-section-title">Per Property · ${rows.length} ${rows.length === 1 ? 'community' : 'communities'} <span style="text-transform:none;letter-spacing:0;font-weight:400;color:#A8A49D;">— click a row to filter units below</span></div>
           <table class="cc-modal-tbl">
             <thead><tr><th>Community</th><th class="num">Amount</th><th class="num">Share</th></tr></thead>
             <tbody>
@@ -559,47 +642,23 @@ document.addEventListener('DOMContentLoaded', function() {
       monthModalMeta.textContent = `${propRowCount} communit${propRowCount === 1 ? 'y' : 'ies'} · Total: ${fmt$(chartMonthTotal)}`;
     }
 
+    // Reset filter state — each modal open starts unfiltered.
+    modalUnits = [];
+    modalUnitsCapped = false;
+    modalActiveProp = '';
+
     // AJAX: per-unit detail
     const params = new URLSearchParams({ ym });
     if (community) params.set('community', community);
     fetch(`/insights/concessions/month-detail/?${params.toString()}`, { credentials: 'same-origin' })
       .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
       .then(data => {
-        const units = data.units || [];
-        const unitTotal = units.reduce((s, u) => s + (u.amount || 0), 0);
-        const unitRows = units.map(u => `
-          <tr>
-            <td>${escapeHtml(u.property)}</td>
-            <td class="muted">${escapeHtml(u.unit)}</td>
-            <td class="muted">${escapeHtml(u.floorplan)}</td>
-            <td>${escapeHtml(u.resident)}</td>
-            <td class="muted">${escapeHtml(u.lease_start)}</td>
-            <td class="muted">${escapeHtml(u.conc_end)}</td>
-            <td class="num">${fmt$(u.amount)}</td>
-          </tr>`).join('');
-        const capNote = units.length === 2000 ? ' (capped — refine by community)' : '';
-        const unitsHtml = `
-          <div class="cc-modal-section">
-            <div class="cc-modal-section-title">Per Unit · ${units.length.toLocaleString()} ${units.length === 1 ? 'unit' : 'units'}${capNote}</div>
-            <table class="cc-modal-tbl">
-              <thead>
-                <tr>
-                  <th>Community</th>
-                  <th>Unit</th>
-                  <th>Floorplan</th>
-                  <th>Resident</th>
-                  <th>Lease Start</th>
-                  <th>Conc. End</th>
-                  <th class="num">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${unitRows || '<tr><td colspan="7" style="text-align:center;color:#A8A49D;padding:18px;">No scheduled per-unit data for this month</td></tr>'}
-              </tbody>
-            </table>
-          </div>`;
+        modalUnits = data.units || [];
+        modalUnitsCapped = modalUnits.length === 2000;
 
-        monthModalBody.innerHTML = propertyHtml + unitsHtml;
+        monthModalBody.innerHTML = propertyHtml + buildModalUnitsHtml('');
+
+        const unitTotal = modalUnits.reduce((s, u) => s + (u.amount || 0), 0);
 
         // Footer reconciliation
         const parts = [];

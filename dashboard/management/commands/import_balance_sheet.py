@@ -100,71 +100,72 @@ class Command(BaseCommand):
         name_map = self._build_name_to_code_map()
         self.stdout.write(f'Loaded {len(name_map)} property name->code mappings')
 
-        # ── Step 1: Find property blocks via "Total Units:" lines ────────────
-        # RealPage exports have this structure per entity block:
-        #   Total Units: NNN              <-- block START (column A)
-        #   Rentable Sqft: NNN[CODE--Name fused]
-        #   (blank)
-        #   Comparative Balance Sheet
-        #   Property: CODE--Name          <-- identifies the property
-        #   As Of: MM/DD/YYYY
-        #   (column headers)
-        #   (data rows...)
-        #   ...until the next "Total Units:" in column A starts the next block
+        # ── Step 1: Find property blocks via "Property: NNN--Name" lines ────
+        # RealPage emits three header variants before each property block:
+        #   1. "Total Units: NNN" + Rentable + Comparative Balance Sheet + Property:
+        #   2. "Total Units NNN"  (no colon, rollup format)
+        #   3. (none — entity blocks with no unit count, e.g. holding LLCs)
+        # The only canonical per-block marker is the "Property: CODE--Name" line
+        # itself (185 occurrences in a typical export). Anchor on that and scan
+        # backward for the optional Total Units / Rentable Sqft headers.
 
-        # Find all "Total Units:" line positions (block boundaries)
-        block_starts = []
-        for i, line in enumerate(raw_lines):
-            col_a = line.split(',')[0].strip()
-            if re.match(r'Total Units:', col_a):
-                block_starts.append(i)
+        property_line_re = re.compile(r'Property:\s*\d+--')
 
-        self.stdout.write(f'Found {len(block_starts)} "Total Units:" block boundaries')
+        # Find each Property: line — these define block START.
+        prop_line_indices = [
+            i for i, line in enumerate(raw_lines) if property_line_re.search(line)
+        ]
+        self.stdout.write(f'Found {len(prop_line_indices)} "Property: NNN--" headers')
 
         blocks = []
-        for bi, start_i in enumerate(block_starts):
-            end_i = block_starts[bi + 1] if bi + 1 < len(block_starts) else len(raw_lines)
+        for bi, prop_i in enumerate(prop_line_indices):
+            # Block ranges from a few lines before the Property: line (to capture
+            # the Total Units / Rentable Sqft headers) up to the next Property: line.
+            # Metadata lines of the next block (Total Units / Rentable Sqft /
+            # Comparative Balance Sheet / Property:) are filtered by the
+            # account-row skip rules below, so we don't need a buffer.
+            header_start = max(0, prop_i - 5)
+            end_i = prop_line_indices[bi + 1] if bi + 1 < len(prop_line_indices) else len(raw_lines)
+            # Header scan must not reach back into the prior block's data.
+            if bi > 0:
+                header_start = max(header_start, prop_line_indices[bi - 1] + 1)
 
-            # Parse Total Units from this line
-            total_units = None
-            um = re.search(r'Total Units:\s*(\d+)', raw_lines[start_i])
-            if um:
-                total_units = int(um.group(1))
-
-            # Find "Property:" line within this block's header area
-            prop_code = None
-            prop_name = None
-            for j in range(start_i, min(start_i + 10, end_i)):
-                if 'Property:' not in raw_lines[j]:
-                    continue
-                raw_prop = raw_lines[j].split('Property:')[1].strip().rstrip(',')
-                code_match = re.match(r'(\d+)--(.+)', raw_prop)
-                if code_match:
-                    prop_code = code_match.group(1).strip()
-                    prop_name = code_match.group(2).strip()
-                else:
-                    prop_name = raw_prop.strip()
-                    clean_name = re.sub(r'_\d+$', '', prop_name).strip()
-                    prop_code = name_map.get(prop_name) or name_map.get(clean_name)
-                break
+            # Parse Property: line for code and name
+            raw_prop = raw_lines[prop_i].split('Property:')[1].strip().rstrip(',')
+            code_match = re.match(r'(\d+)--(.+)', raw_prop)
+            if code_match:
+                prop_code = code_match.group(1).strip()
+                prop_name = code_match.group(2).strip()
+            else:
+                prop_name = raw_prop.strip()
+                clean_name = re.sub(r'_\d+$', '', prop_name).strip()
+                prop_code = name_map.get(prop_name) or name_map.get(clean_name)
 
             if not prop_code:
                 continue
 
+            # Scan the header area (lines before Property:) for Total Units
+            total_units = None
+            for j in range(header_start, prop_i):
+                um = re.search(r'Total Units\s*:?\s*(\d+)', raw_lines[j])
+                if um:
+                    total_units = int(um.group(1))
+                    break
+
             # Find Rentable SqFt within the header area
             # RealPage fuses sqft digits with property code (e.g. "188,696119--Name")
             rentable_sqft = None
-            for j in range(start_i, min(start_i + 5, end_i)):
+            for j in range(header_start, prop_i):
                 bline = raw_lines[j]
                 if re.search(r'Rentable', bline, re.IGNORECASE):
-                    clean = re.sub(re.escape(prop_code) + r'--.*', '', bline) if prop_code else bline
+                    clean = re.sub(re.escape(prop_code) + r'--.*', '', bline)
                     sm = re.search(r'Rentable\s+(?:Sq\s*[Ff]t|SF)[:\s]\s*(\d[\d,]*)', clean, re.IGNORECASE)
                     if sm:
                         rentable_sqft = int(sm.group(1).replace(',', ''))
 
-            # Find As Of date
+            # Find As Of date (appears just after Property:)
             as_of_date = None
-            for j in range(start_i, min(start_i + 10, end_i)):
+            for j in range(prop_i, min(prop_i + 5, end_i)):
                 if 'As Of:' in raw_lines[j]:
                     m = re.search(r'As Of:\s*(\d{2}/\d{2}/\d{4})', raw_lines[j])
                     if m:
@@ -177,7 +178,7 @@ class Command(BaseCommand):
                 'units': total_units,
                 'sqft': rentable_sqft,
                 'as_of': as_of_date,
-                'start_line': start_i,
+                'start_line': prop_i,
                 'end_line': end_i,
             })
 
@@ -223,7 +224,7 @@ class Command(BaseCommand):
                 # "Rentable Sqft 308,940330--Mirador") — match case-insensitively.
                 if re.match(r'^(Total\s+)?Rentable\s+Sq\s*[Ff]t', line, re.IGNORECASE):
                     continue
-                if any(x in line for x in ['Total Units:', 'Comparative Balance Sheet',
+                if any(x in line for x in ['Total Units', 'Comparative Balance Sheet',
                                            'Property:', 'As Of:', 'Current Month', 'Prior Month']):
                     if 'As Of:' in line or 'Current Month' in line:
                         in_data = True

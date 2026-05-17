@@ -39975,26 +39975,31 @@ def expense_portal(request):
 
     # Pre-fetch static lookups (properties + categories) and embed in template.
     # Eliminates 2 API round-trips on every page load.
+    # Cache the SOT property list for 5 min — it barely changes and the view query is slow.
+    from django.core.cache import cache
     from django.db import connection
-    raw_props = []
-    try:
-        with connection.cursor() as cur:
-            cur.execute("""
-                SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
-                FROM web_ai.vw_property_source_of_truth
-                WHERE original_sold_date IS NULL
-                ORDER BY community_name
-            """)
-            for pn, name, street, city, state, zipcode in cur.fetchall():
-                addr = f"{street}, {city}, {state} {zipcode}" if street else ''
-                raw_props.append({'code': pn, 'name': name or '', 'address': addr})
-    except Exception:
+    raw_props = cache.get('expense_portal_properties')
+    if raw_props is None:
+        raw_props = []
         try:
-            from .models import PropertyMaster
-            db_props = PropertyMaster.objects.all().order_by('property_number')
-            raw_props = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in db_props]
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
+                    FROM web_ai.vw_property_source_of_truth
+                    WHERE original_sold_date IS NULL
+                    ORDER BY community_name
+                """)
+                for pn, name, street, city, state, zipcode in cur.fetchall():
+                    addr = f"{street}, {city}, {state} {zipcode}" if street else ''
+                    raw_props.append({'code': pn, 'name': name or '', 'address': addr})
         except Exception:
-            raw_props = []
+            try:
+                from .models import PropertyMaster
+                db_props = PropertyMaster.objects.all().order_by('property_number')
+                raw_props = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in db_props]
+            except Exception:
+                raw_props = []
+        cache.set('expense_portal_properties', raw_props, 300)
     # Sort by code (matches the JS sort the template used to do client-side)
     raw_props.sort(key=lambda p: p['code'] if p['code'] is not None else 0)
     context['expense_properties'] = [f"{p['code']} - {p['name']}" for p in raw_props]
@@ -44145,7 +44150,7 @@ def _serialize_expense(exp, user=None):
             'text': c.text,
             'created_at': c.created_at.isoformat(),
         }
-        for c in exp.db_comments.order_by('created_at')
+        for c in sorted(exp.db_comments.all(), key=lambda x: x.created_at)
     ]
     return {
         'id': exp.id,
@@ -44191,7 +44196,7 @@ def _serialize_expense(exp, user=None):
                 'at': a.created_at.isoformat(),
                 'note': a.note or '',
             }
-            for a in exp.audit_entries.order_by('-created_at')
+            for a in sorted(exp.audit_entries.all(), key=lambda x: x.created_at, reverse=True)
         ],
     }
 
@@ -44205,7 +44210,7 @@ def _serialize_report(rpt, user=None):
             'text': c.text,
             'created_at': c.created_at.isoformat(),
         }
-        for c in rpt.db_comments.order_by('created_at')
+        for c in sorted(rpt.db_comments.all(), key=lambda x: x.created_at)
     ]
     return {
         'id': rpt.id,
@@ -44232,7 +44237,7 @@ def _serialize_report(rpt, user=None):
                 'at': a.created_at.isoformat(),
                 'note': a.note or '',
             }
-            for a in rpt.audit_entries.order_by('-created_at')
+            for a in sorted(rpt.audit_entries.all(), key=lambda x: x.created_at, reverse=True)
         ],
     }
 
