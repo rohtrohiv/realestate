@@ -108,7 +108,8 @@ table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:v
   .rpt-strip-item { padding:2px 8px!important;border-right:0.5px solid #ddd!important;background:transparent!important; }
   .rpt-strip-item:last-child { border-right:none!important; }
   .rpt-strip-item:nth-child(-n+4) { display:none!important; }
-  .rpt-strip-val { font-size:11px!important;margin-top:1px!important;color:#1a1a1a!important; }
+  .rpt-strip-val { font-size:11px!important;margin-top:1px!important; }
+  .rpt-strip-val:not(.green):not(.red):not(.gold) { color:#1a1a1a!important; }
   .rpt-strip-label { font-size:7px!important;margin-bottom:0!important;color:#888!important; }
 
   /* Financial statements — clean, no card borders */
@@ -116,13 +117,27 @@ table.rpt-tbl tfoot td { font-weight:700;border-top:2px solid var(--bdr);color:v
   #finStatements > div { display:grid!important;grid-template-columns:1fr 1fr!important;gap:16px!important; }
   #finStatements > div > div { border:none!important;border-radius:0!important;overflow:hidden!important; }
   #finStatements > div > div > div:first-child { padding:0 0 4px!important;border-bottom:1px solid #273B56!important;margin-bottom:4px!important; }
-  #finStatements > div > div > div:first-child > div:first-child { font-size:11px!important;font-weight:700!important;color:#273B56!important;font-family:'Georgia',serif!important; }
+  #finStatements > div > div > div:first-child > div:first-child { font-size:11px!important;font-weight:700!important;color:#273B56!important; }
   #finStatements > div > div > div:first-child > div:last-child { font-size:7px!important;margin-top:1px!important;color:#888!important; }
   #finStatements table { font-size:8px!important;width:100%!important; }
-  #finStatements td, #finStatements th { padding:2px 6px!important;white-space:nowrap!important;border-color:#e0e0e0!important; }
+  #finStatements td, #finStatements th { padding:4px 8px!important;white-space:nowrap!important;border-color:#e0e0e0!important; }
   #finStatements thead th { font-size:6.5px!important;color:#888!important;background:#f8f8f8!important; }
-  #finStatements tbody tr { background:transparent!important; }
-  #finStatements tbody td { color:#1a1a1a!important; }
+  /* Let inline tints + colors from the JS renderer pass through so grand-total
+     rows (NOI, Net Income, Total Assets, etc.) keep their brand accents and the
+     BS Change column keeps green/red signal. */
+  /* Hide redundant below-NOI section bars on print so the IS fits on one page */
+  #finStatements tr.hdr-hide-print { display:none!important; }
+  /* Per-row drops (Gross Income / Total Adjustment / Total Operating Cash Flow) */
+  #finStatements tr.row-hide-print { display:none!important; }
+  /* Strip the leading "Total " word from IS labels on print so e.g.
+     "Total Rental Income" reads as "Rental Income". */
+  #finStatements .print-no-total { display:none!important; }
+  /* Balance Sheet on print shows only the Current column — drop Prior Month
+     and Change (both header and body cells). */
+  #finStatements .bs-col-hide-print { display:none!important; }
+  /* Visual breathing room above each section header (REVENUE, OPERATING
+     EXPENSES, ASSETS, LIABILITIES, EQUITY) — overrides the tight 4px default. */
+  #finStatements tr.fin-section-hdr td { padding-top:12px!important; }
 
   /* Footer */
   .print-footer { display:block!important; }
@@ -296,7 +311,23 @@ document.addEventListener('DOMContentLoaded', function() {
     return '$' + Math.round(n).toLocaleString();
   }
 
+  function _colorKpi(el, value, kind) {
+    // Restrained: only flag out-of-range values in red. Healthy/normal values
+    // stay default navy so the page doesn't feel like a traffic light.
+    el.className = 'rpt-strip-val';
+    if (value == null) return;
+    if (kind === 'occ' && value < 90) el.classList.add('red');
+    else if (kind === 'delinq' && value > 3) el.classList.add('red');
+  }
+  function _parsePct(s) {
+    if (s == null) return null;
+    var m = String(s).match(/-?\d+(\.\d+)?/);
+    return m ? parseFloat(m[0]) : null;
+  }
+
   function updateKpis(name) {
+    var occEl = document.getElementById('kpiOcc');
+    var delEl = document.getElementById('kpiDelinq');
     if (!name) {
       // Portfolio totals
       document.getElementById('kpiCommunity').textContent = TOTALS.community;
@@ -308,6 +339,8 @@ document.addEventListener('DOMContentLoaded', function() {
       document.getElementById('kpiRate').textContent = TOTALS.rate;
       document.getElementById('kpiMaturity').textContent = TOTALS.maturity;
       document.getElementById('kpiDelinq').textContent = TOTALS.delinquency;
+      _colorKpi(occEl, _parsePct(TOTALS.occupancy), 'occ');
+      _colorKpi(delEl, _parsePct(TOTALS.delinquency), 'delinq');
       return;
     }
     var row = ROWS.find(function(r) { return r.name === name; });
@@ -322,16 +355,8 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('kpiMaturity').textContent = row.maturity_date || '\u2014';
     document.getElementById('kpiDelinq').textContent = row.delinquency != null ? row.delinquency.toFixed(1) + '%' : '\u2014';
 
-    // Color coding
-    var occEl = document.getElementById('kpiOcc');
-    occEl.className = 'rpt-strip-val';
-    if (row.occupancy >= 95) occEl.classList.add('green');
-    else if (row.occupancy < 90) occEl.classList.add('red');
-
-    var delEl = document.getElementById('kpiDelinq');
-    delEl.className = 'rpt-strip-val';
-    if (row.delinquency > 3) delEl.classList.add('red');
-    else if (row.delinquency <= 1.5) delEl.classList.add('green');
+    _colorKpi(occEl, row.occupancy, 'occ');
+    _colorKpi(delEl, row.delinquency, 'delinq');
   }
 
   function fV(v) {
@@ -351,7 +376,8 @@ document.addEventListener('DOMContentLoaded', function() {
     var f = FIN[name];
     var navy = '#273B56', gold = '#C69214', red = '#CC3D3D', alt = '#F9F8F5', bdr = '#ECEAE5', bdrL = '#F3F2EE', t1 = '#1D1B18', t2 = '#6D6A63', t3 = '#A8A49D';
 
-    var secColors = {'REVENUE':navy,'OPERATING EXPENSES':'#D47820','INTEREST EXPENSE':t3,'PARTNERSHIP & OTHER EXPENSES':t3,'CAPITAL EXPENDITURES':t3};
+    // Match financial_dashboard.html IS palette: navy/orange/gray.
+    var secColors = {'REVENUE':navy,'OPERATING EXPENSES':'#D47820','INTEREST EXPENSE':t3,'PARTNERSHIP & OTHER EXPENSES':t3,'CAPITAL EXPENDITURES':t3,'DEBT SERVICE':t3};
     var grandHighlight = {'Net Operating Income':true,'Net Income':true,'Adjusted Net Cash Flow':true};
 
     var h = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">';
@@ -359,26 +385,44 @@ document.addEventListener('DOMContentLoaded', function() {
     // ── Income Statement ──
     h += '<div style="background:#fff;border:1px solid ' + bdr + ';border-radius:10px;overflow:hidden;">';
     h += '<div style="padding:16px 20px 12px;border-bottom:1px solid ' + bdrL + ';">';
-    h += '<div style="font-family:\'EB Garamond\',Georgia,serif;font-size:15px;font-weight:600;color:' + navy + ';">Income Statement</div>';
+    h += '<div style="font-size:15px;font-weight:700;color:' + navy + ';">Income Statement</div>';
     h += '<div style="font-size:10px;color:' + t3 + ';margin-top:2px;">' + (f.period || '') + '</div>';
     h += '</div>';
     h += '<table style="width:100%;border-collapse:collapse;">';
     h += '<thead><tr><th style="padding:7px 14px;text-align:left;font-size:8px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Account</th>';
     h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + navy + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Total</th></tr></thead>';
     h += '<tbody>';
+    // Section headers that aren't essential for an investor-summary printout —
+    // line items below NOI live under their own subtotals (Total Interest Expense,
+    // Total Capital Expenditures, etc.) so the uppercase bar is redundant on paper.
+    var hideOnPrint = {'INTEREST EXPENSE':true,'PARTNERSHIP & OTHER EXPENSES':true,'CAPITAL EXPENDITURES':true,'DEBT SERVICE':true};
+    // Individual line items to omit from the printed view (kept on-screen).
+    var hideRowsOnPrint = {'Gross Income':true,'Total Adjustment':true,'Total Operating Cash Flow':true};
+    // Wrap the leading "Total " word so it can be stripped on print via CSS,
+    // turning "Total Rental Income" → "Rental Income" without losing the
+    // on-screen label. A small whitelist keeps "Total" on the canonical
+    // operating subtotals where it carries real meaning.
+    var keepTotal = {'Total Operating Revenue':true,'Total Operating Expense':true};
+    function fmtLineName(n) {
+      if (n && n.indexOf('Total ') === 0 && !keepTotal[n]) return '<span class="print-no-total">Total </span>' + n.substring(6);
+      return n;
+    }
     (f.stmt || []).forEach(function(line) {
+      var rowHideCls = hideRowsOnPrint[line.n] ? ' row-hide-print' : '';
       if (line.t === 'hdr') {
         var sc = secColors[line.n] || navy;
-        h += '<tr><td colspan="2" style="padding:10px 14px 4px;font-size:11px;font-weight:700;color:' + sc + ';border-bottom:2px solid ' + sc + ';letter-spacing:.03em;text-transform:uppercase;">' + line.n + '</td></tr>';
+        var classes = ['fin-section-hdr'];
+        if (hideOnPrint[line.n]) classes.push('hdr-hide-print');
+        h += '<tr class="' + classes.join(' ') + '"><td colspan="2" style="padding:14px 14px 4px;font-size:11px;font-weight:700;color:' + sc + ';border-bottom:2px solid ' + sc + ';letter-spacing:.03em;text-transform:uppercase;">' + line.n + '</td></tr>';
       } else if (line.t === 'sub') {
-        h += '<tr>';
-        h += '<td style="padding:5px 14px 5px 28px;font-size:10.5px;color:' + t2 + ';border-bottom:1px solid ' + bdrL + ';">' + line.n + '</td>';
-        h += '<td style="padding:5px 14px;text-align:right;font-size:10.5px;color:' + (line.a < 0 ? red : t2) + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
+        h += '<tr class="' + rowHideCls.trim() + '">';
+        h += '<td style="padding:3px 14px 3px 28px;font-size:11.5px;font-weight:450;color:' + t1 + ';border-bottom:1px solid ' + bdrL + ';">' + fmtLineName(line.n) + '</td>';
+        h += '<td style="padding:3px 14px;text-align:right;font-size:11.5px;font-weight:450;color:' + (line.a < 0 ? red : t1) + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
         h += '</tr>';
       } else if (line.t === 'total') {
-        h += '<tr style="background:' + alt + ';">';
-        h += '<td style="padding:6px 14px 6px 20px;font-size:11px;font-weight:600;color:' + navy + ';border-bottom:1.5px solid ' + bdr + ';">' + line.n + '</td>';
-        h += '<td style="padding:6px 14px;text-align:right;font-size:11px;font-weight:600;color:' + (line.a < 0 ? red : navy) + ';border-bottom:1.5px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
+        h += '<tr class="' + rowHideCls.trim() + '" style="background:' + alt + ';">';
+        h += '<td style="padding:5px 14px 5px 20px;font-size:11.5px;font-weight:650;color:' + navy + ';border-bottom:1.5px solid ' + bdr + ';">' + fmtLineName(line.n) + '</td>';
+        h += '<td style="padding:5px 14px;text-align:right;font-size:11.5px;font-weight:650;color:' + (line.a < 0 ? red : navy) + ';border-bottom:1.5px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
         h += '</tr>';
       } else if (line.t === 'grand') {
         // Skip Adjusted Net Cash Flow if it matches Net Income
@@ -387,30 +431,35 @@ document.addEventListener('DOMContentLoaded', function() {
           if (niLine && niLine.a === line.a) return;
         }
         var hl = grandHighlight[line.n];
-        var bg = hl ? 'rgba(198,146,20,.06)' : 'transparent';
-        var clr = hl ? gold : navy;
-        h += '<tr style="background:' + bg + ';">';
-        h += '<td style="padding:8px 14px;font-size:12px;font-weight:700;color:' + clr + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';">' + line.n + '</td>';
-        h += '<td style="padding:8px 14px;text-align:right;font-size:12px;font-weight:700;color:' + (line.a < 0 ? red : clr) + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
+        // Subtle gold tint flags NOI / Net Income / NCF as headline rows;
+        // the text itself stays navy for visual consistency with every other
+        // grand total (BS Total Assets/Liabilities/Equity all render in navy too).
+        var bg = hl ? 'rgba(198,146,20,.14)' : 'transparent';
+        var clr = navy;
+        var grandCls = (rowHideCls + (hl ? ' grand-row' : '')).trim();
+        h += '<tr class="' + grandCls + '" style="background:' + bg + ';">';
+        h += '<td style="padding:6px 14px;font-size:12px;font-weight:700;color:' + clr + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';">' + fmtLineName(line.n) + '</td>';
+        h += '<td style="padding:6px 14px;text-align:right;font-size:12px;font-weight:700;color:' + (line.a < 0 ? red : clr) + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(line.a) + '</td>';
         h += '</tr>';
       }
     });
     h += '</tbody></table></div>';
 
     // ── Balance Sheet ──
+    // Match financial_dashboard.html BS palette: navy/orange/green.
     var bsParentColors = {'Assets':navy,'Liabilities':'#D47820','Equity':'#1B8F7E'};
     h += '<div style="background:#fff;border:1px solid ' + bdr + ';border-radius:10px;overflow:hidden;">';
     if (f.bs) {
       h += '<div style="padding:16px 20px 12px;border-bottom:1px solid ' + bdrL + ';">';
-      h += '<div style="font-family:\'EB Garamond\',Georgia,serif;font-size:15px;font-weight:600;color:' + navy + ';">Balance Sheet</div>';
+      h += '<div style="font-size:15px;font-weight:700;color:' + navy + ';">Balance Sheet</div>';
       h += '<div style="font-size:10px;color:' + t3 + ';margin-top:2px;">As of ' + (f.bs.as_of || '') + '</div>';
       h += '</div>';
       h += '<table style="width:100%;border-collapse:collapse;">';
       h += '<thead><tr>';
       h += '<th style="padding:7px 14px;text-align:left;font-size:8px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Account</th>';
       h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + navy + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Current</th>';
-      h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Prior Month</th>';
-      h += '<th style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Change</th>';
+      h += '<th class="bs-col-hide-print" style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Prior Month</th>';
+      h += '<th class="bs-col-hide-print" style="padding:7px 14px;text-align:right;font-size:8px;font-weight:600;color:' + t3 + ';border-bottom:2px solid ' + bdr + ';background:' + alt + ';">Change</th>';
       h += '</tr></thead><tbody>';
 
       var parentToGrand = {
@@ -422,13 +471,17 @@ document.addEventListener('DOMContentLoaded', function() {
       function renderGrandRow(gr, accent) {
         var d = (f.bs.summary || {})[gr.k];
         if (!d) return '';
-        var out = '<tr style="background:rgba(198,146,20,.06);">';
-        out += '<td style="padding:8px 14px;font-size:12px;font-weight:700;color:' + accent + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';">' + gr.l + '</td>';
-        out += '<td style="padding:8px 14px;text-align:right;font-size:12px;font-weight:700;color:' + (d.current < 0 ? red : accent) + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(d.current) + '</td>';
-        out += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:600;color:' + t3 + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(d.prior) + '</td>';
+        // Match financial_dashboard.html BS: section-tinted background, section-accent label,
+        // navy value. Falls back to gold tint when accent isn't a known BS section colour.
+        var tints = { '#273B56':'rgba(39,59,86,.10)', '#D47820':'rgba(212,120,32,.10)', '#1B8F7E':'rgba(27,143,126,.10)' };
+        var tint = tints[accent] || 'rgba(198,146,20,.10)';
+        var out = '<tr class="bs-grand-row" style="background:' + tint + ';">';
+        out += '<td style="padding:6px 14px;font-size:12px;font-weight:700;color:' + accent + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';">' + gr.l + '</td>';
+        out += '<td style="padding:6px 14px;text-align:right;font-size:12px;font-weight:700;color:' + (d.current < 0 ? red : navy) + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(d.current) + '</td>';
+        out += '<td class="bs-col-hide-print" style="padding:6px 14px;text-align:right;font-size:11.5px;font-weight:450;color:' + t2 + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(d.prior) + '</td>';
         var chg = d.change;
         var cc = chg > 0 ? '#22915A' : chg < 0 ? red : t3;
-        out += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:700;color:' + cc + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + (chg > 0 ? '+' : '') + fV(chg) + '</td>';
+        out += '<td class="bs-col-hide-print" style="padding:6px 14px;text-align:right;font-size:11.5px;font-weight:700;color:' + cc + ';border-top:2px solid ' + bdr + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + (chg > 0 ? '+' : '') + fV(chg) + '</td>';
         out += '</tr>';
         return out;
       }
@@ -445,18 +498,18 @@ document.addEventListener('DOMContentLoaded', function() {
         // Parent header
         if (parentChanged) {
           var pc = bsParentColors[sec.parent] || navy;
-          h += '<tr><td colspan="4" style="padding:10px 14px 4px;font-size:11px;font-weight:700;color:' + pc + ';border-bottom:2px solid ' + pc + ';letter-spacing:.03em;text-transform:uppercase;">' + sec.parent + '</td></tr>';
+          h += '<tr class="fin-section-hdr"><td colspan="4" style="padding:14px 14px 4px;font-size:11px;font-weight:700;color:' + pc + ';border-bottom:2px solid ' + pc + ';letter-spacing:.03em;text-transform:uppercase;">' + sec.parent + '</td></tr>';
           lastParent = sec.parent;
         }
         // Section total row
         var st = sec.total;
-        h += '<tr style="background:' + alt + ';">';
-        h += '<td style="padding:6px 14px 6px 24px;font-size:11px;font-weight:600;color:' + navy + ';border-bottom:1px solid ' + bdrL + ';">' + sec.name + '</td>';
-        h += '<td style="padding:6px 14px;text-align:right;font-size:11px;font-weight:600;color:' + (st.current < 0 ? red : navy) + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(st.current) + '</td>';
-        h += '<td style="padding:6px 14px;text-align:right;font-size:10.5px;color:' + t3 + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(st.prior) + '</td>';
+        h += '<tr class="bs-section-total-row" style="background:' + alt + ';">';
+        h += '<td style="padding:4px 14px 4px 24px;font-size:11.5px;font-weight:600;color:' + navy + ';border-bottom:1px solid ' + bdrL + ';">' + sec.name + '</td>';
+        h += '<td style="padding:4px 14px;text-align:right;font-size:11.5px;font-weight:600;color:' + (st.current < 0 ? red : navy) + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(st.current) + '</td>';
+        h += '<td class="bs-col-hide-print" style="padding:4px 14px;text-align:right;font-size:11.5px;font-weight:450;color:' + t2 + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + fV(st.prior) + '</td>';
         var chg = st.change;
         var cc = chg > 0 ? '#22915A' : chg < 0 ? red : t3;
-        h += '<td style="padding:6px 14px;text-align:right;font-size:10.5px;font-weight:600;color:' + cc + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + (chg > 0 ? '+' : '') + fV(chg) + '</td>';
+        h += '<td class="bs-col-hide-print" style="padding:4px 14px;text-align:right;font-size:11.5px;font-weight:600;color:' + cc + ';border-bottom:1px solid ' + bdrL + ';font-variant-numeric:tabular-nums;">' + (chg > 0 ? '+' : '') + fV(chg) + '</td>';
         h += '</tr>';
       });
       // Render last parent's grand total
@@ -466,13 +519,13 @@ document.addEventListener('DOMContentLoaded', function() {
       // Total Liabilities & Equity
       var tle = (f.bs.summary || {}).total_liabilities_equity;
       if (tle) {
-        h += '<tr style="background:rgba(198,146,20,.06);">';
-        h += '<td style="padding:8px 14px;font-size:12px;font-weight:700;color:' + navy + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';">Total Liabilities & Equity</td>';
-        h += '<td style="padding:8px 14px;text-align:right;font-size:12px;font-weight:700;color:' + navy + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(tle.current) + '</td>';
-        h += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:600;color:' + t3 + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(tle.prior) + '</td>';
+        h += '<tr class="bs-grand-row" style="background:rgba(198,146,20,.10);">';
+        h += '<td style="padding:6px 14px;font-size:12px;font-weight:700;color:' + navy + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';">Total Liabilities & Equity</td>';
+        h += '<td style="padding:6px 14px;text-align:right;font-size:12px;font-weight:700;color:' + navy + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(tle.current) + '</td>';
+        h += '<td class="bs-col-hide-print" style="padding:6px 14px;text-align:right;font-size:11.5px;font-weight:450;color:' + t2 + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + fV(tle.prior) + '</td>';
         var chgTle = tle.change;
         var ccTle = chgTle > 0 ? '#22915A' : chgTle < 0 ? red : t3;
-        h += '<td style="padding:8px 14px;text-align:right;font-size:10.5px;font-weight:700;color:' + ccTle + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + (chgTle > 0 ? '+' : '') + fV(chgTle) + '</td>';
+        h += '<td class="bs-col-hide-print" style="padding:6px 14px;text-align:right;font-size:11.5px;font-weight:700;color:' + ccTle + ';border-top:2px solid ' + navy + ';border-bottom:1px solid ' + bdr + ';font-variant-numeric:tabular-nums;">' + (chgTle > 0 ? '+' : '') + fV(chgTle) + '</td>';
         h += '</tr>';
       }
 
@@ -492,6 +545,9 @@ document.addEventListener('DOMContentLoaded', function() {
     updateKpis(val);
     renderStatements(val);
   };
+
+  // Initial portfolio-level KPI coloring on page load
+  updateKpis('');
 
   window.printReport = function() {
     var community = document.getElementById('communityFilter').value;

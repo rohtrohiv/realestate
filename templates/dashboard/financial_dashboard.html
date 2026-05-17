@@ -9,6 +9,8 @@
 .container { max-width: none !important; padding: 0 24px 48px !important; }
 body { background: #FDFCFA !important; font-family: 'DM Sans', system-ui, sans-serif; }
 #root { min-height: calc(100vh - 80px); }
+/* Unify numeric font across all financial tabs to match Budget Variance (DM Sans + tabular-nums) */
+[style*="JetBrains Mono"] { font-family: 'DM Sans', system-ui, sans-serif !important; font-variant-numeric: tabular-nums; letter-spacing: normal !important; }
 @media print {
   button, input[type="text"], .topbar, header { display: none !important; }
   body { background: #fff !important; font-size: 11px; }
@@ -1288,7 +1290,7 @@ function Portfolio({onSelect}){
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
                 <div>
                   <div style={{fontSize:14,fontWeight:700,color:C.navy}}>{prop.name}</div>
-                  <div style={{fontSize:10.5,color:C.txL,marginTop:1}}>{prop.city}, {prop.state} · {prop.units} units</div>
+                  <div style={{fontSize:10.5,color:C.txL,marginTop:1}}>{prop.city?prop.city+", ":""}{prop.state||""} · {prop.units} units</div>
                 </div>
                 <div style={{fontSize:10.5,color:C.blue,fontWeight:500}}>View →</div>
               </div>
@@ -1386,7 +1388,7 @@ function Property({prop,onBack,initialTab}){
         <button onClick={onBack} style={{padding:"6px 12px",fontSize:12,background:C.card,border:`1px solid ${C.border}`,borderRadius:8,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>← Portfolio</button>
         <div>
           <div style={{fontSize:18,fontWeight:700,color:C.navy,fontFamily:"'Fraunces',serif"}}>{prop.name}</div>
-          <div style={{fontSize:11,color:C.txL,marginTop:1}}>{isPF?`${D.props.length} properties`:prop.city+', '+prop.state} · {prop.units?.toLocaleString()} units · {prop.sqft} SF · {prop.period}</div>
+          <div style={{fontSize:11,color:C.txL,marginTop:1}}>{isPF?`${D.props.length} properties`:`${prop.city?prop.city+', ':''}${prop.state||''}`} · {prop.units?.toLocaleString()} units · {prop.sqft} SF · {prop.period}</div>
         </div>
       </div>
     </div>
@@ -1421,22 +1423,50 @@ function PropSummary({prop,pc}){
 
   // ── Property Health Score ──
   const healthScore=useMemo(()=>{
-    // Occupancy (0-25)
-    const occ=k.vac_pct!=null?100-k.vac_pct:95;
-    const occScore=Math.min(25,Math.round(occ>=96?25:occ>=93?20:occ>=90?15:occ>=85?10:5));
+    const adj=prop.adj_detail||{};
+    // Occupancy (0-25) — economic occupancy = revenue captured / gross potential.
+    // Gross potential ≈ realized revenue + all rental losses (vacancy + concessions + bad debt).
+    // Falls back to physical occupancy (100 - vac_pct) when adjustments aren't broken out.
+    const physOcc=k.vac_pct!=null?100-k.vac_pct:null;
+    const vacLoss=adj.vacancy?Math.abs(adj.vacancy.total||0):0;
+    const concLoss=adj.concessions?Math.abs(adj.concessions.total||0):0;
+    const bdLoss=adj.bad_debt?Math.abs(adj.bad_debt.total||0):0;
+    const totalLoss=vacLoss+concLoss+bdLoss;
+    const gpr=k.rev+totalLoss;
+    const econOcc=(gpr>0&&totalLoss>0)?(k.rev/gpr*100):(physOcc!=null?physOcc:95);
+    const occScore=Math.min(25,Math.round(econOcc>=96?25:econOcc>=93?20:econOcc>=90?15:econOcc>=85?10:5));
     // Margin (0-25)
     const marginScore=Math.min(25,Math.round(k.noi_margin>=60?25:k.noi_margin>=53?20:k.noi_margin>=46?15:k.noi_margin>=38?10:5));
-    // Budget discipline (0-25)
+    // Budget discipline (0-25) — average of revenue variance and NOI variance, since
+    // an NOI miss can hide behind a revenue beat (and vice versa).
     let budgetScore=15;
+    let revVar=null,noiVar=null,worseVar=null,worseLabel=null;
     if(prop.budget){
       const bRev=prop.budget.kpis?.rev||0;
-      const revVar=bRev?Math.abs((k.rev-bRev)/bRev*100):0;
-      budgetScore=Math.min(25,Math.round(revVar<=3?25:revVar<=6?20:revVar<=10?15:revVar<=15?10:5));
+      const bNoi=prop.budget.kpis?.noi||0;
+      revVar=bRev?((k.rev-bRev)/bRev*100):null;
+      noiVar=bNoi?((k.noi-bNoi)/Math.abs(bNoi)*100):null;
+      const parts=[];
+      if(revVar!=null)parts.push(Math.abs(revVar));
+      if(noiVar!=null)parts.push(Math.abs(noiVar));
+      const avgVar=parts.length?parts.reduce((s,v)=>s+v,0)/parts.length:0;
+      budgetScore=Math.min(25,Math.round(avgVar<=3?25:avgVar<=6?20:avgVar<=10?15:avgVar<=15?10:5));
+      // Pick the worse of the two for the subtitle, with a label
+      if(revVar!=null&&noiVar!=null){
+        if(Math.abs(noiVar)>=Math.abs(revVar)){worseVar=noiVar;worseLabel='NOI';}
+        else{worseVar=revVar;worseLabel='Rev';}
+      } else if(noiVar!=null){worseVar=noiVar;worseLabel='NOI';}
+      else if(revVar!=null){worseVar=revVar;worseLabel='Rev';}
     }
     // Growth (0-25)
     const yoy=k.rev_yoy||0;
     const growthScore=Math.min(25,Math.round(yoy>=5?25:yoy>=2?20:yoy>=0?15:yoy>=-3?10:5));
-    return{total:occScore+marginScore+budgetScore+growthScore,occ:occScore,margin:marginScore,budget:budgetScore,growth:growthScore};
+    return{
+      total:occScore+marginScore+budgetScore+growthScore,
+      occ:occScore,margin:marginScore,budget:budgetScore,growth:growthScore,
+      econOcc:Math.round(econOcc),
+      worseVar,worseLabel,
+    };
   },[prop]);
 
   const healthGrade=healthScore.total>=85?'A':healthScore.total>=70?'B':healthScore.total>=55?'C':'D';
@@ -1647,7 +1677,7 @@ function PropSummary({prop,pc}){
           })}
         </div>}
       </div>
-      <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,padding:"20px 24px",textAlign:"center",minWidth:150}}>
+      <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:14,padding:"20px 24px",textAlign:"center",minWidth:200}}>
         <div style={{fontSize:10,fontWeight:600,textTransform:"uppercase",letterSpacing:".1em",color:C.txL,marginBottom:10}}>Health Score</div>
         <div style={{position:"relative",width:85,height:85,margin:"0 auto"}}>
           <svg width="85" height="85" viewBox="0 0 85 85">
@@ -1663,16 +1693,16 @@ function PropSummary({prop,pc}){
           </div>
         </div>
         <div style={{marginTop:10,textAlign:"left"}}>
-          {[{l:"Occupancy",v:healthScore.occ,sub:k.vac_pct!=null?fP(Math.round(100-k.vac_pct)):""},
+          {[{l:"Occupancy",v:healthScore.occ,sub:healthScore.econOcc!=null?`${healthScore.econOcc}%`:""},
             {l:"Margins",v:healthScore.margin,sub:fP(Math.round(k.noi_margin))},
-            {l:"Budget",v:healthScore.budget,sub:prop.budget?"on track":"n/a"},
+            {l:"Budget",v:healthScore.budget,sub:prop.budget&&healthScore.worseVar!=null?`${healthScore.worseLabel} ${healthScore.worseVar>=0?"+":""}${Math.round(healthScore.worseVar)}%`:"n/a"},
             {l:"Growth",v:healthScore.growth,sub:k.rev_yoy!=null?`${k.rev_yoy>=0?"+":""}${k.rev_yoy}%`:""}
           ].map((d,i)=>(<div key={i} style={{display:"flex",alignItems:"center",gap:5,marginTop:5}}>
             <div style={{flex:1,fontSize:9.5,color:C.txM}}>{d.l}</div>
-            <div style={{width:45,height:4,borderRadius:2,background:C.borderL,overflow:"hidden"}}>
+            <div style={{width:45,height:4,borderRadius:2,background:C.borderL,overflow:"hidden",flexShrink:0}}>
               <div style={{height:"100%",width:`${d.v/25*100}%`,borderRadius:2,background:d.v>=20?C.green:d.v>=15?C.blue:d.v>=10?C.orange:C.red,transition:"width .6s ease"}}/>
             </div>
-            <div style={{fontSize:8.5,color:C.txL,width:28,textAlign:"right"}}>{d.sub}</div>
+            <div style={{fontSize:8.5,color:C.txL,width:60,textAlign:"right",whiteSpace:"nowrap"}}>{d.sub}</div>
           </div>))}
         </div>
       </div>
@@ -2204,9 +2234,9 @@ function PropStatement({prop,pc}){
                     {isSubOpen&&sub.items.map((line,li)=>{
                       const isGrand=line.t==='total';
                       const isSub=line.t==='sub';
-                      const fw=isGrand?700:isSub?600:400;
-                      const fs=isGrand?11.5:isSub?11:10.5;
-                      const clr=isGrand?C.navy:C.txM;
+                      const fw=isGrand?700:isSub?600:450;
+                      const fs=isGrand?12:isSub?11.5:11.5;
+                      const clr=isGrand?C.navy:isSub?C.navy:C.tx;
                       const bb=isGrand?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
                       const bg=isGrand?C.card:"transparent";
                       const pl=line.l*14+12;
@@ -2363,7 +2393,7 @@ function PropExportStatements({prop,pc}){
   const StmtHeader=({title,asOf})=>(<div className="stmt-header" style={{marginBottom:24,paddingBottom:16}}>
     <div style={{textAlign:"center",marginBottom:14}}>
       <div className="prop-name" style={{fontFamily:"'EB Garamond','Georgia',serif",fontSize:22,fontWeight:500,color:"#1a1a1a",letterSpacing:"-0.01em"}}>{prop.name}</div>
-      <div className="stmt-meta" style={{fontSize:9.5,color:"#888",letterSpacing:".03em",marginTop:3}}>{prop.city}, {prop.state}{prop.units?` \u00B7 ${prop.units.toLocaleString()} Units`:""}</div>
+      <div className="stmt-meta" style={{fontSize:9.5,color:"#888",letterSpacing:".03em",marginTop:3}}>{prop.city?prop.city+", ":""}{prop.state||""}{prop.units?` \u00B7 ${prop.units.toLocaleString()} Units`:""}</div>
     </div>
     <div style={{borderTop:"0.5px solid #ccc",borderBottom:"0.5px solid #ccc",padding:"6px 0",textAlign:"center"}}>
       <div className="stmt-title" style={{fontFamily:"'EB Garamond','Georgia',serif",fontSize:15,fontWeight:600,color:"#1a1a1a",letterSpacing:".02em"}}>{title}</div>
@@ -2654,7 +2684,7 @@ function PropBudgetVariance({prop,pc}){
     const moVC=v.isExpense?(v.diffMo>0?C.red:v.diffMo<0?C.green:C.txM):(v.diffMo>=0?C.green:C.red);
     const ytdVC=v.isExpense?(v.diffYtd>0?C.red:v.diffYtd<0?C.green:C.txM):(v.diffYtd>=0?C.green:C.red);
     const bb=isSummary?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
-    const clr=isNoi?C.gold:isSummary?C.navy:C.txM;
+    const clr=isNoi?C.gold:isSummary?C.navy:C.tx;
     return(
       <tr style={{background:bg}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background=bg}>
         <td style={{padding:`4px 10px 4px ${indent}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
@@ -2742,7 +2772,7 @@ function PropBudgetVariance({prop,pc}){
                   return(<React.Fragment key={subIdx}>
                     {isSubOpen&&sub.items.map((line,li)=>{
                       const isG=line.t==='total';const isS=line.t==='sub';
-                      return <VarRow key={li} line={line} indent={line.l?line.l*14+12:isG?12:isS?22:26} fw={isG?700:isS?600:400} fs={isG?11:isS?11:10.5} isSummary={isG||isS}/>;
+                      return <VarRow key={li} line={line} indent={line.l?line.l*14+12:isG?12:isS?22:26} fw={isG?700:isS?600:450} fs={isG?12:isS?11.5:11.5} isSummary={isG||isS}/>;
                     })}
                     {sub.totalLine&&(()=>{
                       const line=sub.totalLine;
@@ -3246,12 +3276,12 @@ function PropAnnual({prop,pc}){
                   return(<React.Fragment key={subIdx}>
                     {isSubOpen&&filteredItems.map((line,li)=>{
                       const isSub=line.t==='sub';
-                      const fw=isSub?600:400;
-                      const fs=isSub?11.5:11;
+                      const fw=isSub?600:450;
+                      const fs=11.5;
                       const pl=line.l*14+12;
                       return(<tr key={li} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                        <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>{line.n}</td>
-                        {activeYears.map(y=>{const v=line.y?.[y];const isLatest=y===activeYears[activeYears.length-1];return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isLatest?fw+50:fw,color:v!=null&&v<0?C.red:C.txM,borderBottom:`1px solid ${C.borderL}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
+                        <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:isSub?C.navy:C.tx,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"nowrap"}}>{line.n}</td>
+                        {activeYears.map(y=>{const v=line.y?.[y];const isLatest=y===activeYears[activeYears.length-1];return(<td key={y} style={{padding:"4px 14px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isLatest?fw+50:fw,color:v!=null&&v<0?C.red:C.tx,borderBottom:`1px solid ${C.borderL}`,background:isLatest?C.goldBg:"transparent"}}>{v!=null&&v!==0?v.toLocaleString():"–"}</td>);})}
                         {ytdCells(line,{fw,fs})}
                       </tr>);
                     })}
@@ -3368,9 +3398,9 @@ function PropBudget({prop,pc}){
                 if(sectionKey&&!openSections[sectionKey])return null;
               }
               const bg=isHdr?C.alt:isGrand?"rgba(198,146,20,0.03)":isDetail?"rgba(248,250,252,0.5)":"transparent";
-              const fw=isGrand?700:isTotal?650:isSub?600:isDetail?400:400;
-              const fs=isGrand?12:isSub?11.5:isDetail?10.5:11;
-              const clr=isGrand||isTotal?C.navy:isDetail?"#6B7280":C.txM;
+              const fw=isGrand?700:isTotal?650:isSub?600:isDetail?450:450;
+              const fs=isGrand?12:isSub?11.5:isDetail?11.5:11.5;
+              const clr=isGrand||isTotal||isSub?C.navy:C.tx;
               const bt=isGrand?`2px solid ${C.gold}33`:"none";
               const bb=isGrand?`2px solid ${C.gold}33`:isDetail?`1px solid ${C.borderL}22`:`1px solid ${C.borderL}`;
               const alwaysOpenHdr=line.n==='INTEREST EXPENSE'||line.n==='PARTNERSHIP & OTHER EXPENSES'||line.n==='CAPITAL EXPENDITURES';
@@ -3393,10 +3423,10 @@ function PropBudget({prop,pc}){
                 </td>
                 {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"6px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:fw,color:v<0&&!isGrand?C.red:clr,borderTop:bt,borderBottom:bb}}>{v!==0?v.toLocaleString():"–"}</td>))}
                 {expanded&&!line.m&&b.months.map((_,i)=>(<td key={i} style={{padding:"6px 8px",borderTop:bt,borderBottom:bb}}>–</td>))}
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:isDetail?400:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:isDetail?"#6B7280":C.gold):C.txL,background:isDetail?"transparent":C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:isDetail?"#6B7280":C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?10:11,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?10:11,fontWeight:isGrand?650:500,color:diffPct!=null?(diffPct>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diffPct!=null&&diffPct!==0?`${diffPct>=0?"+":""}${diffPct}%`:"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:isDetail?450:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:isDetail?C.tx:C.gold):C.txL,background:isDetail?"transparent":C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:isDetail?C.tx:C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?11:11.5,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?11:11.5,fontWeight:isGrand?650:500,color:diffPct!=null?(diffPct>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diffPct!=null&&diffPct!==0?`${diffPct>=0?"+":""}${diffPct}%`:"–"}</td>
               </tr>);
             })}
           </tbody>
@@ -3692,17 +3722,17 @@ function PropBalanceSheet({prop,pc}){
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
           <thead>
             <tr>
-              <TH style={{minWidth:240,padding:"10px 16px"}}>Account</TH>
-              <TH align="right" style={{minWidth:110,padding:"10px 14px"}}>Current</TH>
-              <TH align="right" style={{minWidth:110,padding:"10px 14px"}}>Prior Month</TH>
-              <TH align="right" style={{minWidth:110,padding:"10px 14px"}}>Change</TH>
+              <TH style={{minWidth:240,padding:"6px 16px"}}>Account</TH>
+              <TH align="right" style={{minWidth:110,padding:"6px 14px"}}>Current</TH>
+              <TH align="right" style={{minWidth:110,padding:"6px 14px"}}>Prior Month</TH>
+              <TH align="right" style={{minWidth:110,padding:"6px 14px"}}>Change</TH>
             </tr>
           </thead>
           <tbody>
             {groups.map(g=>(<React.Fragment key={g.key}>
               {/* Group header row (Assets / Liabilities / Equity) */}
               <tr>
-                <td colSpan={4} style={{padding:"14px 16px 8px",fontSize:12.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${g.accent}`,letterSpacing:".04em",textTransform:"uppercase"}}>{g.label}</td>
+                <td colSpan={4} style={{padding:"8px 16px 4px",fontSize:12.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${g.accent}`,letterSpacing:".04em",textTransform:"uppercase"}}>{g.label}</td>
               </tr>
               {g.sections.map((sec,si)=>{
                 const isOpen=expandedSections[sec.name]===true;
@@ -3710,29 +3740,29 @@ function PropBalanceSheet({prop,pc}){
                 return(<React.Fragment key={si}>
                   {/* Sub-section header (Current Assets, Fixed Assets, etc.) */}
                   <tr onClick={()=>hasItems&&toggle(sec.name)} style={{cursor:hasItems?"pointer":"default",background:C.alt,transition:"background .15s"}} onMouseEnter={e=>{if(hasItems)e.currentTarget.style.background="#F0EEE9"}} onMouseLeave={e=>e.currentTarget.style.background=C.alt}>
-                    <td style={{padding:"9px 16px",fontSize:11.5,fontWeight:600,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
+                    <td style={{padding:"4px 16px",fontSize:11.5,fontWeight:600,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
                       {hasItems&&<span style={{display:"inline-block",width:16,textAlign:"center",fontSize:8,color:C.txL,marginRight:6,transition:"transform .15s",transform:isOpen?"rotate(0deg)":"rotate(-90deg)"}}>{"\u25BC"}</span>}
                       {sec.name}
                     </td>
-                    <td style={{padding:"9px 14px",textAlign:"right",fontSize:11.5,fontWeight:600,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.current):""}</td>
-                    <td style={{padding:"9px 14px",textAlign:"right",fontSize:11.5,fontWeight:400,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.prior):""}</td>
-                    <td style={{padding:"9px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}>{sec.total?<ChangeBadge value={sec.total.change}/>:""}</td>
+                    <td style={{padding:"4px 14px",textAlign:"right",fontSize:11.5,fontWeight:600,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.current):""}</td>
+                    <td style={{padding:"4px 14px",textAlign:"right",fontSize:11.5,fontWeight:400,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.prior):""}</td>
+                    <td style={{padding:"4px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}>{sec.total?<ChangeBadge value={sec.total.change}/>:""}</td>
                   </tr>
                   {/* Expanded line items */}
                   {isOpen&&sec.items.map((item,ii)=>(<tr key={ii} style={{background:ii%2===0?"transparent":"#FDFCFA"}} onMouseEnter={e=>e.currentTarget.style.background="#F6F5F2"} onMouseLeave={e=>e.currentTarget.style.background=ii%2===0?"transparent":"#FDFCFA"}>
-                    <td style={{padding:"6px 16px 6px 44px",fontSize:11,color:C.txM,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"normal",maxWidth:300}}>{item.label}</td>
-                    <td style={{padding:"6px 14px",textAlign:"right",fontSize:11,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.current)}</td>
-                    <td style={{padding:"6px 14px",textAlign:"right",fontSize:11,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.prior)}</td>
-                    <td style={{padding:"6px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}><ChangeBadge value={item.change}/></td>
+                    <td style={{padding:"3px 16px 3px 44px",fontSize:11.5,fontWeight:450,color:C.tx,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"normal",maxWidth:300}}>{item.label}</td>
+                    <td style={{padding:"3px 14px",textAlign:"right",fontSize:11.5,fontWeight:450,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.current)}</td>
+                    <td style={{padding:"3px 14px",textAlign:"right",fontSize:11.5,fontWeight:450,color:C.txM,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.prior)}</td>
+                    <td style={{padding:"3px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}><ChangeBadge value={item.change}/></td>
                   </tr>))}
                 </React.Fragment>);
               })}
               {/* Group total row */}
               <tr style={{background:g.accent+"08"}}>
-                <td style={{padding:"10px 16px",fontSize:12,fontWeight:700,color:g.accent,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}>Total {g.label}</td>
-                <td style={{padding:"10px 14px",textAlign:"right",fontSize:12,fontWeight:700,color:C.tx,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.current)}</td>
-                <td style={{padding:"10px 14px",textAlign:"right",fontSize:12,fontWeight:500,color:C.txL,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.prior)}</td>
-                <td style={{padding:"10px 14px",textAlign:"right",borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}><ChangeBadge value={g.total.change}/></td>
+                <td style={{padding:"6px 16px",fontSize:12,fontWeight:700,color:g.accent,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}>Total {g.label}</td>
+                <td style={{padding:"6px 14px",textAlign:"right",fontSize:12,fontWeight:700,color:C.tx,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.current)}</td>
+                <td style={{padding:"6px 14px",textAlign:"right",fontSize:12,fontWeight:500,color:C.txL,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.prior)}</td>
+                <td style={{padding:"6px 14px",textAlign:"right",borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}><ChangeBadge value={g.total.change}/></td>
               </tr>
             </React.Fragment>))}
           </tbody>
@@ -3746,13 +3776,15 @@ function PropBalanceSheet({prop,pc}){
       const bMonths=prop.budget.months||[];
       const actualMonths=prop.months||[];
 
-      // Get current cash balance from balance sheet
+      // Get current cash balance from balance sheet — sum all GLs whose label starts with "Cash"
+      // (e.g. "Cash - Operating - JPM" + "Cash - Cash Sweep"); excludes "Petty Cash" by design.
       let cashBalance=0;
       if(bs.sections){
         const currentAssets=bs.sections.find(s=>s.name==='Current Assets');
         if(currentAssets){
-          const cashItem=currentAssets.items.find(it=>it.label.toLowerCase().includes('cash'));
-          if(cashItem)cashBalance=cashItem.current;
+          cashBalance=currentAssets.items
+            .filter(it=>it.label&&it.label.trim().toLowerCase().startsWith('cash'))
+            .reduce((sum,it)=>sum+(it.current||0),0);
         }
       }
       if(!cashBalance){

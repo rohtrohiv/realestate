@@ -79,53 +79,76 @@
 .rolloff-card.clickable:hover { box-shadow: 0 6px 20px rgba(39,59,86,.10); transform: translateY(-2px); border-color: #59E6F6; }
 .rolloff-card.clickable .rc-hint { font-size: 10.5px; color: #59E6F6; font-weight: 600; letter-spacing: .04em; margin-top: 2px; }
 
-/* ── Modal (shared, used by roll-off cohort drill-down) ── */
+/* ── Modal — styled to match financial_dashboard.html BudgetDrillModal ── */
 .cc-modal-overlay {
-  position: fixed; inset: 0; background: rgba(15, 23, 42, .55);
-  display: none; align-items: flex-start; justify-content: center;
-  z-index: 1000; padding: 40px 24px; overflow-y: auto;
+  position: fixed; inset: 0; background: rgba(0,0,0,.40);
+  display: none; align-items: center; justify-content: center;
+  z-index: 1000; padding: 24px;
 }
 .cc-modal-overlay.open { display: flex; }
 .cc-modal {
-  background: #fff; border-radius: 14px; max-width: 1180px; width: 100%;
-  box-shadow: 0 16px 48px rgba(15,23,42,.30);
-  display: flex; flex-direction: column; max-height: calc(100vh - 80px);
+  background: #fff; border-radius: 16px; max-width: 1100px; width: 90%;
+  box-shadow: 0 20px 60px rgba(0,0,0,.15);
+  display: flex; flex-direction: column; max-height: 85vh;
+  font-family: 'DM Sans', system-ui, sans-serif;
 }
 .cc-modal-header {
-  background: linear-gradient(135deg, #1C2C4A 0%, #273B56 100%);
-  color: #FDFCFA; padding: 18px 24px; border-radius: 14px 14px 0 0;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 20px 24px 16px; border-bottom: 1px solid #ECEAE5;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  flex-shrink: 0;
 }
-.cc-modal-header .mh-eyebrow { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: #59E6F6; }
-.cc-modal-header .mh-title { font-size: 17px; font-weight: 700; line-height: 1.2; margin-top: 4px; }
-.cc-modal-header .mh-meta { font-size: 12px; color: rgba(253,252,250,.75); margin-top: 4px; }
+.cc-modal-header .mh-title { font-size: 16px; font-weight: 700; color: #273B56; line-height: 1.2; }
+.cc-modal-header .mh-meta  { font-size: 12px; color: #A8A49D; margin-top: 3px; }
 .cc-modal-close {
-  background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.20);
-  color: #FDFCFA; width: 32px; height: 32px; border-radius: 8px; cursor: pointer;
-  font-size: 18px; line-height: 1; padding: 0;
+  background: none; border: none; color: #A8A49D; cursor: pointer;
+  font-size: 20px; line-height: 1; padding: 4px 8px;
 }
-.cc-modal-close:hover { background: rgba(255,255,255,.20); }
+.cc-modal-close:hover { color: #273B56; }
 .cc-modal-toolbar {
-  padding: 12px 24px; border-bottom: 1px solid #ECEAE5;
-  display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: #FDFCFA;
+  padding: 12px 24px; border-bottom: 1px solid #F3F2EE;
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap; background: #fff;
+  flex-shrink: 0;
 }
 .cc-modal-toolbar .f-input {
-  padding: 7px 12px; border-radius: 8px; border: 1px solid #ECEAE5;
-  background: #fff; font-size: 12px; color: #1D1B18; font-family: inherit;
-  outline: none; min-width: 240px;
+  padding: 8px 14px; border-radius: 8px; border: 1px solid #ECEAE5;
+  background: #fff; font-size: 13px; color: #1D1B18; font-family: inherit;
+  outline: none; min-width: 280px;
 }
-.cc-modal-toolbar .f-input:focus { border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,.12); }
+.cc-modal-toolbar .f-input:focus { border-color: #273B56; box-shadow: 0 0 0 2px rgba(39,59,86,.10); }
 .cc-modal-toolbar .f-count { font-size: 11.5px; color: #6D6A63; }
-.cc-modal-body {
-  padding: 0 24px 16px; overflow-y: auto; flex: 1;
+.cc-modal-body { padding: 0; overflow: auto; flex: 1; }
+.cc-modal-section { padding: 12px 24px 0; }
+.cc-modal-section-title {
+  font-size: 9.5px; font-weight: 600; color: #A8A49D;
+  text-transform: uppercase; letter-spacing: 1px; margin: 8px 0 8px;
+}
+.cc-modal-tbl { width: 100%; border-collapse: collapse; }
+.cc-modal-tbl thead th {
+  padding: 9px 12px; text-align: left; font-size: 9.5px; font-weight: 600;
+  color: #A8A49D; text-transform: uppercase; letter-spacing: 1px;
+  border-bottom: 2px solid #ECEAE5; background: #F9F8F5;
+  position: sticky; top: 0; z-index: 1;
+}
+.cc-modal-tbl thead th.num { text-align: right; }
+.cc-modal-tbl tbody td {
+  padding: 7px 12px; font-size: 12px; color: #1D1B18;
+  border-bottom: 1px solid #F3F2EE;
+}
+.cc-modal-tbl tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.cc-modal-tbl tbody td.muted { color: #6D6A63; }
+.cc-modal-tbl tbody tr:hover td { background: #F9F8F5; }
+.cc-modal-tbl tbody tr.total-row td {
+  background: #F9F8F5; border-top: 2px solid #ECEAE5;
+  font-weight: 700; color: #273B56;
 }
 .cc-modal-footer {
-  padding: 12px 24px; border-top: 1px solid #ECEAE5; background: #FDFCFA;
-  display: flex; gap: 24px; align-items: center; flex-wrap: wrap;
-  font-size: 12px; color: #6D6A63; border-radius: 0 0 14px 14px;
+  padding: 12px 24px; border-top: 1px solid #ECEAE5; background: #fff;
+  display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+  font-size: 12px; color: #6D6A63; border-radius: 0 0 16px 16px;
+  flex-shrink: 0;
 }
-.cc-modal-footer strong { color: #1D1B18; font-weight: 700; }
-.cc-modal-empty { padding: 60px 24px; text-align: center; color: #6D6A63; font-size: 13px; }
+.cc-modal-footer strong { color: #273B56; font-weight: 700; }
+.cc-modal-empty { padding: 60px 24px; text-align: center; color: #A8A49D; font-size: 13px; }
 
 /* ── Charts row ── */
 .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
@@ -370,6 +393,23 @@
     </div>
   </div>
   {% endif %}
+
+  <!-- ── Month drill-down modal (opened by clicking Activity-by-Month bar) ── -->
+  <div class="cc-modal-overlay" id="monthModal" role="dialog" aria-modal="true" aria-labelledby="monthModalTitle">
+    <div class="cc-modal">
+      <div class="cc-modal-header">
+        <div>
+          <div class="mh-title" id="monthModalTitle">—</div>
+          <div class="mh-meta" id="monthModalMeta">—</div>
+        </div>
+        <button type="button" class="cc-modal-close" aria-label="Close" onclick="closeMonthModal()">&times;</button>
+      </div>
+      <div class="cc-modal-body" id="monthModalBody">
+        <div class="cc-modal-empty">Loading…</div>
+      </div>
+      <div class="cc-modal-footer" id="monthModalFooter"></div>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -413,15 +453,22 @@ document.addEventListener('DOMContentLoaded', function() {
           label: 'Concession amount',
           data: initialValues,
           backgroundColor: '#1C2C4A',
+          hoverBackgroundColor: '#273B56',
           borderRadius: 3,
           barPercentage: 0.75,
         }]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
+        onHover: (evt, els) => { evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+        onClick: (evt, els) => {
+          if (!els.length) return;
+          const idx = els[0].index;
+          openMonthModal(idx, amortLabels[idx], amortFilter.value);
+        },
         plugins: {
           legend: { display: false },
-          tooltip: { callbacks: { label: ctx => fmt$(ctx.parsed.y) } }
+          tooltip: { callbacks: { label: ctx => fmt$(ctx.parsed.y) + ' · click for detail' } }
         },
         scales: {
           x: { ticks: { font: chartFont, maxRotation: 60, minRotation: 0, autoSkip: true, maxTicksLimit: 24 }, grid: { display: false } },
@@ -436,6 +483,138 @@ document.addEventListener('DOMContentLoaded', function() {
       setTotalLabel(values);
     });
   }
+
+  // ── Month drill-down modal (clicking a bar in Activity by Month) ──
+  const monthModal       = document.getElementById('monthModal');
+  const monthModalTitle  = document.getElementById('monthModalTitle');
+  const monthModalMeta   = document.getElementById('monthModalMeta');
+  const monthModalBody   = document.getElementById('monthModalBody');
+  const monthModalFooter = document.getElementById('monthModalFooter');
+  const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+
+  function labelToYm(label) {
+    // labels render as "MM-YYYY"
+    const [mm, yyyy] = label.split('-');
+    return `${yyyy}-${mm}`;
+  }
+  function labelToHuman(label) {
+    const [mm, yyyy] = label.split('-');
+    return `${MONTH_NAMES[(parseInt(mm,10)||1)-1]} ${yyyy}`;
+  }
+
+  window.closeMonthModal = function() { monthModal.classList.remove('open'); };
+  monthModal.addEventListener('click', e => { if (e.target === monthModal) closeMonthModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && monthModal.classList.contains('open')) closeMonthModal(); });
+
+  window.openMonthModal = function(idx, label, community) {
+    const ym = labelToYm(label);
+    const human = labelToHuman(label);
+    monthModalTitle.textContent = community ? `${community} — ${human}` : `Concession Activity · ${human}`;
+    monthModalBody.innerHTML = '<div class="cc-modal-empty">Loading…</div>';
+    monthModalFooter.innerHTML = '';
+    monthModalMeta.textContent = '';
+    monthModal.classList.add('open');
+
+    // Per-property summary derived from chart data so totals match the bar exactly.
+    let propertyHtml = '';
+    let chartMonthTotal = 0;
+    let propRowCount = 0;
+    if (!community) {
+      const rows = [];
+      Object.entries(amortByProperty).forEach(([prop, vals]) => {
+        const v = +(vals[idx] || 0);
+        if (v > 0) { rows.push({ prop, v }); chartMonthTotal += v; }
+      });
+      rows.sort((a, b) => b.v - a.v);
+      propRowCount = rows.length;
+      const tableRows = rows.map(r => `
+        <tr>
+          <td>${escapeHtml(r.prop)}</td>
+          <td class="num">${fmt$(r.v)}</td>
+          <td class="num muted">${chartMonthTotal ? (r.v/chartMonthTotal*100).toFixed(1)+'%' : '—'}</td>
+        </tr>`).join('');
+      propertyHtml = `
+        <div class="cc-modal-section">
+          <div class="cc-modal-section-title">Per Property · ${rows.length} ${rows.length === 1 ? 'community' : 'communities'}</div>
+          <table class="cc-modal-tbl">
+            <thead><tr><th>Community</th><th class="num">Amount</th><th class="num">Share</th></tr></thead>
+            <tbody>
+              ${tableRows || '<tr><td colspan="3" style="text-align:center;color:#A8A49D;padding:18px;">No properties this month</td></tr>'}
+              ${rows.length ? `<tr class="total-row"><td>Portfolio Total</td><td class="num">${fmt$(chartMonthTotal)}</td><td class="num">100.0%</td></tr>` : ''}
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    // Update header meta line — matches financial dashboard pattern
+    if (community) {
+      monthModalMeta.textContent = 'Per-unit scheduled concessions';
+    } else {
+      monthModalMeta.textContent = `${propRowCount} communit${propRowCount === 1 ? 'y' : 'ies'} · Total: ${fmt$(chartMonthTotal)}`;
+    }
+
+    // AJAX: per-unit detail
+    const params = new URLSearchParams({ ym });
+    if (community) params.set('community', community);
+    fetch(`/insights/concessions/month-detail/?${params.toString()}`, { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+      .then(data => {
+        const units = data.units || [];
+        const unitTotal = units.reduce((s, u) => s + (u.amount || 0), 0);
+        const unitRows = units.map(u => `
+          <tr>
+            <td>${escapeHtml(u.property)}</td>
+            <td class="muted">${escapeHtml(u.unit)}</td>
+            <td class="muted">${escapeHtml(u.floorplan)}</td>
+            <td>${escapeHtml(u.resident)}</td>
+            <td class="muted">${escapeHtml(u.lease_start)}</td>
+            <td class="muted">${escapeHtml(u.conc_end)}</td>
+            <td class="num">${fmt$(u.amount)}</td>
+          </tr>`).join('');
+        const capNote = units.length === 2000 ? ' (capped — refine by community)' : '';
+        const unitsHtml = `
+          <div class="cc-modal-section">
+            <div class="cc-modal-section-title">Per Unit · ${units.length.toLocaleString()} ${units.length === 1 ? 'unit' : 'units'}${capNote}</div>
+            <table class="cc-modal-tbl">
+              <thead>
+                <tr>
+                  <th>Community</th>
+                  <th>Unit</th>
+                  <th>Floorplan</th>
+                  <th>Resident</th>
+                  <th>Lease Start</th>
+                  <th>Conc. End</th>
+                  <th class="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${unitRows || '<tr><td colspan="7" style="text-align:center;color:#A8A49D;padding:18px;">No scheduled per-unit data for this month</td></tr>'}
+              </tbody>
+            </table>
+          </div>`;
+
+        monthModalBody.innerHTML = propertyHtml + unitsHtml;
+
+        // Footer reconciliation
+        const parts = [];
+        if (!community) parts.push(`<span><strong>Chart total:</strong> ${fmt$(chartMonthTotal)}</span>`);
+        parts.push(`<span><strong>Unit-schedule total:</strong> ${fmt$(unitTotal)}</span>`);
+        if (!community && Math.abs(chartMonthTotal - unitTotal) > 1) {
+          const drift = chartMonthTotal - unitTotal;
+          parts.push(`<span style="color:#A8A49D;">Variance ${fmt$(drift)} reflects closed-month GL not in current schedule.</span>`);
+        }
+        monthModalFooter.innerHTML = parts.join(' · ');
+      })
+      .catch(err => {
+        monthModalBody.innerHTML = propertyHtml + `<div class="cc-modal-empty">Couldn't load unit detail — ${escapeHtml(err.message)}</div>`;
+      });
+  };
 
   // ── Burn-down: today's remaining liability draining as projection unwinds ──
   const burndownCanvas = document.getElementById('burndownChart');

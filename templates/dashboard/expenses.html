@@ -11,27 +11,35 @@
 *{box-sizing:border-box;margin:0;padding:0}
 .container{padding:0!important;margin:0!important;max-width:none!important}
 .expense-app{color:#1A1A2E;font-size:14px;line-height:1.5}
-.expense-sidebar{width:224px;background:#1C2C4A;display:flex;flex-direction:column;flex-shrink:0;position:fixed;top:var(--topbar-h,80px);left:0;bottom:0;overflow-y:auto;z-index:100}
-.sb-logo{padding:20px 18px 16px;border-bottom:1px solid rgba(255,255,255,0.07)}
-.sb-logo-main{font-size:20px;font-weight:700;color:#fff;letter-spacing:-0.02em}
-.sb-logo-sub{font-size:11px;color:#C9A96E;margin-top:4px;text-transform:uppercase;letter-spacing:0.12em;font-weight:500}
-.sb-nav{padding:12px 10px;flex:1}
-.sb-section-label{font-size:10px;font-weight:500;color:#4A6A8A;text-transform:uppercase;letter-spacing:0.08em;padding:8px 10px 4px;margin-top:4px}
-.nav-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;cursor:pointer;color:#8CA5C4;font-size:13px;font-weight:400;margin-bottom:1px;transition:all 0.12s;user-select:none}
-.nav-item:hover{background:rgba(255,255,255,0.06);color:#C2D5EA}
-.nav-item.active{background:#2A4070;color:#fff;font-weight:500}
+.sb-logo-wrap{position:relative;z-index:10;width:100%}
+.sb-logo{padding:10px 14px;border:1px solid #E8E5DD;border-radius:10px;background:#FFFFFF;display:flex;align-items:center;gap:10px;cursor:pointer;transition:all 0.15s;user-select:none;box-shadow:0 1px 3px rgba(28,44,74,0.05)}
+.sb-logo:hover{background:#F8F7F3;border-color:#D8D3C8}
+.sb-logo.open{background:#FFFFFF;border-color:#D8D3C8;border-bottom-color:transparent;border-radius:10px 10px 0 0;box-shadow:none}
+.sb-logo-text{min-width:0;flex:1}
+.sb-logo-main{font-size:24px;font-weight:700;color:#1C2C4A;letter-spacing:-0.02em;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-logo-sub{font-size:11px;color:#B89860;margin-top:4px;text-transform:uppercase;letter-spacing:0.12em;font-weight:600;white-space:nowrap}
+.sb-chev{flex-shrink:0;width:18px;height:18px;color:#5A6378;display:flex;align-items:center;justify-content:center;transition:transform 0.2s ease}
+.sb-logo.open .sb-chev{transform:rotate(180deg)}
+.sb-nav-dropdown{position:absolute;top:100%;left:0;right:0;background:#FFFFFF;border:1px solid #D8D3C8;border-top:none;border-radius:0 0 10px 10px;box-shadow:0 6px 14px rgba(28,44,74,0.06);padding:8px;z-index:300;animation:sb-drop-in 0.14s ease-out}
+@keyframes sb-drop-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+.sb-section-label{font-size:10px;font-weight:600;color:#9A9285;text-transform:uppercase;letter-spacing:0.08em;padding:8px 10px 4px;margin-top:4px;white-space:nowrap;overflow:hidden}
+.nav-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;cursor:pointer;color:#5A6378;font-size:13px;font-weight:400;margin-bottom:1px;transition:all 0.12s;user-select:none;white-space:nowrap;overflow:hidden}
+.nav-item:hover{background:rgba(28,44,74,0.06);color:#1C2C4A}
+.nav-item.active{background:#1C2C4A;color:#fff;font-weight:600}
+.nav-item.active:hover{background:#1C2C4A;color:#fff}
 .nav-badge{margin-left:auto;background:#C9A96E;color:#fff;border-radius:10px;font-size:10px;font-weight:600;padding:1px 7px;min-width:18px;text-align:center}
-.sb-bottom{padding:12px 10px 16px;border-top:1px solid rgba(255,255,255,0.07)}
-.sb-role-label{font-size:10px;color:#4A6A8A;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;padding:0 4px}
-.role-select{width:100%;background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.1);color:#C2D5EA;font-family:inherit;font-size:13px;padding:7px 10px;border-radius:6px;cursor:pointer;appearance:none;outline:none}
-.role-select option{background:#1C2C4A;color:#C2D5EA}
+.nav-item.active .nav-badge{background:#fff;color:#1C2C4A}
+.sb-role-label{font-size:10px;color:#9A9285;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;padding:0 4px;font-weight:600;white-space:nowrap}
+.role-select{width:100%;background:#F0EFE9;border:1px solid #E8E5DD;color:#1C2C4A;font-family:inherit;font-size:13px;padding:7px 10px;border-radius:6px;cursor:pointer;appearance:none;outline:none}
+.role-select option{background:#fff;color:#1C2C4A}
 .sb-user-card{display:flex;align-items:center;gap:9px;padding:10px 6px}
-.sb-user-avatar{width:30px;height:30px;border-radius:50%;background:#243B62;border:1px solid rgba(201,169,110,0.35);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#C9A96E;flex-shrink:0}
-.sb-user-name{font-size:12.5px;color:#C2D5EA;font-weight:500}
-.sb-user-role{font-size:10px;color:#4A6A8A}
-.expense-main{margin-left:224px;padding:56px 32px 28px;min-height:100vh;background:url('{% static "expense-bg2.jpg" %}') center/cover no-repeat fixed;position:relative}
+.sb-user-avatar{width:30px;height:30px;border-radius:50%;background:#F0EFE9;border:1px solid #C9A96E;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#B89860;flex-shrink:0}
+.sb-user-name{font-size:12.5px;color:#1C2C4A;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-user-role{font-size:10px;color:#9A9285}
+.expense-main{display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px;align-items:start;padding:22px 32px 28px;min-height:100vh;background:url('{% static "expense-bg2.jpg" %}') center/cover no-repeat fixed;position:relative}
 .expense-main::before{content:'';position:absolute;inset:0;background:rgba(255,255,255,0.85);z-index:0}
 .expense-main>*{position:relative;z-index:1}
+.exp-content-col{min-width:0}
 .page-header{margin-bottom:22px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px}
 .page-title{font-size:20px;font-weight:600;color:#1A1A2E;letter-spacing:-0.02em}
 .page-subtitle{font-size:13px;color:#7A7A8E;margin-top:3px}
@@ -305,10 +313,10 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 .line-item-collapsed:hover .li-col-num{background:linear-gradient(135deg,#1C2C4A 0%,#2A4070 100%);color:#fff}
 
 /* Premium total bar */
-.report-total-bar{background:linear-gradient(135deg,#1C2C4A 0%,#243B62 100%);border:none;border-radius:12px;padding:16px 22px;color:#fff;box-shadow:0 2px 8px rgba(28,44,74,0.18)}
-.report-total-label{font-size:13px;color:rgba(255,255,255,0.7)}
-.report-total-count{font-size:11.5px;color:rgba(201,169,110,0.8);margin-top:2px}
-.report-total-amount{font-size:22px;font-weight:700;color:#fff;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.report-total-bar{background:#FFFFFF;border:1px solid #E8E5DD;border-radius:12px;padding:16px 22px;color:#1C2C4A;box-shadow:0 2px 8px rgba(28,44,74,0.06)}
+.report-total-label{font-size:13px;color:#5A5A6E;font-weight:500}
+.report-total-count{font-size:11.5px;color:#B89860;margin-top:2px;font-weight:500}
+.report-total-amount{font-size:22px;font-weight:700;color:#1C2C4A;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
 
 /* Enhanced action footer */
 .report-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:4px;padding:16px 0}
@@ -396,6 +404,7 @@ window.EXPENSE_USER = {
 };
 window.CSRF_TOKEN = "{{ csrf_token }}";
 window.GOOGLE_MAPS_KEY = "{{ google_maps_key|default:'' }}";
+window.GSA_API_KEY = "{{ gsa_api_key|default:''|escapejs }}";
 </script>
 {% verbatim %}
 <script type="text/babel">
@@ -415,6 +424,14 @@ let POLICY={meals:75,hotel:350,noReceiptMax:25};
 fetch('/api/expense-policy/').then(r=>r.json()).then(d=>{
   if(d.require_receipt_above!=null)POLICY.noReceiptMax=d.require_receipt_above;
 }).catch(()=>{});
+// GSA per-diem rate cache — localStorage with 24h TTL, keyed by state+year.
+// Stores the full state-rates response so city lookups read locally (no second API call).
+const gsaCache={
+  TTL:24*60*60*1000,
+  key:(state,year)=>'gsa_rates_'+state+'_'+year,
+  get(state,year){try{const raw=localStorage.getItem(this.key(state,year));if(!raw)return null;const{ts,data}=JSON.parse(raw);return(Date.now()-ts>this.TTL)?null:data;}catch{return null;}},
+  set(state,year,data){try{localStorage.setItem(this.key(state,year),JSON.stringify({ts:Date.now(),data}));}catch{}}
+};
 const US_STATES=[['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','DC/Washington'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']];
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
@@ -520,6 +537,7 @@ const clearDraft=key=>{try{localStorage.removeItem('olympus_draft_'+key)}catch{}
 // ICONS
 const Ico=({d,w=14,h=14})=><svg width={w} height={h} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>;
 const IcoPlus=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
+const IcoChevDown=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>;
 const IcoList=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><circle cx="3" cy="18" r="1" fill="currentColor"/></svg>;
 const IcoCheck=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>;
 const IcoChart=()=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="2" y="9" width="4" height="12" rx="1"/><rect x="10" y="5" width="4" height="16" rx="1"/><rect x="18" y="1" width="4" height="20" rx="1"/></svg>;
@@ -736,7 +754,7 @@ const ApprovalTimeline=({status,auditLog})=>{
 };
 
 // -- Allocation editor --
-const AllocEditor=({total,rows,setRows,templates,setTemplates,showToast})=>{
+const AllocEditor=({total,rows,setRows,templates,setTemplates,showToast,onExitSplit})=>{
   const[tplName,setTplName]=useState('');
   const n=parseFloat(total)||0;
   const alloc=rows.reduce((s,r)=>s+(parseFloat(r.amount)||0),0);
@@ -761,10 +779,21 @@ const AllocEditor=({total,rows,setRows,templates,setTemplates,showToast})=>{
           <PropertyInput value={r.property} onChange={v=>upd(r.key,'property',v)} className="alloc-input"/>
           <div className="rel"><span className="prefix">$</span><input className="alloc-input pl" type="number" min="0" step="0.01" placeholder="0.00" value={r.amount} onChange={e=>upd(r.key,'amount',e.target.value)}/></div>
           <div className="rel"><input className="alloc-input pr" type="number" min="0" max="100" step="0.1" placeholder="0" value={r.pct} onChange={e=>upd(r.key,'pct',e.target.value)}/><span className="suffix">%</span></div>
-          <button className="remove-btn" onClick={()=>setRows(rs=>rs.filter(x=>x.key!==r.key))} disabled={rows.length<=2}>&times;</button>
+          <button className="remove-btn" onClick={()=>{
+            if(rows.length<=2&&onExitSplit){const keep=rows.find(x=>x.key!==r.key);onExitSplit(keep?.property||'');return;}
+            setRows(rs=>rs.filter(x=>x.key!==r.key));
+          }} title={rows.length<=2?'Remove split (single property)':'Remove row'}>&times;</button>
         </div>
       ))}
-      <button className="add-alloc-btn" onClick={()=>setRows(rs=>[...rs,newAllocRow()])}><IcoPlus/> Add property</button>
+      <button className="add-alloc-btn" onClick={()=>setRows(rs=>{
+        const next=[...rs,newAllocRow()];
+        const count=next.length;
+        const evenPct=parseFloat((100/count).toFixed(2));
+        const evenAmt=n>0?parseFloat((n/count).toFixed(2)):0;
+        const lastPct=parseFloat((100-evenPct*(count-1)).toFixed(2));
+        const lastAmt=n>0?parseFloat((n-evenAmt*(count-1)).toFixed(2)):0;
+        return next.map((r,i)=>({...r,pct:String(i===count-1?lastPct:evenPct),amount:n>0?String(i===count-1?lastAmt:evenAmt):''}));
+      })}><IcoPlus/> Add property</button>
       {n>0&&<div className="alloc-progress"><div className="alloc-bar-wrap"><div className="alloc-bar" style={{width:pct+'%',background:over?'#E24B4A':balanced?'#1E6B3E':'#C9A96E'}}/></div><div className="alloc-labels"><span><strong style={{color:'#1A1A2E'}}>{fmt(allocR)}</strong> of <strong style={{color:'#1A1A2E'}}>{fmt(n)}</strong></span>{over?<span className="red">Over by {fmt(allocR-n)}</span>:balanced?<span className="green">Fully allocated</span>:<span>{fmt(Math.max(0,n-allocR))} left</span>}</div></div>}
       {rows.length>=2&&<div className="save-tpl-row"><input className="save-tpl-input" placeholder="Save as template..." value={tplName} onChange={e=>setTplName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&saveTpl()}/><button className="btn btn-secondary btn-xs" onClick={saveTpl}><IcoSave/> Save</button></div>}
     </div>
@@ -943,8 +972,9 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
   </div>);
 };
 
-const PolicyWarnings=({category,amount,receiptName})=>{
-  const warns=policyWarnings(category,amount,receiptName);
+const PolicyWarnings=({category,amount,receiptName,excludeReceipt})=>{
+  let warns=policyWarnings(category,amount,receiptName);
+  if(excludeReceipt)warns=warns.filter(w=>!w.includes('should include a receipt'));
   if(!warns.length)return null;
   return warns.map((w,i)=><div key={i} className="policy-warn"><span className="policy-warn-icon"><IcoWarn/></span><span>{w}</span></div>);
 };
@@ -1009,8 +1039,10 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
   const[pdCitySuggestions,setPdCitySuggestions]=useState([]);
   const[pdCityOpen,setPdCityOpen]=useState(false);
   const[pdCityHl,setPdCityHl]=useState(-1);
+  const[pdPickerOpen,setPdPickerOpen]=useState(false);
   const pdCityCache=useRef({});
   const[mlCalcLoading,setMlCalcLoading]=useState(false);
+  const mlLastCalc=useRef('');
 
   // Smart Duplicate Detection
   const dupMatch=React.useMemo(()=>{
@@ -1068,15 +1100,19 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
     for(let d=0;d<n;d++){const dt=new Date(s.getTime()+d*864e5);const ds=dt.toISOString().split('T')[0];grid[ds]=existing[ds]||{breakfast:true,lunch:true,dinner:true};}
     return grid;
   };
+  const extractCities=data=>[...new Set((data?.rates?.[0]?.rate||[]).map(r=>(r.city||'').trim()).filter(c=>c&&c!=='Standard Rate'))].sort();
   const fetchGsaCities=async(state)=>{
-    if(pdCityCache.current[state]){setPdCitySuggestions(pdCityCache.current[state]);return pdCityCache.current[state];}
+    const yr=new Date().getFullYear();
+    if(pdCityCache.current[state]){setPdCitySuggestions(pdCityCache.current[state].cities);return pdCityCache.current[state].cities;}
+    const stored=gsaCache.get(state,yr);
+    if(stored){const cities=extractCities(stored);pdCityCache.current[state]={data:stored,cities};setPdCitySuggestions(cities);return cities;}
     try{
-      const yr=new Date().getFullYear();const gsaKey=window.GSA_API_KEY||'DEMO_KEY';
+      const gsaKey=window.GSA_API_KEY||'DEMO_KEY';
       const res=await fetch('https://api.gsa.gov/travel/perdiem/v2/rates/state/'+state+'/year/'+yr+'?api_key='+gsaKey);
       if(!res.ok)return[];
       const data=await res.json();
-      const cities=[...new Set((data.rates?.[0]?.rate||[]).map(r=>(r.city||'').trim()).filter(c=>c&&c!=='Standard Rate'))].sort();
-      pdCityCache.current[state]=cities;setPdCitySuggestions(cities);return cities;
+      const cities=extractCities(data);
+      pdCityCache.current[state]={data,cities};gsaCache.set(state,yr,data);setPdCitySuggestions(cities);return cities;
     }catch{return[];}
   };
   const filteredCities=React.useMemo(()=>{
@@ -1084,21 +1120,36 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
     return pdCitySuggestions.filter(c=>c.toLowerCase().includes(q)).slice(0,12);
   },[item.pdCity,pdCitySuggestions]);
   const selectCity=(city)=>{upd('pdCity',city);setPdCityOpen(false);setPdCityHl(-1);};
-  const fetchGsaRates=async()=>{
-    if(!(item.pdCity||'').trim()){setPdError('Enter a city name');return;}
+  const fetchGsaRates=async(cityOverride,stateOverride)=>{
+    const city=(cityOverride||item.pdCity||'').trim();
+    const stateCode=stateOverride||item.pdState||'TX';
+    if(!city){setPdError('Enter a city name');return;}
     setPdLoading(true);setPdError('');
+    // Clear any stale data from a previous lookup so a failure can't display old rates
+    upd('pdGsaData',null);upd('pdMealGrid',{});upd('pdUsedStandardRate',false);
     try{
-      const yr=new Date().getFullYear();
-      const gsaKey=window.GSA_API_KEY||'DEMO_KEY';
-      const res=await fetch('https://api.gsa.gov/travel/perdiem/v2/rates/city/'+encodeURIComponent(item.pdCity.trim())+'/state/'+item.pdState+'/year/'+yr+'?api_key='+gsaKey);
-      if(!res.ok)throw new Error();
-      const data=await res.json();
-      if(data.rates&&data.rates.length>0){
+      // Ensure state data is in the cache (loads from localStorage or network as needed)
+      if(!pdCityCache.current[stateCode])await fetchGsaCities(stateCode);
+      const cached=pdCityCache.current[stateCode];
+      if(!cached||!cached.data){setPdError('Could not reach GSA API.');return;}
+      const cl=city.toLowerCase();
+      const allRates=cached.data.rates?.[0]?.rate||[];
+      // Exact city match in the state's non-standard list
+      let match=allRates.find(r=>(r.city||'').trim().toLowerCase()===cl);
+      let usedStandard=false;
+      // Fall back to the state's Standard Rate entry (matches GSA website behavior)
+      if(!match){
+        match=allRates.find(r=>(r.city||'').trim()==='Standard Rate');
+        usedStandard=!!match;
+      }
+      if(match){
+        const data={rates:[{rate:[match]}]};
         upd('pdGsaData',data);
+        upd('pdUsedStandardRate',usedStandard);
         const grid=buildMealGrid(item.pdStartDate,item.pdEndDate,item.pdMealGrid||{});
         upd('pdMealGrid',grid);
         recalcPerDiem(data,{pdMealGrid:grid});
-      } else setPdError('No rates found for '+item.pdCity+', '+item.pdState);
+      } else setPdError('No rates found for '+city+', '+stateCode);
     }catch{setPdError('Could not reach GSA API.');}
     finally{setPdLoading(false);}
   };
@@ -1136,23 +1187,38 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
   const mlRate=IRS_RATE;
   const mlMilesN=parseFloat(item.mlMiles)||0;
   const mlTotal=Math.round(mlMilesN*mlRate*100)/100;
-  const calcMilesDist=async()=>{
+  const calcMilesDist=async(silent)=>{
     if(!item.mlOrigin||!item.mlDestination)return;
     setMlCalcLoading(true);
     try{
       const r=await fetch(`/api/maps/distance/?origin=${encodeURIComponent(item.mlOrigin)}&destination=${encodeURIComponent(item.mlDestination)}`);
       const d=await r.json();
-      if(d.miles){upd('mlMiles',String(d.miles));const tot=Math.round(d.miles*mlRate*100)/100;upd('amount',String(tot));
+      if(d.miles){
+        const miles=item.mlRoundTrip?Math.round(d.miles*2*10)/10:d.miles;
+        upd('mlMiles',String(miles));const tot=Math.round(miles*mlRate*100)/100;upd('amount',String(tot));
+        const route=item.mlOrigin&&item.mlDestination?item.mlOrigin+' to '+item.mlDestination:'';
+        const rt=item.mlRoundTrip?' (round trip)':'';
+        upd('description','Mileage'+(route?' - '+route:'')+rt+': '+miles.toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi');
         // Auto-update split allocations if both From/To are properties
         if(item._mlFromProp&&item._mlToProp&&item._mlFromProp!==item._mlToProp){
           const half=Math.round(tot/2*100)/100;
           onUpdate(item.key,'allocations',[{key:uid(),property:item._mlFromProp,amount:String(half),pct:'50'},{key:uid(),property:item._mlToProp,amount:String(tot-half),pct:'50'}]);
         }
-        showToast('Distance: '+d.text);}
-      else showToast(d.error||'Could not calculate distance');
-    }catch{showToast('Error calculating distance');}
+        if(!silent)showToast('Distance: '+d.text);}
+      else if(!silent)showToast(d.error||'Could not calculate distance');
+    }catch{if(!silent)showToast('Error calculating distance');}
     setMlCalcLoading(false);
   };
+  // Auto-calculate distance when both From and To are filled (debounced)
+  useEffect(()=>{
+    if((item.expenseType||'standard')!=='mileage')return;
+    const o=(item.mlOrigin||'').trim(),d=(item.mlDestination||'').trim();
+    if(o.length<5||d.length<5)return;
+    const sig=o+'|'+d+'|'+(item.mlRoundTrip?'rt':'');
+    if(sig===mlLastCalc.current)return;
+    const t=setTimeout(()=>{mlLastCalc.current=sig;calcMilesDist(true);},800);
+    return()=>clearTimeout(t);
+  },[item.mlOrigin,item.mlDestination,item.mlRoundTrip,item.expenseType]);
   const recalcMileage=()=>{
     const mi=parseFloat(item.mlMiles)||0;if(!mi)return;
     const tot=Math.round(mi*mlRate*100)/100;
@@ -1178,46 +1244,102 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
 
       {/* === STANDARD EXPENSE === */}
       {type==='standard'&&(<>
-        <div className="line-item-grid">
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:10}}>
           <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">Amount ($) *</label><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={item.amount} onChange={e=>upd('amount',e.target.value)}/></div>
+          <div className="form-group"><div style={{display:'flex',alignItems:'center',gap:8,marginBottom:4,minHeight:18}}><label className="form-label" style={{margin:0}}>Amount ($) *</label>{(parseFloat(item.amount)||0)>POLICY.noReceiptMax&&!item.receiptName&&<span title={'Expenses over $'+POLICY.noReceiptMax+' should include a receipt.'} style={{display:'inline-flex',alignItems:'center',gap:4,fontSize:10.5,fontWeight:600,color:'#92600A',background:'#FDF5E8',border:'1px solid #E8C97A',borderRadius:10,padding:'1px 7px',lineHeight:1.3}}><IcoWarn/> Receipt needed</span>}</div><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={item.amount} onChange={e=>upd('amount',e.target.value)}/></div>
           <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);scanLineReceipt(f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{scanning?'Scanning...':item.receiptName||'Attach / Scan'}</span></div></div>
-        </div>
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
           <div className="form-group"><label className="form-label">Vendor</label><input className="form-input" type="text" placeholder="e.g. Southwest Airlines" value={item.vendor||''} onChange={e=>upd('vendor',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
         </div>
-        <div className="form-group" style={{marginTop:8}}><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
-        <PolicyWarnings category={item.category} amount={item.amount} receiptName={item.receiptName}/>
+        {!item.splitMode&&(
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:10,marginTop:10}}>
+            <div className="form-group">
+              <label className="form-label">Property *</label>
+              <PropertyInput value={item.property} onChange={v=>upd('property',v)} className={'form-input'+(item._err?.property?' err':'')}/>
+              <button type="button" className="add-alloc-btn" style={{marginTop:8}} onClick={()=>{
+                const amt=parseFloat(item.amount)||0;
+                const half=amt?parseFloat((amt/2).toFixed(2)):0;
+                const otherHalf=amt?parseFloat((amt-half).toFixed(2)):0;
+                onUpdate(item.key,'allocations',[
+                  {key:uid(),property:item.property||'',amount:amt?String(half):'',pct:amt?'50':''},
+                  {key:uid(),property:'',amount:amt?String(otherHalf):'',pct:amt?'50':''}
+                ]);
+                upd('splitMode',true);
+              }}><IcoPlus/> Add Property to Split Expenses</button>
+            </div>
+            <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+            <div className="form-group"><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
+          </div>
+        )}
+        {item.splitMode&&(<>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
+            <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+            <div className="form-group"><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
+          </div>
+          <div style={{marginTop:10}}>
+            <label className="form-label">Split allocation *</label>
+            {item._err?.split&&<div className="err-msg" style={{marginBottom:4}}>All properties required; total must match line amount.</div>}
+            <AllocEditor total={item.amount} rows={item.allocations} setRows={setAlloc} templates={templates} setTemplates={setTemplates} showToast={showToast} onExitSplit={(keepProp)=>{upd('property',keepProp||item.property||'');upd('splitMode',false);}}/>
+          </div>
+        </>)}
+        <PolicyWarnings category={item.category} amount={item.amount} receiptName={item.receiptName} excludeReceipt/>
         {dupMatch&&<div className="dup-warn" style={{marginTop:8}}><strong>&#9888; Possible duplicate</strong> — matches {dupMatch.id} ({dupMatch.vendor||dupMatch.category}, {fmt(dupMatch.amount)}, {fmtDate(dupMatch.date)}) already {dupMatch.status}.</div>}
       </>)}
 
       {/* === PER DIEM === */}
       {type==='perdiem'&&(<>
-        <div style={{display:'grid',gridTemplateColumns:'1fr auto 1fr 1fr',gap:10,marginTop:6}}>
-          <div className="form-group" style={{position:'relative'}}><label className="form-label">Destination city *</label><input className="form-input" type="text" placeholder="e.g. Albuquerque" value={item.pdCity||''} autoComplete="off"
-            onChange={e=>{upd('pdCity',e.target.value);setPdCityOpen(true);setPdCityHl(-1);}}
-            onFocus={()=>{fetchGsaCities(item.pdState||'TX');setPdCityOpen(true);}}
-            onBlur={()=>setTimeout(()=>setPdCityOpen(false),150)}
-            onKeyDown={e=>{
-              if(e.key==='ArrowDown'){e.preventDefault();setPdCityHl(h=>Math.min(h+1,filteredCities.length-1));}
-              else if(e.key==='ArrowUp'){e.preventDefault();setPdCityHl(h=>Math.max(h-1,0));}
-              else if(e.key==='Enter'){e.preventDefault();if(pdCityHl>=0&&filteredCities[pdCityHl])selectCity(filteredCities[pdCityHl]);else fetchGsaRates();}
-              else if(e.key==='Escape')setPdCityOpen(false);
-            }}/>
-            {pdCityOpen&&filteredCities.length>0&&<div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:20,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 4px 12px rgba(0,0,0,.1)',maxHeight:200,overflowY:'auto',marginTop:2}}>
-              {filteredCities.map((c,i)=><div key={c} style={{padding:'7px 12px',fontSize:13,cursor:'pointer',background:i===pdCityHl?'#F0FDF4':'transparent',color:'#1A1A2E',fontWeight:i===pdCityHl?600:400}}
-                onMouseDown={()=>selectCity(c)} onMouseEnter={()=>setPdCityHl(i)}>{c}</div>)}
-            </div>}
+        <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr',gap:10,marginTop:6}}>
+          <div className="form-group">
+            <label className="form-label">Destination *</label>
+            {item.pdGsaData&&item.pdCity?(()=>{
+              const mie=parseInt(item.pdGsaData?.rates?.[0]?.rate?.[0]?.meals)||68;
+              return <button type="button" onClick={()=>{if(!item.pdState)upd('pdState','TX');setPdPickerOpen(true);}}
+                style={{display:'flex',alignItems:'center',justifyContent:'space-between',width:'100%',padding:'8px 12px',background:'#F0FDF4',border:'1px solid #B7E4C7',borderRadius:8,cursor:'pointer',fontSize:13,color:'#1A1A2E',fontWeight:500}}>
+                <span>📍 {item.pdCity}, {item.pdState} <span style={{fontWeight:400,color:'#5A5A6E',fontSize:11,marginLeft:6}}>· {item.pdUsedStandardRate?'Standard rate':'Non-standard'} ${mie}/day M&IE</span></span>
+                <span style={{fontSize:11,color:'#5A5A6E'}}>{pdLoading?'Loading...':'Change ✎'}</span>
+              </button>;
+            })():(
+              <button type="button" onClick={()=>{if(!item.pdState)upd('pdState','TX');setPdPickerOpen(true);}} disabled={pdLoading}
+                className="btn btn-primary btn-sm" style={{width:'100%',padding:'8px 12px'}}>
+                {pdLoading?'Looking up...':'📍 Look up GSA Rates'}
+              </button>
+            )}
+            {pdError&&<div style={{color:'#A32020',fontSize:11,marginTop:4}}>{pdError}</div>}
           </div>
-          <div className="form-group"><label className="form-label">State</label><select className="form-select" value={item.pdState||'TX'} onChange={e=>{upd('pdState',e.target.value);fetchGsaCities(e.target.value);upd('pdCity','');}}>{US_STATES.map(([a,n])=><option key={a} value={a}>{a}</option>)}</select></div>
           <div className="form-group"><label className="form-label">Departure *</label><input className="form-input" type="date" value={item.pdStartDate||''} onChange={e=>{const v=e.target.value;upd('pdStartDate',v);upd('date',v);if(item.pdGsaData){const g=buildMealGrid(v,item.pdEndDate,item.pdMealGrid||{});upd('pdMealGrid',g);recalcPerDiem(item.pdGsaData,{pdStartDate:v,pdMealGrid:g});}}}/></div>
           <div className="form-group"><label className="form-label">Return *</label><input className="form-input" type="date" value={item.pdEndDate||''} onChange={e=>{const v=e.target.value;upd('pdEndDate',v);if(item.pdGsaData){const g=buildMealGrid(item.pdStartDate,v,item.pdMealGrid||{});upd('pdMealGrid',g);recalcPerDiem(item.pdGsaData,{pdEndDate:v,pdMealGrid:g});}}}/></div>
         </div>
-        <div style={{marginTop:8}}>
-          <button className="btn btn-primary btn-sm" onClick={fetchGsaRates} disabled={pdLoading}>{pdLoading?'Looking up...':'Look up GSA rates'}</button>
-          {pdError&&<span style={{color:'#A32020',fontSize:12,marginLeft:10}}>{pdError}</span>}
-        </div>
+        {pdPickerOpen&&<div style={{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(0,0,0,0.45)'}} onClick={e=>{if(e.target===e.currentTarget)setPdPickerOpen(false);}}>
+          <div style={{background:'#fff',borderRadius:14,width:'95%',maxWidth:440,padding:'22px 24px',boxShadow:'0 20px 60px rgba(0,0,0,0.2)'}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:18}}>
+              <div style={{fontSize:16,fontWeight:600,color:'#1C2C4A'}}>Look up GSA Rates</div>
+              <button type="button" onClick={()=>setPdPickerOpen(false)} style={{background:'none',border:'none',fontSize:20,cursor:'pointer',color:'#9A9AAE',padding:0,lineHeight:1}}>×</button>
+            </div>
+            <div className="form-group" style={{marginBottom:14}}>
+              <label className="form-label">State</label>
+              <select className="form-select" autoFocus value={item.pdState||'TX'} onChange={e=>{upd('pdState',e.target.value);fetchGsaCities(e.target.value);upd('pdCity','');setPdCityHl(-1);}}>{US_STATES.map(([a,n])=><option key={a} value={a}>{a} — {n}</option>)}</select>
+            </div>
+            <div className="form-group" style={{position:'relative'}}>
+              <label className="form-label">Destination city</label>
+              <input className="form-input" type="text" placeholder="Search city..." value={item.pdCity||''} autoComplete="off"
+                onChange={e=>{upd('pdCity',e.target.value);setPdCityOpen(true);setPdCityHl(-1);}}
+                onFocus={()=>{fetchGsaCities(item.pdState||'TX');setPdCityOpen(true);}}
+                onKeyDown={e=>{
+                  if(e.key==='ArrowDown'){e.preventDefault();setPdCityHl(h=>Math.min(h+1,filteredCities.length-1));}
+                  else if(e.key==='ArrowUp'){e.preventDefault();setPdCityHl(h=>Math.max(h-1,0));}
+                  else if(e.key==='Enter'){e.preventDefault();const typed=(item.pdCity||'').trim();const pick=pdCityHl>=0?filteredCities[pdCityHl]:(filteredCities[0]||typed);if(pick){upd('pdCity',pick);setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(pick,item.pdState||'TX');}}
+                  else if(e.key==='Escape')setPdPickerOpen(false);
+                }}/>
+              {(filteredCities.length>0||(item.pdCity||'').trim())&&<div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:20,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 4px 12px rgba(0,0,0,.1)',maxHeight:220,overflowY:'auto',marginTop:2}}>
+                {filteredCities.map((c,i)=><div key={c} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',background:i===pdCityHl?'#F0FDF4':'transparent',color:'#1A1A2E',fontWeight:i===pdCityHl?600:400}}
+                  onMouseDown={()=>{upd('pdCity',c);setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(c,item.pdState||'TX');}} onMouseEnter={()=>setPdCityHl(i)}>{c}</div>)}
+                {filteredCities.length===0&&(item.pdCity||'').trim()&&<div style={{padding:'8px 12px',fontSize:13,cursor:'pointer',background:'#FDF5E8',color:'#1A1A2E',borderTop:filteredCities.length?'1px solid #E5E3DA':'none'}}
+                  onMouseDown={()=>{const typed=(item.pdCity||'').trim();setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(typed,item.pdState||'TX');}}>
+                  Use "<strong>{(item.pdCity||'').trim()}</strong>" <span style={{fontSize:11,color:'#5A5A6E',marginLeft:6}}>(state standard rate applies)</span>
+                </div>}
+              </div>}
+            </div>
+          </div>
+        </div>}
         {item.pdGsaData&&(()=>{
           const gd=item.pdGsaData;const r0=gd.rates[0];const cityRate=r0?.rate?.[0]||{};
           const mieRate=parseInt(cityRate.meals)||68;
@@ -1258,16 +1380,23 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
             <span style={{fontSize:16,fontWeight:600,color:parseFloat(item.amount)>0?'#1A1A2E':'#9A9AAE'}}>{fmt(parseFloat(item.amount)||0)}</span>
           </div>
         </>;})()}
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
-          <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">Description</label><input className="form-input" type="text" value={item.description} onChange={e=>upd('description',e.target.value)} style={{color:'#7A7A8E',fontSize:12}}/></div>
-        </div>
+        {/* GL Code + Description are auto-populated for Per Diem and hidden from the UI.
+            Description is set by recalcPerDiem() above. GL Code stays blank until the
+            chart of accounts is imported (then map Per Diem to its fixed GL code here
+            and remove the perdiem exemption in the submit-validation block below). */}
       </>)}
 
       {/* === MILEAGE === */}
-      {type==='mileage'&&(<>
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:6}}>
-          <div className="form-group"><label className="form-label">From *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>upd('mlOrigin',v)} onPropertyMatch={label=>{
+      {type==='mileage'&&(()=>{
+        const buildMileageDesc=(origin,dest,miles,roundTrip)=>{
+          const route=origin&&dest?origin+' to '+dest:'';
+          const rt=(roundTrip!==undefined?roundTrip:item.mlRoundTrip)?' (round trip)':'';
+          return'Mileage'+(route?' - '+route:'')+rt+': '+(parseFloat(miles)||0).toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi';
+        };
+        return(<>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1.4fr 1.4fr 0.8fr',gap:10,marginTop:6}}>
+          <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
+          <div className="form-group"><label className="form-label">From *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>{upd('mlOrigin',v);upd('description',buildMileageDesc(v,item.mlDestination,item.mlMiles));}} onPropertyMatch={label=>{
             upd('_mlFromProp',label);
             const toProp=item._mlToProp||'';
             if(toProp&&toProp!==label){
@@ -1276,7 +1405,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
               onUpdate(item.key,'allocations',[{key:uid(),property:label,amount:String(half),pct:'50'},{key:uid(),property:toProp,amount:String(amt-half),pct:'50'}]);
             }else if(!item.splitMode){upd('property',label);}
           }}/></div>
-          <div className="form-group"><label className="form-label" style={{display:'flex',justifyContent:'space-between'}}>To *{item.mlOrigin&&item.mlDestination&&<button type="button" className="btn btn-ghost" style={{padding:'1px 6px',fontSize:10}} onClick={calcMilesDist} disabled={mlCalcLoading}>{mlCalcLoading?'Calculating...':'Calculate miles'}</button>}</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlDestination||''} onChange={v=>upd('mlDestination',v)} onPropertyMatch={label=>{
+          <div className="form-group"><label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><span>To *</span>{mlCalcLoading&&<span style={{fontSize:10,fontWeight:500,color:'#5A5A6E',textTransform:'none',letterSpacing:0}}>Calculating distance...</span>}</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlDestination||''} onChange={v=>{upd('mlDestination',v);upd('description',buildMileageDesc(item.mlOrigin,v,item.mlMiles));}} onPropertyMatch={label=>{
             upd('_mlToProp',label);
             const fromProp=item._mlFromProp||'';
             if(fromProp&&fromProp!==label){
@@ -1285,31 +1414,60 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
               onUpdate(item.key,'allocations',[{key:uid(),property:fromProp,amount:String(half),pct:'50'},{key:uid(),property:label,amount:String(amt-half),pct:'50'}]);
             }else if(!item.splitMode){upd('property',label);}
           }}/></div>
-        </div>
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:10,marginTop:10}}>
-          <div className="form-group"><label className="form-label">Miles driven *</label><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.1" placeholder="0.0" value={item.mlMiles||''} onChange={e=>{upd('mlMiles',e.target.value);const mi=parseFloat(e.target.value)||0;upd('amount',String(Math.round(mi*mlRate*100)/100));}}/></div>
-          <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">Business purpose *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="e.g. Site inspection" value={item.mlPurpose||''} onChange={e=>{upd('mlPurpose',e.target.value);const route=item.mlOrigin&&item.mlDestination?item.mlOrigin+' to '+item.mlDestination:'';upd('description','Mileage'+(route?' - '+route:'')+': '+(parseFloat(item.mlMiles)||0).toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi'+(e.target.value?' - '+e.target.value:''));}}/></div>
+          <div className="form-group">
+            <label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <span>Miles driven *</span>
+              <label style={{display:'inline-flex',alignItems:'center',gap:4,fontSize:10.5,fontWeight:500,color:item.mlRoundTrip?'#1C2C4A':'#5A5A6E',cursor:'pointer',textTransform:'none',letterSpacing:0}}>
+                <input type="checkbox" checked={!!item.mlRoundTrip} onChange={e=>{
+                  const rt=e.target.checked;
+                  const cur=parseFloat(item.mlMiles)||0;
+                  const next=cur?(rt?cur*2:cur/2):0;
+                  upd('mlRoundTrip',rt);
+                  if(next){
+                    const r=Math.round(next*10)/10;
+                    const newAmt=Math.round(r*mlRate*100)/100;
+                    upd('mlMiles',String(r));upd('amount',String(newAmt));
+                    upd('description',buildMileageDesc(item.mlOrigin,item.mlDestination,r,rt));
+                    // Rebalance any active split allocations to the new amount using existing percentages
+                    if(item.splitMode&&item.allocations){
+                      const rows=item.allocations.map(a=>{const p=parseFloat(a.pct)||0;return{...a,amount:String(Math.round((p/100)*newAmt*100)/100)};});
+                      onUpdate(item.key,'allocations',rows);
+                    }
+                  } else upd('description',buildMileageDesc(item.mlOrigin,item.mlDestination,item.mlMiles,rt));
+                }} style={{accentColor:'#1C2C4A',width:13,height:13,cursor:'pointer'}}/>Round trip
+              </label>
+            </label>
+            <input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.1" placeholder="0.0" value={item.mlMiles||''} onChange={e=>{upd('mlMiles',e.target.value);const mi=parseFloat(e.target.value)||0;upd('amount',String(Math.round(mi*mlRate*100)/100));upd('description',buildMileageDesc(item.mlOrigin,item.mlDestination,e.target.value));}}/>
+          </div>
         </div>
         <div style={{marginTop:10,padding:'10px 14px',background:'#F8F7F3',borderRadius:8,border:'1px solid #E5E3DA',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
           <span style={{fontSize:13,color:'#5A5A6E'}}>{mlMilesN>0?mlMilesN.toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi':'IRS rate: $'+mlRate.toFixed(2)+'/mile ('+CUR_YEAR+')'}</span>
           <span style={{fontSize:16,fontWeight:600,color:'#1A1A2E'}}>{fmt(parseFloat(item.amount)||0)}</span>
         </div>
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
-          <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">Description</label><input className="form-input" type="text" value={item.description} onChange={e=>upd('description',e.target.value)} style={{color:'#7A7A8E',fontSize:12}}/></div>
-        </div>
-      </>)}
+        {/* GL Code + Description are auto-populated for Mileage and hidden from the UI.
+            Description is built by buildMileageDesc() above. GL Code stays blank
+            until the chart of accounts is imported (then map Mileage to its fixed GL code
+            and remove the mileage exemption in the submit-validation block below). */}
+      </>);})()}
 
-      {/* === Property assignment (shared across all types) === */}
-      <div style={{marginTop:10}}>
-        <div className={'split-toggle-row'+(item.splitMode?' active':'')} onClick={()=>upd('splitMode',!item.splitMode)} style={{padding:'7px 10px'}}>
-          <div className={'toggle-switch'+(item.splitMode?' on':'')} style={{width:24,height:14}}><div className="toggle-knob" style={{width:10,height:10,top:2}}/></div>
-          <IcoSplit/><span style={{fontSize:12.5,fontWeight:500,color:item.splitMode?'#1C2C4A':'#5A5A6E'}}>Split across properties</span>
-        </div>
-        {!item.splitMode&&<div className="form-group" style={{marginTop:8}}><label className="form-label">Property *</label><PropertyInput value={item.property} onChange={v=>upd('property',v)} className={'form-input'+(item._err?.property?' err':'')}/></div>}
-        {item.splitMode&&<div style={{marginTop:8}}>{item._err?.split&&<div className="err-msg" style={{marginBottom:4}}>All properties required; total must match line amount.</div>}<AllocEditor total={item.amount} rows={item.allocations} setRows={setAlloc} templates={templates} setTemplates={setTemplates} showToast={showToast}/></div>}
-      </div>
+      {/* === Property assignment (shared by per diem & mileage; standard renders inline above) === */}
+      {type!=='standard'&&<div style={{marginTop:10}}>
+        <label className="form-label">{item.splitMode?'Split allocation *':'Property *'}</label>
+        {!item.splitMode&&(<>
+          <PropertyInput value={item.property} onChange={v=>upd('property',v)} className={'form-input'+(item._err?.property?' err':'')}/>
+          <button type="button" className="add-alloc-btn" style={{marginTop:8}} onClick={()=>{
+            const amt=parseFloat(item.amount)||0;
+            const half=amt?parseFloat((amt/2).toFixed(2)):0;
+            const otherHalf=amt?parseFloat((amt-half).toFixed(2)):0;
+            onUpdate(item.key,'allocations',[
+              {key:uid(),property:item.property||'',amount:amt?String(half):'',pct:amt?'50':''},
+              {key:uid(),property:'',amount:amt?String(otherHalf):'',pct:amt?'50':''}
+            ]);
+            upd('splitMode',true);
+          }}><IcoPlus/> Add Property to Split Expenses</button>
+        </>)}
+        {item.splitMode&&<div>{item._err?.split&&<div className="err-msg" style={{marginBottom:4}}>All properties required; total must match line amount.</div>}<AllocEditor total={item.amount} rows={item.allocations} setRows={setAlloc} templates={templates} setTemplates={setTemplates} showToast={showToast} onExitSplit={(keepProp)=>{upd('property',keepProp||item.property||'');upd('splitMode',false);}}/></div>}
+      </div>}
     </div>
   );
 };
@@ -1322,6 +1480,14 @@ const App=()=>{
   const[role,setRole]=useState(serverRole);
   const isActualAdmin=serverRole==='admin';
   const[view,setView]=useState(serverRole==='admin'?'submit':'my-expenses');
+  const[navDropdownOpen,setNavDropdownOpen]=useState(false);
+  const navDropRef=useRef();
+  useEffect(()=>{
+    if(!navDropdownOpen)return;
+    const onClick=(e)=>{if(navDropRef.current&&!navDropRef.current.contains(e.target))setNavDropdownOpen(false);};
+    document.addEventListener('mousedown',onClick);
+    return()=>document.removeEventListener('mousedown',onClick);
+  },[navDropdownOpen]);
   const[expenses,setExpenses]=useState([]);
   const[reports,setReports]=useState([]);
   const[dataLoading,setDataLoading]=useState(true);
@@ -1426,8 +1592,12 @@ const App=()=>{
       const ie={};const type=item.expenseType||'standard';
       if(type==='standard'){if(!item.date)ie.date=1;if(!item.description.trim())ie.description=1;}
       if(type==='perdiem'){if(!item.pdCity)ie.pdCity=1;if(!item.pdStartDate||!item.pdEndDate)ie.date=1;if(!item.pdGsaData)ie.pdGsa=1;}
-      if(type==='mileage'){if(!item.mlMiles||parseFloat(item.mlMiles)<=0)ie.amount=1;if(!item.date)ie.date=1;if(!item.mlPurpose?.trim())ie.description=1;}
-      if(!item.amount||+item.amount<=0)ie.amount=1;if(!(item.glCode||'').trim())ie.glCode=1;
+      if(type==='mileage'){if(!item.mlMiles||parseFloat(item.mlMiles)<=0)ie.amount=1;if(!item.date)ie.date=1;}
+      if(!item.amount||+item.amount<=0)ie.amount=1;
+      // GL Code is required for Standard only. Per Diem and Mileage are exempt until the
+      // chart of accounts is imported and we hardcode each type's fixed GL code in their
+      // respective autofill block (recalcPerDiem / Business purpose handler).
+      if(type==='standard'&&!(item.glCode||'').trim())ie.glCode=1;
       const tn=parseFloat(item.amount)||0;
       if(!item.splitMode&&!item.property)ie.property=1;
       if(item.splitMode){const alloc=item.allocations.reduce((s,r)=>s+(parseFloat(r.amount)||0),0);if(Math.abs(alloc-tn)>0.01||item.allocations.some(r=>!r.property))ie.split=1;}
@@ -1590,31 +1760,38 @@ const App=()=>{
 
   return(
     <>
-      <aside className="expense-sidebar">
-        <div className="sb-logo"><div className="sb-logo-main">Spend Smart</div><div className="sb-logo-sub">Expense Portal</div></div>
-        <nav className="sb-nav">
-          <div style={{padding:'0 10px 12px'}}><button className={'btn btn-primary'+(view==='submit'?' active':'')} style={{width:'auto',padding:'9px 16px',fontWeight:600,fontSize:13,borderRadius:8,display:'inline-flex',alignItems:'center',gap:6}} onClick={()=>setView('submit')}><IcoPlus/> New Report</button></div>
-          {mainNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{(i.id==='approvals'&&totalPending>0)?<span className="nav-badge">{totalPending}</span>:(i.badge>0?<span className="nav-badge">{i.badge}</span>:null)}</div>)}
-          {adminNavs.length>0&&<><div className="sb-section-label" style={{marginTop:10}}>Admin</div>{adminNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>setView(i.id)}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}</>}
-          {['manager','admin'].includes(role)&&<div className={'nav-item'+(view==='delegation'?' active':'')} onClick={()=>setView('delegation')} style={{marginTop:8,fontSize:12,opacity:0.7}}><IcoUsers/> Out of Office</div>}
-        </nav>
-        <div className="sb-bottom">
-          {isActualAdmin&&<div style={{padding:'0 10px 10px'}}>
-            <div className="sb-role-label">View as</div>
-            <select className="role-select" value={role} onChange={e=>{setRole(e.target.value);setView(e.target.value==='admin'?'submit':'my-expenses');}}>
-              <option value="admin">Finance Admin</option>
-              <option value="manager">Manager</option>
-              <option value="employee">Employee</option>
-            </select>
-            {role!=='admin'&&<div style={{fontSize:10,color:'#C9A96E',marginTop:4,padding:'0 4px'}}>Emulating {role} view</div>}
-          </div>}
-          <div className="sb-user-card">
-            <div className="sb-user-avatar">{user.initials}</div>
-            <div><div className="sb-user-name">{user.name}</div><div className="sb-user-role">{user.role}</div></div>
-          </div>
-        </div>
-      </aside>
       <div className="expense-main">
+        <div className="sb-logo-wrap" ref={navDropRef}>
+          <div className={'sb-logo'+(navDropdownOpen?' open':'')} onClick={()=>setNavDropdownOpen(o=>!o)}>
+            <div className="sb-logo-text"><div className="sb-logo-main">Spend Smart</div><div className="sb-logo-sub">Expense Portal</div></div>
+            <div className="sb-chev"><IcoChevDown/></div>
+          </div>
+          {navDropdownOpen&&<div className="sb-nav-dropdown">
+            <div className="nav-item" onClick={()=>{setView('submit');setNavDropdownOpen(false);}} style={{color:'#1C2C4A',fontWeight:600}}><IcoPlus/>New Report</div>
+            <div style={{height:1,background:'#E8E5DD',margin:'6px 6px'}}/>
+            {mainNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>{setView(i.id);setNavDropdownOpen(false);}}>{i.icon}{i.label}{(i.id==='approvals'&&totalPending>0)?<span className="nav-badge">{totalPending}</span>:(i.badge>0?<span className="nav-badge">{i.badge}</span>:null)}</div>)}
+            {adminNavs.length>0&&<><div className="sb-section-label" style={{marginTop:6}}>Admin</div>{adminNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>{setView(i.id);setNavDropdownOpen(false);}}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}</>}
+            {['manager','admin'].includes(role)&&<div className={'nav-item'+(view==='delegation'?' active':'')} onClick={()=>{setView('delegation');setNavDropdownOpen(false);}} style={{marginTop:6,fontSize:12,opacity:0.8}}><IcoUsers/>Out of Office</div>}
+            {isActualAdmin&&<>
+              <div style={{height:1,background:'#E8E5DD',margin:'8px 6px 6px'}}/>
+              <div style={{padding:'4px 10px 2px'}}>
+                <div className="sb-role-label">View as</div>
+                <select className="role-select" value={role} onChange={e=>{setRole(e.target.value);setView(e.target.value==='admin'?'submit':'my-expenses');}}>
+                  <option value="admin">Finance Admin</option>
+                  <option value="manager">Manager</option>
+                  <option value="employee">Employee</option>
+                </select>
+                {role!=='admin'&&<div style={{fontSize:10,color:'#C9A96E',marginTop:4}}>Emulating {role} view</div>}
+              </div>
+            </>}
+            <div style={{height:1,background:'#E8E5DD',margin:'8px 6px 4px'}}/>
+            <div className="sb-user-card" style={{padding:'8px 10px'}}>
+              <div className="sb-user-avatar">{user.initials}</div>
+              <div><div className="sb-user-name">{user.name}</div><div className="sb-user-role">{user.role}</div></div>
+            </div>
+          </div>}
+        </div>
+        <div className="exp-content-col">
         {dataLoading&&<div style={{color:'#7A7A8E',fontSize:13.5,padding:'40px 0',textAlign:'center'}}>Loading expenses...</div>}
         {!dataLoading&&dupWarn&&(
           <div className="dup-warn" style={{maxWidth:700,marginBottom:16}}>
@@ -1668,6 +1845,7 @@ const App=()=>{
           </div>
         )}
         {toast&&<div className="toast">{toast}</div>}
+        </div>
       </div>
     </>
   );

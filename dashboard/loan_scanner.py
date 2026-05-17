@@ -68,6 +68,7 @@ def scan_and_update_loans():
                         'balance': parsed.get('principal_balance'),
                         'rate': parsed.get('interest_rate'),
                         'maturity': parsed.get('maturity_date'),
+                        'loan_date': parsed.get('loan_date'),
                         'lender': parsed.get('lender'),
                     })
                 results['processed'] += 1
@@ -98,6 +99,7 @@ def scan_and_update_loans():
                             'balance': parsed.get('principal_balance'),
                             'rate': parsed.get('interest_rate'),
                             'maturity': parsed.get('maturity_date'),
+                            'loan_date': parsed.get('loan_date'),
                             'lender': parsed.get('lender'),
                             'loan_type': parsed.get('loan_type'),
                         })
@@ -366,6 +368,7 @@ def _extract_loan_terms_from_schedule(filepath):
             except ValueError:
                 continue
         if eff_dt and mat_dt:
+            terms['loan_date'] = eff_dt.strftime('%m/%d/%Y')
             term = (mat_dt.year - eff_dt.year) * 12 + (mat_dt.month - eff_dt.month)
             if mat_dt.day < eff_dt.day:
                 term -= 1
@@ -425,6 +428,7 @@ def _parse_loan_pdf(filepath, filename):
         'principal_balance': None,
         'interest_rate': None,
         'maturity_date': None,
+        'loan_date': None,
         'lender': None,
         'loan_number': None,
         'monthly_payment': None,
@@ -552,8 +556,15 @@ def _parse_loan_pdf(filepath, filename):
     # Amortization Period: 0 months → full-term I/O
     amort_m = re.search(r'Amortization\s+Period.*?(\d+)\s*months', text, re.IGNORECASE)
     # Calculate term from Effective Date → Scheduled Maturity Date
-    # In Freddie Mac notes, Effective Date and "As of <date>" appear on separate lines
-    eff_m = re.search(r'As\s+of\s+([A-Z][a-z]+ \d{1,2},?\s*\d{4})', text, re.IGNORECASE)
+    # Fannie Mae: "Effective Date: As of <date>"; Freddie Mac: "Effective Date" and
+    # "As of <date>" on separate lines. Anchor on "Effective Date" so we don't grab
+    # an earlier unrelated "as of <date>" reference (e.g. a recital from a prior note).
+    eff_m = re.search(
+        r'Effective\s+Date["\s:]{0,20}(?:As\s+of\s+)?([A-Z][a-z]+ \d{1,2},?\s*\d{4})',
+        text, re.IGNORECASE,
+    )
+    if not eff_m:
+        eff_m = re.search(r'As\s+of\s+([A-Z][a-z]+ \d{1,2},?\s*\d{4})', text, re.IGNORECASE)
     mat_m = re.search(r'Scheduled\s+Maturity\s+Date["\s]*([A-Z][a-z]+ \d{1,2},?\s*\d{4})', text, re.IGNORECASE)
     if eff_m and mat_m:
         try:
@@ -571,6 +582,8 @@ def _parse_loan_pdf(filepath, filename):
                 except ValueError:
                     mat_dt = None
             if eff_dt and mat_dt:
+                if not result['loan_date']:
+                    result['loan_date'] = eff_dt.strftime('%m/%d/%Y')
                 term = (mat_dt.year - eff_dt.year) * 12 + (mat_dt.month - eff_dt.month)
                 # Don't count partial month (e.g. Mar 31 → Apr 1 = 0, not 1)
                 if mat_dt.day < eff_dt.day:
@@ -624,6 +637,8 @@ def _parse_loan_pdf(filepath, filename):
             result['interest_rate'] = terms['rate']
         if terms.get('maturity') and not result['maturity_date']:
             result['maturity_date'] = terms['maturity']
+        if terms.get('loan_date') and not result['loan_date']:
+            result['loan_date'] = terms['loan_date']
         if terms.get('loan_amount') and not result['principal_balance']:
             result['principal_balance'] = terms['loan_amount']
         if terms.get('term_months') and not result['term_months']:
@@ -879,6 +894,8 @@ _COL_KEYWORDS = {
                       'current balance', 'loan balance', 'balance'],
     'rate':          ['fixed coupon', 'coupon', 'interest rate', 'rate'],
     'maturity':      ['contractual maturity date', 'maturity date', 'maturity'],
+    'loan_date':     ['loan date', 'origination date', 'closing date',
+                      'effective date', 'note date', 'funding date'],
     'lender':        ['agency', 'lender', 'servicer'],
     'loan_amount':   ['loan amount', 'original balance', 'orig loan'],
     'fixed_float':   ['fixed / floating', 'fixed/floating', 'type'],
@@ -956,6 +973,7 @@ def _parse_loan_excel(filepath, filename):
         bal_idx = col_map.get('balance', col_map.get('loan_amount'))
         rate_idx = col_map.get('rate')
         mat_idx = col_map.get('maturity')
+        ld_idx = col_map.get('loan_date')
         lender_idx = col_map.get('lender')
         ff_idx = col_map.get('fixed_float')
         fi_idx = col_map.get('floating_index')
@@ -1008,6 +1026,16 @@ def _parse_loan_excel(filepath, filename):
                     else:
                         maturity = str(raw_mat)
 
+            # Get loan date (origination/closing/effective)
+            loan_date = None
+            if ld_idx is not None and ld_idx < len(row):
+                raw_ld = row[ld_idx]
+                if raw_ld is not None:
+                    if hasattr(raw_ld, 'strftime'):
+                        loan_date = raw_ld.strftime('%m/%d/%Y')
+                    else:
+                        loan_date = str(raw_ld).strip() or None
+
             # Get lender
             lender = None
             if lender_idx is not None and lender_idx < len(row):
@@ -1040,6 +1068,7 @@ def _parse_loan_excel(filepath, filename):
                 'principal_balance': balance,
                 'interest_rate': rate,
                 'maturity_date': maturity,
+                'loan_date': loan_date,
                 'lender': lender,
                 'loan_type': loan_type,
                 'loan_number': None,
@@ -1111,7 +1140,17 @@ def _update_portfolio_excel(all_updates):
             continue
         existing = update_map.get(pid)
         if not existing or (u.get('balance') and not existing.get('balance')):
+            # Carry forward any fields the new payload is missing
+            if existing:
+                for k, v in existing.items():
+                    if v and not u.get(k):
+                        u[k] = v
             update_map[pid] = u
+        else:
+            # Fill in missing fields on the kept entry
+            for k, v in u.items():
+                if v and not existing.get(k):
+                    existing[k] = v
 
     try:
         _write_portfolio_sheet(wb, update_map)
@@ -1165,6 +1204,25 @@ def _write_portfolio_sheet(wb, update_map):
     logger.info("Portfolio sheet: %d rows updated", updated)
 
 
+def _coerce_date(val):
+    """Convert string or datetime-like value to a datetime suitable for Excel."""
+    if val is None:
+        return None
+    if hasattr(val, 'strftime'):
+        return val
+    s = str(val).strip()
+    if not s:
+        return None
+    from datetime import datetime
+    for fmt in ('%m/%d/%Y', '%Y-%m-%d', '%m/%d/%y',
+                '%B %d, %Y', '%b %d, %Y', '%B %d %Y', '%b %d %Y'):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return None
+
+
 def _write_loan_list_sheet(wb, update_map):
     """Update the Loan List sheet: balance, rate, maturity, agency."""
     if 'Loan List' not in wb.sheetnames:
@@ -1205,6 +1263,10 @@ def _write_loan_list_sheet(wb, update_map):
                         pass
                 if hasattr(mat, 'strftime'):
                     ws.cell(row=row, column=7, value=mat)  # Col G = Maturity Date
+            if data.get('loan_date') and not ws.cell(row=row, column=3).value:
+                ld = _coerce_date(data['loan_date'])
+                if ld is not None:
+                    ws.cell(row=row, column=3, value=ld)  # Col C = Loan Date
             if data.get('lender'):
                 ws.cell(row=row, column=4, value=data['lender'])  # Col D = Agency
             updated += 1
@@ -1213,6 +1275,10 @@ def _write_loan_list_sheet(wb, update_map):
             new_row = ws.max_row + 1
             ws.cell(row=new_row, column=1, value=pid)
             ws.cell(row=new_row, column=2, value=data.get('prop_name', ''))
+            if data.get('loan_date'):
+                ld = _coerce_date(data['loan_date'])
+                if ld is not None:
+                    ws.cell(row=new_row, column=3, value=ld)  # Col C = Loan Date
             if data.get('lender'):
                 ws.cell(row=new_row, column=4, value=data['lender'])
             if data.get('balance'):
