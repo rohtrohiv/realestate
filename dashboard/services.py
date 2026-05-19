@@ -425,6 +425,16 @@ class DashboardService:
                 cache.set(cache_key, data, timeout=timeout)
             except Exception:
                 import traceback; traceback.print_exc()
+            finally:
+                # Close the thread's DB connection on exit (per Muhammad's
+                # idle-connection report 2026-05-19). Background threads
+                # get their own connection from Django's pool; without an
+                # explicit close it sits idle until the worker restarts.
+                try:
+                    from django.db import connections as _conns
+                    _conns.close_all()
+                except Exception:
+                    pass
         threading.Thread(target=_job, daemon=True).start()
 
 

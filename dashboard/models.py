@@ -1938,6 +1938,12 @@ class SiteVisitUnmatched(models.Model):
     start_dt = models.DateTimeField(null=True, blank=True)
     end_dt = models.DateTimeField(null=True, blank=True)
     last_seen_at = models.DateTimeField(auto_now=True)
+    # Admin-marked "not a real site visit" (e.g. Pack 2 Interviews, DD Support).
+    # Kept in the table so the sync's upsert is a no-op next time it sees the
+    # same outlook_event_id — prevents the row from coming back after delete.
+    ignored = models.BooleanField(default=False)
+    ignored_at = models.DateTimeField(null=True, blank=True)
+    ignored_by = models.CharField(max_length=255, blank=True, default='')
 
     class Meta:
         db_table = '"web_ai"."site_visit_unmatched"'

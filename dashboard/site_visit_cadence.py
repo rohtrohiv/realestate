@@ -92,9 +92,13 @@ def _find_email_by_full_name(full_name: str) -> Optional[str]:
     """Resolve a person name to an email address.
 
     Lookup order:
-      1. OllyEmployee Active record (canonical, has correct casing).
-      2. OllyEmployee any-status record (e.g., on leave but still working).
-      3. Derived `firstname.lastname@olympusproperty.com` — Olympus's universal
+      1. OllyEmployee Active record exact match (canonical, correct casing).
+      2. OllyEmployee Active record where first_name STARTS WITH the SOT
+         first_name (handles SOT short-form like "Sam Mendoza" → "Samantha
+         Mendoza"). Only used when exactly one Active match exists, so we
+         can't accidentally pick a different Sam* / Mike* / etc.
+      3. OllyEmployee any-status record (exact match).
+      4. Derived `firstname.lastname@olympusproperty.com` — Olympus's universal
          email convention. Used when OllyEmployee doesn't have the row at all
          (real-world data gap: Nicole Harris, Kathy Ball, Aiza Kelley, etc.
          are RMs in SOT but missing from the HR import).
@@ -109,12 +113,31 @@ def _find_email_by_full_name(full_name: str) -> Optional[str]:
         return None
     first, last = parts[0], parts[-1]
 
-    qs = OllyEmployee.objects.filter(first_name__iexact=first, last_name__iexact=last)
-    e = qs.filter(employment_status__iexact='Active').first() or qs.first()
+    # 1) Exact-name Active match
+    qs_exact = OllyEmployee.objects.filter(first_name__iexact=first, last_name__iexact=last)
+    e = qs_exact.filter(employment_status__iexact='Active').first()
     if e and e.email and e.email.strip():
         return e.email.strip().lower()
 
-    # Fallback: derive from name using company convention
+    # 2) Short-form fallback: SOT has "Sam", HR has "Samantha". Only use if
+    #    exactly one Active record matches the prefix + last name (so a SOT
+    #    "Mike Smith" doesn't accidentally pick "Michael" when there are also
+    #    "Michelle Smith" or "Mikael Smith" rows).
+    qs_prefix = OllyEmployee.objects.filter(
+        first_name__istartswith=first, last_name__iexact=last,
+        employment_status__iexact='Active',
+    )
+    if qs_prefix.count() == 1:
+        e = qs_prefix.first()
+        if e and e.email and e.email.strip():
+            return e.email.strip().lower()
+
+    # 3) Exact match against any status (on leave, etc.)
+    e = qs_exact.first()
+    if e and e.email and e.email.strip():
+        return e.email.strip().lower()
+
+    # 4) Fallback: derive from name using company convention
     safe_first = first.strip().lower().replace(' ', '').replace("'", '')
     safe_last = last.strip().lower().replace(' ', '').replace("'", '')
     if safe_first and safe_last:
@@ -469,6 +492,340 @@ def _aggregate_status(per_month: dict[str, str]) -> str:
     return 'green'
 
 
+# Per Theresa 2026-05-11: cadence color evaluation starts Q2 2026 — visits
+# before this don't count toward the current-period check, and people aren't
+# penalized for the absence of visits in Q1 2026. Independent of last/next
+# visit DISPLAY, which always shows whatever's on the calendar.
+CADENCE_EVAL_FLOOR_2026 = date(2026, 4, 1)
+
+
+def _count_visits_in_window_simple(property_code: int, email: str,
+                                     win_start: date, win_end: date) -> int:
+    """Count visits in [win_start, win_end] (inclusive). Ignores past/future
+    distinction — all visits in window count."""
+    if not email or win_start > win_end:
+        return 0
+    with connection.cursor() as c:
+        c.execute(
+            """
+            SELECT COUNT(*)
+              FROM web_ai.site_visit_day d
+              JOIN web_ai.site_visit v ON v.id = d.visit_id
+             WHERE d.property_code = %s
+               AND lower(d.regional_manager_email) = %s
+               AND d.visit_date_only >= %s
+               AND d.visit_date_only <= %s
+               AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+            """,
+            [property_code, email.lower(), win_start, win_end],
+        )
+        return int(c.fetchone()[0] or 0)
+
+
+def _current_bucket_for_rule(rule: dict, on_date: date, floor: date) -> dict:
+    """Pick the natural evaluation bucket for a cadence rule.
+
+    Buckets match how people actually think about each rule:
+      - period_days <= 14 (weekly / bi-weekly): rolling N-day window ending today
+      - period_days <= 30 (monthly): current calendar month
+      - period_days <= 91 (quarterly): current calendar quarter
+      - period_days > 91 and count >= 4 (e.g. 4x/yr): current calendar quarter
+      - period_days > 91 and count <= 3 (e.g. annual): current calendar year
+
+    The expected count for the bucket is the rule's count divided into the
+    bucket. So SVP red (4x/year) in Q2 → expected=1 per quarter, not 4 per month.
+
+    All buckets are clamped at `floor` on the left side so Q1 2026 doesn't count
+    against anyone.
+
+    Returns: {
+      'start': date,      # inclusive
+      'end':   date,      # inclusive (end of bucket, often in the future)
+      'expected': int,    # visits needed within [start, end]
+      'label': str,       # e.g. 'Q2 2026' or 'May 2026' or 'last 14 days'
+      'window_days': int, # nominal length of the bucket BEFORE flooring
+    }
+    """
+    pd = rule['period_days']
+    ec = rule['expected_count'] or 0
+
+    def _q_start_end(d: date) -> tuple[date, date, int]:
+        q = (d.month - 1) // 3  # 0..3
+        start = date(d.year, q * 3 + 1, 1)
+        end_month = q * 3 + 3
+        if end_month == 12:
+            end = date(d.year, 12, 31)
+        else:
+            end = date(d.year, end_month + 1, 1) - timedelta(days=1)
+        return start, end, q + 1
+
+    if pd <= 14:
+        # Rolling window of period_days ending today
+        nominal_start = on_date - timedelta(days=pd - 1)
+        start = max(nominal_start, floor)
+        return {
+            'start': start, 'end': on_date, 'expected': max(1, ec),
+            'label': 'this week' if pd <= 7 else f'last {pd} days',
+            'window_days': pd,
+        }
+
+    if pd <= 30:
+        # Current calendar month
+        start = date(on_date.year, on_date.month, 1)
+        if on_date.month == 12:
+            end = date(on_date.year, 12, 31)
+        else:
+            end = date(on_date.year, on_date.month + 1, 1) - timedelta(days=1)
+        start = max(start, floor)
+        return {
+            'start': start, 'end': end, 'expected': max(1, ec),
+            'label': on_date.strftime('%B %Y'),
+            'window_days': (end - date(on_date.year, on_date.month, 1)).days + 1,
+        }
+
+    if pd <= 91:
+        # Current calendar quarter
+        q_start, q_end, q_num = _q_start_end(on_date)
+        start = max(q_start, floor)
+        return {
+            'start': start, 'end': q_end, 'expected': max(1, ec),
+            'label': f'Q{q_num} {on_date.year}',
+            'window_days': (q_end - q_start).days + 1,
+        }
+
+    # period_days > 91 (annual-ish)
+    if ec >= 4:
+        # 4x/yr or more → quarterly bucket; expected = ec / 4 rounded up
+        q_start, q_end, q_num = _q_start_end(on_date)
+        start = max(q_start, floor)
+        per_q = max(1, round(ec / 4))
+        return {
+            'start': start, 'end': q_end, 'expected': per_q,
+            'label': f'Q{q_num} {on_date.year}',
+            'window_days': (q_end - q_start).days + 1,
+        }
+
+    # 1-3x/yr → year-to-date (or floor onward)
+    yr_start = date(on_date.year, 1, 1)
+    yr_end = date(on_date.year, 12, 31)
+    start = max(yr_start, floor)
+    return {
+        'start': start, 'end': yr_end, 'expected': max(1, ec),
+        'label': str(on_date.year),
+        'window_days': (yr_end - yr_start).days + 1,
+    }
+
+
+def _bucket_status(actual: int, scheduled: int, expected: int,
+                    bucket_end: date, today: date,
+                    bucket_start: date) -> str:
+    """Status for a single bucket using actual+scheduled (counts future visits
+    on the calendar).
+
+    green  = combined >= expected
+    yellow = combined > 0 but < expected (partial credit)
+    red    = combined == 0 AND we're past the midpoint of the bucket
+    yellow = combined == 0 AND still early in the bucket
+    """
+    combined = (actual or 0) + (scheduled or 0)
+    if combined >= expected:
+        return 'green'
+    if combined > 0:
+        return 'yellow'
+    # No visits at all — yellow if early in bucket, red if past midpoint or ended
+    if today >= bucket_end:
+        return 'red'
+    total_days = max(1, (bucket_end - bucket_start).days + 1)
+    elapsed = max(0, (today - bucket_start).days + 1)
+    return 'red' if elapsed * 2 >= total_days else 'yellow'
+
+
+def _current_dot_status(property_code: int, email: str, role: str, on_date: date,
+                         floor: date) -> str:
+    """Single-dot cadence status using the natural bucket for the rule."""
+    status_word = 'red' if is_red_property(property_code, on_date) else 'standard'
+    rule = get_count_rule(role, status_word)
+    if not rule:
+        return None
+    bucket = _current_bucket_for_rule(rule, on_date, floor)
+    if bucket['start'] > bucket['end']:
+        # Floor still in the future — system hasn't started evaluating yet.
+        return 'green'
+    # Count past + scheduled-future visits within the FULL bucket
+    actual, scheduled, _last = _count_visits_in_window(
+        property_code, email, bucket['start'], bucket['end'],
+    )
+    return _bucket_status(
+        actual, scheduled, bucket['expected'],
+        bucket['end'], on_date, bucket['start'],
+    )
+
+
+def compute_property_current_status(property_code: int,
+                                     on_date: Optional[date] = None,
+                                     floor: Optional[date] = None) -> dict:
+    """Single-dot status per role for the matrix's no-date current view.
+
+    Cadence window is rolling (last period_days from on_date), floored at
+    `floor` (default CADENCE_EVAL_FLOOR_2026). Returns:
+      {
+        'red_now': bool,
+        'rm':  {'name', 'email', 'status', 'last_visit', 'next_visit'},
+        'rvp': {...},
+        'svp': {...},
+      }
+    last_visit + next_visit are NOT floored — they show whatever is on the
+    calendar (lifetime past / future). Only `status` uses the floor.
+    """
+    if on_date is None:
+        on_date = date.today()
+    if floor is None:
+        floor = CADENCE_EVAL_FLOOR_2026
+
+    rm_name, rvp_name, svp_name = _lookup_rm_rvp_svp(property_code)
+    rm_email = _find_email_by_full_name(rm_name) if rm_name else None
+    rvp_email = _find_email_by_full_name(rvp_name) if rvp_name else None
+    svp_email = _find_email_by_full_name(svp_name) if svp_name else None
+
+    def _ln_iso(email: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+        if not email:
+            return (None, None)
+        last, nxt = _last_and_next_visit_by_person_to_property(
+            property_code, email, on_date,
+        )
+        return (last.isoformat() if last else None,
+                nxt.isoformat() if nxt else None)
+
+    def _status_for(role: str, email: Optional[str]) -> Optional[str]:
+        if not email:
+            return None
+        return _current_dot_status(property_code, email, role, on_date, floor)
+
+    rm_last, rm_next = _ln_iso(rm_email)
+    rvp_last, rvp_next = _ln_iso(rvp_email)
+    svp_last, svp_next = _ln_iso(svp_email)
+
+    return {
+        'red_now': is_red_property(property_code, on_date),
+        'rm':  {'name': rm_name,  'email': rm_email,
+                'status': _status_for('RM', rm_email),
+                'last_visit': rm_last,  'next_visit': rm_next},
+        'rvp': {'name': rvp_name, 'email': rvp_email,
+                'status': _status_for('RVP', rvp_email),
+                'last_visit': rvp_last, 'next_visit': rvp_next},
+        'svp': {'name': svp_name, 'email': svp_email,
+                'status': _status_for('SVP', svp_email),
+                'last_visit': svp_last, 'next_visit': svp_next},
+    }
+
+
+def _count_any_visits_in_window(property_code: int,
+                                 win_start: date, win_end: date,
+                                 ) -> tuple[int, int]:
+    """Counts visits to a property in [win_start, win_end] by ANY mailbox.
+
+    Used for property-level "did anyone visit this place" status — independent
+    of who is currently the RM/RVP/SVP. (A property is still being looked
+    after even if the visitor isn't the current role-holder.)
+
+    Returns (actual_to_date, scheduled_future).
+    """
+    today = date.today()
+    with connection.cursor() as c:
+        c.execute(
+            """
+            SELECT
+              COUNT(*) FILTER (WHERE d.visit_date_only <= %s) AS actual,
+              COUNT(*) FILTER (WHERE d.visit_date_only >  %s) AS scheduled
+              FROM web_ai.site_visit_day d
+              JOIN web_ai.site_visit v ON v.id = d.visit_id
+             WHERE d.property_code = %s
+               AND d.visit_date_only >= %s
+               AND d.visit_date_only <= %s
+               AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+            """,
+            [today, today, property_code, win_start, win_end],
+        )
+        actual, scheduled = c.fetchone()
+    return int(actual or 0), int(scheduled or 0)
+
+
+def compute_property_overall_status(property_code: int,
+                                     on_date: Optional[date] = None,
+                                     floor: Optional[date] = None,
+                                     ) -> Optional[str]:
+    """Single-dot status for a property regardless of who visited.
+
+    Combines the RM, RVP, and SVP cadence rules (red or standard based on
+    Red List), and asks: did the property get visited by ANYONE at the rate
+    each role expects, since the cadence floor?
+
+    Aggregation = worst-of-three (red > yellow > green). A role with no rule
+    on file is skipped.
+
+    Returns 'green' | 'yellow' | 'red', or None if no cadence rules apply.
+    """
+    if on_date is None:
+        on_date = date.today()
+    if floor is None:
+        floor = CADENCE_EVAL_FLOOR_2026
+    status_word = 'red' if is_red_property(property_code, on_date) else 'standard'
+
+    role_statuses: list[str] = []
+    for role in ('RM', 'RVP', 'SVP'):
+        rule = get_count_rule(role, status_word)
+        if not rule:
+            continue
+        bucket = _current_bucket_for_rule(rule, on_date, floor)
+        if bucket['start'] > bucket['end']:
+            role_statuses.append('green')
+            continue
+        actual, scheduled = _count_any_visits_in_window(
+            property_code, bucket['start'], bucket['end'],
+        )
+        role_statuses.append(_bucket_status(
+            actual, scheduled, bucket['expected'],
+            bucket['end'], on_date, bucket['start'],
+        ))
+
+    if not role_statuses:
+        return None
+    if 'red' in role_statuses:
+        return 'red'
+    if 'yellow' in role_statuses:
+        return 'yellow'
+    return 'green'
+
+
+def _last_and_next_visit_by_person_to_property(
+    property_code: int, email: str, on_date: date,
+) -> tuple[Optional[date], Optional[date]]:
+    """Returns (last_completed_visit, next_scheduled_visit) for this person at
+    this property. Both are MAX/MIN of visit_date_only on either side of
+    on_date — past+today counts as 'last visited', strictly future counts as
+    'next scheduled'. Either or both can be None."""
+    if not email:
+        return (None, None)
+    with connection.cursor() as c:
+        c.execute(
+            """
+            SELECT
+              MAX(d.visit_date_only) FILTER (WHERE d.visit_date_only <= %s)  AS last_done,
+              MIN(d.visit_date_only) FILTER (WHERE d.visit_date_only >  %s)  AS next_sched
+              FROM web_ai.site_visit_day d
+              JOIN web_ai.site_visit v ON v.id = d.visit_id
+             WHERE d.property_code = %s
+               AND lower(d.regional_manager_email) = %s
+               AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+            """,
+            [on_date, on_date, property_code, email.lower()],
+        )
+        row = c.fetchone()
+    if not row:
+        return (None, None)
+    return (row[0], row[1])
+
+
 def compute_property_matrix_window(property_code: int,
                                     months: list[tuple[int, int]],
                                     on_date: Optional[date] = None) -> dict:
@@ -483,10 +840,15 @@ def compute_property_matrix_window(property_code: int,
         'red_now': bool,
         'rm':  {'name': str|None, 'email': str|None,
                 'aggregate': 'green'|'yellow'|'red'|None,
-                'by_month': {'2026-05': 'green', '2026-06': 'red'}},
+                'by_month': {'2026-05': 'green', '2026-06': 'red'},
+                'last_visit': 'YYYY-MM-DD'|None,    # last completed visit
+                'next_visit': 'YYYY-MM-DD'|None},   # next scheduled (future) visit
         'rvp': {...same shape...},
         'svp': {...same shape...},
       }
+    last_visit + next_visit are this person's most recent past visit and
+    next scheduled future visit at this property — shown inline next to the
+    name in the matrix.
     None values mean "no person assigned" or "no rule" — UI renders as grey '—'.
     """
     if on_date is None:
@@ -499,11 +861,27 @@ def compute_property_matrix_window(property_code: int,
     rvp_email = _find_email_by_full_name(rvp_name) if rvp_name else None
     svp_email = _find_email_by_full_name(svp_name) if svp_name else None
 
+    def _ln_iso(email: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+        if not email:
+            return (None, None)
+        last, nxt = _last_and_next_visit_by_person_to_property(
+            property_code, email, on_date,
+        )
+        return (last.isoformat() if last else None,
+                nxt.isoformat() if nxt else None)
+
+    rm_last, rm_next = _ln_iso(rm_email)
+    rvp_last, rvp_next = _ln_iso(rvp_email)
+    svp_last, svp_next = _ln_iso(svp_email)
+
     out = {
         'red_now': is_red_property(property_code, on_date),
-        'rm':  {'name': rm_name,  'email': rm_email,  'aggregate': None, 'by_month': {}},
-        'rvp': {'name': rvp_name, 'email': rvp_email, 'aggregate': None, 'by_month': {}},
-        'svp': {'name': svp_name, 'email': svp_email, 'aggregate': None, 'by_month': {}},
+        'rm':  {'name': rm_name,  'email': rm_email,  'aggregate': None,
+                'by_month': {}, 'last_visit': rm_last,  'next_visit': rm_next},
+        'rvp': {'name': rvp_name, 'email': rvp_email, 'aggregate': None,
+                'by_month': {}, 'last_visit': rvp_last, 'next_visit': rvp_next},
+        'svp': {'name': svp_name, 'email': svp_email, 'aggregate': None,
+                'by_month': {}, 'last_visit': svp_last, 'next_visit': svp_next},
     }
 
     today = on_date
@@ -573,7 +951,7 @@ def compute_property_gaps(property_code: int, role: str,
         person_name = 'Lisa Clark'
         person_email = get_president_email()
 
-    status_word_red = 'red' if is_red_property(property_code, win_end) else 'standard'
+    status_word_red = 'red' if is_red_property(property_code, today) else 'standard'
     rule = get_count_rule(role, status_word_red)
     if not rule:
         return {
@@ -588,14 +966,19 @@ def compute_property_gaps(property_code: int, role: str,
             'month_label': month_label,
         }
 
-    # Use the same window-resolution as the matrix dot — pro-rate for tight
-    # cadences (bi-weekly = 2/month), rolling window for loose (quarterly/annual).
-    eff_win_start, eff_win_end, expected = _resolve_window_for_rule(year, month, rule)
+    # Use the SAME natural bucket as the matrix dot (per-rule: rolling N-day,
+    # current month, current quarter, or current year). Q1 2026 is excluded by
+    # the floor — people aren't penalized for visits that pre-date the system.
+    bucket = _current_bucket_for_rule(rule, today, CADENCE_EVAL_FLOOR_2026)
+    eff_win_start = bucket['start']
+    eff_win_end = bucket['end']
+    expected = bucket['expected']
+    bucket_label = bucket['label']
 
     actual = scheduled = 0
     last_visit = None
     visit_dates: list[str] = []
-    if person_email:
+    if person_email and eff_win_start <= eff_win_end:
         actual, scheduled, last_visit = _count_visits_in_window(
             property_code, person_email, eff_win_start, eff_win_end
         )
@@ -618,22 +1001,28 @@ def compute_property_gaps(property_code: int, role: str,
 
     combined = actual + scheduled
     missing = max(0, expected - combined)
-    status_color = _month_dot_status(actual, scheduled, expected, eff_win_end, today)
+    status_color = _bucket_status(
+        actual, scheduled, expected, eff_win_end, today, eff_win_start,
+    )
     status_word = {'green': 'ON TRACK', 'yellow': 'DRIFTING', 'red': 'BEHIND'}.get(status_color, '—')
 
     days_ago = None
     if last_visit:
         days_ago = (today - last_visit).days
 
-    # Generate human-readable missing-slot bullets (uses the effective window)
-    missing_slots = _missing_slots(rule, visit_dates, eff_win_start, eff_win_end, today)
+    # Generate human-readable missing-slot bullets (uses the bucket window)
+    missing_slots = _missing_slots(
+        rule, visit_dates, eff_win_start, eff_win_end, today,
+        bucket_expected=expected, bucket_label=bucket_label,
+    )
 
     return {
         'person': {'name': person_name, 'email': person_email, 'role': role},
         'rule': {
             'expectation': rule['expectation'],
-            'expected_count': expected,        # pro-rated for the displayed month
+            'expected_count': expected,        # for the bucket (e.g. 1 per quarter)
             'period_days': rule['period_days'],
+            'bucket_label': bucket_label,      # e.g. 'Q2 2026'
         },
         'counts': {'actual': actual, 'scheduled': scheduled, 'missing': missing},
         'last_visit': last_visit.isoformat() if last_visit else None,
@@ -642,17 +1031,23 @@ def compute_property_gaps(property_code: int, role: str,
         'status_word': status_word,
         'status_color': status_color,
         'visit_dates': visit_dates,
-        'month_label': month_label,
+        'month_label': bucket_label,            # backwards-compat field for the UI
     }
 
 
 def _missing_slots(rule: dict, visit_dates: list[str],
-                    win_start: date, win_end: date, today: date) -> list[str]:
+                    win_start: date, win_end: date, today: date,
+                    *, bucket_expected: Optional[int] = None,
+                    bucket_label: Optional[str] = None) -> list[str]:
     """Human-readable bullets describing where in the period there are gaps.
-    For RM bi-weekly (period_days=14), checks each 14-day slot in the month.
+    For RM weekly/bi-weekly (period_days<=14), checks each slot in the window.
     For monthly/quarterly/annual rules, returns at most one summary bullet.
+
+    bucket_expected overrides rule.expected_count — use the per-bucket count
+    (e.g. SVP red is 4/year but pro-rated to 1 per quarter).
+    bucket_label is e.g. 'Q2 2026' — used in the summary bullet.
     """
-    expected = rule['expected_count']
+    expected = bucket_expected if bucket_expected is not None else rule['expected_count']
     period_days = rule['period_days']
     actual = sum(1 for d in visit_dates if d <= today.isoformat())
     scheduled = sum(1 for d in visit_dates if d > today.isoformat())
@@ -669,22 +1064,21 @@ def _missing_slots(rule: dict, visit_dates: list[str],
         else:
             bullets.append(f"Next scheduled: {md(last_dt)}")
     else:
-        bullets.append(f"No visits in {win_start:%B}")
+        bullets.append(f"No visits in {bucket_label or win_start.strftime('%B')}")
 
     if period_days <= 14:
-        # For bi-weekly + weekly, walk through 14-day slots
         slot = win_start
         while slot <= win_end:
             slot_end = min(slot + timedelta(days=period_days - 1), win_end)
             in_slot = [d for d in visit_dates if slot.isoformat() <= d <= slot_end.isoformat()]
-            if not in_slot:
+            if not in_slot and slot <= today:
                 bullets.append(f"No visits {md(slot)}-{md(slot_end)}")
             slot = slot_end + timedelta(days=1)
     else:
-        # Annual / quarterly — single summary
-        if actual + scheduled < expected:
+        remaining = expected - actual - scheduled
+        if remaining > 0:
             bullets.append(
-                f"{expected - actual - scheduled} visit(s) still needed before {md(win_end)}"
+                f"{remaining} visit(s) still needed in {bucket_label or 'this period'} (by {md(win_end)})"
             )
 
-    return bullets[:6]  # cap at 6 bullets to keep modal readable
+    return bullets[:6]

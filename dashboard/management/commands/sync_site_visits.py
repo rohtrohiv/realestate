@@ -33,6 +33,27 @@ from dashboard.site_visit_cadence import (
 )
 from dashboard.site_visit_matcher import is_weekly_plan_subject, parse_weekly_plan
 
+
+_TABLE_TAG_RE = re.compile(r'<table\b', re.IGNORECASE)
+_DAY_NAME_RE = re.compile(
+    r'\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b',
+    re.IGNORECASE,
+)
+
+
+def _body_has_weekly_plan_table(body_html: str) -> bool:
+    """Does the body contain an HTML table that includes day-of-week names?
+    Used to disambiguate "all rows were Admin Day / PTO / etc." (legit no-visit
+    week — synthetic rows should be GC'd) from "body had no table at all"
+    (image screenshot, plain text, etc. — log bare event for triage).
+
+    Lenient on purpose: RMs paste tables from Word/Outlook that nest day names
+    inside <div><span> blocks, so we can't require the day name directly after
+    the <td> tag. Just need any <table> tag + a day-of-week token anywhere."""
+    if not body_html:
+        return False
+    return bool(_TABLE_TAG_RE.search(body_html)) and bool(_DAY_NAME_RE.search(body_html))
+
 logger = logging.getLogger(__name__)
 
 
@@ -75,7 +96,10 @@ class Command(BaseCommand):
         """RM + RVP + SVP emails to scan.
         EXCLUDED per Theresa 2026-05-07:
           - President (Lisa Clark) mailbox — do not read calendar at this time
-          - Business Manager mailboxes — do not pull BM calendars
+          - Business-Manager-ONLY mailboxes — do not pull BM calendars.
+            (If a person is BOTH a BM and an RM/RVP/SVP — e.g. Crystal Brown
+            who manages 4 properties as RM but is also BM at one site — they
+            STAY in the roster.)
         Reads the now-separate "Regional VP" and "Senior VP" columns.
         """
         out: set[str] = set()
@@ -92,17 +116,15 @@ class Command(BaseCommand):
                     em = _find_email_by_full_name(nm) if nm else None
                     if em:
                         out.add(em)
-        # Defensive: drop President + BM emails that might have leaked via overlap
+        # Defensive: drop President mailbox if it leaked in via overlap.
         pres = get_president_email()
         if pres:
             out.discard(pres)
-        with connection.cursor() as c:
-            c.execute(
-                """SELECT DISTINCT lower(bm_email_address) FROM web_ai.vw_property_source_of_truth
-                   WHERE is_current_flag = 'Y' AND bm_email_address IS NOT NULL"""
-            )
-            bm_emails = {r[0] for r in c.fetchall() if r[0]}
-        out -= bm_emails
+        # NOTE: previously this subtracted ALL bm_email_address values, but that
+        # incorrectly dropped people who hold dual roles (RM-and-BM). The intent
+        # was "skip pure-BM mailboxes", which is already enforced because pure
+        # BMs aren't in `out` to begin with — we only added RM/RVP/SVP names.
+        # So no further subtraction is needed.
         return out
 
     # ── Per-mailbox sync ────────────────────────────────────────────────────
@@ -239,10 +261,24 @@ class Command(BaseCommand):
         matched, unmatched_rows = parse_weekly_plan(subject, body_html, week_start)
 
         if not matched and not unmatched_rows:
-            # No table rows could be parsed — log to unmatched once for triage
+            # 0 matched + 0 unmatched can mean two very different things:
+            #  (a) Parser found a real table but every row was an Admin Day or
+            #      otherwise skipped — that's a legitimate "no visits this week",
+            #      not a parse failure. Don't log; just clear any stale entry.
+            #  (b) Parser found no table at all (e.g. body is an embedded image
+            #      screenshot, or the subject says "Weekly Site Visit Plan" but
+            #      the body has no day-name rows). Log to unmatched for triage.
+            has_parseable_table = _body_has_weekly_plan_table(body_html)
             if not dry:
-                self._upsert_unmatched(event_id, mailbox_email, subject, start_dt, end_dt)
-            return 'unmatched', []
+                if has_parseable_table:
+                    # All rows were Admin Day / PTO / Leadership — legit no-visit
+                    # week. Clear both the bare event AND any stale synthetic
+                    # rows from older sync runs that flagged PTO etc. as unmatched.
+                    self._clear_unmatched(event_id)
+                    self._gc_stale_unmatched(event_id, [])
+                else:
+                    self._upsert_unmatched(event_id, mailbox_email, subject, start_dt, end_dt)
+            return ('matched' if has_parseable_table else 'unmatched'), []
 
         if dry:
             return ('matched' if matched else 'unmatched'), []
@@ -268,9 +304,17 @@ class Command(BaseCommand):
                                    row['property_code'], vdate, vend, True)
 
             # Log unmatched table rows individually so admin can resolve via aliases.
-            # Use synth IDs so multiple unmatched rows from one event don't collide.
+            # Synth IDs include a per-day index so multi-property unmatched cells
+            # (e.g. '362/703' where neither resolves) get distinct rows.
+            day_seen: dict[int, int] = {}
+            current_unm_ids: list[str] = []
             for u in unmatched_rows:
-                synth_unm_id = f"{event_id}::wd{u['visit_date'].weekday()}::unmatched"
+                d_idx = u['visit_date'].weekday()
+                slot = day_seen.get(d_idx, 0)
+                day_seen[d_idx] = slot + 1
+                suffix = '' if slot == 0 else f'::{slot}'
+                synth_unm_id = f"{event_id}::wd{d_idx}::unmatched{suffix}"
+                current_unm_ids.append(synth_unm_id)
                 vdate = datetime.combine(u['visit_date'], datetime.min.time(),
                                           tzinfo=timezone.utc)
                 self._upsert_unmatched(
@@ -282,6 +326,15 @@ class Command(BaseCommand):
             # Clear the bare event_id from unmatched in case it was logged before
             # we knew how to parse the body.
             self._clear_unmatched(event_id)
+
+            # ── Stale-row GC ─────────────────────────────────────────────────
+            # Delete any pre-existing synthetic unmatched rows for THIS event
+            # that weren't re-created in this run. This cleans up old rows that
+            # the previous (less-smart) parser logged but the current parser
+            # correctly skips (PTO, Leadership, multi-property cells resolved
+            # by the splitter, etc.). Admin-marked `ignored=TRUE` rows are
+            # preserved so a manual decision isn't reverted.
+            self._gc_stale_unmatched(event_id, current_unm_ids)
 
         return ('matched' if matched else 'unmatched'), synth_ids
 
@@ -389,12 +442,17 @@ class Command(BaseCommand):
                 d = d + timedelta(days=1)
 
     def _upsert_unmatched(self, event_id, email, subject, start_dt, end_dt):
+        # Include `ignored=FALSE` explicitly on INSERT. The column is NOT NULL
+        # and Django's model-level default doesn't translate to a DB DEFAULT,
+        # so a bare INSERT without it raises a constraint error.
+        # ON CONFLICT preserves the existing `ignored` flag — admins who marked
+        # a row as ignored keep it hidden after the next sync.
         with connection.cursor() as c:
             c.execute(
                 """
                 INSERT INTO web_ai.site_visit_unmatched
-                  (outlook_event_id, regional_manager_email, raw_subject, start_dt, end_dt, last_seen_at)
-                VALUES (%s, %s, %s, %s, %s, NOW())
+                  (outlook_event_id, regional_manager_email, raw_subject, start_dt, end_dt, last_seen_at, ignored)
+                VALUES (%s, %s, %s, %s, %s, NOW(), FALSE)
                 ON CONFLICT (outlook_event_id) DO UPDATE SET
                   raw_subject = EXCLUDED.raw_subject,
                   start_dt = EXCLUDED.start_dt,
@@ -407,6 +465,32 @@ class Command(BaseCommand):
     def _clear_unmatched(self, event_id):
         with connection.cursor() as c:
             c.execute("DELETE FROM web_ai.site_visit_unmatched WHERE outlook_event_id = %s", [event_id])
+
+    def _gc_stale_unmatched(self, event_id: str, keep_ids: list[str]):
+        """Delete synthetic unmatched rows for `event_id` that the current parse
+        didn't produce (e.g. PTO/Leadership/multi-property rows that earlier
+        sync runs logged but the smarter parser now correctly skips/resolves).
+
+        Preserves rows where ignored=TRUE so admin-marked decisions aren't
+        reverted. Only touches rows for THIS event (prefix match on synth ID)."""
+        prefix = f"{event_id}::"
+        with connection.cursor() as c:
+            if keep_ids:
+                ph = ','.join(['%s'] * len(keep_ids))
+                c.execute(
+                    f"""DELETE FROM web_ai.site_visit_unmatched
+                         WHERE outlook_event_id LIKE %s
+                           AND outlook_event_id NOT IN ({ph})
+                           AND ignored = FALSE""",
+                    [prefix + '%', *keep_ids],
+                )
+            else:
+                c.execute(
+                    """DELETE FROM web_ai.site_visit_unmatched
+                        WHERE outlook_event_id LIKE %s
+                          AND ignored = FALSE""",
+                    [prefix + '%'],
+                )
 
     def _tombstone_unseen(self, email: str, seen_ids: set[str],
                           win_start: datetime, win_end: datetime) -> int:
