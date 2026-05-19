@@ -52184,10 +52184,16 @@ def concessions_dashboard(request):
 	leaseup_share_pct = (leaseup_rem / float(lu[2]) * 100.0) if lu[2] else 0.0
 
 	# ── Unit-level drill-down (resident + employee together, with type tag) ──
+	# lease_end_date is derived: source report stores lease_start_date + lease_term
+	# (months), not an explicit end date.
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT property_name, bldg_unit, floorplan, resident_name,
-			       lease_start_date, conc_end_date,
+			       lease_start_date,
+			       CASE WHEN lease_start_date IS NOT NULL AND lease_term IS NOT NULL
+			            THEN (lease_start_date + (lease_term * INTERVAL '1 month'))::date
+			            ELSE NULL END AS lease_end_date,
+			       conc_end_date,
 			       COALESCE(total_conc_amount, 0),
 			       COALESCE(total_conc_remaining, 0),
 			       COALESCE(current_month_conc, 0),
@@ -52206,13 +52212,14 @@ def concessions_dashboard(request):
 		'floorplan':   r[2] or '',
 		'resident':    r[3] or '',
 		'lease_start': r[4].strftime('%Y-%m-%d') if r[4] else '',
-		'conc_end':    r[5].strftime('%Y-%m-%d') if r[5] else '',
-		'granted':     float(r[6] or 0),
-		'remaining':   float(r[7] or 0),
-		'curr_month':  float(r[8] or 0),
-		'market':      float(r[9] or 0),
-		'lease':       float(r[10] or 0),
-		'lease_type':  r[11],
+		'lease_end':   r[5].strftime('%Y-%m-%d') if r[5] else '',
+		'conc_end':    r[6].strftime('%Y-%m-%d') if r[6] else '',
+		'granted':     float(r[7] or 0),
+		'remaining':   float(r[8] or 0),
+		'curr_month':  float(r[9] or 0),
+		'market':      float(r[10] or 0),
+		'lease':       float(r[11] or 0),
+		'lease_type':  r[12],
 	} for r in unit_rows]
 	filter_properties = sorted({u['property'] for u in unit_details if u['property']})
 

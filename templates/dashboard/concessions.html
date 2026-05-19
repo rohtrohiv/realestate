@@ -374,12 +374,13 @@
             <th class="left-col" onclick="sortTable(3,'str')">Floorplan <span class="sort-arrow">&#8597;</span></th>
             <th class="left-col" onclick="sortTable(4,'str')">Resident <span class="sort-arrow">&#8597;</span></th>
             <th class="left-col" onclick="sortTable(5,'date')">Lease Start <span class="sort-arrow">&#8597;</span></th>
-            <th class="left-col" onclick="sortTable(6,'date')">Conc. End <span class="sort-arrow">&#8597;</span></th>
-            <th onclick="sortTable(7,'num')">Granted <span class="sort-arrow">&#8597;</span></th>
-            <th onclick="sortTable(8,'num')">Remaining <span class="sort-arrow">&#8597;</span></th>
-            <th onclick="sortTable(9,'num')">Curr. Month <span class="sort-arrow">&#8597;</span></th>
-            <th onclick="sortTable(10,'num')">Market <span class="sort-arrow">&#8597;</span></th>
-            <th onclick="sortTable(11,'num')">Lease <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(6,'date')">Lease End <span class="sort-arrow">&#8597;</span></th>
+            <th class="left-col" onclick="sortTable(7,'date')">Conc. End <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(8,'num')">Granted <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(9,'num')">Remaining <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(10,'num')">Curr. Month <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(11,'num')">Market <span class="sort-arrow">&#8597;</span></th>
+            <th onclick="sortTable(12,'num')">Lease <span class="sort-arrow">&#8597;</span></th>
           </tr>
         </thead>
         <tbody>
@@ -391,6 +392,7 @@
             <td class="left-col">{{ u.floorplan }}</td>
             <td class="left-col">{{ u.resident }}</td>
             <td class="left-col">{{ u.lease_start }}</td>
+            <td class="left-col">{{ u.lease_end }}</td>
             <td class="left-col">{{ u.conc_end }}</td>
             <td data-v="{{ u.granted }}">${{ u.granted|floatformat:0|intcomma }}</td>
             <td data-v="{{ u.remaining }}">${{ u.remaining|floatformat:0|intcomma }}</td>
