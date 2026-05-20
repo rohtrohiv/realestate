@@ -1,0 +1,82 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>SMS Opt-In - Olympus Property</title>
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}"/>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'DM Sans',sans-serif;color:#1D1B18;background:#FDFCFA;line-height:1.7}
+    .container{max-width:760px;margin:0 auto;padding:60px 24px 80px}
+    h1{font-size:28px;font-weight:700;margin-bottom:8px;color:#1C2C4A}
+    .updated{color:#6D6A63;font-size:14px;margin-bottom:40px}
+    h2{font-size:18px;font-weight:600;margin:32px 0 12px;color:#1C2C4A}
+    p,li{font-size:15px;color:#3a3a3a;margin-bottom:12px}
+    ul,ol{padding-left:24px;margin-bottom:16px}
+    li{margin-bottom:6px}
+    a{color:#3B7DD8}
+    .logo{display:flex;align-items:center;gap:12px;margin-bottom:40px}
+    .logo span{font-size:20px;font-weight:700;color:#1C2C4A}
+    .callout{background:#F2F8FF;border-left:3px solid #3B7DD8;padding:16px 20px;margin:24px 0;border-radius:4px}
+    .sample{background:#F6F5F2;border:1px solid #E5E2DC;padding:14px 18px;margin:10px 0;border-radius:6px;font-style:italic;color:#4a4a4a}
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="logo">
+    <span>Olympus Property</span>
+  </div>
+
+  <h1>SMS Opt-In — Employee Expense Receipt Service</h1>
+  <p class="updated">Last updated: May 20, 2026</p>
+
+  <h2>About this service</h2>
+  <p>Olympus Property offers an internal SMS-based service that allows authorized employees to submit expense receipts by text message. This page describes how to opt in, what messages you will receive, and how to opt out.</p>
+
+  <div class="callout">
+    <strong>This service is for Olympus Property employees only.</strong> Only employees with a valid <strong>@olympusproperty.com</strong> email address may enroll.
+  </div>
+
+  <h2>How to opt in</h2>
+  <ol>
+    <li>From your mobile phone, text your Olympus Property company email address (for example, <em>j.smith@olympusproperty.com</em>) to our SMS service number.</li>
+    <li>Our system will verify that the email belongs to an active Olympus Property employee account.</li>
+    <li>Once verified, you will receive a one-time confirmation message:</li>
+  </ol>
+
+  <div class="sample">
+    "You're registered for Olympus Property expense receipts. Text a photo of a receipt to submit an expense. Reply STOP to opt out. Msg &amp; data rates may apply."
+  </div>
+
+  <p>After you receive the confirmation, you may text photos of expense receipts to the same number. Our system will read the receipt and reply with a draft expense entry for your review.</p>
+
+  <h2>Sample messages you may receive</h2>
+  <div class="sample">
+    "Got it, John Smith! I read your receipt: Starbucks — $14.72 on 04/07/2026. Created draft EXP-0045. Review at olympusproperty.ai/expenses/"
+  </div>
+  <div class="sample">
+    "Got it, Jane Doe! I read your receipt: Cabela's — $66.72 on 04/02/2026. Created draft EXP-0049. Review at olympusproperty.ai/expenses/"
+  </div>
+
+  <h2>Message frequency</h2>
+  <p>You will only receive messages in direct response to texts you send. Olympus Property does not send marketing, promotional, or unsolicited text messages. Message frequency varies based on how often you submit receipts.</p>
+
+  <h2>Message and data rates</h2>
+  <p>Message and data rates may apply. Olympus Property does not charge a fee for the SMS service itself, but your mobile carrier's standard rates apply to messages you send and receive.</p>
+
+  <h2>How to opt out</h2>
+  <p>You may stop receiving messages at any time by texting <strong>STOP</strong> to the SMS service number. After opting out you will receive a single final confirmation message and no further messages from this service. To resubscribe, text <strong>START</strong> or repeat the opt-in steps above.</p>
+
+  <h2>Help</h2>
+  <p>Text <strong>HELP</strong> to the service number for assistance, or contact <a href="mailto:revenuemanagement@olympusproperty.com">revenuemanagement@olympusproperty.com</a>.</p>
+
+  <h2>Privacy</h2>
+  <p>Mobile phone numbers and any information collected through this SMS service are used solely to operate the expense receipt service for authorized Olympus Property employees. <strong>Mobile information will not be shared with third parties or affiliates for marketing or promotional purposes.</strong> Information is shared with our SMS platform provider (Twilio) only for the limited purpose of delivering messages, and is subject to the confidentiality protections described in our full privacy policy.</p>
+
+  <p>For more information, see our <a href="https://www.olympusproperty.com/privacy-policy">Privacy Policy</a> and <a href="/terms/">Terms of Service</a>.</p>
+</div>
+</body>
+</html>
