@@ -247,6 +247,7 @@ urlpatterns = [
     path('api/project/advance/', views.project_advance_api, name='project_advance_api'),
     # Legal
     path('terms/', views.terms_page, name='terms_page'),
+    path('sms-opt-in/', views.sms_opt_in_page, name='sms_opt_in_page'),
     # Revenue Management
     path('revenue-management/', views.revenue_management_page, name='revenue_management_page'),
     path('revenue-management/mmr/', views.mmr_page, name='mmr_page'),

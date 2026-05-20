@@ -53616,6 +53616,11 @@ def terms_page(request):
     return render(request, 'dashboard/terms.html')
 
 
+def sms_opt_in_page(request):
+    """Public SMS opt-in CTA page (no login required) — referenced by Twilio A2P campaign for TCR CTA verification."""
+    return render(request, 'dashboard/sms_opt_in.html')
+
+
 @csrf_exempt
 def scheduler_notify(request):
     """API endpoint for the master scheduler to send Teams notifications.
