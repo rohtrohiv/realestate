@@ -53621,6 +53621,11 @@ def sms_opt_in_page(request):
     return render(request, 'dashboard/sms_opt_in.html')
 
 
+def privacy_policy_page(request):
+    """Public privacy policy page (no login required) — referenced by Twilio A2P campaign for TCR review."""
+    return render(request, 'dashboard/privacy_policy.html')
+
+
 @csrf_exempt
 def scheduler_notify(request):
     """API endpoint for the master scheduler to send Teams notifications.

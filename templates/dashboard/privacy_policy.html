@@ -1,0 +1,95 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Privacy Policy - Olympus Property</title>
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}"/>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'DM Sans',sans-serif;color:#1D1B18;background:#FDFCFA;line-height:1.7}
+    .container{max-width:760px;margin:0 auto;padding:60px 24px 80px}
+    h1{font-size:28px;font-weight:700;margin-bottom:8px;color:#1C2C4A}
+    .updated{color:#6D6A63;font-size:14px;margin-bottom:40px}
+    h2{font-size:18px;font-weight:600;margin:32px 0 12px;color:#1C2C4A}
+    p,li{font-size:15px;color:#3a3a3a;margin-bottom:12px}
+    ul{padding-left:24px;margin-bottom:16px}
+    li{margin-bottom:6px}
+    a{color:#3B7DD8}
+    .logo{display:flex;align-items:center;gap:12px;margin-bottom:40px}
+    .logo span{font-size:20px;font-weight:700;color:#1C2C4A}
+    .callout{background:#F2F8FF;border-left:3px solid #3B7DD8;padding:16px 20px;margin:24px 0;border-radius:4px}
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="logo">
+    <span>Olympus Property</span>
+  </div>
+
+  <h1>Privacy Policy</h1>
+  <p class="updated">Last updated: May 20, 2026</p>
+
+  <p>This privacy policy describes how Olympus Property collects, uses, and protects information through its internal employee tools and services available at <a href="https://www.olympusproperty.ai/">olympusproperty.ai</a>, including the Olympus dashboard, the Olly AI assistant, and the SMS expense receipt service.</p>
+
+  <h2>1. Information We Collect</h2>
+  <p>We collect information from authorized Olympus Property employees who use our internal services, including:</p>
+  <ul>
+    <li>Account information (name, Olympus Property company email address, employee role, regional assignment) provided through Microsoft Azure Active Directory single sign-on.</li>
+    <li>Mobile phone numbers when an employee voluntarily enrolls in our SMS expense receipt service.</li>
+    <li>Receipt images and extracted data (vendor, date, amount) submitted to the SMS service.</li>
+    <li>Usage and activity logs (pages visited, queries run, timestamps) for security and operational monitoring.</li>
+  </ul>
+
+  <h2>2. How We Use Information</h2>
+  <p>We use the information we collect solely to operate and improve the services we provide to Olympus Property employees, including:</p>
+  <ul>
+    <li>Authenticating users and enforcing access controls.</li>
+    <li>Processing expense receipt submissions and creating draft expense entries for employee review.</li>
+    <li>Sending service-related messages in direct response to employee actions.</li>
+    <li>Monitoring system health, troubleshooting issues, and detecting unauthorized activity.</li>
+    <li>Internal reporting and analytics that support Olympus Property business operations.</li>
+  </ul>
+
+  <h2>3. SMS / Text Messaging</h2>
+  <div class="callout">
+    Olympus Property offers an internal text-messaging service that allows authorized employees to submit expense receipts. Mobile phone numbers and any data collected through this service are used solely to operate the SMS service for those employees who opt in.
+  </div>
+
+  <p><strong>Mobile information will not be shared with third parties or affiliates for marketing or promotional purposes.</strong> Mobile phone numbers and SMS content are shared only with our SMS platform provider (Twilio) for the limited purpose of delivering messages, subject to the same confidentiality obligations described elsewhere in this policy. Under no circumstances do we sell, rent, lease, or exchange mobile information for marketing.</p>
+
+  <p><strong>How employees opt in:</strong> Employees text their Olympus Property company email address (for example, <em>j.smith@olympusproperty.com</em>) to our SMS service number. Our system verifies that the email belongs to an active Olympus Property employee account before enrolling the phone number. Full opt-in instructions are published at <a href="/sms-opt-in/">olympusproperty.ai/sms-opt-in/</a>.</p>
+
+  <p><strong>How employees opt out:</strong> Employees may stop receiving messages at any time by texting <strong>STOP</strong> to the service number. After opting out, the employee will receive one final confirmation message and no further messages.</p>
+
+  <p><strong>Help:</strong> Text <strong>HELP</strong> to the service number, or contact <a href="mailto:revenuemanagement@olympusproperty.com">revenuemanagement@olympusproperty.com</a>.</p>
+
+  <p>Message frequency varies based on usage. Message and data rates may apply.</p>
+
+  <h2>4. Sharing of Personal Information</h2>
+  <p>We do not sell, rent, lease, or exchange employee personal information with other organizations. We share information with third-party service providers (such as Microsoft for authentication and Twilio for SMS delivery) only as needed to operate our services, and only under contractual confidentiality protections. We may disclose information when required by law or to protect the legal rights and safety of Olympus Property and its employees.</p>
+
+  <h2>5. Data Security</h2>
+  <p>We are committed to protecting the security of information collected through our services. We implement appropriate physical, electronic, and managerial safeguards including encrypted connections (TLS), single sign-on with multi-factor authentication, role-based access controls, and ongoing monitoring.</p>
+
+  <h2>6. Cookies and Tracking</h2>
+  <p>Our services use cookies and similar technologies to maintain authenticated sessions, remember user preferences, and analyze usage patterns. You can configure your browser to refuse cookies, but doing so will limit your ability to use the services.</p>
+
+  <h2>7. Links to Outside Sites</h2>
+  <p>Our services may link to documents and pages on websites operated by other organizations. We are not responsible for the privacy practices or content of those websites.</p>
+
+  <h2>8. Data Retention</h2>
+  <p>We retain employee account information and activity logs for as long as the employee remains active at Olympus Property and for a reasonable period afterward in accordance with our records retention policy. Receipt images and extracted SMS data are retained for the period required to support expense reporting and audit obligations.</p>
+
+  <h2>9. Changes to This Policy</h2>
+  <p>We may update this privacy policy from time to time. Material changes will be communicated through our internal channels. Continued use of our services after changes constitutes acceptance of the updated policy.</p>
+
+  <h2>10. Contact</h2>
+  <p>For questions about this privacy policy or about how we handle your information, contact <a href="mailto:revenuemanagement@olympusproperty.com">revenuemanagement@olympusproperty.com</a>.</p>
+
+  <p style="margin-top:32px;font-size:13px;color:#6D6A63">See also: <a href="/terms/">Terms of Service</a> · <a href="/sms-opt-in/">SMS Opt-In Instructions</a></p>
+</div>
+</body>
+</html>
