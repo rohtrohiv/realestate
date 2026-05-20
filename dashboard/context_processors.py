@@ -87,7 +87,11 @@ def nav_permissions(request):
 	Exposes nav access flags to every template.
 
 	nav_full_access  — True for spdeveloper / superuser (show all nav items).
-	nav_allowed_prefixes — frozenset of URL prefixes the user's groups allow.
+	nav_allowed_prefixes — set of URL prefixes the user can reach, combining
+	  group-policy allowed prefixes WITH user-level Access Management overrides
+	  (grants add; denies remove). Without this merge, granting a user
+	  individual access to a page lets them load the URL but hides the menu
+	  link, which surprised Theresa on 2026-05-19.
 
 	Usage in templates:
 	  {% if nav_full_access or '/insights/revenue/' in nav_allowed_prefixes %}
@@ -102,11 +106,39 @@ def nav_permissions(request):
 
 	try:
 		from dashboard.middleware import _get_allowed_prefixes_cached
-		allowed = _get_allowed_prefixes_cached(group_slugs, request)
+		allowed = set(_get_allowed_prefixes_cached(group_slugs, request))
 	except Exception:
-		allowed = frozenset()
+		allowed = set()
 
-	return {'nav_full_access': False, 'nav_allowed_prefixes': allowed}
+	# Layer user-level overrides on top of group policy so the menu reflects
+	# what the user can actually visit.
+	try:
+		from dashboard.models import UserAccessOverride, GroupAccessPolicy
+		email = (getattr(request.user, 'email', '') or '').strip()
+		if email:
+			rows = list(
+				UserAccessOverride.objects.filter(email__iexact=email)
+				.values_list('page_slug', 'override_type')
+			)
+			if rows:
+				slugs = [s for s, _ in rows]
+				prefix_map = dict(
+					GroupAccessPolicy.objects.filter(
+						group_name='spdeveloper', page_slug__in=slugs
+					).values_list('page_slug', 'page_url_prefix')
+				)
+				for slug, kind in rows:
+					prefix = prefix_map.get(slug)
+					if not prefix:
+						continue
+					if kind == 'grant':
+						allowed.add(prefix)
+					elif kind == 'deny':
+						allowed.discard(prefix)
+	except Exception:
+		pass
+
+	return {'nav_full_access': False, 'nav_allowed_prefixes': frozenset(allowed)}
 
 
 def auth_settings(request):

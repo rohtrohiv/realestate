@@ -570,11 +570,12 @@
               {% endif %}
 
               <!-- 2. Operations -->
-              {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes or '/monday-reports/' in nav_allowed_prefixes %}
+              {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes or '/monday-reports/' in nav_allowed_prefixes or '/site-visit/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-operations">
                 <span class="topbar-link">Operations <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
+                    {% if nav_full_access or '/site-visit/' in nav_allowed_prefixes %}<a href="/site-visit/">Site Visits</a>{% endif %}
                     {% if nav_full_access or '/critical-incidents/' in nav_allowed_prefixes %}<a href="/critical-incidents/">Critical Incidents</a>{% endif %}
                     {% if nav_full_access or '/monday-reports/' in nav_allowed_prefixes %}
                     <div class="nav-sub-menu">

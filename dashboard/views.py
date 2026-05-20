@@ -42433,9 +42433,10 @@ def critical_incidents(request):
             # Run import + AI assessment in a background thread so the page loads immediately
             import threading
             def _bg_import(_file, _stamp, _mtime):
+                from django.db import connections as _bgi_conns
+                # Drop any stale connection inherited by this thread.
+                _bgi_conns.close_all()
                 try:
-                    import django
-                    django.db.connections.close_all()
                     result = _import_incident_file(_file)
                     if result.startswith('success:'):
                         try:
@@ -42447,6 +42448,14 @@ def critical_incidents(request):
                     try:
                         os.remove(_stamp)
                     except OSError:
+                        pass
+                finally:
+                    # Close the thread's DB connection on exit (per Muhammad's
+                    # idle-connection report 2026-05-19). Without this, the
+                    # connection sits idle until the worker process restarts.
+                    try:
+                        _bgi_conns.close_all()
+                    except Exception:
                         pass
             t = threading.Thread(target=_bg_import, args=(_incident_file, _stamp_file, _file_mtime), daemon=True)
             t.start()
@@ -47714,10 +47723,77 @@ def renewal_pipeline(request):
 @register_page('site_visit', 'Site Visit', url_prefix='/site-visit/')
 @login_required
 def site_visit_app(request):
-	"""Render the Site Visit PWA page."""
+	"""Render the Site Visit PWA page.
+
+	Injects president_coverage (portfolio-pct KPI for the header card) and
+	is_site_visit_admin (gates the 4 admin tabs) into context.
+	"""
+	from .site_visit_cadence import compute_president_portfolio_coverage
+
 	context = {}
 	_apply_sso_context(context, request)
+	try:
+		context['president_coverage'] = compute_president_portfolio_coverage()
+	except Exception:
+		logger.exception('compute_president_portfolio_coverage failed')
+		context['president_coverage'] = None
+	context['is_site_visit_admin'] = _is_site_visit_admin(request)
+	context['is_site_visit_developer'] = _is_site_visit_developer(request)
 	return render(request, 'dashboard/site_visit.html', context)
+
+
+def _is_site_visit_admin(request) -> bool:
+	"""Per Theresa 2026-05-07: anyone with page access can edit Cadence Rules,
+	Red List, and Unmatched Events. Page-level access is the only gate.
+	"""
+	return bool(request.user and request.user.is_authenticated)
+
+
+def _is_site_visit_developer(request) -> bool:
+	"""Per Theresa 2026-05-07: Sync Status tab is developer-only.
+	Sync Status exposes infrastructure detail (per-mailbox errors, Graph
+	throttling messages) that's noise for executives.
+
+	During impersonation the impersonator's developer-ness is what matters,
+	not the impersonated user's. Sync Status is an ops/infrastructure
+	surface — a developer impersonating a regional manager still needs
+	visibility into the sync pipeline to debug why that manager's plan
+	didn't show up. (Per Theresa 2026-05-19 — Sync Status came up blank
+	with HTTP 403 while she was impersonating a non-developer user.)
+	"""
+	try:
+		slugs = _get_user_group_slugs(request)
+	except Exception:
+		slugs = set()
+	if 'spdeveloper' in slugs:
+		return True
+	# Fall back to the impersonator's identity if this is an impersonation
+	# session — they keep their developer privileges for ops surfaces.
+	if getattr(request, 'is_impersonating', False):
+		real_user = getattr(request, 'real_user', None)
+		if real_user is not None:
+			try:
+				from .impersonation import _user_group_slugs as _imp_user_group_slugs
+				real_slugs = _imp_user_group_slugs(real_user) or set()
+			except Exception:
+				real_slugs = set()
+			if 'spdeveloper' in real_slugs:
+				return True
+	return False
+
+
+def _require_site_visit_admin(request):
+	"""Returns None on success, JsonResponse(403) on failure."""
+	if _is_site_visit_admin(request):
+		return None
+	return JsonResponse({'error': 'authentication required'}, status=403)
+
+
+def _require_site_visit_developer(request):
+	"""Returns None on success, JsonResponse(403) on failure (developer-only)."""
+	if _is_site_visit_developer(request):
+		return None
+	return JsonResponse({'error': 'spdeveloper group required'}, status=403)
 
 
 @csrf_exempt
@@ -47762,69 +47838,77 @@ def site_visit_create_api(request):
 	visit.save()
 
 	# ── Create Outlook calendar event via MS Graph ──
+	# Reuses graph_api.get_access_token() which caches the token for ~55min
+	# rather than fetching a fresh one per submit.
 	outlook_event_id = None
 	outlook_error = None
 	if regional_manager_email:
 		try:
-			tenant_id = os.environ.get('tenant_id', '')
-			client_id = os.environ.get('client_id', '')
-			client_secret = os.environ.get('MS_GRAPH_CLIENT_SECRET', '')
-
-			if tenant_id and client_id and client_secret:
-				token_url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-				token_resp = requests.post(token_url, data={
-					'grant_type': 'client_credentials',
-					'client_id': client_id,
-					'client_secret': client_secret,
-					'scope': 'https://graph.microsoft.com/.default',
+			from .graph_api import get_access_token
+			access_token = get_access_token()
+			if access_token:
+				end_date = visit_date + timedelta(hours=1)
+				event_body = {
+					'subject': f'Site Visit - {property_name}',
+					'body': {
+						'contentType': 'HTML',
+						'content': (
+							f'<b>Visit Type:</b> {visit_type}<br>'
+							f'<b>Property:</b> {property_name} (#{property_number})<br>'
+							f'<b>Notes:</b> {notes or "N/A"}'
+						),
+					},
+					'start': {
+						'dateTime': visit_date.strftime('%Y-%m-%dT%H:%M:%S'),
+						'timeZone': 'America/Chicago',
+					},
+					'end': {
+						'dateTime': end_date.strftime('%Y-%m-%dT%H:%M:%S'),
+						'timeZone': 'America/Chicago',
+					},
+					'location': {'displayName': property_name},
+					'isReminderOn': True,
+					'reminderMinutesBeforeStart': 30,
+				}
+				cal_url = f"https://graph.microsoft.com/v1.0/users/{regional_manager_email}/calendar/events"
+				cal_resp = requests.post(cal_url, json=event_body, headers={
+					'Authorization': f'Bearer {access_token}',
+					'Content-Type': 'application/json',
 				}, timeout=15)
 
-				if token_resp.status_code == 200:
-					access_token = token_resp.json().get('access_token')
-					end_date = visit_date + timedelta(hours=1)
-					event_body = {
-						'subject': f'Site Visit - {property_name}',
-						'body': {
-							'contentType': 'HTML',
-							'content': (
-								f'<b>Visit Type:</b> {visit_type}<br>'
-								f'<b>Property:</b> {property_name} (#{property_number})<br>'
-								f'<b>Notes:</b> {notes or "N/A"}'
-							),
-						},
-						'start': {
-							'dateTime': visit_date.strftime('%Y-%m-%dT%H:%M:%S'),
-							'timeZone': 'America/Chicago',
-						},
-						'end': {
-							'dateTime': end_date.strftime('%Y-%m-%dT%H:%M:%S'),
-							'timeZone': 'America/Chicago',
-						},
-						'location': {'displayName': property_name},
-						'isReminderOn': True,
-						'reminderMinutesBeforeStart': 30,
-					}
-					cal_url = f"https://graph.microsoft.com/v1.0/users/{regional_manager_email}/calendar/events"
-					cal_resp = requests.post(cal_url, json=event_body, headers={
-						'Authorization': f'Bearer {access_token}',
-						'Content-Type': 'application/json',
-					}, timeout=15)
-
-					if cal_resp.status_code in (200, 201):
-						outlook_event_id = cal_resp.json().get('id')
-						visit.outlook_event_id = outlook_event_id
-						visit.save(update_fields=['outlook_event_id'])
-					else:
-						outlook_error = f'Calendar API returned {cal_resp.status_code}'
-						logger.warning("Graph calendar create failed: %s | %s", cal_resp.status_code, cal_resp.text[:500])
+				if cal_resp.status_code in (200, 201):
+					outlook_event_id = cal_resp.json().get('id')
+					visit.outlook_event_id = outlook_event_id
+					visit.save(update_fields=['outlook_event_id'])
 				else:
-					outlook_error = f'Token request returned {token_resp.status_code}'
-					logger.warning("Graph token request failed: %s", token_resp.status_code)
+					# Fail loud: delete the row so the puller doesn't later create
+					# a duplicate when the same calendar event reappears via pull.
+					outlook_error = f'Calendar API returned {cal_resp.status_code}'
+					logger.warning("Graph calendar create failed: %s | %s", cal_resp.status_code, cal_resp.text[:500])
+					visit.delete()
+					return JsonResponse({
+						'success': False,
+						'error': 'Outlook calendar create failed; visit not saved.',
+						'outlook_error': outlook_error,
+					}, status=502)
 			else:
-				outlook_error = 'MS Graph credentials not configured'
+				outlook_error = 'MS Graph access token unavailable'
+				logger.warning("get_access_token() returned None")
+				visit.delete()
+				return JsonResponse({
+					'success': False,
+					'error': 'MS Graph token unavailable; visit not saved.',
+					'outlook_error': outlook_error,
+				}, status=502)
 		except Exception as exc:
 			outlook_error = str(exc)
 			logger.exception("Outlook calendar event creation failed")
+			visit.delete()
+			return JsonResponse({
+				'success': False,
+				'error': 'Outlook calendar create exception; visit not saved.',
+				'outlook_error': outlook_error,
+			}, status=502)
 
 	return JsonResponse({
 		'success': True,
@@ -47836,10 +47920,19 @@ def site_visit_create_api(request):
 
 @login_required
 def site_visit_list_api(request):
-	"""GET: Return site visits as JSON for the calendar view."""
-	from .models import SiteVisit
+	"""GET: Return site visits as JSON for the calendar view.
+	Tombstoned events (deleted_in_outlook=True) are excluded.
 
-	visits = SiteVisit.objects.all().order_by('-visit_date')
+	Optional filters:
+	  property_number     int
+	  regional_manager    name substring (icontains)
+	  months              comma-separated 'YYYY-MM' list (e.g., '2026-05,2026-06')
+	  limit               1..2000, default 500
+	"""
+	from .models import SiteVisit
+	from datetime import date as _date
+
+	visits = SiteVisit.objects.exclude(deleted_in_outlook=True).order_by('-visit_date')
 
 	# Optional filters
 	prop = request.GET.get('property_number')
@@ -47853,6 +47946,29 @@ def site_visit_list_api(request):
 	if manager:
 		visits = visits.filter(regional_manager__icontains=manager)
 
+	months_raw = request.GET.get('months')
+	if months_raw:
+		# Build a Q union across each YYYY-MM window
+		from django.db.models import Q
+		q = Q()
+		for tok in months_raw.split(','):
+			tok = tok.strip()
+			if not tok or len(tok) != 7 or tok[4] != '-':
+				continue
+			try:
+				y, m = int(tok[:4]), int(tok[5:7])
+			except ValueError:
+				continue
+			win_start = _date(y, m, 1)
+			if m == 12:
+				win_end = _date(y, 12, 31)
+			else:
+				from datetime import timedelta as _td
+				win_end = _date(y, m + 1, 1) - _td(days=1)
+			q |= Q(visit_date__date__gte=win_start, visit_date__date__lte=win_end)
+		if q:
+			visits = visits.filter(q)
+
 	limit = min(int(request.GET.get('limit', 500)), 2000)
 	visits = visits[:limit]
 
@@ -47863,11 +47979,14 @@ def site_visit_list_api(request):
 			'property_number': v.property_number,
 			'property_name': v.property_name,
 			'visit_date': v.visit_date.isoformat() if v.visit_date else None,
+			'visit_end_date': v.visit_end_date.isoformat() if v.visit_end_date else None,
+			'is_all_day': v.is_all_day,
 			'visit_type': v.visit_type,
 			'notes': v.notes,
 			'regional_manager': v.regional_manager,
 			'regional_manager_email': v.regional_manager_email,
 			'outlook_event_id': v.outlook_event_id,
+			'source': v.source,
 			'created_at': v.created_at.isoformat() if v.created_at else None,
 		})
 
@@ -47875,38 +47994,1800 @@ def site_visit_list_api(request):
 
 
 @login_required
-def site_visit_properties_api(request):
-	"""GET: Return properties visible to the current user for the site visit form."""
-	allowed_numbers, _ = _get_user_property_access(request)
-
-	sql = """
-		SELECT property_code, community_name, city, state
-		FROM web_ai.vw_property_source_of_truth
-		WHERE community_name IS NOT NULL
-		  AND is_current_flag = 'Y'
-		ORDER BY community_name
+def site_visit_compliance_api(request):
+	"""GET: Per-property compliance dots + last-visit dates for the All Communities table.
+	One row per active non-development property; cadence engine handles role lookup
+	and Red List membership.
 	"""
+	from .site_visit_cadence import compute_property_compliance
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+
+	with connection.cursor() as cur:
+		cur.execute(
+			"""
+			SELECT property_code, community_name
+			  FROM web_ai.vw_property_source_of_truth
+			 WHERE is_current_flag = 'Y'
+			   AND type <> 'Development'
+			   AND community_name IS NOT NULL
+			 ORDER BY community_name
+			"""
+		)
+		rows = cur.fetchall()
+
+	out = []
+	allowed = set(allowed_numbers) if allowed_numbers is not None else None
+	for pc, name in rows:
+		if pc is None:
+			continue
+		code = int(pc)
+		if allowed is not None and code not in allowed:
+			continue
+		try:
+			c = compute_property_compliance(code, today)
+		except Exception:
+			logger.exception('compute_property_compliance failed for %s', code)
+			c = {}
+		out.append({
+			'property_code': code,
+			'property_name': (name or '').strip(),
+			'red': bool(c.get('red')),
+			'rm_status': c.get('rm_status'),
+			'rm_last_visit': c.get('rm_last_visit').isoformat() if c.get('rm_last_visit') else None,
+			'svp_status': c.get('svp_status'),
+			'svp_last_visit': c.get('svp_last_visit').isoformat() if c.get('svp_last_visit') else None,
+			'president_red_status': c.get('president_red_status'),
+		})
+	return JsonResponse({'properties': out})
+
+
+# ── Phase 3: Compliance Matrix + Drill-down ──
+
+def _parse_months_param(raw: str) -> list:
+	"""'2026-05,2026-06' -> [(2026,5), (2026,6)]. Skips invalid tokens."""
+	out = []
+	if not raw:
+		return out
+	for tok in raw.split(','):
+		tok = tok.strip()
+		if not tok or len(tok) != 7 or tok[4] != '-':
+			continue
+		try:
+			y, m = int(tok[:4]), int(tok[5:7])
+			if 1 <= m <= 12 and 2020 <= y <= 2100:
+				out.append((y, m))
+		except ValueError:
+			continue
+	return out
+
+
+@login_required
+def site_visit_compliance_matrix_api(request):
+	"""GET: per-property × per-role current-status grid (single dot per role).
+
+	Query params:
+	  property      optional property_code filter
+	  rm            optional RM-name substring filter
+	  olympus_only  '1'/'true' → hide LivCor-managed Olympus properties so the
+	                matrix + cadence colors only reference non-LivCor stock.
+	                Default (omitted) = include LivCor properties.
+
+	Cadence is evaluated as a rolling window of period_days ending today,
+	floored at CADENCE_EVAL_FLOOR_2026 (2026-04-01) so Q1 2026 doesn't count
+	against anyone (per Theresa 2026-05-11).
+	"""
+	try:
+		from .site_visit_cadence import (
+			compute_property_current_status,
+			compute_property_overall_status,
+		)
+		from .property_utils import get_active_properties_for_period
+		from datetime import date as _date
+
+		allowed_numbers, _ = _get_user_property_access(request)
+		today = _date.today()
+
+		# `property` may be a single code, a comma-joined list, OR a repeated
+		# query param (?property=1&property=2). Normalize to a set of ints.
+		raw_props = request.GET.getlist('property') or []
+		prop_filter_set = set()
+		for raw in raw_props:
+			for tok in (raw or '').split(','):
+				tok = tok.strip()
+				if not tok:
+					continue
+				try:
+					prop_filter_set.add(int(tok))
+				except ValueError:
+					pass
+		rm_filter = (request.GET.get('rm') or '').strip().lower()
+		olympus_only = (request.GET.get('olympus_only') or '').strip().lower() in ('1', 'true', 'yes')
+
+		aps = get_active_properties_for_period(
+			today,
+			allowed_property_numbers=list(allowed_numbers) if allowed_numbers is not None else None,
+			exclude_livcor=olympus_only,
+		)
+
+		rm_by_code = {}
+		if aps.codes:
+			ph = ','.join(['%s'] * len(aps.codes))
+			with connection.cursor() as cur:
+				cur.execute(
+					f"""SELECT property_code, regional_area_manager, type
+					    FROM web_ai.vw_property_source_of_truth
+					    WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
+					list(aps.codes),
+				)
+				rm_by_code = {
+					int(r[0]): {'rm': (r[1] or ''), 'type': (r[2] or '')}
+					for r in cur.fetchall() if r[0] is not None
+				}
+
+		prop_list = sorted(aps.details, key=lambda d: (d.get('name') or '').lower())
+
+		out_rows = []
+		for d in prop_list:
+			code = d['code']
+			name = d['name']
+			meta = rm_by_code.get(code) or {}
+			rm_name = meta.get('rm', '')
+			ptype = meta.get('type', '')
+			# Skip property types Olympus RMs don't site-visit:
+			#   - 'Owned/Not Managed': Olympus owns the building but a 3rd-party PMS
+			#     runs it (e.g. 75 West). Not in our cadence universe.
+			if ptype == 'Owned/Not Managed':
+				continue
+			if prop_filter_set and code not in prop_filter_set:
+				continue
+			if rm_filter and rm_filter not in (rm_name or '').lower():
+				continue
+			try:
+				m = compute_property_current_status(code, today)
+			except Exception:
+				logger.exception('compute_property_current_status failed for %s', code)
+				continue
+			# Property-level "any-visitor" dot: aggregates across RM/RVP/SVP
+			# cadence rules counting visits by ANYONE since Q2 2026 floor.
+			# Surfaces overall property compliance regardless of who held each
+			# role at visit time.
+			try:
+				overall = compute_property_overall_status(code, today)
+			except Exception:
+				logger.exception('compute_property_overall_status failed for %s', code)
+				overall = None
+			out_rows.append({
+				'property_code': code,
+				'property_name': (name or '').strip(),
+				'red_now': bool(m.get('red_now')),
+				'overall_status': overall,
+				'rm':  m.get('rm', {}),
+				'rvp': m.get('rvp', {}),
+				'svp': m.get('svp', {}),
+			})
+
+		return JsonResponse({'rows': out_rows})
+	except Exception as exc:
+		logger.exception('site_visit_compliance_matrix_api failed')
+		return JsonResponse({'rows': [], 'error': str(exc)[:300]}, status=500)
+
+
+@login_required
+def site_visit_drilldown_api(request):
+	"""GET: drill-down detail for one (property, role[, month]) cell.
+
+	Query params:
+	  property_code  required
+	  role           required: 'RM' | 'RVP' | 'SVP' | 'President' | 'all'
+	  months         comma-separated 'YYYY-MM' list (multi-month: all roles
+	                 across all months, with one detail per (role, month))
+
+	Returns JSON suitable for direct modal rendering.
+	"""
+	from .site_visit_cadence import compute_property_gaps
+	from datetime import date as _date
+
+	try:
+		code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	role = (request.GET.get('role') or 'all').strip()
+	months = _parse_months_param(request.GET.get('months', ''))
+	if not months:
+		t = _date.today()
+		months = [(t.year, t.month)]
+
+	roles = ['RM', 'RVP', 'SVP'] if role == 'all' else [role]
+	if not all(r in {'RM', 'RVP', 'SVP', 'President'} for r in roles):
+		return JsonResponse({'error': 'invalid role'}, status=400)
+
+	# Property header
+	with connection.cursor() as cur:
+		cur.execute(
+			"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+			   WHERE property_code = %s AND is_current_flag = 'Y' LIMIT 1""",
+			[code],
+		)
+		row = cur.fetchone()
+	property_name = (row[0] or '').strip() if row else ''
+
+	sections = []  # one per (role, month)
+	for r in roles:
+		for (y, mo) in months:
+			try:
+				detail = compute_property_gaps(code, r, y, mo)
+			except Exception:
+				logger.exception('compute_property_gaps failed (%s, %s, %s, %s)', code, r, y, mo)
+				continue
+			# Skip sections with no person assigned (avoids empty modal noise)
+			if not detail.get('person', {}).get('email'):
+				continue
+			sections.append(detail)
+
+	return JsonResponse({
+		'property_code': code,
+		'property_name': property_name,
+		'months': [f"{y:04d}-{mo:02d}" for (y, mo) in months],
+		'sections': sections,
+	})
+
+
+# ── Cadence Rules admin endpoints ──
+
+@login_required
+def site_visit_cadence_rules_api(request):
+	"""GET list rules; POST upsert one rule (admin only, audit-logged)."""
+	from .models import SiteVisitCadenceRule, SiteVisitCadenceAudit
+
+	if request.method == 'GET':
+		rules = list(SiteVisitCadenceRule.objects.values(
+			'id', 'role', 'status', 'expectation', 'period_days',
+			'expected_count', 'portfolio_pct', 'notes', 'updated_by', 'updated_at',
+		))
+		for r in rules:
+			r['portfolio_pct'] = float(r['portfolio_pct']) if r['portfolio_pct'] is not None else None
+			r['updated_at'] = r['updated_at'].isoformat() if r['updated_at'] else None
+		return JsonResponse({'rules': rules})
+
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	role = data.get('role')
+	status = data.get('status')
+	if role not in {'President', 'SVP_RVP', 'RM', 'BM'} or status not in {'standard', 'red'}:
+		return JsonResponse({'error': 'invalid role/status'}, status=400)
+
+	expectation = (data.get('expectation') or '').strip()
+	period_days = int(data.get('period_days') or 0)
+	expected_count = data.get('expected_count')
+	portfolio_pct = data.get('portfolio_pct')
+	notes = data.get('notes') or None
+
+	if (expected_count is None) == (portfolio_pct is None):
+		return JsonResponse({'error': 'Exactly one of expected_count / portfolio_pct must be set'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+	existing = SiteVisitCadenceRule.objects.filter(role=role, status=status).first()
+	before = None
+	if existing:
+		before = {
+			'role': existing.role, 'status': existing.status,
+			'expectation': existing.expectation, 'period_days': existing.period_days,
+			'expected_count': existing.expected_count,
+			'portfolio_pct': float(existing.portfolio_pct) if existing.portfolio_pct is not None else None,
+			'notes': existing.notes,
+		}
+		existing.expectation = expectation
+		existing.period_days = period_days
+		existing.expected_count = int(expected_count) if expected_count is not None else None
+		existing.portfolio_pct = portfolio_pct
+		existing.notes = notes
+		existing.updated_by = editor
+		existing.save()
+		rule_id = existing.id
+	else:
+		obj = SiteVisitCadenceRule.objects.create(
+			role=role, status=status, expectation=expectation, period_days=period_days,
+			expected_count=int(expected_count) if expected_count is not None else None,
+			portfolio_pct=portfolio_pct, notes=notes, updated_by=editor,
+		)
+		rule_id = obj.id
+	after = {
+		'role': role, 'status': status, 'expectation': expectation, 'period_days': period_days,
+		'expected_count': int(expected_count) if expected_count is not None else None,
+		'portfolio_pct': float(portfolio_pct) if portfolio_pct is not None else None,
+		'notes': notes,
+	}
+	SiteVisitCadenceAudit.objects.create(
+		rule_id=rule_id, changed_by=editor, before_json=before, after_json=after,
+	)
+	return JsonResponse({'success': True, 'id': rule_id})
+
+
+# ── Red List admin endpoints ──
+
+@login_required
+def site_visit_red_list_api(request):
+	"""GET active red entries; POST add/expire (admin only)."""
+	from .models import SiteVisitRedList, SiteVisitRedListAudit
+	from datetime import date as _date
+
+	if request.method == 'GET':
+		today = _date.today()
+		qs = SiteVisitRedList.objects.filter(effective_from__lte=today).order_by('-effective_from')
+		entries = []
+		for r in qs:
+			# Active means effective_to is null or >= today
+			active = (r.effective_to is None) or (r.effective_to >= today)
+			entries.append({
+				'id': r.id,
+				'property_code': r.property_code,
+				'effective_from': r.effective_from.isoformat() if r.effective_from else None,
+				'effective_to': r.effective_to.isoformat() if r.effective_to else None,
+				'added_by': r.added_by,
+				'source_note': r.source_note,
+				'created_at': r.created_at.isoformat() if r.created_at else None,
+				'active': active,
+			})
+		return JsonResponse({'entries': entries})
+
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+	action = (data.get('action') or 'add').lower()
+	if action == 'add':
+		try:
+			pc = int(data.get('property_code'))
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid property_code'}, status=400)
+		from datetime import date as _date2
+		ef = data.get('effective_from')
+		try:
+			ef_date = _date2.fromisoformat(ef) if ef else _date2.today()
+		except ValueError:
+			return JsonResponse({'error': 'invalid effective_from'}, status=400)
+		obj = SiteVisitRedList.objects.create(
+			property_code=pc, effective_from=ef_date,
+			added_by=editor, source_note=(data.get('source_note') or ''),
+		)
+		SiteVisitRedListAudit.objects.create(
+			red_list_id=obj.id, action='add', changed_by=editor,
+			before_json=None,
+			after_json={'property_code': pc, 'effective_from': ef_date.isoformat()},
+		)
+		return JsonResponse({'success': True, 'id': obj.id})
+
+	if action == 'expire':
+		try:
+			rid = int(data.get('id'))
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid id'}, status=400)
+		from datetime import date as _date2
+		entry = SiteVisitRedList.objects.filter(id=rid).first()
+		if not entry:
+			return JsonResponse({'error': 'not found'}, status=404)
+		before = {'effective_to': entry.effective_to.isoformat() if entry.effective_to else None}
+		entry.effective_to = _date2.today()
+		entry.save(update_fields=['effective_to'])
+		SiteVisitRedListAudit.objects.create(
+			red_list_id=entry.id, action='expire', changed_by=editor,
+			before_json=before,
+			after_json={'effective_to': entry.effective_to.isoformat()},
+		)
+		return JsonResponse({'success': True})
+
+	return JsonResponse({'error': 'unknown action'}, status=400)
+
+
+# ── Unmatched events admin endpoints ──
+
+@login_required
+def site_visit_unmatched_api(request):
+	"""GET list of unmatched calendar events (admin only — they reveal subjects/RMs).
+	Default returns only active (ignored=False) rows; pass ?include_ignored=1 to see all."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+	qs = SiteVisitUnmatched.objects.order_by('-last_seen_at')
+	if request.GET.get('include_ignored') not in ('1', 'true', 'yes'):
+		qs = qs.filter(ignored=False)
+	rows = list(qs[:500])
+	out = [{
+		'id': r.id,
+		'outlook_event_id': r.outlook_event_id,
+		'regional_manager_email': r.regional_manager_email,
+		'raw_subject': r.raw_subject,
+		'start_dt': r.start_dt.isoformat() if r.start_dt else None,
+		'end_dt': r.end_dt.isoformat() if r.end_dt else None,
+		'last_seen_at': r.last_seen_at.isoformat() if r.last_seen_at else None,
+		'ignored': bool(r.ignored),
+	} for r in rows]
+	return JsonResponse({'unmatched': out})
+
+
+def _fetch_graph_event(mailbox: str, real_event_id: str) -> tuple[dict, int]:
+	"""Fetch a single Outlook event from Microsoft Graph.
+	Returns (response_dict, http_status). response_dict has either the event
+	fields or {'error': ..., 'mailbox': ..., 'real_event_id': ...} on failure."""
+	import urllib.parse as _up
+	import urllib.request as _ur
+	import json as _json
+	from .graph_api import get_access_token, GRAPH_BASE
+
+	if not real_event_id or not mailbox:
+		return ({'error': 'missing event id or mailbox',
+		         'mailbox': mailbox, 'real_event_id': real_event_id}, 400)
+	try:
+		token = get_access_token()
+	except Exception as exc:
+		return ({'error': f'graph auth failed: {exc}',
+		         'mailbox': mailbox, 'real_event_id': real_event_id}, 502)
+
+	url = (
+		f'{GRAPH_BASE}/users/{_up.quote(mailbox)}/events/{_up.quote(real_event_id)}'
+		f'?$select=id,subject,start,end,isAllDay,body,bodyPreview,organizer'
+	)
+	req = _ur.Request(url, headers={
+		'Authorization': f'Bearer {token}',
+		'Accept': 'application/json',
+		'Prefer': 'outlook.body-content-type="html"',
+	})
+	try:
+		with _ur.urlopen(req, timeout=20) as resp:
+			ev = _json.loads(resp.read())
+	except Exception as exc:
+		return ({'error': f'graph fetch failed: {exc}',
+		         'mailbox': mailbox, 'real_event_id': real_event_id}, 502)
+
+	body = (ev.get('body') or {})
+	return ({
+		'event_id': ev.get('id'),
+		'subject': ev.get('subject') or '',
+		'start': (ev.get('start') or {}).get('dateTime') or '',
+		'end': (ev.get('end') or {}).get('dateTime') or '',
+		'is_all_day': bool(ev.get('isAllDay')),
+		'organizer_name': ((ev.get('organizer') or {}).get('emailAddress') or {}).get('name') or '',
+		'organizer_email': ((ev.get('organizer') or {}).get('emailAddress') or {}).get('address') or '',
+		'body_content_type': body.get('contentType') or '',
+		'body_html': body.get('content') or '',
+		'body_preview': ev.get('bodyPreview') or '',
+		'mailbox': mailbox,
+	}, 200)
+
+
+@login_required
+def site_visit_unmatched_event_api(request, unmatched_id: int):
+	"""GET: fetch the original Outlook event from Graph for an unmatched row.
+	Synthetic IDs (e.g. ``<realId>::wd0::unmatched`` from weekly-plan-row
+	parses) are stripped down to the real Graph event id before fetching.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+	row = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not row:
+		return JsonResponse({'error': 'not found'}, status=404)
+
+	real_event_id = (row.outlook_event_id or '').split('::', 1)[0]
+	mailbox = row.regional_manager_email or ''
+	payload, status = _fetch_graph_event(mailbox, real_event_id)
+	payload['synthetic'] = row.outlook_event_id != real_event_id
+	return JsonResponse(payload, status=status)
+
+
+@login_required
+def site_visit_visit_event_for_pair_api(request):
+	"""GET: fetch the Outlook event for a (person, property) pair.
+
+	Query params (required): property_code, email
+	Picks the most relevant visit on the calendar:
+	  - The NEXT scheduled visit (future), or
+	  - If none, the MOST RECENT past visit.
+	Then fetches that visit's Outlook event from Graph and returns it.
+
+	Adds 'candidates' to the response — a small list of other visits for the
+	same pair (so the frontend can render a 'view another visit' switcher
+	later if needed).
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	try:
+		property_code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+	email = (request.GET.get('email') or '').strip().lower()
+	if not email:
+		return JsonResponse({'error': 'email required'}, status=400)
+
+	from datetime import date as _date
+	today = _date.today()
+	with connection.cursor() as c:
+		# Visit metadata: visit_date, outlook_event_id, subject (for the
+		# switcher list). Coalesce visit_end_date so we sort by start day.
+		c.execute(
+			"""
+			SELECT v.id, v.outlook_event_id, v.visit_date::date AS day,
+			       v.property_name, v.notes
+			  FROM web_ai.site_visit v
+			 WHERE v.property_number = %s
+			   AND lower(v.regional_manager_email) = %s
+			   AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+			   AND v.outlook_event_id IS NOT NULL
+			   AND v.outlook_event_id <> ''
+			 ORDER BY v.visit_date DESC
+			 LIMIT 50
+			""",
+			[property_code, email],
+		)
+		rows = c.fetchall()
+
+	if not rows:
+		return JsonResponse({
+			'error': 'no visits on calendar for this person+property',
+			'property_code': property_code, 'email': email,
+		}, status=404)
+
+	# Pick the next scheduled (smallest day >= today); fallback to most recent past
+	future = [r for r in rows if r[2] and r[2] >= today]
+	if future:
+		future.sort(key=lambda r: r[2])
+		chosen = future[0]
+	else:
+		chosen = rows[0]  # already sorted DESC by visit_date
+
+	# Strip synthetic suffix (weekly-plan-row visits have ::wdN::pNNN)
+	real_event_id = (chosen[1] or '').split('::', 1)[0]
+	payload, status = _fetch_graph_event(email, real_event_id)
+	payload['synthetic'] = chosen[1] != real_event_id
+
+	# Candidate list for a possible "view another visit" switcher
+	payload['candidates'] = [
+		{
+			'visit_id': r[0],
+			'visit_date': r[2].isoformat() if r[2] else None,
+			'outlook_event_id': r[1],
+			'is_chosen': r[0] == chosen[0],
+		}
+		for r in rows[:10]
+	]
+	payload['property_code'] = property_code
+	payload['property_name'] = (chosen[3] or '').strip()
+	return JsonResponse(payload, status=status)
+
+
+@login_required
+def site_visit_event_history_api(request):
+	"""GET: 3-month history of Weekly Site Visit Plan events for either:
+	  - a property (no email): events from this property's SOT assignees
+	    (RM, RVP, SVP) in the past N days
+	  - a (property, person) pair: events from that one mailbox in the past N days
+
+	Returns a list of events, most-recent-first. Each event includes the full
+	Outlook body so the frontend can render a stacked list.
+
+	Query params:
+	  property_code  required
+	  email          optional — restrict history to one mailbox (the role cell case)
+	  days           default 90 (≈3 months); clamped to [30, 180]
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	# Either property_code OR email is required (or both).
+	prop_raw = request.GET.get('property_code')
+	email = (request.GET.get('email') or '').strip().lower() or None
+	property_code: int | None = None
+	if prop_raw:
+		try:
+			property_code = int(prop_raw)
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid property_code'}, status=400)
+	if property_code is None and not email:
+		return JsonResponse({'error': 'property_code OR email required'}, status=400)
+	try:
+		days = max(30, min(180, int(request.GET.get('days') or 90)))
+	except ValueError:
+		days = 90
+
+	from datetime import date as _date, timedelta as _td
+	today = _date.today()
+	since = today - _td(days=days)
+
+	# Property metadata + assignee emails (only when a property is in scope).
+	property_name = ''
+	assignee_emails: list[str] = []
+	if property_code is not None and not email:
+		from .site_visit_cadence import _find_email_by_full_name
+		with connection.cursor() as c:
+			c.execute(
+				"""SELECT community_name, regional_area_manager,
+				          "Regional VP", "Senior VP"
+				     FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code = %s AND is_current_flag='Y'
+				    LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+		if row:
+			property_name = (row[0] or '').strip()
+			for name in (row[1], row[2], row[3]):
+				em = _find_email_by_full_name(name) if name else None
+				if em and em not in assignee_emails:
+					assignee_emails.append(em)
+	elif property_code is not None and email:
+		with connection.cursor() as c:
+			c.execute(
+				"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code = %s AND is_current_flag='Y' LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+		if row:
+			property_name = (row[0] or '').strip()
+	# else: email-only — no property metadata, no assignee resolution
+
+	# Collect distinct parent outlook_event_ids from any matched visits in the
+	# window, restricted to the relevant mailbox(es) and (optionally) property.
+	target_emails = [email] if email else assignee_emails
+	if not target_emails:
+		return JsonResponse({
+			'property_code': property_code,
+			'property_name': property_name,
+			'email': email,
+			'days': days,
+			'events': [],
+			'note': 'No mailbox to pull from',
+		})
+
+	ph = ','.join(['%s'] * len(target_emails))
+	# Optional property filter: when both code + email are present we want only
+	# events that actually touched THIS property. When email-only, all the
+	# person's events qualify.
+	prop_filter_sql = ''
+	prop_filter_params: list = []
+	if property_code is not None and email:
+		prop_filter_sql = ' AND property_number = %s'
+		prop_filter_params = [property_code]
+
+	with connection.cursor() as c:
+		c.execute(
+			f"""
+			SELECT DISTINCT
+			       SPLIT_PART(outlook_event_id, '::', 1) AS parent_id,
+			       lower(regional_manager_email) AS mailbox,
+			       MIN(visit_date)::date AS week_anchor
+			  FROM web_ai.site_visit
+			 WHERE lower(regional_manager_email) IN ({ph})
+			   AND visit_date >= %s
+			   AND outlook_event_id IS NOT NULL AND outlook_event_id <> ''
+			   AND COALESCE(deleted_in_outlook, FALSE) = FALSE
+			   {prop_filter_sql}
+			 GROUP BY parent_id, lower(regional_manager_email)
+			 ORDER BY week_anchor DESC
+			""",
+			[*target_emails, since, *prop_filter_params],
+		)
+		event_keys = c.fetchall()  # [(parent_id, mailbox, week_anchor), ...]
+
+	# Fetch each event from Graph and build the response list.
+	events: list[dict] = []
+	for parent_id, mailbox, week_anchor in event_keys[:30]:
+		payload, status = _fetch_graph_event(mailbox, parent_id)
+		if status != 200:
+			# Skip silently — the event was likely deleted from Outlook.
+			# Tombstone path elsewhere handles cleanup.
+			continue
+		payload['week_anchor'] = week_anchor.isoformat() if week_anchor else None
+		events.append(payload)
+
+	return JsonResponse({
+		'property_code': property_code,
+		'property_name': property_name,
+		'email': email,
+		'days': days,
+		'events': events,
+	})
+
+
+@login_required
+def site_visit_property_chart_api(request):
+	"""GET: per-week visit counts for a property, split by role (RM/RVP/SVP).
+
+	Returns a 12-month window centered on today, suitable for a Chart.js line
+	chart. A visit is classified by matching the visitor email to whoever
+	currently holds the RM/RVP/SVP role for the property in SOT. Visits by
+	people NOT in any current role are bucketed as 'Other'.
+
+	Query param: property_code (required)
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	try:
+		property_code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	from datetime import date as _date, timedelta as _td
+	from .site_visit_cadence import (
+		_find_email_by_full_name, is_red_property, get_count_rule,
+	)
+	today = _date.today()
+	# 26 weeks back, 26 weeks forward (≈ ±6 months → 1-year window)
+	win_start = today - _td(weeks=26)
+	win_end = today + _td(weeks=26)
+	# Snap window to Monday so weekly buckets align
+	mon_offset = win_start.weekday()
+	win_start = win_start - _td(days=mon_offset)
+
+	# Property metadata + role assignments
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT community_name, regional_area_manager,
+			          "Regional VP", "Senior VP"
+			     FROM web_ai.vw_property_source_of_truth
+			    WHERE property_code = %s AND is_current_flag='Y' LIMIT 1""",
+			[property_code],
+		)
+		row = c.fetchone()
+	if not row:
+		return JsonResponse({'error': f'property {property_code} not in SOT'}, status=404)
+	property_name = (row[0] or '').strip()
+	rm_name, rvp_name, svp_name = row[1], row[2], row[3]
+	rm_email  = (_find_email_by_full_name(rm_name)  if rm_name  else None) or None
+	rvp_email = (_find_email_by_full_name(rvp_name) if rvp_name else None) or None
+	svp_email = (_find_email_by_full_name(svp_name) if svp_name else None) or None
+
+	# Cadence expectations (red overrides standard)
+	red_now = is_red_property(property_code, today)
+	status_word = 'red' if red_now else 'standard'
+	cadence_by_role: dict = {}
+	for role in ('RM', 'RVP', 'SVP'):
+		r = get_count_rule(role, status_word)
+		if r:
+			cadence_by_role[role] = {
+				'expectation': r.get('expectation') or '',
+				'period_days': r['period_days'],
+				'expected_count': r['expected_count'],
+			}
+
+	# Pull all visits in window
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT visit_date::date AS day, lower(regional_manager_email) AS mailbox
+			     FROM web_ai.site_visit
+			    WHERE property_number = %s
+			      AND visit_date::date >= %s
+			      AND visit_date::date <= %s
+			      AND COALESCE(deleted_in_outlook, FALSE) = FALSE
+			      AND regional_manager_email IS NOT NULL""",
+			[property_code, win_start, win_end],
+		)
+		visits = c.fetchall()  # [(day, mailbox), ...]
+
+	# Build weekly buckets keyed by Monday-of-week ISO date
+	def _monday(d: _date) -> _date:
+		return d - _td(days=d.weekday())
+	weeks: list[_date] = []
+	cur = win_start
+	while cur <= win_end:
+		weeks.append(cur)
+		cur = cur + _td(weeks=1)
+	week_index = {w: i for i, w in enumerate(weeks)}
+
+	by_role_weekly: dict = {
+		'RM': [0] * len(weeks),
+		'RVP': [0] * len(weeks),
+		'SVP': [0] * len(weeks),
+		'Other': [0] * len(weeks),
+	}
+	for day, mailbox in visits:
+		mon = _monday(day)
+		idx = week_index.get(mon)
+		if idx is None:
+			continue
+		if mailbox == rm_email:
+			by_role_weekly['RM'][idx] += 1
+		elif mailbox == rvp_email:
+			by_role_weekly['RVP'][idx] += 1
+		elif mailbox == svp_email:
+			by_role_weekly['SVP'][idx] += 1
+		else:
+			by_role_weekly['Other'][idx] += 1
+
+	# Today's week index, for the "current week" highlight on the chart
+	today_idx = week_index.get(_monday(today))
+
+	return JsonResponse({
+		'property_code': property_code,
+		'property_name': property_name,
+		'red_now': red_now,
+		'roles': {
+			'RM':  {'name': rm_name,  'email': rm_email,  'cadence': cadence_by_role.get('RM')},
+			'RVP': {'name': rvp_name, 'email': rvp_email, 'cadence': cadence_by_role.get('RVP')},
+			'SVP': {'name': svp_name, 'email': svp_email, 'cadence': cadence_by_role.get('SVP')},
+		},
+		'week_starts': [w.isoformat() for w in weeks],
+		'today_week_idx': today_idx,
+		'visits_per_week': by_role_weekly,
+		'total_visits': sum(sum(v) for v in by_role_weekly.values()),
+	})
+
+
+@login_required
+def site_visit_property_synopsis_api(request):
+	"""GET: per-role cadence synopsis for one property.
+
+	For each of RM / RVP / SVP returns the cadence rule that applies (red vs
+	standard) and a list of *display buckets* (monthly for weekly/bi-weekly/
+	monthly cadences, quarterly for quarterly / 4x-annual, yearly for annual).
+	Each bucket carries the expected count, the visits already completed in
+	that bucket, and the visits already scheduled in that bucket.
+
+	Query param: property_code (required)
+
+	Window: from CADENCE_EVAL_FLOOR_2026 (2026-04-01) → 12 months out.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	try:
+		property_code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	from datetime import date as _date, timedelta as _td
+	from .site_visit_cadence import (
+		_find_email_by_full_name, is_red_property, get_count_rule,
+		CADENCE_EVAL_FLOOR_2026,
+	)
+
+	today = _date.today()
+	floor = CADENCE_EVAL_FLOOR_2026
+	# Scan window: floor → 12 months past today (so we surface upcoming
+	# quarters and annual obligations).
+	scan_start = floor
+	scan_end = _date(today.year + 1, today.month, 1) - _td(days=1) if today.month != 1 else _date(today.year, 12, 31)
+	# Make scan_end at least 12 months out from today, last day of that month
+	probe = today
+	for _ in range(12):
+		y, m = probe.year, probe.month + 1
+		if m > 12: y += 1; m = 1
+		probe = _date(y, m, 1)
+	scan_end = probe - _td(days=1)
+
+	# Property metadata + assignees
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT community_name, regional_area_manager,
+			          "Regional VP", "Senior VP"
+			     FROM web_ai.vw_property_source_of_truth
+			    WHERE property_code = %s AND is_current_flag='Y' LIMIT 1""",
+			[property_code],
+		)
+		row = c.fetchone()
+	if not row:
+		return JsonResponse({'error': f'property {property_code} not in SOT'}, status=404)
+	property_name = (row[0] or '').strip()
+	role_assignees = {
+		'RM':  {'name': row[1], 'email': _find_email_by_full_name(row[1]) if row[1] else None},
+		'RVP': {'name': row[2], 'email': _find_email_by_full_name(row[2]) if row[2] else None},
+		'SVP': {'name': row[3], 'email': _find_email_by_full_name(row[3]) if row[3] else None},
+	}
+	red_now = is_red_property(property_code, today)
+	status_word = 'red' if red_now else 'standard'
+
+	# Pull every visit in window, grouped by mailbox, day-resolution.
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT d.visit_date_only AS day,
+			          lower(d.regional_manager_email) AS mailbox
+			     FROM web_ai.site_visit_day d
+			     JOIN web_ai.site_visit v ON v.id = d.visit_id
+			    WHERE d.property_code = %s
+			      AND d.visit_date_only >= %s
+			      AND d.visit_date_only <= %s
+			      AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+			      AND d.regional_manager_email IS NOT NULL
+			    ORDER BY d.visit_date_only ASC""",
+			[property_code, scan_start, scan_end],
+		)
+		all_visits = c.fetchall()
+
+	# Index visits by mailbox → sorted list of unique dates
+	from collections import defaultdict
+	visits_by_mb: dict = defaultdict(set)
+	for day, mb in all_visits:
+		if day and mb:
+			visits_by_mb[mb].add(day)
+
+	# ── Display-bucket sizing per cadence rule ────────────────────────────
+	# Map cadence period to a calendar-aligned display bucket so the synopsis
+	# reads naturally ("April: 1 of 5 expected"). This differs from the cadence
+	# engine's rolling/nominal buckets — those are correct for status, but
+	# users think monthly.
+	def _weeks_in_month(y: int, m: int) -> int:
+		if m == 12:
+			last = _date(y, 12, 31)
+		else:
+			last = _date(y, m + 1, 1) - _td(days=1)
+		# # of Mondays in the month — proxy for "weeks" used by RMs.
+		first = _date(y, m, 1)
+		first_mon = first + _td(days=(7 - first.weekday()) % 7)
+		mondays = 0
+		cur = first_mon
+		while cur <= last:
+			mondays += 1
+			cur = cur + _td(days=7)
+		return max(4, mondays)  # never below 4 so "1 of 4" floor
+
+	def _month_iter(start: _date, end: _date):
+		y, m = start.year, start.month
+		while _date(y, m, 1) <= end:
+			yield (y, m)
+			m += 1
+			if m > 12: y += 1; m = 1
+
+	def _quarter_iter(start: _date, end: _date):
+		# Yield (year, quarter_idx 1..4) bucket whose start <= end
+		first_q = (start.month - 1) // 3 + 1
+		y, q = start.year, first_q
+		while True:
+			q_start = _date(y, (q - 1) * 3 + 1, 1)
+			if q_start > end:
+				return
+			yield (y, q)
+			q += 1
+			if q > 4: y += 1; q = 1
+
+	def _bucket_status(actual: int, scheduled: int, expected: int,
+	                   bucket_end: _date) -> str:
+		combined = actual + scheduled
+		if combined >= expected:
+			return 'green'
+		if combined > 0:
+			return 'yellow'
+		# zero visits — red if we're past the bucket's end, yellow if still open
+		return 'red' if today >= bucket_end else 'yellow'
+
+	def _build_buckets_for_rule(rule: dict, email: str | None) -> tuple[list[dict], dict]:
+		"""Returns (buckets, totals)."""
+		pd = rule['period_days']
+		ec = rule['expected_count'] or 1
+		# Decide bucket cadence
+		if pd <= 7:
+			grain = 'month'  # weekly cadence → 4-5 visits per month
+		elif pd <= 14:
+			grain = 'month'  # bi-weekly → 2-3 per month
+		elif pd <= 31:
+			grain = 'month'  # monthly
+		elif pd <= 100:
+			grain = 'quarter'
+		else:
+			grain = 'quarter' if ec >= 4 else 'year'
+
+		mailbox_visits = visits_by_mb.get((email or '').lower(), set()) if email else set()
+
+		out: list[dict] = []
+		total_expected = 0
+		total_actual = 0
+		total_scheduled = 0
+		MONTH_NAMES = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+		MONTH_FULL  = ['','January','February','March','April','May','June','July','August','September','October','November','December']
+
+		if grain == 'month':
+			for y, m in _month_iter(scan_start, scan_end):
+				b_start = max(_date(y, m, 1), floor)
+				if m == 12:
+					b_end = _date(y, 12, 31)
+				else:
+					b_end = _date(y, m + 1, 1) - _td(days=1)
+				# Expected count by cadence
+				if pd <= 7:
+					expected = _weeks_in_month(y, m)
+				elif pd <= 14:
+					expected = max(2, (_weeks_in_month(y, m) + 1) // 2)
+				else:
+					expected = ec
+				dates_in = sorted(d for d in mailbox_visits if b_start <= d <= b_end)
+				done = [d for d in dates_in if d <= today]
+				sched = [d for d in dates_in if d > today]
+				out.append({
+					'label': f'{MONTH_FULL[m]} {y}',
+					'short_label': f'{MONTH_NAMES[m]} {y}',
+					'start': b_start.isoformat(),
+					'end': b_end.isoformat(),
+					'expected': expected,
+					'actual_count': len(done),
+					'scheduled_count': len(sched),
+					'actual_dates': [d.isoformat() for d in done],
+					'scheduled_dates': [d.isoformat() for d in sched],
+					'status': _bucket_status(len(done), len(sched), expected, b_end),
+					'is_past': b_end < today,
+					'is_current': b_start <= today <= b_end,
+				})
+				total_expected += expected
+				total_actual += len(done)
+				total_scheduled += len(sched)
+		elif grain == 'quarter':
+			for y, q in _quarter_iter(scan_start, scan_end):
+				q_start = _date(y, (q - 1) * 3 + 1, 1)
+				if q == 4:
+					q_end = _date(y, 12, 31)
+				else:
+					q_end = _date(y, q * 3 + 1, 1) - _td(days=1)
+				b_start = max(q_start, floor)
+				if pd <= 100:
+					expected = ec  # 1 per quarter for "1x Quarterly" / "Monthly red" rolled to quarter
+				elif ec >= 4:
+					expected = max(1, ec // 4)  # 4x/yr → 1/quarter
+				else:
+					expected = ec
+				dates_in = sorted(d for d in mailbox_visits if b_start <= d <= q_end)
+				done = [d for d in dates_in if d <= today]
+				sched = [d for d in dates_in if d > today]
+				out.append({
+					'label': f'Q{q} {y}',
+					'short_label': f'Q{q} {y}',
+					'start': b_start.isoformat(),
+					'end': q_end.isoformat(),
+					'expected': expected,
+					'actual_count': len(done),
+					'scheduled_count': len(sched),
+					'actual_dates': [d.isoformat() for d in done],
+					'scheduled_dates': [d.isoformat() for d in sched],
+					'status': _bucket_status(len(done), len(sched), expected, q_end),
+					'is_past': q_end < today,
+					'is_current': b_start <= today <= q_end,
+				})
+				total_expected += expected
+				total_actual += len(done)
+				total_scheduled += len(sched)
+		else:  # year
+			for y in range(scan_start.year, scan_end.year + 1):
+				y_start = max(_date(y, 1, 1), floor)
+				y_end = _date(y, 12, 31)
+				dates_in = sorted(d for d in mailbox_visits if y_start <= d <= y_end)
+				done = [d for d in dates_in if d <= today]
+				sched = [d for d in dates_in if d > today]
+				out.append({
+					'label': str(y),
+					'short_label': str(y),
+					'start': y_start.isoformat(),
+					'end': y_end.isoformat(),
+					'expected': ec,
+					'actual_count': len(done),
+					'scheduled_count': len(sched),
+					'actual_dates': [d.isoformat() for d in done],
+					'scheduled_dates': [d.isoformat() for d in sched],
+					'status': _bucket_status(len(done), len(sched), ec, y_end),
+					'is_past': y_end < today,
+					'is_current': y_start <= today <= y_end,
+				})
+				total_expected += ec
+				total_actual += len(done)
+				total_scheduled += len(sched)
+
+		return out, {
+			'expected': total_expected,
+			'actual': total_actual,
+			'scheduled': total_scheduled,
+			'grain': grain,
+		}
+
+	roles_out: dict = {}
+	for role in ('RM', 'RVP', 'SVP'):
+		assignee = role_assignees[role]
+		rule = get_count_rule(role, status_word)
+		if not rule:
+			roles_out[role] = {
+				'name': assignee['name'],
+				'email': assignee['email'],
+				'cadence': None,
+				'note': f'No {status_word} cadence rule defined for {role}',
+				'buckets': [],
+				'totals': {'expected': 0, 'actual': 0, 'scheduled': 0},
+			}
+			continue
+		buckets, totals = _build_buckets_for_rule(rule, assignee['email'])
+		roles_out[role] = {
+			'name': assignee['name'],
+			'email': assignee['email'],
+			'cadence': {
+				'expectation': rule.get('expectation') or '',
+				'period_days': rule['period_days'],
+				'expected_count': rule['expected_count'],
+			},
+			'buckets': buckets,
+			'totals': totals,
+		}
+
+	return JsonResponse({
+		'property_code': property_code,
+		'property_name': property_name,
+		'red_now': red_now,
+		'status_word': status_word,
+		'today': today.isoformat(),
+		'floor': floor.isoformat(),
+		'roles': roles_out,
+	})
+
+
+@csrf_exempt
+@login_required
+def site_visit_ask_olly_api(request):
+	"""POST: ask the scoped Site Visit Olly a question.
+
+	Body: {'question': '...', 'history': [{'role':'user'|'assistant','content':'...'}, ...]}
+
+	Scoped to site-visit data only:
+	  - Current matrix snapshot (all 78 active properties × 3 roles)
+	  - Cadence rules (RM/RVP/SVP standard + red)
+	  - Red list (which properties carry elevated cadence)
+	  - Q2 2026 cadence-evaluation floor
+
+	Anyone who can load /site-visit/ can use this — no global Olly access
+	required. The model is told NOT to answer questions outside this scope.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	question = (data.get('question') or '').strip()
+	if not question:
+		return JsonResponse({'error': 'question required'}, status=400)
+	history = data.get('history') or []
+	if not isinstance(history, list):
+		history = []
+
+	from django.conf import settings as _s
+	api_key = getattr(_s, 'ANTHROPIC_API_KEY', '')
+	if not api_key:
+		return JsonResponse({'reply': 'Site Visit Olly is not configured (missing ANTHROPIC_API_KEY).'})
+
+	# Build the data context. Compact text snapshot — Claude reads it once per turn.
+	context_text = _build_site_visit_olly_context()
+
+	system_prompt = (
+		"You are Site Visit Olly — a focused assistant for the Olympus Property "
+		"Site Visit dashboard. You answer questions ONLY about site visit cadence, "
+		"compliance, schedules, and the data snapshot below. If asked anything off-topic "
+		"(financials, lease data, payroll, other Olympus systems), politely redirect: "
+		"\"I'm specialized just for site visit data. For that, please use the main Olympus AI.\"\n\n"
+		"Format answers in short, scannable Markdown. Use bullet lists or small tables "
+		"when listing multiple properties or people. Be concrete — quote dates, names, "
+		"and property codes from the data. Don't speculate beyond what's in the snapshot.\n\n"
+		"=== USE THE DATA, DON'T PROJECT ===\n"
+		"You have access to the FULL site-visit data the dashboard uses:\n"
+		"  - VISIT HISTORY: every completed visit since Q2 floor (2026-04-01)\n"
+		"  - FORWARD SCHEDULE: every visit on the calendar through 12 months out\n"
+		"For ANY question about visit counts, history, schedules, or cadence, look at "
+		"those blocks below — don't say you only have the next visit. You have ALL of them.\n"
+		"Do NOT extrapolate beyond what's on the calendar. If the user asks for a "
+		"longer window than what's scheduled, show what IS scheduled and say "
+		"'these are the visits currently on the calendar — nothing further scheduled yet.' "
+		"Never invent or estimate dates that aren't in the data.\n\n"
+		"=== CHARTS ===\n"
+		"You CAN render charts inline. When the user asks for a graph, chart, or visual "
+		"report, emit a fenced code block with the language `chart` containing JSON. "
+		"The frontend will render it with Chart.js. Supported types: bar, line, pie, "
+		"doughnut, radar, polarArea, horizontalBar (use type='bar' with indexAxis='y').\n\n"
+		"Spec format (Chart.js-compatible):\n"
+		"```chart\n"
+		"{\n"
+		"  \"type\": \"bar\",\n"
+		"  \"title\": \"Visits per week — Efrain Villagrana\",\n"
+		"  \"data\": {\n"
+		"    \"labels\": [\"Week of 5/5\", \"Week of 5/12\", \"Week of 5/19\"],\n"
+		"    \"datasets\": [\n"
+		"      {\"label\": \"Completed\", \"data\": [2, 4, 3], \"backgroundColor\": \"#4F9D69\"},\n"
+		"      {\"label\": \"Scheduled\", \"data\": [0, 0, 2], \"backgroundColor\": \"#D4A24C\"}\n"
+		"    ]\n"
+		"  }\n"
+		"}\n"
+		"```\n\n"
+		"Color palette to use consistently:\n"
+		"  green (on track / completed) = #4F9D69\n"
+		"  yellow (drifting / scheduled) = #D4A24C\n"
+		"  red (behind / never visited)  = #C16464\n"
+		"  navy (neutral / total)        = #1C2C4A\n"
+		"  gold (highlight)              = #E8B74A\n\n"
+		"Rules:\n"
+		"  - Use type='pie' or 'doughnut' for share-of-total questions.\n"
+		"  - Use type='bar' for comparisons across people / properties / weeks.\n"
+		"  - Use type='line' for trends over time.\n"
+		"  - Switch chart type if the user asks (e.g. 'show as line', 'pie chart instead').\n"
+		"  - Always emit a short title in the spec AND a 1-2 sentence text caption before "
+		"    the chart so the user understands what they're looking at.\n"
+		"  - Only emit a chart when the user actually asks for one. Plain questions get "
+		"    text answers.\n\n"
+		"Today's date: " + str(date.today().isoformat()) + ".\n"
+		"Cadence color evaluation starts Q2 2026 (2026-04-01) — visits before that "
+		"don't count toward current-period checks.\n\n"
+		"=== SITE VISIT DATA SNAPSHOT ===\n" + context_text
+	)
+
+	# Build the messages list. Anthropic Claude takes alternating user/assistant.
+	# Cap history at 8 turns to keep cost in check.
+	msgs = []
+	for m in history[-16:]:
+		role = m.get('role')
+		content = (m.get('content') or '').strip()
+		if role not in ('user', 'assistant') or not content:
+			continue
+		msgs.append({'role': role, 'content': content[:4000]})
+	msgs.append({'role': 'user', 'content': question[:2000]})
+
+	try:
+		import anthropic as _anth
+		client = _anth.Anthropic(api_key=api_key)
+		# Sonnet 4.6 for crisp answers; small max_tokens since responses stay tight.
+		resp = client.messages.create(
+			model='claude-sonnet-4-6',
+			max_tokens=4000,  # bumped from 800 so chart specs don't truncate mid-JSON
+			system=system_prompt,
+			messages=msgs,
+		)
+		reply = (resp.content[0].text or '').strip() if resp.content else ''
+	except Exception as exc:
+		logger.exception('site_visit_ask_olly_api Claude call failed')
+		return JsonResponse({'reply': f'Sorry — Site Visit Olly hit an error: {exc}'}, status=200)
+
+	return JsonResponse({'reply': reply})
+
+
+def _build_site_visit_olly_context() -> str:
+	"""Compact text snapshot of the current site-visit universe — used as Olly's
+	system context. Includes cadence rules, red list, and per-property matrix
+	rows (property name, RM/RVP/SVP names + cadence status + last visit + next)."""
+	from .site_visit_cadence import (
+		compute_property_current_status, CADENCE_EVAL_FLOOR_2026,
+	)
+	from .property_utils import get_active_properties_for_period
+	from datetime import date as _date
+
+	today = _date.today()
+	lines: list[str] = []
+
+	# Cadence rules
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT role, status, expectation, period_days, expected_count, portfolio_pct
+			     FROM web_ai.site_visit_cadence_rule
+			    ORDER BY role, status"""
+		)
+		rules = c.fetchall()
+	lines.append('Cadence rules (role / status / expectation / period_days / expected_count or portfolio_pct):')
+	for r in rules:
+		role, status, exp, pd, ec, pp = r
+		spec = f'{ec} visits / {pd}d' if ec is not None else f'{pp}% portfolio / {pd}d'
+		lines.append(f'  - {role} {status}: {exp}  ({spec})')
+	lines.append('Cadence floor: visits before 2026-04-01 (Q2 start) do not count.')
+	lines.append('')
+
+	# Red List
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT r.property_code, p.community_name, r.effective_from
+			     FROM web_ai.site_visit_red_list r
+			     LEFT JOIN web_ai.vw_property_source_of_truth p
+			           ON p.property_code = r.property_code AND p.is_current_flag='Y'
+			    WHERE r.effective_from <= %s
+			      AND (r.effective_to IS NULL OR r.effective_to >= %s)
+			    ORDER BY p.community_name""",
+			[today, today],
+		)
+		reds = c.fetchall()
+	lines.append(f'Red List ({len(reds)} properties on elevated cadence today):')
+	for rc, rn, ef in reds:
+		lines.append(f'  - {rc} {rn} (red since {ef.isoformat() if ef else "?"})')
+	lines.append('')
+
+	# Active property matrix
+	aps = get_active_properties_for_period(today, exclude_livcor=False)
+	# Lookup property type so Olly can answer "how many Owned/Managed" type questions
+	type_by_code: dict = {}
+	if aps.codes:
+		ph = ','.join(['%s'] * len(aps.codes))
+		with connection.cursor() as c:
+			c.execute(
+				f"""SELECT property_code, type, equity_partner
+				      FROM web_ai.vw_property_source_of_truth
+				     WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
+				list(aps.codes),
+			)
+			for code, ptype, partner in c.fetchall():
+				type_by_code[int(code)] = (ptype or '', partner or '')
+
+	matrix_lines: list[str] = []
+	skipped_unmanaged = 0
+	for d in sorted(aps.details, key=lambda x: (x.get('name') or '').lower()):
+		code = d['code']
+		ptype, partner = type_by_code.get(code, ('', ''))
+		# Skip 'Owned/Not Managed' to match the matrix view
+		if ptype == 'Owned/Not Managed':
+			skipped_unmanaged += 1
+			continue
+		try:
+			row = compute_property_current_status(code, today)
+		except Exception:
+			continue
+		red_flag = ' [RED]' if row.get('red_now') else ''
+		parts = [f'{code} {d.get("name","")}{red_flag} ({ptype}, {partner})']
+		for k, label in (('rm','RM'), ('rvp','RVP'), ('svp','SVP')):
+			r = row[k]
+			nm = r.get('name') or '—'
+			st = r.get('status') or '—'
+			lv = r.get('last_visit') or 'never'
+			nv = r.get('next_visit') or 'none'
+			parts.append(f'  {label}: {nm} | status={st} | last_visit={lv} | next_visit={nv}')
+		matrix_lines.append('\n'.join(parts))
+
+	lines.append(f'Active properties ({len(matrix_lines)} shown; {skipped_unmanaged} Owned/Not Managed hidden):')
+	lines.append('\n\n'.join(matrix_lines))
+
+	# ── Full visit history + forward schedule per person ──
+	# Past visits since the Q2 floor (2026-04-01) + every scheduled future visit
+	# on the calendar through 12 months out. Olly uses this for any visit-count,
+	# history, or scheduling question.
+	from datetime import timedelta as _td
+	past_start = CADENCE_EVAL_FLOOR_2026  # 2026-04-01
+	horizon_end = today + _td(days=365)
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			SELECT lower(v.regional_manager_email)        AS mailbox,
+			       v.property_number,
+			       COALESCE(p.community_name, v.property_name) AS prop_name,
+			       v.visit_date::date                    AS day
+			  FROM web_ai.site_visit v
+			  LEFT JOIN web_ai.vw_property_source_of_truth p
+			         ON p.property_code = v.property_number
+			        AND p.is_current_flag='Y'
+			 WHERE v.visit_date::date >= %s
+			   AND v.visit_date::date <= %s
+			   AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+			   AND v.regional_manager_email IS NOT NULL
+			 ORDER BY mailbox, day, v.property_number
+			""",
+			[past_start, horizon_end],
+		)
+		all_visits = c.fetchall()
+
+	past_by_mailbox: dict = {}
+	future_by_mailbox: dict = {}
+	for mailbox, code, name, day in all_visits:
+		bucket = future_by_mailbox if day >= today else past_by_mailbox
+		bucket.setdefault(mailbox, []).append((day, code, (name or '').strip()))
+
+	lines.append('')
+	lines.append(f'=== VISIT HISTORY (Q2 floor {past_start.isoformat()} → today {today.isoformat()}) ===')
+	lines.append('Every visit already completed since cadence tracking started, grouped by mailbox.')
+	if not past_by_mailbox:
+		lines.append('(No completed visits yet.)')
+	for mailbox in sorted(past_by_mailbox.keys()):
+		visits = past_by_mailbox[mailbox]
+		lines.append(f'\n{mailbox} — {len(visits)} completed visits:')
+		for day, code, name in visits:
+			lines.append(f'  {day.isoformat()}  prop {code}  {name}')
+
+	lines.append('')
+	lines.append(f'=== FORWARD SCHEDULE (today {today.isoformat()} → {horizon_end.isoformat()}) ===')
+	lines.append('Every visit currently on the calendar for the next 12 months, grouped by mailbox.')
+	lines.append('Use these dates verbatim. Do NOT project past these — if the user asks for a longer window than the calendar carries, just say so.')
+	if not future_by_mailbox:
+		lines.append('(No future visits on calendar yet.)')
+	for mailbox in sorted(future_by_mailbox.keys()):
+		visits = future_by_mailbox[mailbox]
+		lines.append(f'\n{mailbox} — {len(visits)} scheduled visits:')
+		for day, code, name in visits:
+			lines.append(f'  {day.isoformat()}  prop {code}  {name}')
+
+	return '\n'.join(lines)
+
+
+@login_required
+def site_visit_unmatched_ignore_api(request, unmatched_id: int):
+	"""POST: mark one unmatched event as 'not a real visit'. The sync's upsert
+	keeps the ignored flag intact, so the row won't come back next pull.
+	Body: optional {'unignore': true} to flip it back to active.
+
+	DELETE: hard-delete the row (without ignored=True). NOT recommended — the
+	next sync will re-create it. Provided for cleanup of orphans."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+
+	row = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not row:
+		return JsonResponse({'error': 'not found'}, status=404)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+
+	if request.method == 'DELETE':
+		row.delete()
+		return JsonResponse({'success': True, 'action': 'deleted'})
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST or DELETE required'}, status=405)
+
+	try:
+		data = json.loads(request.body) if request.body else {}
+	except (json.JSONDecodeError, ValueError):
+		data = {}
+
+	unignore = bool(data.get('unignore'))
+	if unignore:
+		row.ignored = False
+		row.ignored_at = None
+		row.ignored_by = ''
+		row.save(update_fields=['ignored', 'ignored_at', 'ignored_by'])
+		return JsonResponse({'success': True, 'action': 'unignored'})
+
+	row.ignored = True
+	row.ignored_at = timezone.now()
+	row.ignored_by = editor
+	row.save(update_fields=['ignored', 'ignored_at', 'ignored_by'])
+	return JsonResponse({'success': True, 'action': 'ignored'})
+
+
+@login_required
+def site_visit_unmatched_bulk_ignore_api(request):
+	"""POST: bulk-ignore unmatched events matching a subject pattern.
+	Body: {'subject_contains': 'weekly plan row', 'pattern_type': 'ilike'}
+	Returns the count of rows flagged. Use for one-shot cleanup of synthetic
+	noise rows (Pack 2 Interviews, DD Support, etc.)."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	needle = (data.get('subject_contains') or '').strip()
+	if not needle:
+		return JsonResponse({'error': 'subject_contains required'}, status=400)
+	if len(needle) < 4:
+		return JsonResponse({'error': 'subject_contains must be at least 4 chars'}, status=400)
+
+	from .models import SiteVisitUnmatched
+	editor = (request.user.email or request.user.username or 'unknown')
+	now = timezone.now()
+	# Only flip rows that aren't already ignored
+	n = SiteVisitUnmatched.objects.filter(
+		ignored=False, raw_subject__icontains=needle,
+	).update(ignored=True, ignored_at=now, ignored_by=editor)
+	return JsonResponse({'success': True, 'flagged': n})
+
+
+@login_required
+def site_visit_unmatched_alias_api(request, unmatched_id: int):
+	"""POST: create an alias and re-ingest the unmatched event.
+	Body: {'property_code': 138}.
+	Lifecycle: insert alias -> upsert SiteVisit (using the unmatched row's outlook_event_id)
+	-> rebuild site_visit_day -> delete the unmatched row.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+	try:
+		pc = int(data.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'invalid property_code'}, status=400)
+
+	from .models import (
+		SiteVisitUnmatched, SiteVisitAlias, SiteVisitAliasAudit, SiteVisit,
+	)
+	from .site_visit_matcher import invalidate_caches
+	import re as _re
+
+	u = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not u:
+		return JsonResponse({'error': 'unmatched row not found'}, status=404)
+
+	# Confirm property exists and is active non-dev
+	with connection.cursor() as cur:
+		cur.execute(
+			"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+			   WHERE property_code = %s AND is_current_flag = 'Y' AND type <> 'Development'""",
+			[pc],
+		)
+		row = cur.fetchone()
+	if not row:
+		return JsonResponse({'error': 'property_code not active'}, status=400)
+	property_name = (row[0] or '').strip()
+
+	# Compute alias_text from the raw subject (strip 'Site Visit -' prefix)
+	subject = u.raw_subject or ''
+	alias_text = _re.sub(r'^\s*site\s*visit\s*[-–:]\s*', '', subject, flags=_re.IGNORECASE).strip().lower()
+	if not alias_text:
+		return JsonResponse({'error': 'cannot derive alias_text from subject'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+
+	with transaction.atomic():
+		alias, created = SiteVisitAlias.objects.get_or_create(
+			alias_text=alias_text,
+			defaults={'property_code': pc, 'created_by': editor},
+		)
+		if not created and alias.property_code != pc:
+			# Update existing alias to new code
+			before = {'property_code': alias.property_code}
+			alias.property_code = pc
+			alias.save(update_fields=['property_code'])
+			SiteVisitAliasAudit.objects.create(
+				alias_id=alias.id, action='update', changed_by=editor,
+				before_json=before, after_json={'property_code': pc},
+			)
+		elif created:
+			SiteVisitAliasAudit.objects.create(
+				alias_id=alias.id, action='create', changed_by=editor,
+				before_json=None,
+				after_json={'alias_text': alias_text, 'property_code': pc},
+			)
+		invalidate_caches()
+
+		# Upsert SiteVisit using the unmatched event's id (we already have outlook_event_id)
+		with connection.cursor() as cur:
+			cur.execute(
+				"""
+				INSERT INTO web_ai.site_visit
+				  (property_number, property_name, visit_date, visit_end_date,
+				   is_all_day, visit_type, notes, regional_manager, regional_manager_email,
+				   outlook_event_id, source, last_synced_at, deleted_in_outlook, created_at)
+				VALUES
+				  (%s, %s, %s, %s, FALSE, 'Routine', '', %s, %s, %s, 'outlook_pull', NOW(), FALSE, NOW())
+				ON CONFLICT (outlook_event_id) DO UPDATE SET
+				  property_number = EXCLUDED.property_number,
+				  property_name = EXCLUDED.property_name,
+				  visit_date = EXCLUDED.visit_date,
+				  visit_end_date = EXCLUDED.visit_end_date,
+				  source = 'outlook_pull',
+				  last_synced_at = NOW(),
+				  deleted_in_outlook = FALSE
+				RETURNING id
+				""",
+				[pc, property_name, u.start_dt, u.end_dt,
+				 u.regional_manager_email, u.regional_manager_email, u.outlook_event_id],
+			)
+			vid = cur.fetchone()[0]
+
+			# Rebuild day rows
+			cur.execute("DELETE FROM web_ai.site_visit_day WHERE visit_id = %s", [vid])
+			from datetime import timedelta as _td
+			d = (u.start_dt or u.end_dt).date() if (u.start_dt or u.end_dt) else None
+			d_end = (u.end_dt or u.start_dt).date() if (u.end_dt or u.start_dt) else d
+			if d:
+				cur_d = d
+				while cur_d <= d_end:
+					cur.execute(
+						"""INSERT INTO web_ai.site_visit_day
+						   (visit_id, regional_manager_email, property_code, visit_date_only)
+						   VALUES (%s, %s, %s, %s)
+						   ON CONFLICT (regional_manager_email, property_code, visit_date_only) DO NOTHING""",
+						[vid, (u.regional_manager_email or '').lower(), pc, cur_d],
+					)
+					cur_d = cur_d + _td(days=1)
+
+		# Delete the unmatched row
+		u.delete()
+
+	return JsonResponse({'success': True, 'visit_id': vid, 'alias_id': alias.id})
+
+
+@login_required
+def site_visit_sync_status_api(request):
+	"""GET per-RM sync state (developers only — exposes Graph errors / infra detail)."""
+	denied = _require_site_visit_developer(request)
+	if denied:
+		return denied
+	from .models import SiteVisitSyncState
+	rows = SiteVisitSyncState.objects.order_by('regional_manager_email')
+	out = [{
+		'regional_manager_email': r.regional_manager_email,
+		'last_sync_at': r.last_sync_at.isoformat() if r.last_sync_at else None,
+		'events_ingested': r.events_ingested,
+		'last_error': r.last_error,
+	} for r in rows]
+	return JsonResponse({'sync_states': out})
+
+
+# Background sync thread + lock so concurrent page loads don't fire duplicate
+# Graph API pulls. Lives in module scope so it's shared across all requests in
+# a worker process. With multiple gunicorn workers each has its own lock, which
+# is fine — they coordinate through the SiteVisitSyncState DB rows (last_sync_at).
+import threading as _sv_threading
+
+_sv_sync_lock = _sv_threading.Lock()
+_sv_sync_running = {'value': False}
+
+
+def _site_visit_last_sync_iso():
+	"""Newest last_sync_at across all RM mailboxes, as ISO string (or None)."""
+	from .models import SiteVisitSyncState
+	row = SiteVisitSyncState.objects.order_by('-last_sync_at').first()
+	if not row or not row.last_sync_at:
+		return None
+	return row.last_sync_at.isoformat()
+
+
+@login_required
+def site_visit_last_sync_api(request):
+	"""GET: most recent sync timestamp + whether a sync is currently in flight.
+	No PII/error detail — safe for all logged-in users."""
+	return JsonResponse({
+		'last_sync_at': _site_visit_last_sync_iso(),
+		'in_progress': bool(_sv_sync_running['value']),
+		'now': timezone.now().isoformat(),
+	})
+
+
+@login_required
+def site_visit_run_sync_api(request):
+	"""POST: kick off sync_site_visits in a background thread (admin only).
+	Returns immediately. Guarded by an in-process lock so concurrent requests
+	don't trigger duplicate Graph pulls in the same worker."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	# Bail fast if a sync is already running in THIS worker
+	if not _sv_sync_lock.acquire(blocking=False):
+		return JsonResponse({
+			'started': False,
+			'reason': 'A sync is already running in this worker process',
+		})
+	# Double-check via the running flag (acquired the lock = we just claimed it)
+	if _sv_sync_running['value']:
+		_sv_sync_lock.release()
+		return JsonResponse({'started': False, 'reason': 'Already running'})
+	_sv_sync_running['value'] = True
+	_sv_sync_lock.release()
+
+	def _runner():
+		try:
+			from django.core.management import call_command
+			call_command('sync_site_visits', days=90)
+		except Exception:
+			logger.exception('site_visit_run_sync_api background thread failed')
+		finally:
+			_sv_sync_running['value'] = False
+			# Close this thread's DB connection. Django opens a connection
+			# per thread; without an explicit close, it sits idle until the
+			# worker process restarts (per Muhammad's idle-connection report
+			# 2026-05-19).
+			from django.db import connection as _conn
+			try:
+				_conn.close()
+			except Exception:
+				pass
+
+	t = _sv_threading.Thread(target=_runner, name='site-visit-sync', daemon=True)
+	t.start()
+	return JsonResponse({
+		'started': True,
+		'triggered_by': request.user.email or request.user.username,
+		'last_sync_at': _site_visit_last_sync_iso(),
+	})
+
+
+@login_required
+def site_visit_properties_api(request):
+	"""GET: Active properties for the Communities filter dropdown.
+
+	Query param:
+	  olympus_only  '1'/'true' → hide LivCor-managed properties.
+	                Default (omitted) = include LivCor.
+
+	Uses the same active-property helper as the compliance matrix so the
+	dropdown stays consistent with what's actually shown on the dashboard.
+	"""
+	from .property_utils import get_active_properties_for_period
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+	olympus_only = (request.GET.get('olympus_only') or '').strip().lower() in ('1', 'true', 'yes')
+
+	aps = get_active_properties_for_period(
+		today,
+		allowed_property_numbers=list(allowed_numbers) if allowed_numbers is not None else None,
+		exclude_livcor=olympus_only,
+	)
+
 	properties = []
+	if not aps.codes:
+		return JsonResponse({'properties': properties})
+
+	# Pull the currently-red set in one shot so the dropdown can mark them.
+	red_codes: set[int] = set()
 	try:
 		with connection.cursor() as cur:
-			cur.execute(sql)
+			cur.execute(
+				"""SELECT property_code FROM web_ai.site_visit_red_list
+				    WHERE effective_from <= %s
+				      AND (effective_to IS NULL OR effective_to >= %s)""",
+				[today, today],
+			)
+			red_codes = {int(r[0]) for r in cur.fetchall() if r[0] is not None}
+	except Exception:
+		logger.exception("site_visit_properties_api: failed to load red list")
+
+	ph = ','.join(['%s'] * len(aps.codes))
+	try:
+		with connection.cursor() as cur:
+			cur.execute(
+				f'''SELECT property_code, community_name, city, state, type,
+				          regional_area_manager, "Regional VP", "Senior VP"
+				    FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code IN ({ph}) AND is_current_flag = 'Y' ''',
+				list(aps.codes),
+			)
 			for row in cur.fetchall():
-				pn, pname, city, state = row
+				pn, pname, city, state, ptype, rm, rvp, svp = row
 				if pn is None:
 					continue
-				# If user has restricted access, filter to their properties
-				if allowed_numbers is not None and int(pn) not in set(allowed_numbers):
+				# Same exclusion as the compliance matrix: Olympus RMs don't
+				# site-visit Owned/Not Managed buildings (75 West etc.).
+				if ptype == 'Owned/Not Managed':
 					continue
+				pn_int = int(pn)
 				properties.append({
-					'property_number': int(pn),
+					'property_number': pn_int,
 					'property_name': (pname or '').strip(),
 					'city': (city or '').strip(),
 					'state': (state or '').strip(),
+					'red_now': pn_int in red_codes,
 				})
 	except Exception as exc:
 		logger.exception("site_visit_properties_api failed")
 		return JsonResponse({'error': str(exc)}, status=500)
 
+	properties.sort(key=lambda p: p['property_name'].lower())
 	return JsonResponse({'properties': properties})
 
 
