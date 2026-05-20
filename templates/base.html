@@ -662,6 +662,18 @@
               </div>
               {% endif %}
 
+              <!-- 5b. HR -->
+              {% if nav_full_access or '/hr/' in nav_allowed_prefixes %}
+              <div class="nav-dropdown" id="g-hr">
+                <span class="topbar-link">HR <span class="dropdown-arrow"></span></span>
+                <div class="nav-dropdown-content">
+                  <div class="nav-dropdown-content-inner">
+                    <a href="/hr/jobs/">Jobs Summary</a>
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
               <!-- My Pipeline (Theresa only) -->
               {% if request.user.email|lower == 'theresa.morgan@olympusproperty.com' %}
               <a href="/my-pipeline/" class="topbar-link">My Pipeline</a>

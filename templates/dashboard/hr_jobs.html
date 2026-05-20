@@ -1,0 +1,419 @@
+{% extends "base.html" %}
+{% load static humanize %}
+{% block title %}HR — Jobs Summary{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* Override base.html .container so the page header can sit flush with the topbar (matches Portfolio Overview) */
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.hr-wrap{font-family:'DM Sans',system-ui,sans-serif;color:#1D1B18}
+
+/* Shrink Top Communities + Top Hiring Managers panels only (auto-size columns) */
+.grid-2-tight{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-bottom:20px;max-width:1100px}
+.grid-2-tight .panel table.hr-table{width:auto;min-width:100%}
+
+/* ── Page header (matches Portfolio Overview) ── */
+.hr-header{
+  background:#fff;border-bottom:1px solid #ECEAE5;
+  padding:10px 32px;margin:0 -24px 24px;
+  position:sticky;top:0;z-index:50;
+  display:flex;align-items:center;justify-content:space-between;
+}
+.page-title-text{font-size:13px;font-weight:700;color:var(--accent-gold,#C9A24D);text-transform:uppercase;letter-spacing:.06em;margin-top:2px}
+.hr-header-sub{font-size:11px;color:#8a8680;margin-top:4px}
+.hr-header-sub code{background:#FDFCFA;border:1px solid #ECEAE5;border-radius:4px;padding:1px 6px;font-size:11px;color:#6D6A63}
+.hr-export-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 14px;background:#fff;border:1px solid #ECEAE5;border-radius:8px;font-size:12px;font-weight:500;color:#6D6A63;cursor:pointer;font-family:'DM Sans',system-ui,sans-serif;transition:border-color .15s,color .15s;text-decoration:none}
+.hr-export-btn:hover{border-color:#273B56;color:#273B56;text-decoration:none}
+@media print {
+  .hr-header .hr-export-btn{display:none !important}
+  .hr-header{position:static;border:none;padding:0;margin:0 0 16px}
+}
+
+/* ── KPI cards ── */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:20px}
+.kpi-card{background:#fff;border:1px solid #ECEAE5;border-left:4px solid #59E6F6;border-radius:10px;padding:16px 18px;box-shadow:0 1px 3px rgba(28,44,74,.04)}
+.kpi-card.k-blue{border-left-color:#2E86C1}
+.kpi-card.k-teal{border-left-color:#48C9B0}
+.kpi-card.k-gold{border-left-color:#E8B74A}
+.kpi-card.k-purple{border-left-color:#8E44AD}
+.kpi-card .label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#5a6275;margin-bottom:6px}
+.kpi-card .value{font-size:30px;font-weight:700;color:#1C2C4A;font-family:'DM Sans',sans-serif;line-height:1.1}
+.kpi-card .sub{font-size:11px;color:#8a8680;margin-top:4px}
+
+/* ── Layout grid ── */
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:20px}
+.grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;margin-bottom:20px}
+@media (max-width:1100px){.grid-2,.grid-3{grid-template-columns:1fr}}
+
+.panel{background:#fff;border:1px solid #ECEAE5;border-radius:10px;margin-bottom:20px;overflow:hidden}
+.panel h2{font-size:13px;font-weight:700;color:#1C2C4A;padding:12px 18px;margin:0;border-bottom:1px solid #ECEAE5;background:#FDFCFA;text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;justify-content:space-between}
+.panel h2 .pill{background:#fff;border:1px solid #ECEAE5;color:#6D6A63;font-size:11px;font-weight:600;padding:2px 10px;border-radius:10px;text-transform:none;letter-spacing:.02em}
+.panel-body{padding:16px 18px}
+
+/* ── Tables ── */
+table.hr-table{width:100%;border-collapse:collapse;font-size:13px}
+table.hr-table th{background:#FDFCFA;text-align:left;padding:9px 14px;border-bottom:1px solid #ECEAE5;font-weight:600;color:#1C2C4A;text-transform:uppercase;font-size:11px;letter-spacing:.04em;position:sticky;top:0;z-index:1}
+table.hr-table td{padding:9px 14px;border-bottom:1px solid #f0f1f5;color:#2a3142;vertical-align:top}
+table.hr-table tr:hover td{background:#FBFCFE}
+.tbl-scroll{max-height:600px;overflow:auto}
+.tbl-scroll-sm{max-height:340px;overflow:auto}
+.num{text-align:center;font-variant-numeric:tabular-nums;width:1%;white-space:nowrap;padding-left:18px;padding-right:18px}
+table.hr-table th.num{text-align:center}
+.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:#eef2ff;color:#3b4f8a}
+.tag-old{background:#fef0e6;color:#9a4a18}
+.tag-stale{background:#fde3e3;color:#a02020}
+.empty{padding:32px;text-align:center;color:#94a3b8;font-size:13px}
+
+/* ── Filter row ── */
+.filter-row{display:flex;gap:8px;padding:10px 18px;border-bottom:1px solid #ECEAE5;background:#FDFCFA;flex-wrap:wrap;align-items:center}
+.filter-row input{padding:6px 10px;border:1px solid #d6d9e0;border-radius:6px;font-family:'DM Sans',sans-serif;font-size:13px;min-width:240px}
+.filter-row .count{margin-left:auto;font-size:12px;color:#5a6275}
+
+/* ── Bar chart (state) ── */
+.bar-row{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:13px}
+.bar-row .lbl{width:42px;font-weight:600;color:#1C2C4A;font-variant-numeric:tabular-nums}
+.bar-row .bar-wrap{flex:1;background:#F4F2EE;border-radius:6px;height:18px;position:relative;overflow:hidden}
+.bar-row .bar-fill{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#273B56,#3a5478);border-radius:6px}
+.bar-row .val{width:54px;text-align:right;font-weight:600;color:#1C2C4A;font-variant-numeric:tabular-nums}
+.bar-row .avg{width:84px;text-align:right;font-size:11px;color:#6D6A63;font-variant-numeric:tabular-nums}
+
+/* ── Funnel ── */
+.funnel{display:flex;flex-direction:column;gap:8px}
+.funnel-row{display:flex;align-items:center;gap:12px}
+.funnel-row .stage{width:120px;font-size:12px;font-weight:600;color:#1C2C4A;text-transform:uppercase;letter-spacing:.04em}
+.funnel-row .bar-wrap{flex:1;background:#F4F2EE;border-radius:6px;height:32px;position:relative;overflow:hidden}
+.funnel-row .bar-fill{position:absolute;left:0;top:0;bottom:0;background:#273B56;border-radius:6px;display:flex;align-items:center;padding:0 12px;color:#fff;font-weight:700;font-size:14px}
+.funnel-row.s-extended .bar-fill{background:#3F6AAC}
+.funnel-row.s-accepted .bar-fill{background:#2E8B57}
+.funnel-row.s-rejected .bar-fill{background:#B0446E}
+.funnel-row .pct{width:80px;text-align:right;font-size:12px;color:#6D6A63;font-variant-numeric:tabular-nums}
+
+/* ── Trend chart ── */
+.chart-wrap{position:relative;height:280px;padding:8px 0}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="hr-wrap">
+
+  <!-- ── Page header ── -->
+  <div class="hr-header">
+    <div style="display:flex;align-items:center;width:100%;gap:12px;">
+      <div style="flex:1;min-width:0;">
+        <div class="page-title-text">HR — Jobs Summary</div>
+        <div class="hr-header-sub">
+          {% if latest_date %}
+            <span style="color:#6D6A63;">{{ totals.open_roles }} Open Role{{ totals.open_roles|pluralize }}</span>
+            &nbsp;&middot;&nbsp; <span style="color:#6D6A63;">As of {{ latest_date|date:"M j, Y" }}</span>
+            &nbsp;&middot;&nbsp; Drop new files in <code>Z:\HR\Jobs Summary Weekly\</code> — auto-loads on next page view.
+          {% else %}
+            No data loaded yet. Drop the weekly xlsx into <code>Z:\HR\Jobs Summary Weekly\</code> and reload.
+          {% endif %}
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <a class="hr-export-btn" href="{% url 'hr_jobs_email_outlook' %}" title="Open as Outlook draft (will download an .eml file — double-click it to open in Outlook)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+          Email
+        </a>
+        <button class="hr-export-btn" onclick="window.print()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Print / PDF
+        </button>
+      </div>
+      <div style="flex:1;"></div>
+    </div>
+  </div>
+
+  {% if latest_date %}
+
+  <!-- ── KPI cards ── -->
+  <div class="kpi-grid">
+    <div class="kpi-card k-blue">
+      <div class="label">Open Roles</div>
+      <div class="value">{{ totals.open_roles|intcomma }}</div>
+      <div class="sub">Across all departments</div>
+    </div>
+    <div class="kpi-card k-teal">
+      <div class="label">Avg Days Open</div>
+      <div class="value">{{ totals.avg_days_open|intcomma }}</div>
+      <div class="sub">Across open roles</div>
+    </div>
+    <div class="kpi-card k-gold">
+      <div class="label">Active Candidates</div>
+      <div class="value">{{ totals.candidates_active|intcomma }}</div>
+      <div class="sub">In-process across open roles</div>
+    </div>
+    <div class="kpi-card k-purple">
+      <div class="label">Offers Extended</div>
+      <div class="value">{{ totals.offers_extended|intcomma }}</div>
+      <div class="sub">Latest weekly snapshot</div>
+    </div>
+  </div>
+
+  <!-- ── Weekly trend ── -->
+  <div class="panel">
+    <h2>Weekly Trend <span class="pill">{{ trend|length }} week{{ trend|length|pluralize }} of history</span></h2>
+    <div class="panel-body">
+      {% if trend|length > 1 %}
+      <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+      {% else %}
+      <div class="empty">Only one weekly snapshot loaded so far. The trend chart will populate as more files are added.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- ── 3-column row: Department / State / Funnel ── -->
+  <div class="grid-3">
+
+    <div class="panel">
+      <h2>By Department</h2>
+      <div class="tbl-scroll-sm">
+        <table class="hr-table">
+          <thead><tr><th>Department</th><th class="num">Open</th><th class="num">Avg Days</th></tr></thead>
+          <tbody>
+            {% for d in by_department %}
+            <tr>
+              <td>{{ d.department }}</td>
+              <td class="num">{{ d.open_roles }}</td>
+              <td class="num">{{ d.avg_days_open }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="empty">No open roles.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>By State</h2>
+      <div class="panel-body">
+        {% if by_state %}
+          {% with by_state.0.open_roles as max_state %}
+          {% for s in by_state %}
+            <div class="bar-row">
+              <div class="lbl">{{ s.state }}</div>
+              <div class="bar-wrap">
+                <div class="bar-fill" style="width: {% widthratio s.open_roles max_state 100 %}%"></div>
+              </div>
+              <div class="val">{{ s.open_roles }}</div>
+              <div class="avg">{{ s.avg_days_open }}d avg</div>
+            </div>
+          {% endfor %}
+          {% endwith %}
+        {% else %}
+          <div class="empty">No state data parsed from offices.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Offers Funnel</h2>
+      <div class="panel-body">
+        {% if funnel.created or funnel.extended or funnel.accepted or funnel.rejected %}
+          {% with funnel.created as max_funnel %}
+          <div class="funnel">
+            <div class="funnel-row s-created">
+              <div class="stage">Created</div>
+              <div class="bar-wrap">
+                <div class="bar-fill" style="width: 100%">{{ funnel.created|intcomma }}</div>
+              </div>
+              <div class="pct">—</div>
+            </div>
+            <div class="funnel-row s-extended">
+              <div class="stage">Extended</div>
+              <div class="bar-wrap">
+                <div class="bar-fill" style="width: {% if max_funnel %}{% widthratio funnel.extended max_funnel 100 %}{% else %}0{% endif %}%">{{ funnel.extended|intcomma }}</div>
+              </div>
+              <div class="pct">
+                {% if max_funnel %}{% widthratio funnel.extended max_funnel 100 %}%{% else %}—{% endif %}
+              </div>
+            </div>
+            <div class="funnel-row s-accepted">
+              <div class="stage">Accepted</div>
+              <div class="bar-wrap">
+                <div class="bar-fill" style="width: {% if max_funnel %}{% widthratio funnel.accepted max_funnel 100 %}{% else %}0{% endif %}%">{{ funnel.accepted|intcomma }}</div>
+              </div>
+              <div class="pct">
+                {% if max_funnel %}{% widthratio funnel.accepted max_funnel 100 %}%{% else %}—{% endif %}
+              </div>
+            </div>
+            <div class="funnel-row s-rejected">
+              <div class="stage">Rejected</div>
+              <div class="bar-wrap">
+                <div class="bar-fill" style="width: {% if max_funnel %}{% widthratio funnel.rejected max_funnel 100 %}{% else %}0{% endif %}%">{{ funnel.rejected|intcomma }}</div>
+              </div>
+              <div class="pct">
+                {% if max_funnel %}{% widthratio funnel.rejected max_funnel 100 %}%{% else %}—{% endif %}
+              </div>
+            </div>
+          </div>
+          {% endwith %}
+        {% else %}
+          <div class="empty">No offers activity in latest report.</div>
+        {% endif %}
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── By community + Top hiring managers ── -->
+  <div class="grid-2-tight">
+
+    <div class="panel">
+      <h2>Top Communities <span class="pill">By open-role count</span></h2>
+      <div class="tbl-scroll-sm">
+        <table class="hr-table">
+          <thead>
+            <tr>
+              <th>Community</th>
+              <th class="num">Open</th>
+              <th class="num">Avg Days</th>
+              <th class="num">Cands.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for cm in by_community %}
+            <tr>
+              <td>{{ cm.community }}</td>
+              <td class="num">{{ cm.open_roles }}</td>
+              <td class="num">{{ cm.avg_days_open }}</td>
+              <td class="num">{{ cm.active_candidates }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="empty">No community data parsed.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Top Hiring Managers <span class="pill">By open-role count</span></h2>
+      <div class="tbl-scroll-sm">
+        <table class="hr-table">
+          <thead><tr><th>Hiring Manager</th><th class="num">Open Roles</th></tr></thead>
+          <tbody>
+            {% for m in top_managers %}
+            <tr>
+              <td>{{ m.manager }}</td>
+              <td class="num">{{ m.open_roles }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="2" class="empty">No hiring managers parsed.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Open roles table ── -->
+  <div class="panel">
+    <h2>All Open Roles</h2>
+    <div class="filter-row">
+      <input id="hrSearch" type="text" placeholder="Filter by role, community, office, manager, or department…">
+      <span class="count" id="hrCount">{{ rows|length }} open role{{ rows|length|pluralize }}</span>
+    </div>
+    <div class="tbl-scroll">
+      <table class="hr-table" id="hrTable">
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Community</th>
+            <th>Office</th>
+            <th>Department</th>
+            <th class="num">Days Open</th>
+            <th>Opened</th>
+            <th class="num">Cands.</th>
+            <th class="num">Offers Ext.</th>
+            <th>Hiring Managers</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr>
+            <td>{{ r.job_name|default:"—" }}</td>
+            <td>{{ r.community|default:"—" }}</td>
+            <td>{{ r.offices|default:"—" }}</td>
+            <td>{{ r.department|default:"—" }}</td>
+            <td class="num">
+              {% if r.days_open >= 60 %}<span class="tag tag-stale">{{ r.days_open }}</span>
+              {% elif r.days_open >= 30 %}<span class="tag tag-old">{{ r.days_open }}</span>
+              {% else %}<span class="tag">{{ r.days_open|default:"—" }}</span>{% endif %}
+            </td>
+            <td>{% if r.open_date %}{{ r.open_date|date:"M j, Y" }}{% else %}—{% endif %}</td>
+            <td class="num">{{ r.active_candidates|default:0 }}</td>
+            <td class="num">{{ r.offers_extended|default:0 }}</td>
+            <td style="max-width:340px;font-size:12px;color:#6D6A63;">{{ r.hiring_managers|default:"—" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="9" class="empty">No open roles in latest report.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% endif %}
+</div>
+
+<script id="hrTrendData" type="application/json">{{ trend_json|safe }}</script>
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  // ── Filter open roles table ──
+  var input = document.getElementById('hrSearch');
+  var table = document.getElementById('hrTable');
+  var count = document.getElementById('hrCount');
+  if (input && table){
+    input.addEventListener('input', function(){
+      var q = input.value.trim().toLowerCase();
+      var rows = table.tBodies[0].rows;
+      var shown = 0;
+      for (var i=0; i<rows.length; i++){
+        var txt = rows[i].textContent.toLowerCase();
+        var match = !q || txt.indexOf(q) >= 0;
+        rows[i].style.display = match ? '' : 'none';
+        if (match) shown++;
+      }
+      count.textContent = shown + ' open role' + (shown === 1 ? '' : 's');
+    });
+  }
+
+  // ── Trend chart ──
+  var trendEl = document.getElementById('hrTrendData');
+  var canvas  = document.getElementById('trendChart');
+  if (trendEl && canvas && window.Chart){
+    var trend = [];
+    try { trend = JSON.parse(trendEl.textContent); } catch(e) { trend = []; }
+    if (trend.length > 1){
+      var labels = trend.map(function(t){ return t.report_date; });
+      new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [
+            { label: 'Open Roles',        data: trend.map(function(t){return t.open_roles;}),  borderColor:'#2E86C1', backgroundColor:'rgba(46,134,193,.10)', tension:.25, yAxisID:'y' },
+            { label: 'Active Candidates', data: trend.map(function(t){return t.candidates;}),  borderColor:'#E8B74A', backgroundColor:'rgba(232,183,74,.10)', tension:.25, yAxisID:'y' },
+            { label: 'Avg Days Open',     data: trend.map(function(t){return t.avg_days;}),    borderColor:'#48C9B0', backgroundColor:'rgba(72,201,176,.10)',  tension:.25, yAxisID:'y1' }
+          ]
+        },
+        options: {
+          responsive:true, maintainAspectRatio:false,
+          interaction:{ mode:'index', intersect:false },
+          plugins:{ legend:{ position:'top', labels:{ font:{ family:"'DM Sans',sans-serif", size:11 }, boxWidth:12 } } },
+          scales:{
+            x:{ ticks:{ font:{ family:"'DM Sans',sans-serif", size:11 }, color:'#6D6A63' }, grid:{ display:false } },
+            y:{ position:'left',  beginAtZero:true, title:{ display:true, text:'Counts', font:{ family:"'DM Sans',sans-serif", size:11 } }, ticks:{ font:{ family:"'DM Sans',sans-serif", size:11 }, color:'#6D6A63' }, grid:{ color:'#F4F2EE' } },
+            y1:{ position:'right', beginAtZero:true, title:{ display:true, text:'Avg Days', font:{ family:"'DM Sans',sans-serif", size:11 } }, ticks:{ font:{ family:"'DM Sans',sans-serif", size:11 }, color:'#6D6A63' }, grid:{ display:false } }
+          }
+        }
+      });
+    }
+  }
+});
+</script>
+{% endblock %}

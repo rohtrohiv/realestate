@@ -56903,3 +56903,408 @@ def moveout_reasons_page(request):
 	return render(request, 'dashboard/moveout_reasons.html', context)
 
 
+@login_required
+def hr_jobs_dashboard(request):
+	"""HR / Jobs Summary Weekly dashboard.
+
+	On each page load, kicks off a background scan of Z:\\HR\\Jobs Summary Weekly\\
+	so any newly-dropped weekly report is loaded into web_ai.jobs_summary_weekly
+	before the next render. The current render uses the latest data already in DB.
+	"""
+	import threading
+	import json
+	import re
+	from collections import Counter
+	from django.db import connection
+
+	# Fire-and-forget scan in a background thread so the page load isn't blocked.
+	def _bg_scan():
+		try:
+			from dashboard.management.commands.scan_jobs_summary import scan_and_load
+			scan_and_load()
+		except Exception:
+			logger.warning('hr_jobs_dashboard: background scan failed', exc_info=True)
+	threading.Thread(target=_bg_scan, daemon=True).start()
+
+	latest_date = None
+	rows = []
+	totals = {'open_roles': 0, 'avg_days_open': 0, 'candidates_active': 0, 'offers_extended': 0}
+	by_department = []
+	by_state = []
+	by_state_json = '[]'
+	by_community = []
+	funnel = {'created': 0, 'extended': 0, 'accepted': 0, 'rejected': 0}
+	top_managers = []
+	trend = []
+	trend_json = '[]'
+
+	with connection.cursor() as cur:
+		cur.execute("SELECT MAX(report_date) FROM web_ai.jobs_summary_weekly")
+		latest_date = cur.fetchone()[0]
+
+		if latest_date:
+			cur.execute("""
+				SELECT job_name, community, job_id, open_date, days_open, close_date,
+				       job_board_status, candidates_added, active_candidates,
+				       candidates_rejected, hiring_managers, department, offices,
+				       offers_created, offers_accepted, offers_extended, offers_rejected
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND close_date IS NULL
+				ORDER BY days_open DESC NULLS LAST, job_name
+			""", [latest_date])
+			cols = [d[0] for d in cur.description]
+			rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+			cur.execute("""
+				SELECT
+					COUNT(*) FILTER (WHERE close_date IS NULL),
+					COALESCE(ROUND(AVG(days_open) FILTER (WHERE close_date IS NULL))::int, 0),
+					COALESCE(SUM(active_candidates) FILTER (WHERE close_date IS NULL), 0),
+					COALESCE(SUM(offers_extended) FILTER (WHERE close_date IS NULL), 0)
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s
+			""", [latest_date])
+			open_n, avg_dop, cand_n, offers_n = cur.fetchone()
+			totals = {
+				'open_roles': int(open_n or 0),
+				'avg_days_open': int(avg_dop or 0),
+				'candidates_active': int(cand_n or 0),
+				'offers_extended': int(offers_n or 0),
+			}
+
+			cur.execute("""
+				SELECT COALESCE(NULLIF(TRIM(department), ''), '(Unspecified)') AS dept,
+				       COUNT(*) AS open_n,
+				       COALESCE(ROUND(AVG(days_open))::int, 0) AS avg_days
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND close_date IS NULL
+				GROUP BY dept
+				ORDER BY open_n DESC, dept
+			""", [latest_date])
+			by_department = [
+				{'department': r[0], 'open_roles': r[1], 'avg_days_open': r[2]}
+				for r in cur.fetchall()
+			]
+
+			cur.execute("""
+				SELECT community,
+				       COUNT(*) AS open_n,
+				       COALESCE(ROUND(AVG(days_open))::int, 0) AS avg_days,
+				       COALESCE(SUM(active_candidates), 0) AS active_cand
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND close_date IS NULL AND community IS NOT NULL
+				GROUP BY community
+				ORDER BY open_n DESC, community
+				LIMIT 15
+			""", [latest_date])
+			by_community = [
+				{'community': r[0], 'open_roles': r[1], 'avg_days_open': r[2], 'active_candidates': r[3]}
+				for r in cur.fetchall()
+			]
+
+			# Offers funnel — across ALL roles in latest report, not just open
+			cur.execute("""
+				SELECT COALESCE(SUM(offers_created),  0),
+				       COALESCE(SUM(offers_extended), 0),
+				       COALESCE(SUM(offers_accepted), 0),
+				       COALESCE(SUM(offers_rejected), 0)
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s
+			""", [latest_date])
+			c_created, c_extended, c_accepted, c_rejected = cur.fetchone()
+			funnel = {
+				'created':  int(c_created or 0),
+				'extended': int(c_extended or 0),
+				'accepted': int(c_accepted or 0),
+				'rejected': int(c_rejected or 0),
+			}
+
+			# By state — parse trailing ", ST" out of offices column for open roles
+			state_re = re.compile(r',\s*([A-Z]{2})\s*$')
+			state_counter = Counter()
+			state_days = {}
+			for r in rows:
+				office = (r.get('offices') or '').strip()
+				m = state_re.search(office)
+				if not m:
+					continue
+				st = m.group(1)
+				state_counter[st] += 1
+				state_days.setdefault(st, []).append(r.get('days_open') or 0)
+			by_state = [
+				{
+					'state': st,
+					'open_roles': cnt,
+					'avg_days_open': int(round(sum(state_days[st]) / len(state_days[st]))) if state_days[st] else 0,
+				}
+				for st, cnt in state_counter.most_common()
+			]
+			by_state_json = json.dumps(by_state)
+
+			# Top hiring managers — split comma-separated, count open-role appearances
+			mgr_counter = Counter()
+			for r in rows:
+				raw = r.get('hiring_managers') or ''
+				for name in [n.strip() for n in raw.split(',') if n.strip()]:
+					mgr_counter[name] += 1
+			top_managers = [
+				{'manager': name, 'open_roles': cnt}
+				for name, cnt in mgr_counter.most_common(10)
+			]
+
+			# Week-over-week trend (last 12 report_dates)
+			cur.execute("""
+				SELECT report_date,
+				       COUNT(*) FILTER (WHERE close_date IS NULL)                              AS open_n,
+				       COALESCE(ROUND(AVG(days_open) FILTER (WHERE close_date IS NULL))::int, 0) AS avg_days,
+				       COALESCE(SUM(active_candidates) FILTER (WHERE close_date IS NULL), 0)   AS active_cand
+				FROM web_ai.jobs_summary_weekly
+				GROUP BY report_date
+				ORDER BY report_date DESC
+				LIMIT 12
+			""")
+			trend = [
+				{
+					'report_date': r[0].isoformat(),
+					'open_roles':  int(r[1] or 0),
+					'avg_days':    int(r[2] or 0),
+					'candidates':  int(r[3] or 0),
+				}
+				for r in cur.fetchall()
+			]
+			trend.reverse()  # oldest-first for chart
+			trend_json = json.dumps(trend)
+
+	context = {
+		'page_title': 'HR — Jobs Summary',
+		'latest_date': latest_date,
+		'rows': rows,
+		'totals': totals,
+		'by_department': by_department,
+		'by_state': by_state,
+		'by_state_json': by_state_json,
+		'by_community': by_community,
+		'funnel': funnel,
+		'top_managers': top_managers,
+		'trend': trend,
+		'trend_json': trend_json,
+	}
+	context = _apply_sso_context(context, request)
+	return render(request, 'dashboard/hr_jobs.html', context)
+
+
+@login_required
+def hr_jobs_email_outlook(request):
+	"""Generate .eml file that opens as an Outlook draft with the HR open-roles
+	report. Matches the trade-out-email-outlook pattern (X-Unsent: 1 → Outlook
+	opens as a draft for the user to address and send).
+	"""
+	from django.http import HttpResponse
+	from django.db import connection
+	import uuid
+
+	with connection.cursor() as cur:
+		cur.execute("SELECT MAX(report_date) FROM web_ai.jobs_summary_weekly")
+		latest_date = cur.fetchone()[0]
+
+		open_rows = []
+		if latest_date:
+			cur.execute("""
+				SELECT job_name, community, department, offices, days_open,
+				       active_candidates, hiring_managers
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND close_date IS NULL
+				ORDER BY days_open DESC NULLS LAST, job_name
+			""", [latest_date])
+			open_rows = cur.fetchall()
+
+	report_label = latest_date.strftime('%B %d, %Y') if latest_date else 'Latest'
+	open_count = len(open_rows)
+
+	# Use 11pt body, 10pt table — Outlook reads pt sizes natively
+	NAVY = '#1C2C4A'
+	GOLD = '#C9A24D'
+	GREY_RULE = '#D6D3CC'
+	GREY_TEXT = '#5A554F'
+
+	intro = (
+		"Team &ndash; please see attached for the open roles report. We currently have "
+		f"<strong>{open_count} open positions</strong>, not counting some Home Office positions "
+		"(RMs, interns, etc.). My teams&rsquo; priorities are below. We have changed up this format "
+		"a bit to provide a bit more transparency, specifically to highlight priority positions "
+		"and any particular challenges we are experiencing with process. If we need to pivot, "
+		"please don&rsquo;t hesitate to reach out &ndash; but know that we are prioritizing "
+		"<strong>Regional Manager, Business Manager and Lead Maintenance</strong> positions first, "
+		"since once hired, they can assist with bringing on their own team members."
+	)
+	callout = (
+		"IF THERE ARE UPDATES TO POSITION OPENINGS, PLEASE RESPOND TO THIS EMAIL WITH ANY UPDATES."
+	)
+	callout_sub = (
+		"We know that often, people are being moved around, and we don&rsquo;t want to waste "
+		"time on positions that are being filled by internal movement."
+	)
+	note = (
+		"Please note that &ldquo;generic&rdquo; positions (those not assigned to a particular "
+		"property) are not included on this report. On this report, the RM positions are not "
+		"shown, as they would throw the report off. Thanks for your continued support!"
+	)
+
+	# ── Section helper for clean, repeatable headers ──
+	def recruiter_header(name):
+		return (
+			f'<div style="margin:28px 0 10px;border-bottom:2px solid {NAVY};padding-bottom:6px;">'
+			f'<span style="font-size:14pt;font-weight:700;color:{NAVY};letter-spacing:.02em;">{name}</span>'
+			f'</div>'
+		)
+
+	def subsection_label(label, tone='priority'):
+		color = GOLD if tone == 'priority' else NAVY
+		return (
+			f'<p style="margin:14px 0 6px;font-size:11pt;font-weight:700;color:{color};'
+			f'text-transform:uppercase;letter-spacing:.04em;">{label}</p>'
+		)
+
+	UL = 'style="margin:4px 0 6px 26px;padding:0;font-size:11pt;line-height:1.5;color:#1D1B18;"'
+	UL_NESTED = 'style="margin:4px 0 6px 22px;padding:0;font-size:10.5pt;line-height:1.45;color:' + GREY_TEXT + ';"'
+
+	sections_html = (
+		recruiter_header('Lucia')
+		+ subsection_label('Priority Positions', 'priority')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Assistant Manager &ndash; Monte Viejo</strong>'
+		+ f'<ul {UL_NESTED}><li>Two positions open at Monte; vetting candidates; scheduling prescreens</li></ul></li>'
+		+ '<li><strong>Leasing Consultant &ndash; The Preserve at Greenway Park</strong>'
+		+ f'<ul {UL_NESTED}><li>Vetting candidates; scheduling prescreens</li></ul></li>'
+		+ '<li><strong>Lead Maintenance Technician &ndash; The Preserve at Greenway Park</strong>'
+		+ f'<ul {UL_NESTED}><li>Reaching out to newly applied candidates; scheduling for prescreens; sourcing past candidates for availability</li></ul></li>'
+		+ '<li><strong>Lead Maintenance Technician &ndash; Avion</strong>'
+		+ f'<ul {UL_NESTED}><li>Advertised on social media; prescreen confirmed</li></ul></li>'
+		+ '</ul>'
+		+ subsection_label('General Recruiting', 'general')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Leasing Consultant &ndash; Cielo on Gilbert:</strong> vetting candidates; conducting and scheduling prescreens</li>'
+		+ '<li><strong>Leasing Consultant &ndash; The Residences at Escaya:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Leasing Consultant &ndash; Monte Viejo:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Montair at Somerset:</strong> vetting candidates</li>'
+		+ '<li><strong>Maintenance Technician &ndash; The Plaza Taos:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Ocio Plaza Del Rio:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Harper:</strong> vetting candidates</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Olympus Fenwick:</strong> vetting candidates</li>'
+		+ '</ul>'
+
+		+ recruiter_header('Shelley')
+		+ subsection_label('Priority Positions', 'priority')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Director of Facilities</strong>'
+		+ f'<ul {UL_NESTED}><li>Little new candidate activity; job posted externally on LinkedIn resulted in few candidates; reached out to placement agencies</li></ul></li>'
+		+ '<li><strong>Regional Manager &ndash; Florida Panhandle</strong>'
+		+ f'<ul {UL_NESTED}><li>Scheduling interviews from last week; vetting and scheduling additional interviews</li></ul></li>'
+		+ '</ul>'
+		+ subsection_label('General Recruiting', 'general')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Business Manager &ndash; The Terra:</strong> vetting candidates; posting external ad on LinkedIn; sourcing candidates from LinkedIn</li>'
+		+ '<li><strong>Business Manager &ndash; Olympus at Memorial:</strong> vetting candidates</li>'
+		+ '</ul>'
+
+		+ recruiter_header('Amy')
+		+ f'<ul {UL}>'
+		+ '<li>OOO Monday and Tuesday &ndash; priorities TBD</li>'
+		+ '</ul>'
+	)
+
+	# ── Open roles table (current week, all open positions) ──
+	table_rows = ''
+	for i, (job_name, community, department, offices, days_open, active_cand, _hms) in enumerate(open_rows, 1):
+		bg = '#FFFFFF' if i % 2 else '#FAF9F6'
+		role = (job_name or '').strip() or '—'
+		comm = community or '—'
+		dept = department or '—'
+		dop = days_open if days_open is not None else '—'
+		cnd = active_cand if active_cand is not None else 0
+		table_rows += (
+			f'<tr style="background:{bg};">'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;">{role}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;">{comm}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;color:{GREY_TEXT};">{dept}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;text-align:center;font-variant-numeric:tabular-nums;font-weight:600;">{dop}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;text-align:center;font-variant-numeric:tabular-nums;">{cnd}</td>'
+			f'</tr>'
+		)
+	if not open_rows:
+		table_rows = '<tr><td colspan="5" style="padding:18px;text-align:center;color:#94A3B8;">No open roles in latest report.</td></tr>'
+
+	table_html = (
+		f'<div style="margin:32px 0 8px;border-top:1px solid {GREY_RULE};padding-top:18px;">'
+		f'<h3 style="margin:0 0 12px;font-size:13pt;font-weight:700;color:{NAVY};letter-spacing:.02em;">'
+		f'Open Roles &mdash; {report_label}</h3>'
+		f'<table style="width:100%;border-collapse:collapse;font-size:10pt;font-family:Calibri,Arial,sans-serif;border:1px solid #EFEDE7;">'
+		f'<thead><tr style="background:{NAVY};color:#fff;">'
+		f'<th style="text-align:left;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Role</th>'
+		f'<th style="text-align:left;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Community</th>'
+		f'<th style="text-align:left;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Department</th>'
+		f'<th style="text-align:center;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Days Open</th>'
+		f'<th style="text-align:center;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Cands.</th>'
+		f'</tr></thead>'
+		f'<tbody>{table_rows}</tbody>'
+		f'</table></div>'
+	)
+
+	# ── Executive memo header bar ──
+	header_bar = (
+		f'<table cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:900px;border-collapse:collapse;">'
+		f'<tr><td style="background:{NAVY};padding:22px 28px;border-radius:6px 6px 0 0;">'
+		f'<div style="font-size:10pt;color:{GOLD};font-weight:600;letter-spacing:.18em;text-transform:uppercase;">Olympus Property &middot; Talent Acquisition</div>'
+		f'<div style="font-size:20pt;font-weight:700;color:#FFFFFF;margin-top:4px;letter-spacing:.01em;">Open Roles Weekly Report</div>'
+		f'<div style="font-size:11pt;color:rgba(255,255,255,.78);margin-top:4px;">{report_label} &middot; {open_count} open positions</div>'
+		f'</td></tr></table>'
+	)
+
+	# ── Callout banner ──
+	callout_html = (
+		f'<div style="margin:18px 0;border-left:4px solid {GOLD};background:#FBF7EE;padding:14px 18px;">'
+		f'<div style="font-size:11pt;font-weight:700;color:{NAVY};letter-spacing:.02em;">{callout}</div>'
+		f'<div style="font-size:10.5pt;color:{GREY_TEXT};margin-top:6px;line-height:1.5;">{callout_sub}</div>'
+		f'</div>'
+	)
+
+	body_html = f"""<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1D1B18;line-height:1.55;max-width:900px;">
+	{header_bar}
+	<div style="border:1px solid {GREY_RULE};border-top:none;padding:24px 28px 28px;background:#FFFFFF;border-radius:0 0 6px 6px;">
+
+	<p style="margin:0 0 14px;">{intro}</p>
+
+	{callout_html}
+
+	<p style="margin:0 0 14px;color:{GREY_TEXT};font-size:10.5pt;font-style:italic;">{note}</p>
+
+	<p style="margin:18px 0 0;font-size:11pt;">Best,<br><strong>Lucia</strong></p>
+
+	{sections_html}
+
+	{table_html}
+
+	<p style="margin:24px 0 0;font-size:9pt;color:#94A3B8;border-top:1px solid {GREY_RULE};padding-top:12px;">
+	Generated by Olympus Property &middot; Report date: {report_label}
+	</p>
+
+	</div></div>"""
+
+	subject = f'Open Roles Report - {report_label}'
+	boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
+
+	eml = f'Subject: {subject}\r\n'
+	eml += 'X-Unsent: 1\r\n'
+	eml += 'MIME-Version: 1.0\r\n'
+	eml += f'Content-Type: multipart/mixed; boundary="{boundary}"\r\n\r\n'
+	eml += f'--{boundary}\r\n'
+	eml += 'Content-Type: text/html; charset=UTF-8\r\n'
+	eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n'
+	eml += f'<html><body>{body_html}</body></html>\r\n'
+	eml += f'--{boundary}--\r\n'
+
+	safe_date = latest_date.strftime('%Y%m%d') if latest_date else 'latest'
+	response = HttpResponse(eml, content_type='message/rfc822')
+	response['Content-Disposition'] = f'attachment; filename="Open_Roles_{safe_date}.eml"'
+	return response
+
