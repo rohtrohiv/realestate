@@ -48903,10 +48903,14 @@ def site_visit_property_synopsis_api(request):
 	status_word = 'red' if red_now else 'standard'
 
 	# Pull every visit in window, grouped by mailbox, day-resolution.
+	# We also pull the parent event's visit_date (datetime) + is_all_day so we
+	# can show MM/DD/YYYY HH:MM in the synopsis when a real time exists.
 	with connection.cursor() as c:
 		c.execute(
 			"""SELECT d.visit_date_only AS day,
-			          lower(d.regional_manager_email) AS mailbox
+			          lower(d.regional_manager_email) AS mailbox,
+			          v.visit_date AS start_dt,
+			          v.is_all_day AS all_day
 			     FROM web_ai.site_visit_day d
 			     JOIN web_ai.site_visit v ON v.id = d.visit_id
 			    WHERE d.property_code = %s
@@ -48919,12 +48923,35 @@ def site_visit_property_synopsis_api(request):
 		)
 		all_visits = c.fetchall()
 
-	# Index visits by mailbox → sorted list of unique dates
+	# Index visits by mailbox → {date: ISO label}. Each date gets the EARLIEST
+	# associated start time; if any visit on that day was all_day, the label
+	# is date-only (no time). Multiple events on the same day collapse into
+	# one label using the earliest time.
 	from collections import defaultdict
-	visits_by_mb: dict = defaultdict(set)
-	for day, mb in all_visits:
-		if day and mb:
-			visits_by_mb[mb].add(day)
+	visits_by_mb: dict = defaultdict(dict)  # email → {date: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'}
+	for day, mb, start_dt, all_day in all_visits:
+		if not day or not mb:
+			continue
+		bucket = visits_by_mb[mb]
+		# Prefer date-only when any source row is all-day OR start_dt missing.
+		new_label: str
+		if all_day or start_dt is None:
+			new_label = day.isoformat()
+		else:
+			# 'YYYY-MM-DDTHH:MM' (drop seconds + tz; UI renders local-style)
+			new_label = start_dt.strftime('%Y-%m-%dT%H:%M')
+		existing = bucket.get(day)
+		if existing is None:
+			bucket[day] = new_label
+		else:
+			# If existing has time but new is date-only → keep date-only (all-day wins)
+			# If both have times → keep the earliest
+			existing_is_date_only = len(existing) == 10
+			new_is_date_only = len(new_label) == 10
+			if new_is_date_only and not existing_is_date_only:
+				bucket[day] = new_label
+			elif not new_is_date_only and not existing_is_date_only and new_label < existing:
+				bucket[day] = new_label
 
 	# ── Display-bucket sizing per cadence rule ────────────────────────────
 	# Map cadence period to a calendar-aligned display bucket so the synopsis
@@ -48991,7 +49018,8 @@ def site_visit_property_synopsis_api(request):
 		else:
 			grain = 'quarter' if ec >= 4 else 'year'
 
-		mailbox_visits = visits_by_mb.get((email or '').lower(), set()) if email else set()
+		# {date: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'} for this mailbox.
+		mailbox_visits: dict = visits_by_mb.get((email or '').lower(), {}) if email else {}
 
 		out: list[dict] = []
 		total_expected = 0
@@ -49025,8 +49053,8 @@ def site_visit_property_synopsis_api(request):
 					'expected': expected,
 					'actual_count': len(done),
 					'scheduled_count': len(sched),
-					'actual_dates': [d.isoformat() for d in done],
-					'scheduled_dates': [d.isoformat() for d in sched],
+					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
+					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
 					'status': _bucket_status(len(done), len(sched), expected, b_end),
 					'is_past': b_end < today,
 					'is_current': b_start <= today <= b_end,
@@ -49059,8 +49087,8 @@ def site_visit_property_synopsis_api(request):
 					'expected': expected,
 					'actual_count': len(done),
 					'scheduled_count': len(sched),
-					'actual_dates': [d.isoformat() for d in done],
-					'scheduled_dates': [d.isoformat() for d in sched],
+					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
+					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
 					'status': _bucket_status(len(done), len(sched), expected, q_end),
 					'is_past': q_end < today,
 					'is_current': b_start <= today <= q_end,
@@ -49083,8 +49111,8 @@ def site_visit_property_synopsis_api(request):
 					'expected': ec,
 					'actual_count': len(done),
 					'scheduled_count': len(sched),
-					'actual_dates': [d.isoformat() for d in done],
-					'scheduled_dates': [d.isoformat() for d in sched],
+					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
+					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
 					'status': _bucket_status(len(done), len(sched), ec, y_end),
 					'is_past': y_end < today,
 					'is_current': y_start <= today <= y_end,
@@ -49127,6 +49155,167 @@ def site_visit_property_synopsis_api(request):
 			'totals': totals,
 		}
 
+	# ── Operational KPI snapshot + simple analysis ──────────────────────────
+	# Pull the most recent occupancy snapshot + last complete KPI month for the
+	# property. Compares against portfolio averages so we can comment on whether
+	# the property is above or below its peers — and surface a recommendation
+	# tying visit cadence to KPI signals (e.g. "behind on visits and exposure
+	# is high → prioritize a visit").
+	kpis: dict = {}
+	analysis: dict = {'summary': '', 'concerns': [], 'highlights': []}
+	try:
+		with connection.cursor() as c:
+			# Latest property snapshot (occupancy). Filter to rows with real data.
+			c.execute(
+				"""SELECT snapshot_date, total_units, occupied_units, percentage_occupacy
+				     FROM web_ai.olympus_lease_trend_analysis
+				    WHERE property_code = %s AND percentage_occupacy > 0
+				    ORDER BY snapshot_date DESC LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+			if row:
+				snap_date, total_units, occupied_units, occ_pct = row
+				kpis['snapshot_date'] = snap_date.isoformat() if snap_date else None
+				kpis['total_units'] = int(total_units) if total_units else None
+				kpis['occupied_units'] = int(occupied_units) if occupied_units else None
+				kpis['occupancy_pct'] = round(float(occ_pct), 1) if occ_pct is not None else None
+				# Portfolio average occupancy for the same snapshot day
+				c.execute(
+					"""SELECT AVG(percentage_occupacy)
+					     FROM web_ai.olympus_lease_trend_analysis
+					    WHERE snapshot_date = %s AND percentage_occupacy > 0""",
+					[snap_date],
+				)
+				p_avg = c.fetchone()
+				if p_avg and p_avg[0] is not None:
+					kpis['portfolio_avg_occupancy_pct'] = round(float(p_avg[0]), 1)
+
+			# Latest COMPLETE KPI month (revenue not NULL)
+			c.execute(
+				"""SELECT enddateofmonth, exposure, delinquency, average_turn_time,
+				          service_request, renewel_conversion, total_rental_income
+				     FROM web_ai.olympus_lease_kpis_trend_monthly
+				    WHERE property_code = %s
+				      AND total_rental_income IS NOT NULL
+				      AND delinquency >= 0 AND delinquency <= 1
+				    ORDER BY enddateofmonth DESC LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+			if row:
+				end_m, expo, delq, turn, sr, renew, rev = row
+				kpis['kpi_month'] = end_m.isoformat() if end_m else None
+				kpis['exposure_pct'] = round(float(expo) * 100, 1) if expo is not None else None
+				kpis['delinquency_pct'] = round(float(delq) * 100, 1) if delq is not None else None
+				kpis['avg_turn_time_days'] = int(turn) if turn is not None else None
+				kpis['service_requests'] = int(sr) if sr is not None else None
+				kpis['renewal_conversion_pct'] = round(float(renew) * 100, 1) if renew is not None else None
+				kpis['monthly_revenue'] = int(rev) if rev is not None else None
+				# Portfolio averages for the same KPI month
+				c.execute(
+					"""SELECT AVG(exposure) FILTER (WHERE exposure >= 0 AND exposure <= 1),
+					          AVG(delinquency) FILTER (WHERE delinquency >= 0 AND delinquency <= 1),
+					          AVG(average_turn_time) FILTER (WHERE average_turn_time > 0)
+					     FROM web_ai.olympus_lease_kpis_trend_monthly
+					    WHERE enddateofmonth = %s AND total_rental_income IS NOT NULL""",
+					[end_m],
+				)
+				avgs = c.fetchone()
+				if avgs:
+					if avgs[0] is not None:
+						kpis['portfolio_avg_exposure_pct'] = round(float(avgs[0]) * 100, 1)
+					if avgs[1] is not None:
+						kpis['portfolio_avg_delinquency_pct'] = round(float(avgs[1]) * 100, 1)
+					if avgs[2] is not None:
+						kpis['portfolio_avg_turn_time_days'] = round(float(avgs[2]), 1)
+	except Exception:
+		logger.exception('site_visit_property_synopsis_api: KPI fetch failed for %s', property_code)
+
+	# ── Heuristic analysis ──────────────────────────────────────────────────
+	# Builds short, scannable sentences that tie operational signals to visit
+	# compliance. Pure rule-based — no LLM. Anything surprising goes into
+	# `concerns`; anything reassuring goes into `highlights`.
+	worst_role_status = 'green'
+	for role in ('RM', 'RVP', 'SVP'):
+		info = roles_out.get(role) or {}
+		# Look at the CURRENT bucket's status as the per-role indicator
+		current = next((b for b in (info.get('buckets') or []) if b.get('is_current')), None)
+		st = (current or {}).get('status')
+		if st == 'red':
+			worst_role_status = 'red'
+			break
+		if st == 'yellow' and worst_role_status != 'red':
+			worst_role_status = 'yellow'
+
+	occ = kpis.get('occupancy_pct')
+	occ_avg = kpis.get('portfolio_avg_occupancy_pct')
+	expo = kpis.get('exposure_pct')
+	expo_avg = kpis.get('portfolio_avg_exposure_pct')
+	delq = kpis.get('delinquency_pct')
+	delq_avg = kpis.get('portfolio_avg_delinquency_pct')
+
+	parts = []
+	if occ is not None:
+		if occ_avg is not None:
+			gap = round(occ - occ_avg, 1)
+			if gap <= -2:
+				parts.append(f'Occupancy {occ}% — <strong>{abs(gap)}pp below</strong> portfolio average ({occ_avg}%).')
+				analysis['concerns'].append(f'Occupancy {occ}% trails portfolio by {abs(gap)}pp.')
+			elif gap >= 2:
+				parts.append(f'Occupancy {occ}% — <strong>{gap}pp above</strong> portfolio average ({occ_avg}%).')
+				analysis['highlights'].append(f'Occupancy {occ}% leads portfolio by {gap}pp.')
+			else:
+				parts.append(f'Occupancy {occ}% (portfolio {occ_avg}%, in line).')
+		else:
+			parts.append(f'Occupancy {occ}%.')
+	if expo is not None:
+		if expo_avg is not None and expo - expo_avg >= 2:
+			parts.append(f'Exposure {expo}% — <strong>elevated</strong> vs portfolio ({expo_avg}%).')
+			analysis['concerns'].append(f'Exposure {expo}% running above portfolio ({expo_avg}%).')
+		elif expo >= 10:
+			parts.append(f'Exposure {expo}% — high in absolute terms.')
+			analysis['concerns'].append(f'Exposure {expo}% is high (above 10% rule of thumb).')
+		else:
+			parts.append(f'Exposure {expo}%.')
+	if delq is not None:
+		if delq_avg is not None and delq - delq_avg >= 2:
+			parts.append(f'Delinquency {delq}% — <strong>elevated</strong> vs portfolio ({delq_avg}%).')
+			analysis['concerns'].append(f'Delinquency {delq}% running above portfolio ({delq_avg}%).')
+		elif delq >= 5:
+			parts.append(f'Delinquency {delq}% — high in absolute terms.')
+			analysis['concerns'].append(f'Delinquency {delq}% is high (above 5% rule of thumb).')
+		else:
+			parts.append(f'Delinquency {delq}%.')
+	if kpis.get('avg_turn_time_days') is not None:
+		ttn = kpis['avg_turn_time_days']
+		ttn_avg = kpis.get('portfolio_avg_turn_time_days')
+		if ttn_avg is not None and ttn - ttn_avg >= 5:
+			analysis['concerns'].append(f'Avg turn time {ttn}d vs portfolio {ttn_avg}d.')
+
+	# Tie visits to KPIs in one closing recommendation
+	rec = ''
+	if worst_role_status == 'red' and analysis['concerns']:
+		rec = ('<strong>Recommendation:</strong> behind on visit cadence this period '
+		       'AND operational signals are flashing — a leadership visit this week is warranted.')
+	elif worst_role_status == 'red':
+		rec = ('<strong>Recommendation:</strong> behind on visit cadence this period — '
+		       'schedule a visit to stay current.')
+	elif worst_role_status == 'yellow' and analysis['concerns']:
+		rec = ('<strong>Recommendation:</strong> partial cadence + operational concerns — '
+		       'confirm an upcoming visit and review with the on-site team.')
+	elif red_now and worst_role_status != 'green':
+		rec = ('<strong>Recommendation:</strong> on the Red List — keep the elevated cadence and '
+		       'don\'t let any role slip to yellow.')
+	elif worst_role_status == 'green' and not analysis['concerns']:
+		rec = ('<strong>Recommendation:</strong> cadence is on track and operational signals are healthy — '
+		       'maintain the current rhythm.')
+
+	if parts:
+		analysis['summary'] = ' '.join(parts) + (' ' + rec if rec else '')
+	elif rec:
+		analysis['summary'] = rec
+
 	return JsonResponse({
 		'property_code': property_code,
 		'property_name': property_name,
@@ -49135,6 +49324,8 @@ def site_visit_property_synopsis_api(request):
 		'today': today.isoformat(),
 		'floor': floor.isoformat(),
 		'roles': roles_out,
+		'kpis': kpis,
+		'analysis': analysis,
 	})
 
 

@@ -94,6 +94,7 @@ _NON_VISIT_RE = re.compile(
     r"|leadership\s*conference"
     r"|will\s*add\s*when\s*available"      # placeholder text
     r"|to\s*be\s*determined"                # "TBD" longform
+    r"|pending\s*regional\s*need"           # RMs use this when waiting on assignment
     r"|leadership"
     r"|conference"
     r"|training"
@@ -262,12 +263,41 @@ def _find_day_index(texts: list[str]) -> Optional[int]:
     return None
 
 
+def _clean_cell(s: str) -> str:
+    """Decode HTML entities and strip non-breaking-space residue from a cell.
+
+    Outlook bodies occasionally arrive with literal `&nbsp;` text (rather than
+    actual U+00A0 characters) — most commonly when the body is double-encoded
+    upstream. We also see orphan `nbsp;` sequences (leading `&` swallowed).
+    Both forms slip past the cadence rules because they look non-empty.
+
+    This helper turns any of those forms into a real space, then collapses
+    whitespace. Called on every cell value before classification so the rest
+    of the parser only ever sees clean text.
+    """
+    if not s:
+        return ''
+    import html as _html
+    out = _html.unescape(s)
+    # Re-run unescape in case the body was double-encoded.
+    out = _html.unescape(out)
+    # Strip any orphan `nbsp;` / `&nbsp;` text that survived decoding.
+    out = re.sub(r"&?nbsp;?", " ", out, flags=re.IGNORECASE)
+    # Replace real non-breaking-space + zero-width joiners with plain space.
+    out = out.replace(' ', ' ').replace('​', '')
+    # Collapse whitespace.
+    out = re.sub(r"\s+", " ", out).strip()
+    return out
+
+
 def _build_row_dict(texts: list[str]) -> Optional[dict]:
     """Build a row dict from cells starting with the day name.
 
     Expected: [day, property#, property_name, description]
     Tolerant of fewer columns.
     """
+    # Clean every cell of HTML-entity residue before classification.
+    texts = [_clean_cell(t) for t in texts]
     day_name = (texts[0] or '').strip().lower()
     if day_name not in _WEEKDAY_INDEX:
         return None

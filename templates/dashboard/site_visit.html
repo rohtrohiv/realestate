@@ -1082,10 +1082,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     });
 
     tbody.innerHTML = sorted.map(r => {
+      // MM/DD/YYYY HH:MM if a time component is present on start_dt, else MM/DD/YYYY.
       let dateCell = '—';
       if (r.start_dt) {
         const p = r.start_dt.slice(0, 10).split('-');
-        dateCell = `${p[1]}/${p[2]}/${p[0]}`;
+        let cell = `${p[1]}/${p[2]}/${p[0]}`;
+        const tm = r.start_dt.slice(11, 16);
+        if (/^\d{2}:\d{2}$/.test(tm) && tm !== '00:00') cell += ` ${tm}`;
+        dateCell = cell;
       }
       return `
         <tr>
@@ -1166,11 +1170,12 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           return;
         }
         function fmtDt(s) {
+          // MM/DD/YYYY HH:MM
           if (!s) return '';
           const p = s.slice(0, 16).split('T');
           if (p.length !== 2) return s;
           const [y, m, dd] = p[0].split('-');
-          return `${parseInt(m,10)}/${parseInt(dd,10)}/${y} ${p[1]}`;
+          return `${String(parseInt(m,10)).padStart(2,'0')}/${String(parseInt(dd,10)).padStart(2,'0')}/${y} ${p[1]}`;
         }
         const synthBadge = d.synthetic
           ? '<span style="display:inline-block;background:#FEF3C7;color:#92400E;font-size:10px;font-weight:700;padding:2px 6px;border-radius:8px;margin-left:6px;vertical-align:middle;" title="This is one parsed row from a larger weekly plan event">PARSED FROM WEEKLY PLAN</span>'
@@ -1272,11 +1277,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           return;
         }
         function fmtDt(s) {
+          // MM/DD/YYYY — used in week labels where the time component isn't
+          // meaningful (the week_anchor is date-only).
           if (!s) return '';
           const p = s.slice(0, 16).split('T');
           if (p.length !== 2) return s;
           const [y, m, dd] = p[0].split('-');
-          return `${parseInt(m,10)}/${parseInt(dd,10)}/${y}`;
+          return `${String(parseInt(m,10)).padStart(2,'0')}/${String(parseInt(dd,10)).padStart(2,'0')}/${y}`;
         }
         // Compute today's week-of-Monday so we can anchor the scroll position
         // on the current week. Server returns events sorted DESC (newest first),
@@ -1424,11 +1431,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           return;
         }
         function fmtDt(s) {
+          // MM/DD/YYYY — used in week labels where the time component isn't
+          // meaningful (the week_anchor is date-only).
           if (!s) return '';
           const p = s.slice(0, 16).split('T');
           if (p.length !== 2) return s;
           const [y, m, dd] = p[0].split('-');
-          return `${parseInt(m,10)}/${parseInt(dd,10)}/${y}`;
+          return `${String(parseInt(m,10)).padStart(2,'0')}/${String(parseInt(dd,10)).padStart(2,'0')}/${y}`;
         }
         function _mondayISO(d) {
           const day = (d.getDay() + 6) % 7;
@@ -1529,12 +1538,26 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           return;
         }
 
-        // Format ISO date → 'M/D/YY' (timezone-safe)
+        // Format an ISO date or date-time → 'MM/DD/YYYY' or 'MM/DD/YYYY HH:MM'
+        // (timezone-safe; parses the string parts directly so we don't get
+        // shifted by the browser locale). Theresa's standard date format on
+        // every UI surface — keep this consistent everywhere visits are shown.
         function fmt(iso) {
           if (!iso) return '';
-          const p = (iso || '').split('-');
+          // Split into 'YYYY-MM-DD' and optional 'HH:MM[:SS]'
+          const hasTime = iso.indexOf('T') > 0;
+          const datePart = hasTime ? iso.split('T')[0] : iso;
+          const p = datePart.split('-');
           if (p.length !== 3) return iso;
-          return `${parseInt(p[1],10)}/${parseInt(p[2],10)}/${p[0].slice(2)}`;
+          const mm = String(parseInt(p[1],10)).padStart(2, '0');
+          const dd = String(parseInt(p[2],10)).padStart(2, '0');
+          const yyyy = p[0];
+          let out = `${mm}/${dd}/${yyyy}`;
+          if (hasTime) {
+            const t = iso.split('T')[1].slice(0, 5); // 'HH:MM'
+            if (/^\d{2}:\d{2}$/.test(t)) out += ` ${t}`;
+          }
+          return out;
         }
         const STATUS_BG    = { green:'#E8F5EE', yellow:'#FCF1DA', red:'#FEE2E2', grey:'#F1EDE5' };
         const STATUS_DOT   = { green:'#4F9D69', yellow:'#D4A24C', red:'#C16464', grey:'#D9D5CC' };
@@ -1619,9 +1642,61 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           </div>`;
         }).join('');
 
-        body.innerHTML = `<div style="font-size:12px;color:var(--t3);margin-bottom:10px;padding:8px 12px;background:#F1EDE5;border-radius:8px;">
-          The CEO's question: how often has this property been visited vs how often it's <em>supposed</em> to be visited? Per role, below. Past months show what was completed; current month shows progress + already-scheduled; future months show expected and any scheduled visits.
-        </div>${sections}`;
+        // ── KPI strip + analysis paragraph at top of modal ──
+        // Pulls operational KPIs (occupancy, exposure, delinquency, turn time)
+        // and ties them to visit-cadence status so the reader can immediately
+        // see "is the property healthy and is leadership showing up?"
+        const k = d.kpis || {};
+        const a = d.analysis || {};
+        function _kpiChip(label, value, sub, tone) {
+          if (value === null || value === undefined || value === '') return '';
+          const toneColors = {
+            good: { bg:'#E8F5EE', border:'#C9E5D3', accent:'#2F6B45' },
+            bad:  { bg:'#FEE2E2', border:'#F4C0C0', accent:'#B91C1C' },
+            warn: { bg:'#FCF1DA', border:'#EFDFB3', accent:'#8A6610' },
+            mute: { bg:'#F7F4EE', border:'#E6E1D5', accent:'#5D584D' },
+          }[tone || 'mute'];
+          return `<div style="display:flex;flex-direction:column;gap:2px;padding:8px 12px;background:${toneColors.bg};border:1px solid ${toneColors.border};border-radius:8px;min-width:110px;">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--t3);font-weight:600;">${label}</div>
+            <div style="font-size:16px;font-weight:700;color:${toneColors.accent};line-height:1;">${value}</div>
+            ${sub ? `<div style="font-size:10px;color:var(--t3);">${sub}</div>` : ''}
+          </div>`;
+        }
+        function _tone(value, avg, lowerIsBetter, hardThreshold) {
+          if (value === null || value === undefined) return 'mute';
+          if (avg !== null && avg !== undefined) {
+            const diff = lowerIsBetter ? value - avg : avg - value;
+            if (diff >= 2) return 'bad';
+            if (diff <= -2) return 'good';
+          }
+          if (hardThreshold !== undefined) {
+            if (lowerIsBetter && value >= hardThreshold) return 'bad';
+            if (!lowerIsBetter && value <= hardThreshold) return 'bad';
+          }
+          return 'mute';
+        }
+        const kpiChips = [
+          _kpiChip('Occupancy', k.occupancy_pct != null ? k.occupancy_pct + '%' : null,
+            (k.total_units && k.occupied_units != null) ? `${k.occupied_units}/${k.total_units} units` : (k.portfolio_avg_occupancy_pct != null ? `portfolio ${k.portfolio_avg_occupancy_pct}%` : ''),
+            _tone(k.occupancy_pct, k.portfolio_avg_occupancy_pct, false, 90)),
+          _kpiChip('Exposure', k.exposure_pct != null ? k.exposure_pct + '%' : null,
+            k.portfolio_avg_exposure_pct != null ? `portfolio ${k.portfolio_avg_exposure_pct}%` : '',
+            _tone(k.exposure_pct, k.portfolio_avg_exposure_pct, true, 10)),
+          _kpiChip('Delinquency', k.delinquency_pct != null ? k.delinquency_pct + '%' : null,
+            k.portfolio_avg_delinquency_pct != null ? `portfolio ${k.portfolio_avg_delinquency_pct}%` : '',
+            _tone(k.delinquency_pct, k.portfolio_avg_delinquency_pct, true, 5)),
+          _kpiChip('Avg Turn', k.avg_turn_time_days != null ? k.avg_turn_time_days + 'd' : null,
+            k.portfolio_avg_turn_time_days != null ? `portfolio ${k.portfolio_avg_turn_time_days}d` : '',
+            _tone(k.avg_turn_time_days, k.portfolio_avg_turn_time_days, true)),
+          _kpiChip('Service Reqs', k.service_requests != null ? k.service_requests.toLocaleString() : null,
+            k.kpi_month ? `month of ${fmt(k.kpi_month)}` : '', 'mute'),
+          _kpiChip('Monthly Rev', k.monthly_revenue != null ? '$' + (k.monthly_revenue/1000).toFixed(0) + 'K' : null,
+            k.kpi_month ? `month of ${fmt(k.kpi_month)}` : '', 'mute'),
+        ].filter(Boolean).join('');
+
+        const kpiBlock = kpiChips ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">${kpiChips}</div>` : '';
+
+        body.innerHTML = kpiBlock + sections;
       })
       .catch(e => {
         document.getElementById('pchBody').innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">Network error: ${e}</div>`;
@@ -1673,13 +1748,21 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         const tbody = document.getElementById('syncTableBody');
         const rows = data.sync_states || [];
         if (!rows.length) { tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">No sync activity yet — first run pending</td></tr>'; return; }
+        // MM/DD/YYYY HH:MM for sync timestamps so they match the rest of the page.
+        function _fmtSyncTs(iso) {
+          if (!iso) return 'never';
+          const p = iso.slice(0, 10).split('-');
+          const t = iso.slice(11, 16);
+          if (p.length !== 3) return iso;
+          return `${p[1]}/${p[2]}/${p[0]} ${t}`;
+        }
         tbody.innerHTML = rows.map(r => {
           const errCell = r.last_error
             ? `<td style="color:#C16464;font-size:11px;">${r.last_error.slice(0, 200)}</td>`
             : '<td style="color:var(--t3);">—</td>';
           return `<tr>
             <td>${r.regional_manager_email}</td>
-            <td>${r.last_sync_at ? r.last_sync_at.slice(0, 16).replace('T', ' ') : 'never'}</td>
+            <td>${_fmtSyncTs(r.last_sync_at)}</td>
             <td style="text-align:right;">${r.events_ingested}</td>
             ${errCell}
           </tr>`;
@@ -1795,10 +1878,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     });
 
     function fmtDate(iso) {
+      // MM/DD/YYYY (date-only) — by-person matrix Last/Next captions.
       if (!iso) return '';
       const p = iso.split('-');
       if (p.length !== 3) return '';
-      return `${parseInt(p[1],10)}/${parseInt(p[2],10)}/${p[0].slice(2)}`;
+      const mm = String(parseInt(p[1],10)).padStart(2,'0');
+      const dd = String(parseInt(p[2],10)).padStart(2,'0');
+      return `${mm}/${dd}/${p[0]}`;
     }
 
     function renderCol(colKey, targetId, roleUpper) {
@@ -1938,18 +2024,17 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       return matrixSortDir === 'asc' ? cmp : -cmp;
     });
 
-    // Format an ISO date 'YYYY-MM-DD' as 'M/D/YY'. Parsed manually to avoid
-    // timezone shifting (new Date('2026-04-22') is UTC-midnight → may render
-    // as 4/21 in PST).
+    // Format an ISO date 'YYYY-MM-DD' as 'MM/DD/YYYY'. Parsed manually to
+    // avoid timezone shifting (new Date('2026-04-22') is UTC-midnight → may
+    // render as 4/21 in PST).
     function fmtLastVisit(iso) {
       if (!iso) return '';
       const parts = iso.split('-');
       if (parts.length !== 3) return '';
-      const yy = parts[0].slice(2);
       const m = parseInt(parts[1], 10);
       const d = parseInt(parts[2], 10);
       if (!m || !d) return '';
-      return `${m}/${d}/${yy}`;
+      return `${String(m).padStart(2,'0')}/${String(d).padStart(2,'0')}/${parts[0]}`;
     }
 
     tbody.innerHTML = rowsCopy.map(r => {
