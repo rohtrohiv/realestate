@@ -55719,7 +55719,7 @@ def rental_income_page(request):
 	from datetime import date as _date
 	from dashboard.property_utils import get_active_properties_for_period, month_end
 
-	_CONCESSION_CODES = ('4310', '4330', '4332', '4333', '4335')
+	_CONCESSION_CODES = ('4330', '4332', '4333', '4335')
 
 	# ── All available periods (union of actuals + budget months) ──────────────
 	with connection.cursor() as _cur:
@@ -55790,8 +55790,19 @@ def rental_income_page(request):
 			periods_in_range = []
 			period_label = selected_quarter
 	elif view_by == 'year' and selected_year:
-		periods_in_range = [p for p in all_periods if p.year == selected_year]
-		period_label = str(selected_year)
+		# Cap to the most recent finalized actuals month so Budget doesn't
+		# include future months that have no actuals yet (otherwise Actual=YTD
+		# but Budget=full year, making $/% Delta misleading).
+		from datetime import date as _date
+		periods_in_range = [
+			p for p in all_periods
+			if p.year == selected_year and p <= _finalized_cutoff
+		]
+		if periods_in_range and max(periods_in_range) < _date(selected_year, 12, 1):
+			_last_mo = max(periods_in_range).month
+			period_label = f"{selected_year} YTD (Jan–{calendar.month_abbr[_last_mo]})"
+		else:
+			period_label = str(selected_year)
 	else:
 		view_by = 'month'
 		period_date = None
@@ -55879,33 +55890,39 @@ def rental_income_page(request):
 			),
 			actuals AS (
 				SELECT
-					(year*100 + month) AS ym,
-					(property_code)::int AS pcode,
-					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
-					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
-					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
-					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
-						AS total_rental
-				FROM web_ai.income_statement_actual
-				WHERE property_code ~ '^[0-9]+$'
-				  AND (year*100 + month) IN (SELECT ym FROM periods)
-				  AND (property_code)::int IN (SELECT pcode FROM codes)
-				GROUP BY year, month, property_code
+					ym, pcode, gross, vacancy, concession,
+					(gross + vacancy + concession) AS total_rental
+				FROM (
+					SELECT
+						(year*100 + month) AS ym,
+						(property_code)::int AS pcode,
+						SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)       AS gross,
+						SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)       AS vacancy,
+						SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END) AS concession
+					FROM web_ai.income_statement_actual
+					WHERE property_code ~ '^[0-9]+$'
+					  AND (year*100 + month) IN (SELECT ym FROM periods)
+					  AND (property_code)::int IN (SELECT pcode FROM codes)
+					GROUP BY year, month, property_code
+				) _a
 			),
 			budget AS (
 				SELECT
-					(year*100 + month) AS ym,
-					(property_code)::int AS pcode,
-					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
-					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
-					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
-					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
-						AS total_rental
-				FROM web_ai.budget_line_item
-				WHERE property_code ~ '^[0-9]+$'
-				  AND (year*100 + month) IN (SELECT ym FROM periods)
-				  AND (property_code)::int IN (SELECT pcode FROM codes)
-				GROUP BY year, month, property_code
+					ym, pcode, gross, vacancy, concession,
+					(gross + vacancy + concession) AS total_rental
+				FROM (
+					SELECT
+						(year*100 + month) AS ym,
+						(property_code)::int AS pcode,
+						SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)       AS gross,
+						SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)       AS vacancy,
+						SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END) AS concession
+					FROM web_ai.budget_line_item
+					WHERE property_code ~ '^[0-9]+$'
+					  AND (year*100 + month) IN (SELECT ym FROM periods)
+					  AND (property_code)::int IN (SELECT pcode FROM codes)
+					GROUP BY year, month, property_code
+				) _b
 			)
 			SELECT
 				COALESCE(a.ym, b.ym) AS ym,
@@ -55995,11 +56012,13 @@ def rental_income_page(request):
 			vacancy_actual=d['vacancy_actual'],
 			vacancy_budget=d['vacancy_budget'],
 			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
-			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (vacancy is stored negative).
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], abs(d['vacancy_budget'])),
 			concession_actual=d['concession_actual'],
 			concession_budget=d['concession_budget'],
 			concession_delta=d['concession_actual'] - d['concession_budget'],
-			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (concession is stored negative).
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], abs(d['concession_budget'])),
 			total_rental_actual=d['total_actual'],
 			total_rental_budget=d['total_budget'],
 			total_rental_delta=d['total_actual'] - d['total_budget'],
@@ -56012,12 +56031,14 @@ def rental_income_page(request):
 	prop_agg = {}
 	prop_mkt  = {}
 	prop_sub  = {}
+	prop_num  = {}
 	econ_sum  = {}
 	econ_cnt  = {}
 	for r in all_prop_rows:
 		key = r.asset_name
 		prop_mkt[key] = r.market or ''
 		prop_sub[key] = getattr(r, 'submarket', '') or ''
+		prop_num[key] = r.property_number
 		if key not in prop_agg:
 			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
 				vacancy_actual=0, vacancy_budget=0,
@@ -56038,9 +56059,65 @@ def rental_income_page(request):
 			econ_sum[key] += r.economic_occupancy
 			econ_cnt[key] += 1
 
+	# ── Effective Trade Out (per property) ────────────────────────────────────
+	# Mirrors the Monthly Rental Income Review workbook, Rental Income tab,
+	# columns U (New), V (Renewals), W (Combined). New/Renewal exclude term
+	# outliers (>8 and <25 months); Combined is unfiltered (matches workbook).
+	_to_by_code = {}  # property_code -> dict(new, renewal, combined) as fractions
+	if _all_codes and periods_in_range:
+		_to_start = min(p for p in periods_in_range if p)
+		_to_end_p = max(p for p in periods_in_range if p)
+		_to_end   = month_end(_to_end_p.year, _to_end_p.month)
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					"""
+					SELECT
+						property_code,
+						SUM(CASE WHEN "Renewal/New Lease" = 'New'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Trade Out $")::numeric ELSE 0 END) AS new_num,
+						SUM(CASE WHEN "Renewal/New Lease" = 'New'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Previous Lease Effective Rent")::numeric ELSE 0 END) AS new_den,
+						SUM(CASE WHEN "Renewal/New Lease" = 'Renewal'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Trade Out $")::numeric ELSE 0 END) AS ren_num,
+						SUM(CASE WHEN "Renewal/New Lease" = 'Renewal'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Previous Lease Effective Rent")::numeric ELSE 0 END) AS ren_den,
+						SUM(("Trade Out $")::numeric)                       AS comb_num,
+						SUM(("Previous Lease Effective Rent")::numeric)     AS comb_den
+					FROM web_ai.trade_out_drill_through
+					WHERE property_code = ANY(%s::int[])
+					  AND "Current Lease Start Date" >= %s
+					  AND "Current Lease Start Date" <= %s
+					GROUP BY property_code
+					""",
+					[list(_all_codes), _to_start, _to_end],
+				)
+				for pc, n_n, n_d, r_n, r_d, c_n, c_d in _cur.fetchall():
+					def _ratio(num, den):
+						try:
+							den_f = float(den or 0)
+							return (float(num or 0) / den_f * 100) if den_f else None
+						except Exception:
+							return None
+					_to_by_code[int(pc)] = {
+						'new':      _ratio(n_n, n_d),
+						'renewal':  _ratio(r_n, r_d),
+						'combined': _ratio(c_n, c_d),
+					}
+		except Exception as _to_ex:
+			print('Effective trade-out query failed:', _to_ex)
+
 	all_prop_obj = sorted([
 		SimpleNamespace(
 			asset_name=key,
+			property_number=prop_num.get(key),
+			eff_to_new      = (_to_by_code.get(prop_num.get(key) or 0) or {}).get('new'),
+			eff_to_renewal  = (_to_by_code.get(prop_num.get(key) or 0) or {}).get('renewal'),
+			eff_to_combined = (_to_by_code.get(prop_num.get(key) or 0) or {}).get('combined'),
 			market=prop_mkt[key],
 			submarket=prop_sub.get(key, ''),
 			gross_income_actual=d['gross_actual'],
@@ -56050,11 +56127,13 @@ def rental_income_page(request):
 			vacancy_actual=d['vacancy_actual'],
 			vacancy_budget=d['vacancy_budget'],
 			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
-			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (vacancy is stored negative).
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], abs(d['vacancy_budget'])),
 			concession_actual=d['concession_actual'],
 			concession_budget=d['concession_budget'],
 			concession_delta=d['concession_actual'] - d['concession_budget'],
-			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (concession is stored negative).
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], abs(d['concession_budget'])),
 			total_rental_actual=d['total_actual'],
 			total_rental_budget=d['total_budget'],
 			total_rental_delta=d['total_actual'] - d['total_budget'],
@@ -56112,6 +56191,30 @@ def rental_income_page(request):
 	b5_concession = _bottom5('concession_pct_delta')
 	b5_total      = _bottom5('total_rental_pct_delta')
 
+	# ── Top/Bottom 5 markets by Total Rental Income % Delta vs Budget ────────
+	_mkt_pairs = [
+		(r.market, round(r.total_rental_pct_delta or 0, 2))
+		for r in pivot_rows
+		if r.market and r.total_rental_pct_delta is not None
+	]
+	_mkt_pairs.sort(key=lambda x: x[1])
+	_m_bottom5 = _mkt_pairs[:5]
+	_m_top5    = list(reversed(_mkt_pairs[-5:]))
+	def _mkt_colors(vals):
+		return ['rgba(16,185,129,.85)' if v >= 0 else 'rgba(239,68,68,.85)' for v in vals]
+	_top5_vals = [m[1] for m in _m_top5]
+	_bot5_vals = [m[1] for m in _m_bottom5]
+	market_total_top5 = {
+		'labels': [m[0] for m in _m_top5],
+		'values': _top5_vals,
+		'colors': _mkt_colors(_top5_vals),
+	}
+	market_total_bot5 = {
+		'labels': [m[0] for m in _m_bottom5],
+		'values': _bot5_vals,
+		'colors': _mkt_colors(_bot5_vals),
+	}
+
 	context = {
 		'page_title':        'Monthly Rental Income',
 		'view_by':           view_by,
@@ -56146,10 +56249,146 @@ def rental_income_page(request):
 		'b5_vacancy_json':    _json.dumps(b5_vacancy),
 		'b5_concession_json': _json.dumps(b5_concession),
 		'b5_total_json':      _json.dumps(b5_total),
+		'market_total_top5_json': _json.dumps(market_total_top5),
+		'market_total_bot5_json': _json.dumps(market_total_bot5),
 		'sso_profile':     getattr(request, 'sso_profile', {}),
 		'sso_group_names': getattr(request, 'sso_group_names', {}),
 	}
 	return render(request, 'dashboard/rental_income.html', context)
+
+
+@login_required
+def concession_gl_drillthrough(request):
+	"""Drill-through: each Concession GL contributing to a property's
+	Concession Actual or Concession Budget for the period selected on
+	the Monthly Rental Income page.
+
+	Mirrors the SQL pattern in rental_income_page so totals tie out.
+	"""
+	from datetime import date as _date
+	from types import SimpleNamespace
+	from urllib.parse import urlencode
+
+	_CONCESSION_CODES = ('4330', '4332', '4333', '4335')
+
+	# ── Query params ──────────────────────────────────────────────────────────
+	try:
+		property_code = int(request.GET.get('property_code') or 0)
+	except (TypeError, ValueError):
+		property_code = 0
+	source  = (request.GET.get('source')  or 'actual').strip().lower()
+	if source not in ('actual', 'budget'):
+		source = 'actual'
+	view_by = (request.GET.get('view_by') or 'month').strip().lower()
+	if view_by not in ('month', 'quarter', 'year'):
+		view_by = 'month'
+
+	period_str    = (request.GET.get('period')  or '').strip()
+	quarter_str   = (request.GET.get('quarter') or '').strip()
+	try:
+		year_int  = int(request.GET.get('year') or 0)
+	except (TypeError, ValueError):
+		year_int  = 0
+
+	# ── Resolve period range ──────────────────────────────────────────────────
+	periods_in_range = []
+	period_label = ''
+	if view_by == 'quarter' and quarter_str:
+		try:
+			qyr, qn = quarter_str.split('-Q')
+			qyr, qn = int(qyr), int(qn)
+			q_months = {1:[1,2,3], 2:[4,5,6], 3:[7,8,9], 4:[10,11,12]}[qn]
+			periods_in_range = [_date(qyr, m, 1) for m in q_months]
+			period_label = f"Q{qn} {qyr}"
+		except Exception:
+			pass
+	elif view_by == 'year' and year_int:
+		periods_in_range = [_date(year_int, m, 1) for m in range(1, 13)]
+		period_label = str(year_int)
+	elif period_str:
+		try:
+			y, m = period_str.split('-')
+			periods_in_range = [_date(int(y), int(m), 1)]
+			period_label = f"{calendar.month_name[int(m)]} {y}"
+		except Exception:
+			pass
+
+	# ── Lookup property name + market from SOT ────────────────────────────────
+	asset_name = str(property_code)
+	market = ''
+	if property_code:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT community_name, city, state "
+				"FROM web_ai.vw_property_source_of_truth "
+				"WHERE property_code = %s LIMIT 1",
+				[property_code],
+			)
+			row = _cur.fetchone()
+			if row:
+				asset_name = (row[0] or str(property_code)).strip()
+				city, state = (row[1] or '').strip(), (row[2] or '').strip()
+				market = f"{city}, {state}" if city and state else city
+
+	# ── Query the GL breakdown ────────────────────────────────────────────────
+	gl_rows = []
+	total_amount = 0.0
+	if property_code and periods_in_range:
+		ym_list = [p.year * 100 + p.month for p in periods_in_range]
+		table = 'web_ai.income_statement_actual' if source == 'actual' else 'web_ai.budget_line_item'
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f"""
+				SELECT account_code,
+				       MAX(account_name) AS account_name,
+				       SUM(amount)       AS amount
+				FROM {table}
+				WHERE property_code ~ '^[0-9]+$'
+				  AND (property_code)::int = %s
+				  AND (year*100 + month) = ANY(%s::int[])
+				  AND account_code = ANY(%s::varchar[])
+				GROUP BY account_code
+				HAVING SUM(amount) <> 0
+				ORDER BY SUM(amount) ASC
+				""",
+				[property_code, ym_list, list(_CONCESSION_CODES)],
+			)
+			for code, name, amt in _cur.fetchall():
+				amt = float(amt or 0)
+				gl_rows.append(SimpleNamespace(
+					account_code=code,
+					account_name=(name or '').strip(),
+					amount=amt,
+				))
+				total_amount += amt
+
+	# ── Build back URL preserving the page's period selector ──────────────────
+	_back_params = {'view_by': view_by}
+	if view_by == 'quarter' and quarter_str:
+		_back_params['quarter'] = quarter_str
+	elif view_by == 'year' and year_int:
+		_back_params['year'] = str(year_int)
+	elif period_str:
+		_back_params['period'] = period_str
+	back_url = '/revenue-management/rental-income/?' + urlencode(_back_params)
+
+	context = {
+		'page_title':     'Concession GL Detail',
+		'source':         source,
+		'source_label':   'Actual' if source == 'actual' else 'Budget',
+		'view_by':        view_by,
+		'period_label':   period_label,
+		'property_code':  property_code,
+		'asset_name':     asset_name,
+		'market':         market,
+		'gl_rows':        gl_rows,
+		'total_amount':   total_amount,
+		'gl_count':       len(gl_rows),
+		'back_url':       back_url,
+		'sso_profile':     getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/concession_gl_drillthrough.html', context)
 
 
 @login_required

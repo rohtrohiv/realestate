@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block title %}Concession GL Detail | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.cg-container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+
+/* Header */
+.cg-header { background: linear-gradient(135deg, #0B3A3F 0%, #0E555A 55%, #2D9E8C 100%); border-radius: 16px; padding: 28px 36px; margin-bottom: 22px; color:#fff; box-shadow: 0 4px 20px rgba(14,85,90,.28); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; }
+.cg-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
+.cg-header .cg-sub { font-size: 13px; opacity:.85; }
+.cg-header .cg-period { text-align:right; }
+.cg-header .cg-period-label { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; opacity:.7; margin-bottom:4px; }
+.cg-header .cg-period-value { font-size:24px; font-weight:700; letter-spacing:-.01em; line-height:1; }
+.cg-source-badge { display:inline-block; padding:3px 10px; border-radius:20px; background:rgba(255,255,255,.18); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; margin-left:8px; vertical-align:middle; }
+
+/* Back link */
+.cg-back { display:inline-flex; align-items:center; gap:6px; padding:8px 16px; background:#fff; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; margin-bottom:18px; transition:all .15s; }
+.cg-back:hover { border-color:#0E555A; color:#0E555A; }
+
+/* Summary KPIs */
+.cg-kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px,1fr)); gap:14px; margin-bottom:22px; }
+.cg-kpi { background:#fff; border-radius:12px; padding:20px 22px; box-shadow:0 2px 8px rgba(0,0,0,.06); border-top:4px solid #0E555A; }
+.cg-kpi.amber { border-top-color:#F59E0B; }
+.cg-kpi-label { font-size:11px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.05em; margin-bottom:4px; }
+.cg-kpi-value { font-size:26px; font-weight:700; color:#0B3A3F; line-height:1.1; }
+.cg-kpi-sub   { font-size:11px; color:#94A3B8; margin-top:4px; }
+
+/* Table card */
+.cg-table-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; }
+.cg-table-hdr { padding:16px 22px 12px; border-bottom:1px solid #F1F5F9; }
+.cg-table-hdr h2 { margin:0; font-size:16px; font-weight:700; color:#0B3A3F; font-family:"Playfair Display",Georgia,serif; }
+.cg-table-sub { font-size:12px; color:#64748B; margin-top:3px; }
+.cg-table-scroll { overflow-x:auto; }
+table.cg-table { width:100%; border-collapse:collapse; font-size:13px; }
+table.cg-table thead th { background:#F8FAFC; padding:10px 16px; text-align:left; font-weight:700; color:#475569; font-size:11px; text-transform:uppercase; letter-spacing:.04em; border-bottom:2px solid #E2E8F0; }
+table.cg-table thead th.num { text-align:right; }
+table.cg-table tbody td { padding:10px 16px; border-bottom:1px solid #F1F5F9; color:#1F3639; }
+table.cg-table tbody td.num { text-align:right; font-variant-numeric: tabular-nums; }
+table.cg-table tbody tr:hover td { background:#F8FAFC; }
+table.cg-table tfoot td { padding:12px 16px; background:#F8FAFC; font-weight:700; color:#0B3A3F; border-top:2px solid #E2E8F0; }
+table.cg-table tfoot td.num { text-align:right; font-variant-numeric: tabular-nums; }
+.code-pill { display:inline-block; padding:2px 8px; border-radius:6px; background:#EEF2F7; color:#475569; font-size:12px; font-weight:600; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.empty { padding:40px 22px; text-align:center; color:#94A3B8; font-size:14px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="cg-container">
+
+  <a href="{{ back_url }}" class="cg-back">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+    Back to Monthly Rental Income
+  </a>
+
+  <!-- Header -->
+  <div class="cg-header">
+    <div>
+      <h1>{{ asset_name }} — Concession GL Detail<span class="cg-source-badge">{{ source_label }}</span></h1>
+      <div class="cg-sub">
+        {% if market %}{{ market }}{% endif %}
+        {% if market and property_code %} · {% endif %}
+        {% if property_code %}Property #{{ property_code }}{% endif %}
+      </div>
+    </div>
+    <div class="cg-period">
+      <div class="cg-period-label">Period</div>
+      <div class="cg-period-value">{% if period_label %}{{ period_label }}{% else %}—{% endif %}</div>
+    </div>
+  </div>
+
+  <!-- KPIs -->
+  <div class="cg-kpi-grid">
+    <div class="cg-kpi">
+      <div class="cg-kpi-label">Total Concession {{ source_label }}</div>
+      <div class="cg-kpi-value">${{ total_amount|floatformat:0|intcomma }}</div>
+      <div class="cg-kpi-sub">Sum across all GLs</div>
+    </div>
+    <div class="cg-kpi amber">
+      <div class="cg-kpi-label">GL Accounts</div>
+      <div class="cg-kpi-value">{{ gl_count }}</div>
+      <div class="cg-kpi-sub">Distinct concession GLs with non-zero {{ source|lower }}</div>
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div class="cg-table-card">
+    <div class="cg-table-hdr">
+      <h2>Concession General Ledger Breakdown</h2>
+      <div class="cg-table-sub">Each row is a concession GL that rolls up into the {{ source_label }} number on the Property Detail table.</div>
+    </div>
+    <div class="cg-table-scroll">
+      {% if gl_rows %}
+      <table class="cg-table">
+        <thead>
+          <tr>
+            <th>Account Code</th>
+            <th>Account Name</th>
+            <th class="num">{{ source_label }} Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in gl_rows %}
+          <tr>
+            <td><span class="code-pill">{{ r.account_code }}</span></td>
+            <td>{{ r.account_name|default:"—" }}</td>
+            <td class="num">${{ r.amount|floatformat:0|intcomma }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="2">Total</td>
+            <td class="num">${{ total_amount|floatformat:0|intcomma }}</td>
+          </tr>
+        </tfoot>
+      </table>
+      {% else %}
+      <div class="empty">No concession GL activity for this property and period.</div>
+      {% endif %}
+    </div>
+  </div>
+
+</div>
+{% endblock %}
