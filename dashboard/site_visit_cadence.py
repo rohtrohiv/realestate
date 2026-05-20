@@ -264,9 +264,48 @@ def compute_property_compliance(property_code: int, on_date: Optional[date] = No
     return out
 
 
+# ── Manual SOT overrides ─────────────────────────────────────────────────────
+# Stopgap until Pratiksha adds rows for these property codes in
+# analytics.dim_info_property (which feeds SOT). The SOT view pulls
+# regional_area_manager directly from analytics.dim_info_property; when that
+# row is missing, the SOT returns NULL for RM even though Regional VP /
+# Senior VP come through from the rmpi role-mapping table.
+#
+# Two override types:
+#   - rm: fill in a Regional Manager name when SOT has NULL
+#   - name: rename a property when the master table carries an older name
+#
+# Each entry should be removed once the DBA fixes the upstream row.
+# Source: Theresa's working sheet, 2026-05-19.
+_PROPERTY_OVERRIDES: dict[int, dict] = {
+    181: {'rm': 'Chris Singleterry'},                 # Fivetwo at Highlands
+    339: {'rm': 'Michael Rogers', 'name': 'Oceanside Lantana'},
+    719: {'rm': 'Kathy Ball'},                        # Forena Revelstoke
+    720: {'rm': 'Kathy Ball'},                        # Sire Wellington
+    721: {'rm': 'Kathy Ball'},                        # Solay Fort Worth
+    722: {'rm': 'Efrain Villagrana'},                 # The Avalyn
+    728: {'rm': 'Kathy Ball'},                        # Alleia at Presidio
+}
+
+
+def get_property_name_override(property_code: int) -> Optional[str]:
+    """Returns a renamed property label when SOT carries a stale master name.
+
+    Caller: any UI path that displays the community name and wants the
+    corrected label. Returns None when no override applies.
+    """
+    return (_PROPERTY_OVERRIDES.get(int(property_code)) or {}).get('name')
+
+
 def _lookup_rm_rvp_svp(property_code: int) -> tuple[Optional[str], Optional[str], Optional[str]]:
     """Returns (RM name, RVP name, SVP name) for a property from SOT.
-    Reads the now-separate Regional VP / Senior VP columns directly."""
+    Reads the now-separate Regional VP / Senior VP columns directly.
+
+    When the SOT row carries NULL for regional_area_manager (the upstream
+    analytics.dim_info_property is missing a row), falls back to the manual
+    override in _PROPERTY_OVERRIDES so the Site Visit dashboard still shows
+    the correct RM until the DBA backfills.
+    """
     with connection.cursor() as c:
         c.execute(
             '''
@@ -281,7 +320,12 @@ def _lookup_rm_rvp_svp(property_code: int) -> tuple[Optional[str], Optional[str]
         row = c.fetchone()
     if not row:
         return (None, None, None)
-    return (row[0], row[1], row[2])
+    rm, rvp, svp = row[0], row[1], row[2]
+    if not rm:
+        override = _PROPERTY_OVERRIDES.get(int(property_code))
+        if override and override.get('rm'):
+            rm = override['rm']
+    return (rm, rvp, svp)
 
 
 def _lookup_rm_and_vp(property_code: int) -> tuple[Optional[str], Optional[str]]:

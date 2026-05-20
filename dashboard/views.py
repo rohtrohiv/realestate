@@ -48083,6 +48083,7 @@ def site_visit_compliance_matrix_api(request):
 		from .site_visit_cadence import (
 			compute_property_current_status,
 			compute_property_overall_status,
+			get_property_name_override,
 		)
 		from .property_utils import get_active_properties_for_period
 		from datetime import date as _date
@@ -48132,7 +48133,7 @@ def site_visit_compliance_matrix_api(request):
 		out_rows = []
 		for d in prop_list:
 			code = d['code']
-			name = d['name']
+			name = get_property_name_override(code) or d['name']
 			meta = rm_by_code.get(code) or {}
 			rm_name = meta.get('rm', '')
 			ptype = meta.get('type', '')
@@ -48622,7 +48623,11 @@ def site_visit_event_history_api(request):
 	property_name = ''
 	assignee_emails: list[str] = []
 	if property_code is not None and not email:
-		from .site_visit_cadence import _find_email_by_full_name
+		from .site_visit_cadence import (
+			_find_email_by_full_name,
+			_PROPERTY_OVERRIDES as _EH_OVERRIDES,
+			get_property_name_override as _eh_name_override,
+		)
 		with connection.cursor() as c:
 			c.execute(
 				"""SELECT community_name, regional_area_manager,
@@ -48634,8 +48639,9 @@ def site_visit_event_history_api(request):
 			)
 			row = c.fetchone()
 		if row:
-			property_name = (row[0] or '').strip()
-			for name in (row[1], row[2], row[3]):
+			property_name = _eh_name_override(property_code) or (row[0] or '').strip()
+			rm_eh = row[1] or (_EH_OVERRIDES.get(int(property_code)) or {}).get('rm')
+			for name in (rm_eh, row[2], row[3]):
 				em = _find_email_by_full_name(name) if name else None
 				if em and em not in assignee_emails:
 					assignee_emails.append(em)
@@ -48746,6 +48752,7 @@ def site_visit_property_chart_api(request):
 	win_start = win_start - _td(days=mon_offset)
 
 	# Property metadata + role assignments
+	from .site_visit_cadence import _PROPERTY_OVERRIDES as _PCH_OVERRIDES, get_property_name_override as _pch_name_override
 	with connection.cursor() as c:
 		c.execute(
 			"""SELECT community_name, regional_area_manager,
@@ -48757,8 +48764,10 @@ def site_visit_property_chart_api(request):
 		row = c.fetchone()
 	if not row:
 		return JsonResponse({'error': f'property {property_code} not in SOT'}, status=404)
-	property_name = (row[0] or '').strip()
+	property_name = _pch_name_override(property_code) or (row[0] or '').strip()
 	rm_name, rvp_name, svp_name = row[1], row[2], row[3]
+	if not rm_name:
+		rm_name = (_PCH_OVERRIDES.get(int(property_code)) or {}).get('rm')
 	rm_email  = (_find_email_by_full_name(rm_name)  if rm_name  else None) or None
 	rvp_email = (_find_email_by_full_name(rvp_name) if rvp_name else None) or None
 	svp_email = (_find_email_by_full_name(svp_name) if svp_name else None) or None
@@ -48865,6 +48874,7 @@ def site_visit_property_synopsis_api(request):
 	from .site_visit_cadence import (
 		_find_email_by_full_name, is_red_property, get_count_rule,
 		CADENCE_EVAL_FLOOR_2026,
+		_PROPERTY_OVERRIDES, get_property_name_override,
 	)
 
 	today = _date.today()
@@ -48893,9 +48903,11 @@ def site_visit_property_synopsis_api(request):
 		row = c.fetchone()
 	if not row:
 		return JsonResponse({'error': f'property {property_code} not in SOT'}, status=404)
-	property_name = (row[0] or '').strip()
+	property_name = get_property_name_override(property_code) or (row[0] or '').strip()
+	# Apply RM override when SOT is missing the row (Pratiksha stopgap).
+	rm_name = row[1] or (_PROPERTY_OVERRIDES.get(int(property_code)) or {}).get('rm')
 	role_assignees = {
-		'RM':  {'name': row[1], 'email': _find_email_by_full_name(row[1]) if row[1] else None},
+		'RM':  {'name': rm_name, 'email': _find_email_by_full_name(rm_name) if rm_name else None},
 		'RVP': {'name': row[2], 'email': _find_email_by_full_name(row[2]) if row[2] else None},
 		'SVP': {'name': row[3], 'email': _find_email_by_full_name(row[3]) if row[3] else None},
 	}
@@ -49934,6 +49946,8 @@ def site_visit_properties_api(request):
 	if not aps.codes:
 		return JsonResponse({'properties': properties})
 
+	from .site_visit_cadence import get_property_name_override as _props_name_override
+
 	# Pull the currently-red set in one shot so the dropdown can mark them.
 	red_codes: set[int] = set()
 	try:
@@ -49969,7 +49983,7 @@ def site_visit_properties_api(request):
 				pn_int = int(pn)
 				properties.append({
 					'property_number': pn_int,
-					'property_name': (pname or '').strip(),
+					'property_name': _props_name_override(pn_int) or (pname or '').strip(),
 					'city': (city or '').strip(),
 					'state': (state or '').strip(),
 					'red_now': pn_int in red_codes,
