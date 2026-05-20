@@ -164,7 +164,43 @@ _CACHE_TTL_SECONDS = 300
 _cache: dict = {
     "sot": None,        # list of (property_code, lower(community_name), original_community_name)
     "sot_ts": 0.0,
+    "disposed": None,   # tuple({codes}, {lower(names)}) for is_current_flag != 'Y'
+    "disposed_ts": 0.0,
 }
+
+
+def _load_disposed_set() -> tuple[set[int], set[str]]:
+    """Cached: codes + lowercased community names for properties whose master
+    row is no longer current (sold / no-longer-managed). Used to silently
+    skip weekly-plan rows that reference a disposed property — those rows
+    are stale carryover from before the disposition landed and shouldn't
+    clog the unmatched queue. Per Theresa 2026-05-20.
+    """
+    now = time.time()
+    if _cache["disposed"] is not None and now - _cache["disposed_ts"] < _CACHE_TTL_SECONDS:
+        return _cache["disposed"]
+    with connection.cursor() as c:
+        c.execute(
+            """
+            SELECT property_id, property_name, disposition_date, is_current_flag
+              FROM analytics.dim_real_estate_owned_managed_property_stage
+             WHERE is_current_flag <> 'Y' OR disposition_date IS NOT NULL
+            """
+        )
+        codes: set[int] = set()
+        names: set[str] = set()
+        for pid, pname, _disp, _flag in c.fetchall():
+            if pid is not None:
+                try:
+                    codes.add(int(pid))
+                except (TypeError, ValueError):
+                    pass
+            if pname:
+                names.add(pname.strip().lower())
+    out = (codes, names)
+    _cache["disposed"] = out
+    _cache["disposed_ts"] = now
+    return out
 
 
 def _load_sot() -> list[tuple[int, str, str]]:
@@ -198,6 +234,7 @@ def _load_sot() -> list[tuple[int, str, str]]:
 def invalidate_caches() -> None:
     """Call when SOT changes."""
     _cache["sot"] = None
+    _cache["disposed"] = None
 
 
 # ── Body table parser ────────────────────────────────────────────────────────
@@ -322,10 +359,42 @@ def _build_row_dict(texts: list[str]) -> Optional[dict]:
         return None
     if _is_only_non_visit_token(prop_code_raw) and _is_only_non_visit_token(prop_name_raw):
         return None
+    # PTO / OOO / Holiday / etc. in the Property # column → skip the whole row
+    # regardless of what's in the name column. The Property Name in these
+    # rows typically just describes where the RM is during time-off
+    # (e.g. "Transfer to Seattle", "Doctor Appt") — not a property they're
+    # visiting. Per Theresa 2026-05-20.
+    if _is_only_non_visit_token(prop_code_raw):
+        return None
+    # Skip rows that have no real property identifier anywhere — Property Name
+    # is blank AND Property # has no 2–4 digit code we could resolve. These
+    # are typically event/job-fair / off-site placeholders ("NORTH PHOENIX JOB
+    # FAIR", street addresses we can't parse, etc.) and shouldn't clog the
+    # unmatched queue. Per Theresa 2026-05-20.
+    if not prop_name_raw.strip() and not re.search(r'\b\d{2,4}\b', prop_code_raw or ''):
+        return None
     # Always-ignore property codes — placeholders RMs use for non-visit weeks
     # (e.g. '100' = corporate / leadership conference per Theresa 2026-05-18).
     if prop_code_raw.strip() in _ALWAYS_IGNORE_PROPERTY_CODES:
         return None
+    # Skip rows that reference a property that's no longer in our portfolio
+    # (sold / management ended). RMs sometimes leave the row in the weekly
+    # plan for a week or two after the disposition lands; those entries
+    # shouldn't clog the unmatched queue. Per Theresa 2026-05-20.
+    try:
+        disposed_codes, disposed_names = _load_disposed_set()
+        # By exact property code
+        digit_run = re.search(r'\b(\d{2,4})\b', prop_code_raw or '')
+        if digit_run and int(digit_run.group(1)) in disposed_codes:
+            return None
+        # By community name (lowercased exact match)
+        name_lc = (prop_name_raw or '').strip().lower()
+        if name_lc and name_lc in disposed_names:
+            return None
+    except Exception:
+        # Don't let a DB hiccup break parsing — fall through and let the row
+        # take its normal path to unmatched if anything goes wrong.
+        pass
     # Description-driven skip — when Property # is empty OR non-visit-only,
     # AND Description carries a non-visit keyword (e.g. "Team Interviews" for
     # new-property scouting per Theresa 2026-05-18), the row is a no-track
