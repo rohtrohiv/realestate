@@ -2015,10 +2015,18 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           if (an !== bn) return matrixSortDir === 'asc' ? (an < bn ? -1 : 1) : (an < bn ? 1 : -1);
         }
       } else {
+        // Role columns (rm/rvp/svp) — sort by the person's NAME alphabetically.
+        // Unassigned cells sort to the end. Per Theresa 2026-05-19: name-based
+        // sort lets her group properties by person so she can scan whose
+        // portfolio looks behind, rather than just status color.
         const k = matrixSortKey;
-        const orderRank = { red: 0, yellow: 1, green: 2, null: 3, undefined: 3 };
-        av = orderRank[(a[k] || {}).status];
-        bv = orderRank[(b[k] || {}).status];
+        const an = ((a[k] || {}).name || '').toLowerCase();
+        const bn = ((b[k] || {}).name || '').toLowerCase();
+        // Empty names sort to the end regardless of direction
+        if (!an && bn) return 1;
+        if (an && !bn) return -1;
+        av = an;
+        bv = bn;
       }
       const cmp = av < bv ? -1 : av > bv ? 1 : 0;
       return matrixSortDir === 'asc' ? cmp : -cmp;
@@ -2325,8 +2333,17 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           clearInterval(window._svSyncInterval);
           window._svSyncInterval = setInterval(refreshLastSyncCaption, 60000);
           lastSyncPoll = 'slow';
-          // a sync just completed — refresh the matrix
-          loadComplianceMatrix();
+          // a sync just completed — refresh the matrix, but debounce so we
+          // don't reload repeatedly if multiple sync cycles happen close
+          // together (auto-sync + manual click + scheduled run can stack up
+          // and cause the matrix to flicker between Loading/data states).
+          if (!window._svPostSyncReloadPending) {
+            window._svPostSyncReloadPending = true;
+            setTimeout(() => {
+              window._svPostSyncReloadPending = false;
+              loadComplianceMatrix();
+            }, 4000);
+          }
         }
         const rel = fmtRelativeTimeSince(data.last_sync_at);
         const stale = data.last_sync_at && ((Date.now() - new Date(data.last_sync_at).getTime()) / 60000) > SYNC_STALE_MINUTES;
