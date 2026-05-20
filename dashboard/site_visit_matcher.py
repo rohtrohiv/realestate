@@ -359,12 +359,17 @@ def _build_row_dict(texts: list[str]) -> Optional[dict]:
         return None
     if _is_only_non_visit_token(prop_code_raw) and _is_only_non_visit_token(prop_name_raw):
         return None
-    # PTO / OOO / Holiday / etc. in the Property # column → skip the whole row
-    # regardless of what's in the name column. The Property Name in these
-    # rows typically just describes where the RM is during time-off
-    # (e.g. "Transfer to Seattle", "Doctor Appt") — not a property they're
-    # visiting. Per Theresa 2026-05-20.
+    # PTO / OOO / Holiday / etc. in EITHER the Property # OR the Property
+    # Name column → skip the whole row regardless of what's in the other
+    # column.
+    #   - When code is the non-visit token, the name typically describes where
+    #     the RM is during time-off ("Transfer to Seattle", "Doctor Appt").
+    #   - When name is the non-visit token, the code is usually a destination
+    #     city ("Orlando" → "Leadership conference") or a travel keyword.
+    # Either way the row is not a property visit. Per Theresa 2026-05-20.
     if _is_only_non_visit_token(prop_code_raw):
+        return None
+    if _is_only_non_visit_token(prop_name_raw):
         return None
     # Skip rows that have no real property identifier anywhere — Property Name
     # is blank AND Property # has no 2–4 digit code we could resolve. These
