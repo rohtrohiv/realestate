@@ -53556,7 +53556,26 @@ def move_in_gifts_page(request):
     _max_gifted = LoopTieHistory.objects.exclude(batch_id='seed_from_csv').exclude(move_in_date__isnull=True).aggregate(m=Max('move_in_date'))['m']
     last_batch_date = _max_gifted or (last_batch.batch_date if last_batch else date(2026, 3, 31))
     from datetime import timedelta
-    since_date = last_batch_date + timedelta(days=1)  # Display: first day not yet gifted
+    from django.db.models import Max, Min
+    since_date = last_batch_date + timedelta(days=1)  # Display: first day not yet sent
+
+    last_batch_send_date_str = ''
+    last_batch_from_str = ''
+    last_batch_to_str = ''
+    if last_batch and last_batch.batch_id:
+        agg = LoopTieHistory.objects.filter(batch_id=last_batch.batch_id).aggregate(
+            sent=Max('created_at'),
+            mi_from=Min('move_in_date'),
+            mi_to=Max('move_in_date'),
+        )
+        if agg['sent']:
+            last_batch_send_date_str = agg['sent'].strftime('%m/%d/%Y')
+        elif last_batch.batch_date:
+            last_batch_send_date_str = last_batch.batch_date.strftime('%m/%d/%Y')
+        if agg['mi_from']:
+            last_batch_from_str = agg['mi_from'].strftime('%m/%d/%Y')
+        if agg['mi_to']:
+            last_batch_to_str = agg['mi_to'].strftime('%m/%d/%Y')
 
     # Get RealPage (non-LivCor) residents from database
     new_residents = _move_in_gifts_get_new_residents(last_batch_date)
@@ -53699,6 +53718,9 @@ def move_in_gifts_page(request):
         'property_count': len(prop_counts),
         'prop_counts_json': _json.dumps(sorted(prop_counts.items(), key=lambda x: -x[1])),
         'last_batch_date': last_batch_date,
+        'last_batch_send_date': last_batch_send_date_str,
+        'last_batch_from': last_batch_from_str,
+        'last_batch_to': last_batch_to_str,
         'since_date': since_date,
         'history_count': LoopTieHistory.objects.count(),
         'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),

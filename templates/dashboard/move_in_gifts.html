@@ -39,8 +39,8 @@
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #E8B74A;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Last Batch Sent</div>
-      <div style="font-size:28px;font-weight:700;color:#E8B74A;margin-top:4px;">{{ last_batch_date }}</div>
-      <div style="font-size:11px;color:#94A3B8;">Previous send date</div>
+      <div style="font-size:28px;font-weight:700;color:#E8B74A;margin-top:4px;">{{ last_batch_send_date|default:"—" }}</div>
+      <div style="font-size:11px;color:#94A3B8;">{% if last_batch_from %}Range: {{ last_batch_from }} – {{ last_batch_to }}{% else %}Previous send date{% endif %}</div>
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #6D28D9;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Total History</div>
