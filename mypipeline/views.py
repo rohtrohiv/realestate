@@ -1717,6 +1717,30 @@ def session_launcher(request, slug):
     except (OSError, json.JSONDecodeError) as e:
         return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
 
+    # Stamp the item as in-flight on every rocket click. Idempotent —
+    # preserves original started_ts on re-click. Best-effort: if write
+    # fails, log and continue so the launcher still returns a prompt.
+    mutated = False
+    exec_block = data.setdefault("execution", {})
+    if not exec_block.get("started_ts"):
+        exec_block["started_ts"] = _now_iso()
+        mutated = True
+    if data.get("status") == "approved":
+        data["status"] = "in_progress"
+        mutated = True
+    if mutated:
+        try:
+            item_path.write_text(
+                json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            # Invalidate the stage cache so the UI reflects the new status
+            # on the next /my-pipeline/ render without a manual refresh.
+            _invalidate_stage_cache()
+        except OSError as e:
+            log.warning("session_launcher: failed to stamp in_progress on %s: %s",
+                        slug, e)
+
     work_type = (data.get("work_type") or "django").lower()
     if work_type not in {"django", "automation"}:
         work_type = "django"
