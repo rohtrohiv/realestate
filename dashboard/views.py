@@ -56254,6 +56254,166 @@ def rental_income_page(request):
 		'sso_profile':     getattr(request, 'sso_profile', {}),
 		'sso_group_names': getattr(request, 'sso_group_names', {}),
 	}
+
+	# ── Excel export of Property Detail table ─────────────────────────────────
+	if (request.GET.get('export') or '').lower() == 'xlsx':
+		import openpyxl
+		from openpyxl.utils import get_column_letter
+		from openpyxl.styles import Font, Alignment, PatternFill
+		from io import BytesIO
+
+		wb = openpyxl.Workbook()
+		ws = wb.active
+		ws.title = 'Property Detail'
+
+		headers = [
+			'Property', 'Market',
+			'Gross Actual', 'Gross Budget', 'Gross $ Delta', 'Gross % Delta',
+			'Concession Actual', 'Concession Budget', 'Concession $ Delta', 'Concession %',
+			'Vacancy Actual', 'Vacancy Budget', 'Vacancy $ Delta', 'Vacancy %',
+			'Total Rental Actual', 'Total Rental Budget', 'Total $ Delta', 'Total % Delta',
+			'Econ Occupancy', 'Eff New', 'Eff Renewal', 'Eff Combined', 'Status',
+		]
+
+		# Row 1: filter context banner — "View by: Month  |  Period: April 2026"
+		view_by_label = {'month': 'Month', 'quarter': 'Quarter', 'year': 'Year'}.get(view_by, view_by.title() or 'Month')
+		banner_text = f"View by: {view_by_label}    |    Period: {period_label}"
+		if selected_market:
+			banner_text += f"    |    Market: {selected_market}"
+		banner_font = Font(bold=True, size=12, color='FF1C2C4A')
+		banner_fill = PatternFill('solid', fgColor='FFEAF6F7')
+		# Put the text in A1 and apply the light-aqua fill across every header column
+		# (no cell merging — keeps columns independently sortable/filterable in Excel)
+		for col_idx in range(1, len(headers) + 1):
+			cell = ws.cell(row=1, column=col_idx)
+			cell.fill = banner_fill
+			if col_idx == 1:
+				cell.value = banner_text
+				cell.font = banner_font
+				cell.alignment = Alignment(horizontal='left', vertical='center', indent=1)
+		ws.row_dimensions[1].height = 24
+
+		# Column indices (1-based) per format type
+		currency_cols = {3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17}
+		pct_cols      = {6, 10, 14, 18, 19, 20, 21, 22}  # values stored as percentage points (e.g., -1.21 for -1.21%)
+
+		# Layout: row 1 = banner, row 2 = Average, row 3 = Sum, row 4 = headers, rows 5+ = data
+		data_start_row = 5
+		data_end_row   = data_start_row + len(prop_rows) - 1
+		# If there are no rows the SUBTOTAL formula needs at least a 1-cell range; use start row.
+		data_last_for_range = max(data_end_row, data_start_row)
+
+		subtotal_font = Font(bold=True, color='FF1C2C4A')
+		subtotal_fill_avg = PatternFill('solid', fgColor='FFF8FAFC')
+		subtotal_fill_sum = PatternFill('solid', fgColor='FFEEF2F7')
+		label_align = Alignment(horizontal='right', vertical='center', indent=1)
+
+		# Row 2: Average row — SUBTOTAL(1, ...) only counts/averages visible (unfiltered) rows
+		ws.cell(row=2, column=2, value='Average').font = subtotal_font
+		ws.cell(row=2, column=2).alignment = label_align
+		# Row 3: Sum row — SUBTOTAL(9, ...) only sums visible (unfiltered) rows
+		ws.cell(row=3, column=2, value='Sum').font = subtotal_font
+		ws.cell(row=3, column=2).alignment = label_align
+		for col_idx in range(1, len(headers) + 1):
+			ws.cell(row=2, column=col_idx).fill = subtotal_fill_avg
+			ws.cell(row=3, column=col_idx).fill = subtotal_fill_sum
+		for col_idx in (currency_cols | pct_cols):
+			col_letter = get_column_letter(col_idx)
+			rng = f"{col_letter}{data_start_row}:{col_letter}{data_last_for_range}"
+			avg_cell = ws.cell(row=2, column=col_idx, value=f"=SUBTOTAL(1,{rng})")
+			sum_cell = ws.cell(row=3, column=col_idx, value=f"=SUBTOTAL(9,{rng})")
+			avg_cell.font = subtotal_font
+			sum_cell.font = subtotal_font
+			if col_idx in currency_cols:
+				avg_cell.number_format = '"$"#,##0;[Red]-"$"#,##0'
+				sum_cell.number_format = '"$"#,##0;[Red]-"$"#,##0'
+			else:
+				avg_cell.number_format = '0.00%;[Red]-0.00%'
+				sum_cell.number_format = '0.00%;[Red]-0.00%'
+
+		# Row 4: column headers
+		bold = Font(bold=True, color='FFFFFFFF')
+		hdr_fill = PatternFill('solid', fgColor='FF1C2C4A')
+		for col_idx, h in enumerate(headers, 1):
+			cell = ws.cell(row=4, column=col_idx, value=h)
+			cell.font = bold
+			cell.fill = hdr_fill
+			cell.alignment = Alignment(horizontal='center', vertical='center')
+
+		for row_idx, r in enumerate(prop_rows, data_start_row):
+			vals = [
+				getattr(r, 'asset_name', '') or '',
+				getattr(r, 'market', '') or '',
+				getattr(r, 'gross_income_actual', None),
+				getattr(r, 'gross_income_budget', None),
+				getattr(r, 'gross_income_delta', None),
+				getattr(r, 'gross_income_pct_delta', None),
+				getattr(r, 'concession_actual', None),
+				getattr(r, 'concession_budget', None),
+				getattr(r, 'concession_delta', None),
+				getattr(r, 'concession_pct_delta', None),
+				getattr(r, 'vacancy_actual', None),
+				getattr(r, 'vacancy_budget', None),
+				getattr(r, 'vacancy_delta', None),
+				getattr(r, 'vacancy_pct_delta', None),
+				getattr(r, 'total_rental_actual', None),
+				getattr(r, 'total_rental_budget', None),
+				getattr(r, 'total_rental_delta', None),
+				getattr(r, 'total_rental_pct_delta', None),
+				getattr(r, 'economic_occupancy', None),
+				getattr(r, 'eff_to_new', None),
+				getattr(r, 'eff_to_renewal', None),
+				getattr(r, 'eff_to_combined', None),
+				getattr(r, 'status', '') or '',
+			]
+			for col_idx, v in enumerate(vals, 1):
+				cell = ws.cell(row=row_idx, column=col_idx)
+				if col_idx in currency_cols:
+					try:
+						cell.value = float(v) if v is not None else None
+						cell.number_format = '"$"#,##0;[Red]-"$"#,##0'
+					except (TypeError, ValueError):
+						cell.value = v
+				elif col_idx in pct_cols:
+					try:
+						# Stored as percentage points (e.g., 1.21 means 1.21%), so divide by 100 for Excel %
+						cell.value = (float(v) / 100.0) if v is not None else None
+						cell.number_format = '0.00%;[Red]-0.00%'
+					except (TypeError, ValueError):
+						cell.value = v
+				else:
+					cell.value = v
+
+		# Auto-size columns (sample the data rows, skipping the banner/subtotal/header rows)
+		for col_idx in range(1, len(headers) + 1):
+			col_letter = get_column_letter(col_idx)
+			max_len = len(headers[col_idx - 1])
+			for row_idx in range(data_start_row, min(data_end_row + 1, data_start_row + 100)):
+				cell_val = ws.cell(row=row_idx, column=col_idx).value
+				if cell_val is not None:
+					max_len = max(max_len, len(str(cell_val)))
+			ws.column_dimensions[col_letter].width = min(max_len + 3, 32)
+
+		# Freeze banner + subtotal rows + header row + first two columns
+		ws.freeze_panes = 'C5'
+
+		# Enable Excel auto-filter on the column-header row (row 4) through last data row
+		last_col_letter = get_column_letter(len(headers))
+		ws.auto_filter.ref = f"A4:{last_col_letter}{data_end_row}"
+
+		buf = BytesIO()
+		wb.save(buf)
+		buf.seek(0)
+
+		safe_label = (period_label or 'period').replace(' ', '_').replace('/', '-').replace('–', '-')
+		filename = f"property_detail_{safe_label}.xlsx"
+		response = HttpResponse(
+			buf.getvalue(),
+			content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		)
+		response['Content-Disposition'] = f'attachment; filename="{filename}"'
+		return response
+
 	return render(request, 'dashboard/rental_income.html', context)
 
 

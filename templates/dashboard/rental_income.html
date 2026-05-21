@@ -84,6 +84,9 @@ table.ri-pivot-table tbody td.neg { color:#EF4444; font-weight:600; }
 .ri-table-note { font-size:11px; color:#94A3B8; margin-top:3px; font-style:italic; }
 .ri-search { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; outline:none; width:220px; }
 .ri-search:focus { border-color:#0E555A; }
+.ri-hdr-actions { display:flex; align-items:center; gap:10px; }
+.ri-export-btn { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#fff; background:#0E555A; border:1.5px solid #0E555A; border-radius:8px; text-decoration:none; transition:all .15s ease; white-space:nowrap; }
+.ri-export-btn:hover { background:#0A3E42; border-color:#0A3E42; color:#fff; text-decoration:none; }
 .ri-table-scroll { overflow-x:auto; overflow-y:auto; max-height:560px; }
 table.ri-table thead th { position:sticky; top:0; z-index:4; }
 table.ri-table { width:100%; border-collapse:collapse; font-size:13px; white-space:nowrap; }
@@ -352,7 +355,19 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
         <div class="ri-table-count">{{ prop_count }} propert{{ prop_count|pluralize:"y,ies" }}</div>
         <div class="ri-table-note">Note: account code 4310 is excluded from Concessions. <span style="color:#2563EB;font-weight:600;">Blue</span> numbers indicate a drill-through is available.</div>
       </div>
-      <input type="text" class="ri-search" id="riSearch" placeholder="Search properties..." oninput="filterRI(this.value)">
+      <div class="ri-hdr-actions">
+        <input type="text" class="ri-search" id="riSearch" placeholder="Search properties..." oninput="filterRI(this.value)">
+        <a class="ri-export-btn"
+           href="?export=xlsx&amp;view_by={{ view_by }}{% if view_by == 'month' %}&amp;period={{ selected_period }}{% elif view_by == 'quarter' %}&amp;quarter={{ selected_quarter }}{% else %}&amp;year={{ selected_year }}{% endif %}{% if selected_market %}&amp;market={{ selected_market|urlencode }}{% endif %}"
+           title="Download Property Detail as Excel">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          Export to Excel
+        </a>
+      </div>
     </div>
     <div class="ri-table-scroll">
       <table class="ri-table" id="riTable">
