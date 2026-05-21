@@ -2847,3 +2847,71 @@ class PortfolioDigestSubscriber(models.Model):
 
     def __str__(self):
         return self.email
+
+
+# ── Daily Focus Meeting ───────────────────────────────────────────────────────
+
+class DailyFocusMeeting(models.Model):
+    """Tracks a single occurrence of the recurring Daily Focus Meeting.
+
+    Created once per calendar day by the dispatch runner.  ``original_body_html``
+    is populated exactly once (at create-time from the Graph calendarView body)
+    and never overwritten, so ``compile_agenda`` can regenerate idempotently
+    without accumulating prior-agenda content.
+    """
+    event_id = models.CharField(max_length=512, unique=True, db_index=True)
+    organizer_email = models.CharField(max_length=255)
+    meeting_date = models.DateField(db_index=True)
+    start_dt = models.DateTimeField()
+    end_dt = models.DateTimeField()
+    subject = models.CharField(max_length=255)
+    is_cancelled = models.BooleanField(default=False)
+    original_body_html = models.TextField(blank=True, default='')
+    intake_sent_at = models.DateTimeField(null=True, blank=True)
+    agenda_compiled_at = models.DateTimeField(null=True, blank=True)
+    agenda_html = models.TextField(blank=True, default='')
+    agenda_patched_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."daily_focus_meeting"'
+        indexes = [
+            models.Index(fields=['meeting_date'], name='daily_focus_meeting_08060b_idx'),
+            models.Index(fields=['organizer_email', 'meeting_date'], name='daily_focus_organiz_9f9d7d_idx'),
+        ]
+
+    def __str__(self):
+        return f'DailyFocusMeeting {self.meeting_date} ({self.event_id[:16]}…)'
+
+
+class DailyFocusSubmission(models.Model):
+    """One attendee's intake response for a single meeting occurrence."""
+    ROLE_CHOICES = [
+        ('organizer', 'organizer'),
+        ('required', 'required'),
+        ('optional', 'optional'),
+    ]
+    meeting = models.ForeignKey(
+        DailyFocusMeeting,
+        on_delete=models.CASCADE,
+        related_name='submissions',
+    )
+    attendee_email = models.CharField(max_length=255)
+    attendee_name = models.CharField(max_length=255, blank=True)
+    attendee_role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    token = models.CharField(max_length=64, unique=True, db_index=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    email_opened_at = models.DateTimeField(null=True, blank=True)
+    selected_topics = models.JSONField(default=list)
+    responses = models.JSONField(default=dict)
+    priority_level = models.CharField(max_length=20, blank=True)
+    additional_notes = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = '"web_ai"."daily_focus_submission"'
+        unique_together = [('meeting', 'attendee_email')]
+
+    def __str__(self):
+        return f'DailyFocusSubmission {self.attendee_email} @ {self.meeting.meeting_date}'

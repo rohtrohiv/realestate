@@ -1058,6 +1058,57 @@ def olly_inbox_summary(user_email: str) -> str:
 
 # ── Calendar ──────────────────────────────────────────────────────────────────
 
+def get_event_on_date(user_email: str, target_date, subject_match: str) -> dict | None:
+    """Return the first non-cancelled calendar event matching *subject_match* on *target_date*.
+
+    Uses a calendarView query scoped to the user's timezone (Central Standard Time)
+    so the day-boundary window aligns with local time, not UTC.  Returns None if
+    no matching event is found or on any error.
+    """
+    try:
+        from datetime import datetime
+        start_str = f'{target_date.strftime("%Y-%m-%d")}T00:00:00'
+        end_str   = f'{target_date.strftime("%Y-%m-%d")}T23:59:59'
+        url = (
+            f'{GRAPH_BASE}/users/{urllib.parse.quote(user_email)}/calendarView'
+            f'?startDateTime={urllib.parse.quote(start_str)}'
+            f'&endDateTime={urllib.parse.quote(end_str)}'
+            f'&$select=id,subject,start,end,isCancelled,body,attendees'
+            f'&$top=50'
+        )
+        token = get_access_token()
+        req = urllib.request.Request(url, headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+            'Prefer': 'outlook.timezone="Central Standard Time"',
+        })
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+        for event in result.get('value', []):
+            if event.get('subject') == subject_match and not event.get('isCancelled', False):
+                return event
+        return None
+    except Exception as e:
+        print(f'[Graph] get_event_on_date error: {e}')
+        return None
+
+
+def update_calendar_event_body(user_email: str, event_id: str, html_body: str) -> bool:
+    """PATCH the body of a calendar event owned by *user_email*.
+
+    Returns True on success, False on any error (exception is logged).
+    """
+    try:
+        _graph_patch(
+            f'/users/{urllib.parse.quote(user_email)}/events/{event_id}',
+            {'body': {'contentType': 'HTML', 'content': html_body}},
+        )
+        return True
+    except Exception as e:
+        print(f'[Graph] update_calendar_event_body error: {e}')
+        return False
+
+
 def list_user_events(user_email: str, days: int = 7) -> list[dict]:
     """List upcoming calendar events for a user (next N days)."""
     try:
