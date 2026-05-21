@@ -60,7 +60,10 @@ body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC
 .ri-pivot-scroll { max-height:55vh; overflow:auto; }
 table.ri-pivot-table { width:100%; border-collapse:separate; border-spacing:0; font-size:13px; white-space:nowrap; }
 table.ri-pivot-table thead tr.group-hdr th { background:#0E555A; color:#fff; padding:8px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; text-align:center; position:sticky; top:0; z-index:3; }
-table.ri-pivot-table thead tr.col-hdr th  { background:#F8FAFC; padding:8px 12px; font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.04em; border-bottom:2px solid #E2E8F0; text-align:right; position:sticky; top:31px; z-index:3; }
+table.ri-pivot-table thead tr.group-hdr th[onclick] { cursor:pointer; user-select:none; }
+table.ri-pivot-table thead tr.group-hdr th[onclick]:hover { background:#0a4246; }
+table.ri-pivot-table thead tr.col-hdr th  { background:#F8FAFC; padding:8px 12px; font-size:11px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.04em; border-bottom:2px solid #E2E8F0; text-align:right; position:sticky; top:31px; z-index:3; cursor:pointer; user-select:none; }
+table.ri-pivot-table thead tr.col-hdr th:hover { color:#0E555A; }
 table.ri-pivot-table thead tr.col-hdr th:first-child { text-align:left; }
 table.ri-pivot-table tbody td { padding:9px 12px; border-bottom:1px solid #F1F5F9; color:#1F3639; text-align:right; background:#fff; }
 table.ri-pivot-table tbody td:first-child { text-align:left; font-weight:600; position:sticky; left:0; background:#fff; z-index:1; box-shadow:2px 0 0 #E2E8F0; }
@@ -70,14 +73,20 @@ table.ri-pivot-table tbody tr:hover td { background:#F0FDF4; }
 table.ri-pivot-table tbody tr:hover td:first-child { background:#F0FDF4; }
 .pos { color:#10B981; font-weight:600; }
 .neg { color:#EF4444; font-weight:600; }
+table.ri-pivot-table tbody td.pos { color:#10B981; font-weight:600; }
+table.ri-pivot-table tbody td.neg { color:#EF4444; font-weight:600; }
 
 /* Property table */
 .ri-table-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; }
 .ri-table-hdr { padding:18px 24px 14px; border-bottom:1px solid #F1F5F9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
 .ri-table-hdr h2 { margin:0; font-size:17px; font-weight:700; color:#0B3A3F; font-family:"Playfair Display",Georgia,serif; }
 .ri-table-count { font-size:13px; color:#64748B; margin-top:2px; }
+.ri-table-note { font-size:11px; color:#94A3B8; margin-top:3px; font-style:italic; }
 .ri-search { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; outline:none; width:220px; }
 .ri-search:focus { border-color:#0E555A; }
+.ri-hdr-actions { display:flex; align-items:center; gap:10px; }
+.ri-export-btn { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#fff; background:#0E555A; border:1.5px solid #0E555A; border-radius:8px; text-decoration:none; transition:all .15s ease; white-space:nowrap; }
+.ri-export-btn:hover { background:#0A3E42; border-color:#0A3E42; color:#fff; text-decoration:none; }
 .ri-table-scroll { overflow-x:auto; overflow-y:auto; max-height:560px; }
 table.ri-table thead th { position:sticky; top:0; z-index:4; }
 table.ri-table { width:100%; border-collapse:collapse; font-size:13px; white-space:nowrap; }
@@ -94,6 +103,8 @@ table.ri-table tbody tr:hover td { background:#F8FAFC; }
 table.ri-table tbody td.delta-pos { color:#10B981; font-weight:600; }
 table.ri-table tbody td.delta-neg { color:#EF4444; font-weight:600; }
 table.ri-table th.grp, table.ri-table td.grp { border-left: 2px solid #CBD5E1; }
+table.ri-table td a.drill-link { color:#2563EB; font-weight:600; text-decoration:none; border-bottom:1px dashed #2563EB; padding-bottom:1px; transition:color .15s, border-color .15s; }
+table.ri-table td a.drill-link:hover { color:#1D4ED8; border-bottom-color:#1D4ED8; }
 /* Frozen first two columns */
 table.ri-table th:nth-child(1), table.ri-table td:nth-child(1) { position:sticky; left:0; z-index:2; background:#F8FAFC; min-width:160px; max-width:160px; white-space:normal; word-break:break-word; }
 table.ri-table th:nth-child(2), table.ri-table td:nth-child(2) { position:sticky; left:160px; z-index:2; background:#F8FAFC; width:180px !important; min-width:180px !important; max-width:180px !important; white-space:normal !important; word-break:break-word !important; overflow-wrap:anywhere !important; line-height:1.25; box-shadow: 3px 0 6px rgba(0,0,0,.08); }
@@ -252,6 +263,22 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
     </div>
   </div>
 
+  <!-- Top/Bottom 5 Markets by Total Rental Income % Delta vs Budget -->
+  {% if pivot_rows %}
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:24px;">
+    <div class="ri-chart-card">
+      <div class="ri-chart-title">Top 5 Markets — Total Rental Income % Delta</div>
+      <div class="ri-chart-sub">Best performers vs budget — {{ period_label }}</div>
+      <div style="position:relative;height:220px;"><canvas id="mktTopChart"></canvas></div>
+    </div>
+    <div class="ri-chart-card">
+      <div class="ri-chart-title">Bottom 5 Markets — Total Rental Income % Delta</div>
+      <div class="ri-chart-sub">Worst performers vs budget — {{ period_label }}</div>
+      <div style="position:relative;height:220px;"><canvas id="mktBotChart"></canvas></div>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Pivot Table -->
   {% if pivot_rows %}
   <div class="ri-pivot-card">
@@ -260,20 +287,20 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
       <table class="ri-pivot-table">
         <thead>
           <tr class="group-hdr">
-            <th rowspan="2" style="text-align:left;background:#0B3A3F;">Market</th>
+            <th rowspan="2" style="text-align:left;background:#0B3A3F;" onclick="sortMS(0)">Market</th>
             <th colspan="4">Gross Income</th>
-            <th colspan="4">Vacancy Loss</th>
             <th colspan="4">Concessions</th>
+            <th colspan="4">Vacancy Loss</th>
             <th colspan="4">Total Rental Income</th>
           </tr>
           <tr class="col-hdr">
-            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
-            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
-            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
-            <th>Actual</th><th>Budget</th><th>$ Delta</th><th>% Delta</th>
+            <th onclick="sortMS(1)">Actual</th><th onclick="sortMS(2)">Budget</th><th onclick="sortMS(3)">$ Delta</th><th onclick="sortMS(4)">% Delta</th>
+            <th onclick="sortMS(5)">Actual</th><th onclick="sortMS(6)">Budget</th><th onclick="sortMS(7)">$ Delta</th><th onclick="sortMS(8)">% Delta</th>
+            <th onclick="sortMS(9)">Actual</th><th onclick="sortMS(10)">Budget</th><th onclick="sortMS(11)">$ Delta</th><th onclick="sortMS(12)">% Delta</th>
+            <th onclick="sortMS(13)">Actual</th><th onclick="sortMS(14)">Budget</th><th onclick="sortMS(15)">$ Delta</th><th onclick="sortMS(16)">% Delta</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="msTableBody">
           {% for r in pivot_rows %}
           <tr>
             <td>{{ r.market }}</td>
@@ -282,15 +309,15 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
             <td class="{% if r.gross_income_delta >= 0 %}pos{% else %}neg{% endif %}">${{ r.gross_income_delta|floatformat:0|intcomma }}</td>
             <td class="{% if r.gross_income_pct_delta >= 0 %}pos{% else %}neg{% endif %}">{{ r.gross_income_pct_delta|floatformat:2 }}%</td>
 
-            <td>${{ r.vacancy_actual|floatformat:0|intcomma }}</td>
-            <td>${{ r.vacancy_budget|floatformat:0|intcomma }}</td>
-            <td class="{% if r.vacancy_delta <= 0 %}pos{% else %}neg{% endif %}">${{ r.vacancy_delta|floatformat:0|intcomma }}</td>
-            <td class="{% if r.vacancy_pct_delta <= 0 %}pos{% else %}neg{% endif %}">{{ r.vacancy_pct_delta|floatformat:2 }}%</td>
-
             <td>${{ r.concession_actual|floatformat:0|intcomma }}</td>
             <td>${{ r.concession_budget|floatformat:0|intcomma }}</td>
-            <td class="{% if r.concession_delta <= 0 %}pos{% else %}neg{% endif %}">${{ r.concession_delta|floatformat:0|intcomma }}</td>
-            <td class="{% if r.concession_pct_delta <= 0 %}pos{% else %}neg{% endif %}">{{ r.concession_pct_delta|floatformat:2 }}%</td>
+            <td class="{% if r.concession_delta >= 0 %}pos{% else %}neg{% endif %}">${{ r.concession_delta|floatformat:0|intcomma }}</td>
+            <td class="{% if r.concession_pct_delta >= 0 %}pos{% else %}neg{% endif %}">{{ r.concession_pct_delta|floatformat:2 }}%</td>
+
+            <td>${{ r.vacancy_actual|floatformat:0|intcomma }}</td>
+            <td>${{ r.vacancy_budget|floatformat:0|intcomma }}</td>
+            <td class="{% if r.vacancy_delta >= 0 %}pos{% else %}neg{% endif %}">${{ r.vacancy_delta|floatformat:0|intcomma }}</td>
+            <td class="{% if r.vacancy_pct_delta >= 0 %}pos{% else %}neg{% endif %}">{{ r.vacancy_pct_delta|floatformat:2 }}%</td>
 
             <td>${{ r.total_rental_actual|floatformat:0|intcomma }}</td>
             <td>${{ r.total_rental_budget|floatformat:0|intcomma }}</td>
@@ -299,15 +326,15 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
           </tr>
           {% endfor %}
           <!-- Portfolio total row -->
-          <tr>
+          <tr data-pinned="bottom">
             <td>Portfolio Total</td>
             <td>${{ port_gross_actual|floatformat:0|intcomma }}</td>
             <td>${{ port_gross_budget|floatformat:0|intcomma }}</td>
             <td class="{% if port_gross_delta >= 0 %}pos{% else %}neg{% endif %}">${{ port_gross_delta|floatformat:0|intcomma }}</td>
             <td>—</td>
-            <td>${{ port_vacancy_actual|floatformat:0|intcomma }}</td>
-            <td>—</td><td>—</td><td>—</td>
             <td>${{ port_concession_actual|floatformat:0|intcomma }}</td>
+            <td>—</td><td>—</td><td>—</td>
+            <td>${{ port_vacancy_actual|floatformat:0|intcomma }}</td>
             <td>—</td><td>—</td><td>—</td>
             <td>${{ port_total_actual|floatformat:0|intcomma }}</td>
             <td>${{ port_total_budget|floatformat:0|intcomma }}</td>
@@ -326,8 +353,21 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
       <div>
         <h2>Property Detail — {{ period_label }}</h2>
         <div class="ri-table-count">{{ prop_count }} propert{{ prop_count|pluralize:"y,ies" }}</div>
+        <div class="ri-table-note">Note: account code 4310 is excluded from Concessions. <span style="color:#2563EB;font-weight:600;">Blue</span> numbers indicate a drill-through is available.</div>
       </div>
-      <input type="text" class="ri-search" id="riSearch" placeholder="Search properties..." oninput="filterRI(this.value)">
+      <div class="ri-hdr-actions">
+        <input type="text" class="ri-search" id="riSearch" placeholder="Search properties..." oninput="filterRI(this.value)">
+        <a class="ri-export-btn"
+           href="?export=xlsx&amp;view_by={{ view_by }}{% if view_by == 'month' %}&amp;period={{ selected_period }}{% elif view_by == 'quarter' %}&amp;quarter={{ selected_quarter }}{% else %}&amp;year={{ selected_year }}{% endif %}{% if selected_market %}&amp;market={{ selected_market|urlencode }}{% endif %}"
+           title="Download Property Detail as Excel">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          Export to Excel
+        </a>
+      </div>
     </div>
     <div class="ri-table-scroll">
       <table class="ri-table" id="riTable">
@@ -339,20 +379,23 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
             <th class="num" onclick="sortRI(3)">Gross Budget</th>
             <th class="num" onclick="sortRI(4)">Gross $ Delta</th>
             <th class="num" onclick="sortRI(5)">Gross % Delta</th>
-            <th class="num grp" onclick="sortRI(6)">Vacancy Actual</th>
-            <th class="num" onclick="sortRI(7)">Vacancy Budget</th>
-            <th class="num" onclick="sortRI(8)">Vacancy $ Delta</th>
-            <th class="num" onclick="sortRI(9)">Vacancy %</th>
-            <th class="num grp" onclick="sortRI(10)">Concession Actual</th>
-            <th class="num" onclick="sortRI(11)">Concession Budget</th>
-            <th class="num" onclick="sortRI(12)">Concession $ Delta</th>
-            <th class="num" onclick="sortRI(13)">Concession %</th>
+            <th class="num grp" onclick="sortRI(6)">Concession Actual</th>
+            <th class="num" onclick="sortRI(7)">Concession Budget</th>
+            <th class="num" onclick="sortRI(8)">Concession $ Delta</th>
+            <th class="num" onclick="sortRI(9)">Concession %</th>
+            <th class="num grp" onclick="sortRI(10)">Vacancy Actual</th>
+            <th class="num" onclick="sortRI(11)">Vacancy Budget</th>
+            <th class="num" onclick="sortRI(12)">Vacancy $ Delta</th>
+            <th class="num" onclick="sortRI(13)">Vacancy %</th>
             <th class="num grp" onclick="sortRI(14)">Total Rental Actual</th>
             <th class="num" onclick="sortRI(15)">Total Rental Budget</th>
             <th class="num" onclick="sortRI(16)">Total $ Delta</th>
             <th class="num" onclick="sortRI(17)">Total % Delta</th>
             <th class="num grp" onclick="sortRI(18)">Econ Occupancy</th>
-            <th class="grp" onclick="sortRI(19)">Status</th>
+            <th class="num grp" onclick="sortRI(19)" title="Effective Trade Out — New Leases (term 9–24 mo, excl. outliers)">Eff New</th>
+            <th class="num" onclick="sortRI(20)" title="Effective Trade Out — Renewals (term 9–24 mo, excl. outliers)">Eff Renewal</th>
+            <th class="num" onclick="sortRI(21)" title="Effective Trade Out — Combined (all leases)">Eff Combined</th>
+            <th class="grp" onclick="sortRI(22)">Status</th>
           </tr>
         </thead>
         <tbody id="riTableBody">
@@ -368,6 +411,14 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
             <td class="num {% if row.gross_income_pct_delta is not None %}{% if row.gross_income_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
               {% if row.gross_income_pct_delta is not None %}{% if row.gross_income_pct_delta >= 0 %}+{% endif %}{{ row.gross_income_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
             </td>
+            <td class="num grp">{% if row.property_number %}<a href="/revenue-management/rental-income/concession-gl/?property_code={{ row.property_number }}&source=actual&view_by={{ view_by }}{% if view_by == 'month' %}&period={{ selected_period }}{% elif view_by == 'quarter' %}&quarter={{ selected_quarter }}{% else %}&year={{ selected_year }}{% endif %}" class="drill-link">${{ row.concession_actual|floatformat:0|intcomma }}</a>{% else %}${{ row.concession_actual|floatformat:0|intcomma }}{% endif %}</td>
+            <td class="num">{% if row.concession_budget is not None %}{% if row.property_number %}<a href="/revenue-management/rental-income/concession-gl/?property_code={{ row.property_number }}&source=budget&view_by={{ view_by }}{% if view_by == 'month' %}&period={{ selected_period }}{% elif view_by == 'quarter' %}&quarter={{ selected_quarter }}{% else %}&year={{ selected_year }}{% endif %}" class="drill-link">${{ row.concession_budget|floatformat:0|intcomma }}</a>{% else %}${{ row.concession_budget|floatformat:0|intcomma }}{% endif %}{% else %}—{% endif %}</td>
+            <td class="num {% if row.concession_delta is not None %}{% if row.concession_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.concession_delta is not None %}{% if row.concession_delta >= 0 %}+{% endif %}${{ row.concession_delta|floatformat:0|intcomma }}{% else %}—{% endif %}
+            </td>
+            <td class="num {% if row.concession_pct_delta is not None %}{% if row.concession_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.concession_pct_delta is not None %}{% if row.concession_pct_delta >= 0 %}+{% endif %}{{ row.concession_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
+            </td>
             <td class="num grp">${{ row.vacancy_actual|floatformat:0|intcomma }}</td>
             <td class="num">{% if row.vacancy_budget is not None %}${{ row.vacancy_budget|floatformat:0|intcomma }}{% else %}—{% endif %}</td>
             <td class="num {% if row.vacancy_delta is not None %}{% if row.vacancy_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
@@ -375,14 +426,6 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
             </td>
             <td class="num {% if row.vacancy_pct_delta is not None %}{% if row.vacancy_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
               {% if row.vacancy_pct_delta is not None %}{% if row.vacancy_pct_delta >= 0 %}+{% endif %}{{ row.vacancy_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
-            </td>
-            <td class="num grp">${{ row.concession_actual|floatformat:0|intcomma }}</td>
-            <td class="num">{% if row.concession_budget is not None %}${{ row.concession_budget|floatformat:0|intcomma }}{% else %}—{% endif %}</td>
-            <td class="num {% if row.concession_delta is not None %}{% if row.concession_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
-              {% if row.concession_delta is not None %}{% if row.concession_delta >= 0 %}+{% endif %}${{ row.concession_delta|floatformat:0|intcomma }}{% else %}—{% endif %}
-            </td>
-            <td class="num {% if row.concession_pct_delta is not None %}{% if row.concession_pct_delta >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
-              {% if row.concession_pct_delta is not None %}{% if row.concession_pct_delta >= 0 %}+{% endif %}{{ row.concession_pct_delta|floatformat:2 }}%{% else %}—{% endif %}
             </td>
             <td class="num grp">${{ row.total_rental_actual|floatformat:0|intcomma }}</td>
             <td class="num">${{ row.total_rental_budget|floatformat:0|intcomma }}</td>
@@ -395,6 +438,15 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
             <td class="num grp">
               {% if row.economic_occupancy %}{{ row.economic_occupancy|floatformat:1 }}%{% else %}—{% endif %}
             </td>
+            <td class="num grp {% if row.eff_to_new is not None %}{% if row.eff_to_new >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.eff_to_new is not None %}{% if row.eff_to_new >= 0 %}+{% endif %}{{ row.eff_to_new|floatformat:1 }}%{% else %}—{% endif %}
+            </td>
+            <td class="num {% if row.eff_to_renewal is not None %}{% if row.eff_to_renewal >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.eff_to_renewal is not None %}{% if row.eff_to_renewal >= 0 %}+{% endif %}{{ row.eff_to_renewal|floatformat:1 }}%{% else %}—{% endif %}
+            </td>
+            <td class="num {% if row.eff_to_combined is not None %}{% if row.eff_to_combined >= 0 %}delta-pos{% else %}delta-neg{% endif %}{% endif %}">
+              {% if row.eff_to_combined is not None %}{% if row.eff_to_combined >= 0 %}+{% endif %}{{ row.eff_to_combined|floatformat:1 }}%{% else %}—{% endif %}
+            </td>
             <td class="grp">
               {% if row.status == 'Red' %}<span class="status-red">Red</span>
               {% elif row.status == 'Yellow' %}<span class="status-yellow">Yellow</span>
@@ -403,7 +455,7 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="20" style="text-align:center;padding:48px;color:#94A3B8;">No data available for this period.</td></tr>
+          <tr><td colspan="23" style="text-align:center;padding:48px;color:#94A3B8;">No data available for this period.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -527,6 +579,57 @@ makeB5Chart('b5VacancyChart',    b5Vacancy,    'Vacancy % Delta');
 makeB5Chart('b5ConcessionChart', b5Concession, 'Concession % Delta');
 makeB5Chart('b5TotalChart',      b5Total,      'Total Rental % Delta');
 
+// Top/Bottom 5 Markets by Total Rental Income % Delta
+const mktTop = {{ market_total_top5_json|safe }};
+const mktBot = {{ market_total_bot5_json|safe }};
+
+function makeMarketPctChart(canvasId, data) {
+  const ctx = document.getElementById(canvasId);
+  if (!ctx || !data.labels.length) return;
+  new Chart(ctx.getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: data.labels,
+      datasets: [{
+        label: 'Total Rental % Delta',
+        data: data.values,
+        backgroundColor: data.colors,
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: { label: ctx => ` ${ctx.parsed.x >= 0 ? '+' : ''}${ctx.parsed.x.toFixed(2)}%` }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(0,0,0,.04)' },
+          ticks: { callback: v => v + '%' }
+        },
+        y: {
+          grid: { display: false },
+          ticks: {
+            font: { size: 11 },
+            callback: function(val) {
+              const label = this.getLabelForValue(val);
+              return label.length > 22 ? label.slice(0, 22) + '…' : label;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+makeMarketPctChart('mktTopChart', mktTop);
+makeMarketPctChart('mktBotChart', mktBot);
+
 // Table search
 function filterRI(q) {
   const rows = document.querySelectorAll('#riTableBody tr');
@@ -548,6 +651,26 @@ function sortRI(col) {
     return sortAsc ? cmp : -cmp;
   });
   rows.forEach(r => tbody.appendChild(r));
+}
+
+// Market Summary sort (keeps Portfolio Total row pinned at the bottom)
+let msSortCol = -1, msSortAsc = true;
+function sortMS(col) {
+  const tbody = document.getElementById('msTableBody');
+  if (!tbody) return;
+  const allRows = Array.from(tbody.querySelectorAll('tr'));
+  const pinned  = allRows.filter(r => r.dataset.pinned === 'bottom');
+  const rows    = allRows.filter(r => r.dataset.pinned !== 'bottom');
+  if (msSortCol === col) { msSortAsc = !msSortAsc; } else { msSortCol = col; msSortAsc = true; }
+  rows.sort((a, b) => {
+    const av = a.cells[col]?.textContent.trim().replace(/[$,+%]/g, '') || '';
+    const bv = b.cells[col]?.textContent.trim().replace(/[$,+%]/g, '') || '';
+    const an = parseFloat(av), bn = parseFloat(bv);
+    const cmp = isNaN(an) || isNaN(bn) ? av.localeCompare(bv) : an - bn;
+    return msSortAsc ? cmp : -cmp;
+  });
+  rows.forEach(r => tbody.appendChild(r));
+  pinned.forEach(r => tbody.appendChild(r));
 }
 </script>
 {% endblock %}

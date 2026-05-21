@@ -254,6 +254,7 @@ urlpatterns = [
     path('revenue-management/mmr/', views.mmr_page, name='mmr_page'),
     path('revenue-management/ops/', views.ops_page, name='ops_page'),
     path('revenue-management/rental-income/', views.rental_income_page, name='rental_income_page'),
+    path('revenue-management/rental-income/concession-gl/', views.concession_gl_drillthrough, name='concession_gl_drillthrough'),
     path('revenue-management/private-rental-income/', views.private_rental_income_page, name='private_rental_income_page'),
     path('revenue-management/mmr-boxscore/', views.mmr_boxscore_page, name='mmr_boxscore_page'),
     path('revenue-management/moveout-reasons/', views.moveout_reasons_page, name='moveout_reasons_page'),
