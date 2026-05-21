@@ -56973,7 +56973,7 @@ def hr_jobs_dashboard(request):
 				       candidates_rejected, hiring_managers, department, offices,
 				       offers_created, offers_accepted, offers_extended, offers_rejected
 				FROM web_ai.jobs_summary_weekly
-				WHERE report_date = %s AND close_date IS NULL
+				WHERE report_date = %s AND is_official_open IS TRUE
 				ORDER BY days_open DESC NULLS LAST, job_name
 			""", [latest_date])
 			cols = [d[0] for d in cur.description]
@@ -56981,10 +56981,10 @@ def hr_jobs_dashboard(request):
 
 			cur.execute("""
 				SELECT
-					COUNT(*) FILTER (WHERE close_date IS NULL),
-					COALESCE(ROUND(AVG(days_open) FILTER (WHERE close_date IS NULL))::int, 0),
-					COALESCE(SUM(active_candidates) FILTER (WHERE close_date IS NULL), 0),
-					COALESCE(SUM(offers_extended) FILTER (WHERE close_date IS NULL), 0)
+					COUNT(*) FILTER (WHERE is_official_open IS TRUE),
+					COALESCE(ROUND(AVG(days_open) FILTER (WHERE is_official_open IS TRUE))::int, 0),
+					COALESCE(SUM(active_candidates) FILTER (WHERE is_official_open IS TRUE), 0),
+					COALESCE(SUM(offers_extended) FILTER (WHERE is_official_open IS TRUE), 0)
 				FROM web_ai.jobs_summary_weekly
 				WHERE report_date = %s
 			""", [latest_date])
@@ -57001,7 +57001,7 @@ def hr_jobs_dashboard(request):
 				       COUNT(*) AS open_n,
 				       COALESCE(ROUND(AVG(days_open))::int, 0) AS avg_days
 				FROM web_ai.jobs_summary_weekly
-				WHERE report_date = %s AND close_date IS NULL
+				WHERE report_date = %s AND is_official_open IS TRUE
 				GROUP BY dept
 				ORDER BY open_n DESC, dept
 			""", [latest_date])
@@ -57016,7 +57016,7 @@ def hr_jobs_dashboard(request):
 				       COALESCE(ROUND(AVG(days_open))::int, 0) AS avg_days,
 				       COALESCE(SUM(active_candidates), 0) AS active_cand
 				FROM web_ai.jobs_summary_weekly
-				WHERE report_date = %s AND close_date IS NULL AND community IS NOT NULL
+				WHERE report_date = %s AND is_official_open IS TRUE AND community IS NOT NULL
 				GROUP BY community
 				ORDER BY open_n DESC, community
 				LIMIT 15
@@ -57079,9 +57079,9 @@ def hr_jobs_dashboard(request):
 			# Week-over-week trend (last 12 report_dates)
 			cur.execute("""
 				SELECT report_date,
-				       COUNT(*) FILTER (WHERE close_date IS NULL)                              AS open_n,
-				       COALESCE(ROUND(AVG(days_open) FILTER (WHERE close_date IS NULL))::int, 0) AS avg_days,
-				       COALESCE(SUM(active_candidates) FILTER (WHERE close_date IS NULL), 0)   AS active_cand
+				       COUNT(*) FILTER (WHERE is_official_open IS TRUE)                              AS open_n,
+				       COALESCE(ROUND(AVG(days_open) FILTER (WHERE is_official_open IS TRUE))::int, 0) AS avg_days,
+				       COALESCE(SUM(active_candidates) FILTER (WHERE is_official_open IS TRUE), 0)   AS active_cand
 				FROM web_ai.jobs_summary_weekly
 				GROUP BY report_date
 				ORDER BY report_date DESC
@@ -57137,7 +57137,7 @@ def hr_jobs_email_outlook(request):
 				SELECT job_name, community, department, offices, days_open,
 				       active_candidates, hiring_managers
 				FROM web_ai.jobs_summary_weekly
-				WHERE report_date = %s AND close_date IS NULL
+				WHERE report_date = %s AND is_official_open IS TRUE
 				ORDER BY days_open DESC NULLS LAST, job_name
 			""", [latest_date])
 			open_rows = cur.fetchall()

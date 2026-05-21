@@ -297,6 +297,43 @@ LOGGING = {
     },
 }
 
+# ─────────────────────────────────────────────────────────────────────────────
+# HR Jobs Summary — what counts as an "official" open role
+# ─────────────────────────────────────────────────────────────────────────────
+# Mirrors the 'Open Role = x' flag HR maintains in the workbook's Mapped Data
+# tab. A scanned row is treated as an open role for the /hr/jobs/ dashboard
+# only if its job title matches one of HR_OPEN_ROLE_TITLES AND its office
+# string does not match any of HR_EXCLUDE_OFFICE_PATTERNS.
+#
+# The list is derived from the workbook's "Data Reference" tab → "*All Open
+# Positions" column. Aliases (e.g. "Business Manager (Property Manager)")
+# normalize to the same canonical title via prefix match in the scanner.
+HR_OPEN_ROLE_TITLES = [
+    'Assistant Manager',
+    'Business Manager',                  # also matches "Business Manager (Property Manager)"
+    'Concierge',
+    'Facilities Manager',
+    'Groundskeeper',
+    'Housekeeper',
+    'Lead Maintenance Technician',
+    'Leasing Consultant',
+    'Leasing Manager',
+    'Maintenance Technician',
+    'Make Ready Technician',
+    'Make Ready',
+]
+# Substring patterns (case-insensitive) — office strings containing any of
+# these are excluded from the open-roles count. Kept conservative: structural
+# exclusions only (templates, HQ). HR's actual 'Open Role = x' flag in the
+# workbook is editorial (manual per-row), so a rule-based filter can only
+# approximate it — typically ~47 vs HR's hand-curated ~37.
+HR_EXCLUDE_OFFICE_PATTERNS = [
+    'DRAFT Template',
+    'Future Growth',
+    'Home Office',
+    'Acquisition Office',
+]
+
 # Local-only overrides (not tracked by git) — MUST be at the very end
 try:
     from pathlib import Path as _P

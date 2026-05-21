@@ -26,10 +26,22 @@ from django.db import connection
 
 DEFAULT_DIR = r"Z:\HR\Jobs Summary Weekly"
 PROCESSED_SUBDIR = "Processed"
-RAW_SHEET_NAME = "#Paste New Data Here#"
+# Sheet names we'll accept (in priority order). The manual workbook uses
+# '#Paste New Data Here#'; the raw job-board export uses 'Data'.
+RAW_SHEET_NAMES = ("#Paste New Data Here#", "Data")
+# Optional enriched sheet — when present, its 'Open Role' column ('x' marks
+# HR's editorial decision of what counts as a real, currently-recruiting role)
+# is the source of truth for is_official_open. Falls back to is_non_property_role
+# when the workbook doesn't include this sheet (raw 'Data'-only export).
+MAPPED_SHEET_NAME = "Mapped Data"
 
-# "..._05.19.2026.xlsx" -> report_date 2026-05-19
-_DATE_RE = re.compile(r'(\d{1,2})[._-](\d{1,2})[._-](\d{4})')
+# Filename date patterns we accept:
+#   "...05.19.2026.xlsx"    -> MM.DD.YYYY (canonical Olympus HR format)
+#   "...05-19-2026.xlsx"    -> MM-DD-YYYY
+#   "...05_19_2026.xlsx"    -> MM_DD_YYYY
+#   "...2026-05-19.xlsx"    -> YYYY-MM-DD (ISO; the new export format)
+_DATE_RE_MDY = re.compile(r'(\d{1,2})[._-](\d{1,2})[._-](\d{4})')
+_DATE_RE_YMD = re.compile(r'(\d{4})[._-](\d{1,2})[._-](\d{1,2})')
 
 # Source columns (in order) from RAW_SHEET_NAME
 EXPECTED_HEADERS = [
@@ -72,6 +84,47 @@ def _date(v):
     return None
 
 
+def _extract_title(job_name):
+    """'Maintenance Technician - Riata' -> 'Maintenance Technician'.
+    Mirrors the workbook's 'Title Before The Hyphen' helper column."""
+    if not job_name:
+        return ''
+    s = str(job_name).strip()
+    # Match the workbook: take everything up to the first hyphen-separator
+    parts = re.split(r'(?:\s+-\s*|\s*-\s+|-)', s, maxsplit=1)
+    return parts[0].strip()
+
+
+def is_non_property_role(job_name, community, offices=None):
+    """True if this row should be excluded from the official open-roles count.
+
+    Mirrors HR's 'Open Role = x' filter:
+      - Job title (before the hyphen) must match settings.HR_OPEN_ROLE_TITLES
+        (prefix-match so 'Business Manager (Property Manager)' counts as
+        'Business Manager').
+      - Office must not contain any settings.HR_EXCLUDE_OFFICE_PATTERNS
+        substring (DRAFT templates, Future Growth, HQ, pre-launch properties).
+    """
+    from django.conf import settings as _s
+
+    title = _extract_title(job_name)
+    if not title:
+        return True
+    title_l = title.lower()
+    # Internship roles share a prefix with valid titles
+    # (e.g., 'Leasing Consultant Internship'); exclude by substring before prefix match.
+    if 'intern' in title_l:
+        return True
+    if not any(title_l.startswith(t.lower()) for t in _s.HR_OPEN_ROLE_TITLES):
+        return True
+
+    office_str = (offices or community or '').lower()
+    for pattern in _s.HR_EXCLUDE_OFFICE_PATTERNS:
+        if pattern.lower() in office_str:
+            return True
+    return False
+
+
 def parse_community_from_job_name(job_name, offices=None):
     """Parse community from job_name; fall back to offices column.
 
@@ -109,15 +162,24 @@ def parse_community_from_job_name(job_name, offices=None):
 
 
 def parse_report_date_from_filename(fname):
-    """Extract report_date from 'Copy of Jobs Summary Weekly Report_05.19.2026.xlsx'."""
-    m = _DATE_RE.search(fname)
-    if not m:
-        return None
-    mm, dd, yyyy = m.groups()
-    try:
-        return date(int(yyyy), int(mm), int(dd))
-    except ValueError:
-        return None
+    """Extract report_date from the filename. Accepts MM.DD.YYYY (and . - _ variants)
+    or ISO YYYY-MM-DD. Tries ISO first because '...2026-05-20...' would otherwise
+    match MM-DD-YYYY against '26-05-20' if we weren't careful."""
+    m = _DATE_RE_YMD.search(fname)
+    if m:
+        yyyy, mm, dd = m.groups()
+        try:
+            return date(int(yyyy), int(mm), int(dd))
+        except ValueError:
+            pass
+    m = _DATE_RE_MDY.search(fname)
+    if m:
+        mm, dd, yyyy = m.groups()
+        try:
+            return date(int(yyyy), int(mm), int(dd))
+        except ValueError:
+            pass
+    return None
 
 
 def parse_file(path, report_date):
@@ -128,10 +190,35 @@ def parse_file(path, report_date):
         raise CommandError("openpyxl is required: pip install openpyxl")
 
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    if RAW_SHEET_NAME not in wb.sheetnames:
-        raise CommandError(f"Sheet '{RAW_SHEET_NAME}' not found in {path}. "
-                           f"Found: {wb.sheetnames}")
-    ws = wb[RAW_SHEET_NAME]
+    sheet_name = next((s for s in RAW_SHEET_NAMES if s in wb.sheetnames), None)
+    if not sheet_name:
+        raise CommandError(f"None of the expected raw-data sheets {RAW_SHEET_NAMES} "
+                           f"found in {path}. Found: {wb.sheetnames}")
+    ws = wb[sheet_name]
+
+    # Build editorial 'Open Role' lookup from Mapped Data tab when present.
+    # Maps job_id -> True if HR flagged 'x', False if flagged blank, None if absent.
+    editorial_open_by_id = {}
+    if MAPPED_SHEET_NAME in wb.sheetnames:
+        mws = wb[MAPPED_SHEET_NAME]
+        m_iter = mws.iter_rows(values_only=True)
+        m_header = next(m_iter, None)
+        if m_header:
+            try:
+                mid_idx = m_header.index('Job ID')
+                or_idx  = m_header.index('Open Role')
+            except ValueError:
+                mid_idx = or_idx = None
+            if mid_idx is not None and or_idx is not None:
+                for mrow in m_iter:
+                    if not mrow or mrow[mid_idx] is None:
+                        continue
+                    try:
+                        jid = int(mrow[mid_idx])
+                    except (TypeError, ValueError):
+                        continue
+                    val = mrow[or_idx]
+                    editorial_open_by_id[jid] = (str(val).strip().lower() == 'x') if val else False
 
     rows_iter = ws.iter_rows(values_only=True)
     header = next(rows_iter, None)
@@ -153,10 +240,37 @@ def parse_file(path, report_date):
             continue
         job_name = _str(row[0])
         offices  = _str(row[11])
+        days_open_val = _int(row[3])
+        close_date_val = _date(row[4])
+
+        community_val = parse_community_from_job_name(job_name, offices)
+
+        # Determine is_official_open:
+        #   - If the workbook has the Mapped Data tab, use HR's editorial 'x' flag.
+        #   - Otherwise (raw 'Data'-only export), derive from is_non_property_role.
+        if editorial_open_by_id:
+            is_official = editorial_open_by_id.get(job_id, False)
+        else:
+            is_official = (close_date_val is None and
+                           not is_non_property_role(job_name, community_val, offices))
+
+        # Skip garbage rows (only when the job is still open in source):
+        #   - job_name ends in '-' (placeholder template, no community)
+        #   - days_open > 365 (stale or corrupt Excel value)
+        # Closed jobs (close_date IS NOT NULL) are kept for close-history.
+        # We intentionally KEEP rows that fail is_non_property_role here — they
+        # land with is_official_open=False so the view can show/filter on demand.
+        if close_date_val is None:
+            if job_name and job_name.rstrip().endswith('-'):
+                continue
+            if days_open_val is not None and days_open_val > 365:
+                continue
+
         records.append({
             'report_date':         report_date,
             'job_name':            job_name,
-            'community':           parse_community_from_job_name(job_name, offices),
+            'community':           community_val,
+            'is_official_open':    is_official,
             'job_id':              job_id,
             'open_date':           _date(row[2]),
             'days_open':           _int(row[3]),
@@ -189,13 +303,13 @@ def upsert_records(records, dry_run=False):
             job_board_status, candidates_added, active_candidates,
             candidates_rejected, hiring_managers, department, offices,
             offers_created, offers_accepted, offers_extended, offers_rejected,
-            loaded_at
+            is_official_open, loaded_at
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s,
             %s, %s, %s, %s,
             %s, %s, %s, %s,
-            NOW()
+            %s, NOW()
         )
         ON CONFLICT (report_date, job_id) DO UPDATE SET
             job_name            = EXCLUDED.job_name,
@@ -214,6 +328,7 @@ def upsert_records(records, dry_run=False):
             offers_accepted     = EXCLUDED.offers_accepted,
             offers_extended     = EXCLUDED.offers_extended,
             offers_rejected     = EXCLUDED.offers_rejected,
+            is_official_open    = EXCLUDED.is_official_open,
             loaded_at           = NOW()
     '''
     params = [
@@ -224,6 +339,7 @@ def upsert_records(records, dry_run=False):
             r['candidates_rejected'], r['hiring_managers'], r['department'], r['offices'],
             r['offers_created'], r['offers_accepted'],
             r['offers_extended'], r['offers_rejected'],
+            r['is_official_open'],
         )
         for r in records
     ]
