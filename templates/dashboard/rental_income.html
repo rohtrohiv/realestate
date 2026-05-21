@@ -354,6 +354,12 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
         <h2>Property Detail — {{ period_label }}</h2>
         <div class="ri-table-count">{{ prop_count }} propert{{ prop_count|pluralize:"y,ies" }}</div>
         <div class="ri-table-note">Note: account code 4310 is excluded from Concessions. <span style="color:#2563EB;font-weight:600;">Blue</span> numbers indicate a drill-through is available.</div>
+        {% if budget_missing_count %}
+        <div class="ri-table-note" style="margin-top:4px;">
+          <span style="display:inline-block;width:10px;height:10px;background:#FEF3C7;border:1px solid #F59E0B;vertical-align:-1px;margin-right:6px;"></span>
+          {{ budget_missing_count }} propert{{ budget_missing_count|pluralize:"y,ies" }} highlighted in golden yellow {{ budget_missing_count|pluralize:"has,have" }} no budget loaded yet (typically new acquisitions). Actuals are substituted as budget so totals are not skewed by zero-budget values; the substitution will be overwritten once budget numbers are available.
+        </div>
+        {% endif %}
       </div>
       <div class="ri-hdr-actions">
         <input type="text" class="ri-search" id="riSearch" placeholder="Search properties..." oninput="filterRI(this.value)">
@@ -400,7 +406,7 @@ table.ri-table tbody tr:hover td:nth-child(1), table.ri-table tbody tr:hover td:
         </thead>
         <tbody id="riTableBody">
           {% for row in prop_rows %}
-          <tr>
+          <tr{% if row.budget_missing %} style="background:#FEF3C7;" title="No budget loaded — actuals substituted as budget"{% endif %}>
             <td><strong>{{ row.asset_name }}</strong></td>
             <td>{{ row.market }}</td>
             <td class="num grp">${{ row.gross_income_actual|floatformat:0|intcomma }}</td>
