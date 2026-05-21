@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import json
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -272,6 +273,18 @@ AZURE_GROUP_UUID_MAP = {
     '8b637945-45fd-4cc4-a787-ae0a7ed6c99f': 'spbusinessmanagers',
     '854a3437-cb4c-4c68-8989-78a176c747c5': 'spregionalmanager',
 }
+
+# ── Daily Focus Meeting ───────────────────────────────────────────────────────
+DAILY_FOCUS_MEETING_SUBJECT = 'Daily Focus Meeting'
+DAILY_FOCUS_ORGANIZER_EMAIL = os.getenv('DAILY_FOCUS_ORGANIZER_EMAIL', 'theresa.morgan@olympusproperty.com')
+DAILY_FOCUS_BASE_URL = os.getenv('DAILY_FOCUS_BASE_URL', 'https://10.200.155.11')  # CTA host for email links
+DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE = 5
+DAILY_FOCUS_ATTENDEES = json.loads(os.getenv('DAILY_FOCUS_ATTENDEES', json.dumps([
+    {'name': 'Theresa Morgan',  'email': 'theresa.morgan@olympusproperty.com',  'role': 'organizer'},
+    {'name': 'Morgan Smith',    'email': 'morgan.smith@olympusproperty.com',    'role': 'required'},
+    {'name': 'Nehal Patel',     'email': 'nehal.patel@olympusproperty.com',     'role': 'required'},
+    {'name': 'Julia Lawhorne',  'email': 'julia.lawhorne@olympusproperty.com',  'role': 'optional'},
+])))
 
 LOGGING = {
     "version": 1,

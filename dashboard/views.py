@@ -57332,3 +57332,168 @@ def hr_jobs_email_outlook(request):
 	response['Content-Disposition'] = f'attachment; filename="Open_Roles_{safe_date}.eml"'
 	return response
 
+
+# ── Daily Focus Meeting ───────────────────────────────────────────────────────
+
+def daily_focus_intake_view(request, token):
+	"""Token-authenticated intake form. No login required — token IS the auth."""
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+
+	# Stamp first open
+	if submission.email_opened_at is None:
+		submission.email_opened_at = timezone.now()
+		submission.save(update_fields=['email_opened_at'])
+
+	meeting = submission.meeting
+
+	# Closed if meeting has ended
+	if timezone.now() > meeting.end_dt:
+		return render(request, 'daily_focus/intake_closed.html', {
+			'submission': submission,
+			'meeting': meeting,
+		})
+
+	return render(request, 'daily_focus/intake.html', {
+		'submission': submission,
+		'meeting': meeting,
+		'topics_json': json.dumps(daily_focus.TOPICS),
+		'existing_responses_json': json.dumps(submission.responses),
+		'existing_selected_json': json.dumps(submission.selected_topics),
+	})
+
+
+@csrf_exempt
+def daily_focus_submit_api(request, token):
+	"""POST JSON payload: {selected_topics, responses, priority_level, additional_notes}."""
+	from django.shortcuts import get_object_or_404
+	from django.views.decorators.http import require_POST as _require_post
+	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
+	import threading
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	meeting = submission.meeting
+
+	# Enforce edit cutoff
+	from django.conf import settings as _s
+	from datetime import timedelta
+	cutoff = meeting.start_dt - timedelta(minutes=_s.DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE)
+	if timezone.now() >= cutoff:
+		return JsonResponse({
+			'ok': False,
+			'error': 'cutoff',
+			'message': 'Edits closed 5 min before meeting start',
+		}, status=403)
+
+	try:
+		payload = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'ok': False, 'error': 'invalid_json'}, status=400)
+
+	# Validate fields
+	selected_topics = payload.get('selected_topics', [])
+	if not isinstance(selected_topics, list):
+		return JsonResponse({'ok': False, 'error': 'bad_selected_topics'}, status=400)
+	selected_topics = [k for k in selected_topics if k in daily_focus.TOPIC_KEYS]
+
+	responses = payload.get('responses', {})
+	if not isinstance(responses, dict):
+		responses = {}
+
+	priority_level = payload.get('priority_level', '')
+	if priority_level not in daily_focus.PRIORITY_LEVELS and priority_level != '':
+		priority_level = ''
+
+	additional_notes = str(payload.get('additional_notes', ''))[:5000]
+
+	submission.selected_topics = selected_topics
+	submission.responses = responses
+	submission.priority_level = priority_level
+	submission.additional_notes = additional_notes
+	submission.submitted_at = timezone.now()
+	submission.save(update_fields=[
+		'selected_topics', 'responses', 'priority_level',
+		'additional_notes', 'submitted_at',
+	])
+
+	# Late-submitter auto-recompile if agenda was already patched
+	if meeting.agenda_patched_at is not None:
+		threading.Thread(
+			target=daily_focus.compile_and_patch_meeting,
+			args=(meeting,),
+			daemon=True,
+		).start()
+
+	return JsonResponse({'ok': True, 'submitted_at': submission.submitted_at.isoformat()})
+
+
+@login_required
+def daily_focus_admin_view(request):
+	"""Admin page: submission status for recent meetings."""
+	from django.http import HttpResponseForbidden
+	from django.db.models import Count
+	from .models import DailyFocusMeeting
+
+	user_groups = getattr(request, 'user_group_slugs', set())
+	if not (request.user.is_superuser or 'spdeveloper' in user_groups):
+		return HttpResponseForbidden('Access restricted to spdeveloper / superuser.')
+
+	from datetime import date
+	today = date.today()
+
+	upcoming = list(
+		DailyFocusMeeting.objects
+		.filter(meeting_date__gte=today)
+		.annotate(sub_count=Count('submissions'), submitted_count=Count('submissions', filter=Q(submissions__submitted_at__isnull=False)))
+		.order_by('meeting_date')[:5]
+	)
+	past = list(
+		DailyFocusMeeting.objects
+		.filter(meeting_date__lt=today)
+		.annotate(sub_count=Count('submissions'), submitted_count=Count('submissions', filter=Q(submissions__submitted_at__isnull=False)))
+		.order_by('-meeting_date')[:10]
+	)
+
+	# Serialise agenda_html for each meeting so JS can preview without a second request
+	def _meeting_js(m):
+		return {
+			'pk': m.pk,
+			'sub_count': m.sub_count,
+			'submitted_count': m.submitted_count,
+			'agenda_html': m.agenda_html or '',
+		}
+
+	meetings_json = json.dumps({str(m.pk): _meeting_js(m) for m in upcoming + past})
+
+	return render(request, 'daily_focus/admin.html', {
+		'upcoming': upcoming,
+		'past': past,
+		'meetings_json': meetings_json,
+	})
+
+
+@login_required
+def daily_focus_regenerate_api(request, meeting_id):
+	"""POST: recompile and re-PATCH agenda for a given meeting."""
+	from django.http import HttpResponseForbidden
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusMeeting
+	from dashboard import daily_focus
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	if not request.user.is_superuser:
+		return HttpResponseForbidden('Superuser only.')
+
+	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
+	ok = daily_focus.compile_and_patch_meeting(meeting)
+	return JsonResponse({'ok': ok, 'agenda_html': meeting.agenda_html})
+

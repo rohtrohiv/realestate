@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}Daily Focus Meeting — Admin{% endblock %}
+
+{% block content %}
+<style>
+.df-admin { max-width: 960px; margin: 32px auto; padding: 0 16px 80px; font-family: 'DM Sans', Arial, sans-serif; }
+.df-admin h1 { color: #1C2C4A; font-size: 24px; margin: 0 0 6px; }
+.df-admin .subtitle { color: #6B7280; font-size: 13px; margin: 0 0 28px; }
+.df-table { width: 100%; border-collapse: collapse; margin-bottom: 40px; }
+.df-table th { background: #1C2C4A; color: #fff; font-size: 12px; text-align: left; padding: 10px 14px; }
+.df-table td { font-size: 13px; color: #374151; padding: 10px 14px; border-bottom: 1px solid #E5E7EB; vertical-align: top; }
+.df-table tr:hover td { background: #F0F9FF; }
+.df-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.df-badge-green  { background: #D1FAE5; color: #065F46; }
+.df-badge-yellow { background: #FEF3C7; color: #92400E; }
+.df-badge-gray   { background: #F3F4F6; color: #6B7280; }
+.df-badge-red    { background: #FEE2E2; color: #991B1B; }
+.df-regen-btn {
+  background: #1C2C4A; color: #59E6F6;
+  border: none; border-radius: 5px; padding: 5px 12px;
+  font-size: 12px; font-family: inherit; cursor: pointer; font-weight: 600;
+}
+.df-regen-btn:hover { opacity: .85; }
+/* Modal */
+.df-modal-overlay {
+  display: none; position: fixed; inset: 0;
+  background: rgba(0,0,0,.5); z-index: 9999;
+  align-items: center; justify-content: center;
+}
+.df-modal-overlay.open { display: flex; }
+.df-modal {
+  background: #fff; border-radius: 10px;
+  width: min(880px, 96vw); max-height: 90vh;
+  display: flex; flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0,0,0,.25);
+}
+.df-modal-header {
+  background: #1C2C4A; color: #fff;
+  padding: 16px 20px; border-radius: 10px 10px 0 0;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.df-modal-header h2 { margin: 0; font-size: 17px; color: #59E6F6; }
+.df-modal-close { background: none; border: none; color: #C7D2FE; font-size: 22px; cursor: pointer; }
+.df-modal-body { overflow-y: auto; padding: 20px; flex: 1; }
+.df-agenda-preview { border: 1px solid #E5E7EB; border-radius: 6px; overflow: hidden; }
+.df-subs-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+.df-subs-table th { background: #F3F4F6; font-size: 12px; text-align: left; padding: 8px 12px; }
+.df-subs-table td { font-size: 12px; padding: 8px 12px; border-bottom: 1px solid #F3F4F6; }
+</style>
+
+<div class="df-admin">
+  <h1>Daily Focus Meeting — Admin</h1>
+  <p class="subtitle">View submission status, preview agendas, and trigger manual regeneration.</p>
+
+  <h2 style="font-size:16px;color:#1C2C4A;margin:0 0 12px;">Upcoming meetings</h2>
+  {% if upcoming %}
+  <table class="df-table">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Subject</th>
+        <th>Submissions</th>
+        <th>Agenda status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in upcoming %}
+      <tr style="cursor:pointer;" onclick="openModal({{ m.pk }}, '{{ m.subject|escapejs }}', '{{ m.meeting_date|date:'Y-m-d' }}')">
+        <td><b>{{ m.meeting_date|date:"D, M j" }}</b></td>
+        <td>{{ m.subject }}</td>
+        <td>
+          {% if m.sub_count %}
+            <span class="df-badge {% if m.submitted_count == m.sub_count %}df-badge-green{% elif m.submitted_count > 0 %}df-badge-yellow{% else %}df-badge-gray{% endif %}">
+              {{ m.submitted_count }}/{{ m.sub_count }}
+            </span>
+          {% else %}
+            <span class="df-badge df-badge-gray">no submissions</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if m.agenda_patched_at %}
+            <span class="df-badge df-badge-green">Patched {{ m.agenda_patched_at|time:"g:i A" }}</span>
+          {% elif m.agenda_compiled_at %}
+            <span class="df-badge df-badge-yellow">Compiled (not patched)</span>
+          {% else %}
+            <span class="df-badge df-badge-gray">Pending</span>
+          {% endif %}
+        </td>
+        <td onclick="event.stopPropagation();">
+          <button class="df-regen-btn" onclick="regenerate({{ m.pk }}, this)">Regenerate</button>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="color:#6B7280;font-size:13px;">No upcoming meetings found.</p>
+  {% endif %}
+
+  <h2 style="font-size:16px;color:#1C2C4A;margin:24px 0 12px;">Past meetings</h2>
+  {% if past %}
+  <table class="df-table">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Subject</th>
+        <th>Submissions</th>
+        <th>Agenda status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in past %}
+      <tr style="cursor:pointer;" onclick="openModal({{ m.pk }}, '{{ m.subject|escapejs }}', '{{ m.meeting_date|date:'Y-m-d' }}')">
+        <td>{{ m.meeting_date|date:"D, M j" }}</td>
+        <td>{{ m.subject }}</td>
+        <td>
+          {% if m.sub_count %}
+            <span class="df-badge {% if m.submitted_count == m.sub_count %}df-badge-green{% elif m.submitted_count > 0 %}df-badge-yellow{% else %}df-badge-red{% endif %}">
+              {{ m.submitted_count }}/{{ m.sub_count }}
+            </span>
+          {% else %}
+            <span class="df-badge df-badge-gray">—</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if m.agenda_patched_at %}
+            <span class="df-badge df-badge-green">Patched</span>
+          {% else %}
+            <span class="df-badge df-badge-gray">—</span>
+          {% endif %}
+        </td>
+        <td onclick="event.stopPropagation();">
+          <button class="df-regen-btn" onclick="regenerate({{ m.pk }}, this)">Regenerate</button>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="color:#6B7280;font-size:13px;">No past meetings on record.</p>
+  {% endif %}
+</div>
+
+<!-- Modal -->
+<div class="df-modal-overlay" id="df-modal-overlay" role="dialog" aria-modal="true">
+  <div class="df-modal">
+    <div class="df-modal-header">
+      <h2 id="df-modal-title">Meeting detail</h2>
+      <button class="df-modal-close" onclick="closeModal()" aria-label="Close">&times;</button>
+    </div>
+    <div class="df-modal-body" id="df-modal-body">
+      <p style="color:#6B7280;font-size:13px;">Loading…</p>
+    </div>
+  </div>
+</div>
+
+<!-- Inline meeting data (for modal) -->
+<script>
+var MEETINGS_DATA = {{ meetings_json|safe }};
+
+function openModal(pk, subject, dateStr) {
+  document.getElementById('df-modal-title').textContent = subject + ' — ' + dateStr;
+  var body = document.getElementById('df-modal-body');
+  var data = MEETINGS_DATA[String(pk)];
+  var html = '';
+  if (data && data.agenda_html) {
+    html += '<h3 style="font-size:14px;color:#1C2C4A;margin:0 0 10px;">Agenda preview</h3>';
+    html += '<div class="df-agenda-preview"><iframe srcdoc="' + escAttr(data.agenda_html) + '" style="width:100%;height:420px;border:none;"></iframe></div>';
+  } else {
+    html += '<p style="color:#6B7280;font-size:13px;">No agenda compiled yet.</p>';
+  }
+  body.innerHTML = html;
+  document.getElementById('df-modal-overlay').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('df-modal-overlay').classList.remove('open');
+}
+
+function regenerate(pk, btnEl) {
+  btnEl.disabled = true;
+  btnEl.textContent = 'Regenerating…';
+  fetch('/api/daily-focus/admin/' + pk + '/regenerate/', { method: 'POST', headers: {'X-CSRFToken': getCsrfToken()} })
+    .then(function(r){ return r.json(); })
+    .then(function(data) {
+      btnEl.disabled = false;
+      if (data.ok) {
+        btnEl.textContent = 'Done!';
+        // Update cached agenda html
+        if (MEETINGS_DATA[String(pk)]) MEETINGS_DATA[String(pk)].agenda_html = data.agenda_html || '';
+        setTimeout(function(){ btnEl.textContent = 'Regenerate'; }, 2500);
+      } else {
+        btnEl.textContent = 'Error';
+        setTimeout(function(){ btnEl.textContent = 'Regenerate'; }, 2500);
+      }
+    })
+    .catch(function(){
+      btnEl.disabled = false;
+      btnEl.textContent = 'Error';
+      setTimeout(function(){ btnEl.textContent = 'Regenerate'; }, 2500);
+    });
+}
+
+function getCsrfToken() {
+  var el = document.querySelector('[name=csrfmiddlewaretoken]');
+  if (el) return el.value;
+  var m = document.cookie.match(/csrftoken=([^;]+)/);
+  return m ? m[1] : '';
+}
+
+function escAttr(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+}
+
+// Close on overlay click
+document.getElementById('df-modal-overlay').addEventListener('click', function(e) {
+  if (e.target === this) closeModal();
+});
+</script>
+{% endblock %}
