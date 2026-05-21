@@ -55947,10 +55947,14 @@ def rental_income_page(request):
 				a_c = float(a_c or 0); a_t = float(a_t or 0)
 				b_g = float(b_g or 0); b_v = float(b_v or 0)
 				b_c = float(b_c or 0); b_t = float(b_t or 0)
-				# Drop properties with no budget at all for this period (gross
-				# and total rental budget both zero = unbudgeted / not on plan).
-				if b_g == 0 and b_t == 0:
-					continue
+				# Properties with no budget for the period (typically new
+				# acquisitions whose budget hasn't been loaded yet) get actuals
+				# substituted as budget so their actuals roll into market /
+				# portfolio totals without producing a misleading variance.
+				# Template + Excel export highlight these rows in golden yellow.
+				budget_missing = (b_g == 0 and b_t == 0)
+				if budget_missing:
+					b_g, b_v, b_c, b_t = a_g, a_v, a_c, a_t
 				# Economic occupancy (actuals): (gross + vacancy + concession) / gross * 100
 				# vacancy and concession are negative, so the numerator is effective gross
 				if a_g:
@@ -55972,6 +55976,7 @@ def rental_income_page(request):
 					total_rental_actual = a_t,
 					total_rental_budget = b_t,
 					economic_occupancy  = econ,
+					budget_missing      = budget_missing,
 				))
 
 	# ── Helper ─────────────────────────────────────────────────────────────────
@@ -56032,6 +56037,7 @@ def rental_income_page(request):
 	prop_mkt  = {}
 	prop_sub  = {}
 	prop_num  = {}
+	prop_budget_missing = {}
 	econ_sum  = {}
 	econ_cnt  = {}
 	for r in all_prop_rows:
@@ -56039,6 +56045,7 @@ def rental_income_page(request):
 		prop_mkt[key] = r.market or ''
 		prop_sub[key] = getattr(r, 'submarket', '') or ''
 		prop_num[key] = r.property_number
+		prop_budget_missing[key] = prop_budget_missing.get(key, False) or bool(getattr(r, 'budget_missing', False))
 		if key not in prop_agg:
 			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
 				vacancy_actual=0, vacancy_budget=0,
@@ -56140,6 +56147,7 @@ def rental_income_page(request):
 			total_rental_pct_delta=_pct(d['total_actual'] - d['total_budget'], d['total_budget']),
 			economic_occupancy=round(econ_sum[key] / econ_cnt[key], 1) if econ_cnt[key] else None,
 			status='',
+			budget_missing=prop_budget_missing.get(key, False),
 		)
 		for key, d in prop_agg.items()
 	], key=lambda r: (r.market, r.asset_name))
@@ -56215,6 +56223,8 @@ def rental_income_page(request):
 		'colors': _mkt_colors(_bot5_vals),
 	}
 
+	budget_missing_count = sum(1 for r in prop_rows if getattr(r, 'budget_missing', False))
+
 	context = {
 		'page_title':        'Monthly Rental Income',
 		'view_by':           view_by,
@@ -56229,6 +56239,7 @@ def rental_income_page(request):
 		'pivot_rows':        pivot_rows,
 		'prop_rows':         prop_rows,
 		'prop_count':        len(prop_rows),
+		'budget_missing_count': budget_missing_count,
 		'markets':           markets,
 		'port_gross_actual':      round(port_gross_actual),
 		'port_gross_budget':      round(port_gross_budget),
@@ -56340,6 +56351,8 @@ def rental_income_page(request):
 			cell.fill = hdr_fill
 			cell.alignment = Alignment(horizontal='center', vertical='center')
 
+		budget_missing_fill = PatternFill('solid', fgColor='FFFEF3C7')  # golden-yellow tint
+
 		for row_idx, r in enumerate(prop_rows, data_start_row):
 			vals = [
 				getattr(r, 'asset_name', '') or '',
@@ -56366,6 +56379,7 @@ def rental_income_page(request):
 				getattr(r, 'eff_to_combined', None),
 				getattr(r, 'status', '') or '',
 			]
+			row_budget_missing = bool(getattr(r, 'budget_missing', False))
 			for col_idx, v in enumerate(vals, 1):
 				cell = ws.cell(row=row_idx, column=col_idx)
 				if col_idx in currency_cols:
@@ -56383,6 +56397,8 @@ def rental_income_page(request):
 						cell.value = v
 				else:
 					cell.value = v
+				if row_budget_missing:
+					cell.fill = budget_missing_fill
 
 		# Auto-size columns (sample the data rows, skipping the banner/subtotal/header rows)
 		for col_idx in range(1, len(headers) + 1):
