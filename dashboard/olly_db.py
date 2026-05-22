@@ -364,7 +364,8 @@ def query_turn_times(property_code=None, property_name=None, year=None, month=No
         total_days = 0
         count = 0
         for r in rows:
-            unit = r[0].split('-')[-1] if r[0] else '?'
+            _parts = r[0].split('-') if r[0] else []
+            unit = '-'.join(_parts[2:]) if len(_parts) > 2 else (r[0] or '?')
             mo = str(r[1]) if r[1] else '-'
             mi = str(r[2]) if r[2] else 'Vacant'
             td = r[3] if r[3] is not None else 0

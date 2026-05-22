@@ -30137,7 +30137,7 @@ def renewal_tracking_drillthrough(request):
 			data_sql = ROAR_CTE + f"""
 			SELECT DISTINCT ON (fl.site_id_property_unit_number)
 				COALESCE(d.property_name, rp."Property_Name") AS property_name,
-				SPLIT_PART(fl.site_id_property_unit_number, '-', 3) AS unit,
+				REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 				COALESCE(rp."Floor_Plan", fl.floor_plan) AS floor_plan,
 				rp."Unit_Type",
 				ler.name AS resident_name,
@@ -31416,7 +31416,7 @@ def renewal_tracking_drillthrough_export(request):
 	_inner_sql = ROAR_CTE + f"""
 	SELECT DISTINCT ON (fl.site_id_property_unit_number)
 		COALESCE(d.property_name, rp."Property_Name") AS property_name,
-		SPLIT_PART(fl.site_id_property_unit_number, '-', 3) AS unit,
+		REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 		COALESCE(rp."Floor_Plan", fl.floor_plan) AS floor_plan,
 		rp."Unit_Type",
 		ler.name AS resident_name,
@@ -47628,7 +47628,7 @@ def renewal_pipeline(request):
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT p.property_name,
-				SPLIT_PART(r.site_id_property_unit_number, '-', 3) AS unit,
+				REGEXP_REPLACE(r.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 				r.name,
 				r.actual_rent,
 				r.lease_end_date,
@@ -50629,7 +50629,7 @@ def lease_audit(request):
 
 			cur.execute(f'''
 				SELECT p.property_name,
-				       SPLIT_PART(fl.site_id_property_unit_number, '-', 3) || '-' || SPLIT_PART(fl.site_id_property_unit_number, '-', 4) AS unit,
+				       REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 				       fl.household_name,
 				       fl.lease_rent,
 				       fl.market_plus_addl,
