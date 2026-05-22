@@ -1,0 +1,383 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}AccountKeeper | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+  .acct-shell{display:grid;grid-template-columns:280px minmax(0,1fr);gap:0;height:calc(100vh - var(--topbar-h, 80px));background:var(--bg);}
+  .acct-sidebar{background:#FFFFFF;border-right:1px solid #E5E3DA;display:flex;flex-direction:column;min-width:0;}
+  .acct-sb-header{padding:18px 18px 12px;border-bottom:1px solid #E5E3DA;}
+  .acct-sb-title{font-size:13px;font-weight:700;color:#1C2C4A;letter-spacing:-0.01em;text-transform:uppercase;}
+  .acct-sb-sub{font-size:11px;color:#7A7A8E;margin-top:4px;}
+  .acct-new-btn{margin:14px 16px 10px;padding:9px 12px;border-radius:8px;background:#1C2C4A;color:#fff;border:none;cursor:pointer;font-family:inherit;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;transition:background .15s;}
+  .acct-new-btn:hover{background:#243B62;}
+  .acct-conv-list{flex:1;overflow-y:auto;padding:4px 10px 14px;}
+  .acct-conv-item{padding:9px 10px;border-radius:6px;cursor:pointer;font-size:13px;color:#1C2C4A;margin-bottom:2px;display:flex;align-items:center;justify-content:space-between;gap:6px;transition:background .12s;}
+  .acct-conv-item:hover{background:#F0EFEA;}
+  .acct-conv-item.active{background:#1C2C4A;color:#fff;font-weight:600;}
+  .acct-conv-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
+  .acct-conv-del{opacity:0;padding:2px 6px;border-radius:4px;background:transparent;border:none;color:#A32020;font-size:14px;cursor:pointer;line-height:1;transition:opacity .12s;}
+  .acct-conv-item:hover .acct-conv-del{opacity:1;}
+  .acct-conv-item.active .acct-conv-del{color:#F4B8B8;}
+  .acct-conv-empty{padding:16px 10px;font-size:12px;color:#9A9285;text-align:center;}
+
+  .acct-main{display:flex;flex-direction:column;min-width:0;background:var(--bg);}
+  .acct-header{padding:18px 28px 14px;border-bottom:1px solid #E5E3DA;background:#FFFFFF;}
+  .acct-page-title{font-size:18px;font-weight:700;color:#1C2C4A;letter-spacing:-0.02em;}
+  .acct-page-sub{font-size:12.5px;color:#7A7A8E;margin-top:3px;}
+  .acct-persona-pill{display:inline-block;margin-left:10px;padding:2px 8px;border-radius:12px;background:#E8F9FC;color:#0C7484;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;}
+
+  .acct-thread{flex:1;overflow-y:auto;padding:24px 28px 8px;}
+  .acct-msg{margin-bottom:14px;display:flex;gap:10px;align-items:flex-start;}
+  .acct-msg-avatar{width:30px;height:30px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;}
+  .acct-msg.user .acct-msg-avatar{background:#1C2C4A;color:#fff;}
+  .acct-msg.assistant .acct-msg-avatar{background:var(--aqua);color:#053033;}
+  .acct-bubble{background:#FFFFFF;border:1px solid #E5E3DA;border-radius:10px;padding:12px 14px;max-width:760px;font-size:13.5px;line-height:1.55;color:#1A1A2E;}
+  .acct-msg.user .acct-bubble{background:#F0EFEA;}
+  .acct-bubble.md-rendered h1,.acct-bubble.md-rendered h2,.acct-bubble.md-rendered h3{font-size:14.5px;font-weight:700;color:#1C2C4A;margin:10px 0 6px;}
+  .acct-bubble.md-rendered ul,.acct-bubble.md-rendered ol{margin:6px 0 6px 20px;}
+  .acct-bubble.md-rendered li{margin:3px 0;}
+  .acct-bubble.md-rendered code{background:#F0EFEA;padding:1px 5px;border-radius:4px;font-size:12.5px;font-family:'SF Mono',Menlo,monospace;}
+  .acct-bubble.md-rendered pre{background:#F0EFEA;padding:10px;border-radius:6px;overflow-x:auto;font-size:12.5px;font-family:'SF Mono',Menlo,monospace;}
+  .acct-bubble.md-rendered strong{color:#1C2C4A;}
+  .acct-citations{margin-top:8px;font-size:11.5px;color:#7A7A8E;border-top:1px solid #E5E3DA;padding-top:6px;}
+  .acct-citation-pill{display:inline-block;background:#F0EFEA;color:#1C2C4A;border-radius:10px;padding:2px 8px;margin:0 4px 2px 0;font-size:11px;font-weight:500;}
+
+  .acct-empty{padding:60px 28px;color:#7A7A8E;text-align:center;font-size:13.5px;}
+  .acct-empty h2{font-size:16px;font-weight:700;color:#1C2C4A;margin-bottom:10px;}
+  .acct-empty ul{display:inline-block;text-align:left;margin-top:10px;color:#5A5A6E;}
+  .acct-empty li{margin:5px 0;}
+
+  .acct-thinking{display:inline-flex;gap:4px;padding:8px 0;}
+  .acct-thinking span{width:7px;height:7px;border-radius:50%;background:#9EB3D0;animation:acct-bounce 1.2s infinite;}
+  .acct-thinking span:nth-child(2){animation-delay:.15s;}
+  .acct-thinking span:nth-child(3){animation-delay:.3s;}
+  @keyframes acct-bounce{0%,80%,100%{transform:scale(.6);opacity:.6;}40%{transform:scale(1);opacity:1;}}
+
+  .acct-composer{padding:14px 28px 22px;background:#FFFFFF;border-top:1px solid #E5E3DA;}
+  .acct-composer-row{display:flex;gap:10px;align-items:flex-end;max-width:880px;}
+  .acct-input{flex:1;padding:11px 14px;border:1px solid #DCDAD0;border-radius:10px;font-family:inherit;font-size:13.5px;color:#1A1A2E;background:#FAFAF8;outline:none;resize:none;max-height:160px;min-height:44px;line-height:1.5;transition:border-color .15s,background .15s;}
+  .acct-input:focus{border-color:#1C2C4A;background:#fff;}
+  .acct-send{padding:11px 22px;border-radius:10px;background:#1C2C4A;color:#fff;border:none;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:600;transition:background .15s;}
+  .acct-send:hover{background:#243B62;}
+  .acct-send:disabled{opacity:.5;cursor:not-allowed;}
+
+  .acct-error{margin:10px 28px 0;padding:10px 14px;border-radius:8px;background:#FDEDED;border:1px solid #F4B8B8;color:#A32020;font-size:12.5px;}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="acct-shell">
+  <aside class="acct-sidebar">
+    <div class="acct-sb-header">
+      <div class="acct-sb-title">AccountKeeper</div>
+      <div class="acct-sb-sub">LivCor accounting Q&amp;A</div>
+    </div>
+    <button class="acct-new-btn" id="acct-new-btn" type="button">+ New chat</button>
+    <div class="acct-conv-list" id="acct-conv-list"></div>
+  </aside>
+
+  <main class="acct-main">
+    <header class="acct-header">
+      <div class="acct-page-title">AccountKeeper <span class="acct-persona-pill">LivCor</span></div>
+      <div class="acct-page-sub">
+        Ask about the LivCor accounting workflow in Yardi.
+        Answers cite the source training file.
+      </div>
+    </header>
+
+    <div id="acct-error" class="acct-error" style="display:none;"></div>
+
+    <div class="acct-thread" id="acct-thread">
+      <div class="acct-empty" id="acct-empty">
+        <h2>How can I help with LivCor accounting?</h2>
+        <p>Try one of these:</p>
+        <ul>
+          <li>How do I create a JE in Yardi?</li>
+          <li>What's the utility accrual procedure?</li>
+          <li>How do I navigate to AP in Yardi?</li>
+          <li>Which property codes use Wells Fargo DACA?</li>
+          <li>What's in the Lakeline reporting package?</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="acct-composer">
+      <div class="acct-composer-row">
+        <textarea
+          id="acct-input"
+          class="acct-input"
+          placeholder="Ask about LivCor accounting in Yardi..."
+          rows="1"
+        ></textarea>
+        <button id="acct-send" class="acct-send" type="button">Send</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script id="acct-bootstrap" type="application/json">{{ conversations_json|safe }}</script>
+<script>
+(function () {
+  const csrftoken = (function () {
+    const m = document.cookie.match(/(^|;\s*)csrftoken=([^;]+)/);
+    return m ? decodeURIComponent(m[2]) : '';
+  })();
+
+  const state = {
+    conversations: JSON.parse(document.getElementById('acct-bootstrap').textContent || '[]'),
+    activeId: null,
+    sending: false,
+  };
+
+  const el = {
+    list: document.getElementById('acct-conv-list'),
+    newBtn: document.getElementById('acct-new-btn'),
+    thread: document.getElementById('acct-thread'),
+    empty: document.getElementById('acct-empty'),
+    input: document.getElementById('acct-input'),
+    send: document.getElementById('acct-send'),
+    error: document.getElementById('acct-error'),
+  };
+
+  function showError(msg) {
+    el.error.textContent = msg;
+    el.error.style.display = 'block';
+    setTimeout(() => { el.error.style.display = 'none'; }, 6000);
+  }
+
+  function renderConversations() {
+    if (!state.conversations.length) {
+      el.list.innerHTML = '<div class="acct-conv-empty">No conversations yet.</div>';
+      return;
+    }
+    const html = state.conversations.map(c => {
+      const cls = 'acct-conv-item' + (c.id === state.activeId ? ' active' : '');
+      const title = (c.title || ('Conversation #' + c.id)).replace(/[<>&"]/g, s => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[s]));
+      return '<div class="' + cls + '" data-id="' + c.id + '">' +
+             '<span class="acct-conv-title">' + title + '</span>' +
+             '<button class="acct-conv-del" data-del="' + c.id + '" title="Delete">x</button>' +
+             '</div>';
+    }).join('');
+    el.list.innerHTML = html;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+  }
+
+  function extractCitations(text) {
+    // Match "per <filename.ext>" — supports .docx, .xlsx, .mp4.transcript.txt, etc.
+    const pattern = /per\s+([A-Za-z0-9_\-\. ()&]+?\.(?:docx|xlsx|mp4(?:\.transcript\.txt)?))/gi;
+    const seen = new Set();
+    let m;
+    while ((m = pattern.exec(text)) !== null) {
+      seen.add(m[1].trim());
+    }
+    return Array.from(seen);
+  }
+
+  function renderMessage(msg) {
+    const isUser = msg.role === 'user';
+    const wrap = document.createElement('div');
+    wrap.className = 'acct-msg ' + (isUser ? 'user' : 'assistant');
+    wrap.dataset.id = msg.id || '';
+
+    const avatar = document.createElement('div');
+    avatar.className = 'acct-msg-avatar';
+    avatar.textContent = isUser ? 'You' : 'AK';
+
+    const bubble = document.createElement('div');
+    bubble.className = 'acct-bubble';
+
+    if (isUser) {
+      bubble.textContent = msg.content;
+    } else {
+      bubble.classList.add('md-rendered');
+      if (window.marked) {
+        bubble.innerHTML = window.marked.parse(msg.content);
+      } else {
+        bubble.textContent = msg.content;
+      }
+      const cites = extractCitations(msg.content);
+      if (cites.length) {
+        const foot = document.createElement('div');
+        foot.className = 'acct-citations';
+        foot.innerHTML = 'Citations: ' + cites.map(c =>
+          '<span class="acct-citation-pill">' + escapeHtml(c) + '</span>'
+        ).join('');
+        bubble.appendChild(foot);
+      }
+    }
+
+    wrap.appendChild(avatar);
+    wrap.appendChild(bubble);
+    el.thread.appendChild(wrap);
+  }
+
+  function renderThread(messages) {
+    el.empty.style.display = messages && messages.length ? 'none' : 'block';
+    el.thread.innerHTML = '';
+    if (!messages || !messages.length) {
+      el.thread.appendChild(el.empty);
+      return;
+    }
+    messages.forEach(renderMessage);
+    el.thread.scrollTop = el.thread.scrollHeight;
+  }
+
+  async function api(url, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({
+      'Content-Type': 'application/json',
+      'X-CSRFToken': csrftoken,
+      'X-Requested-With': 'XMLHttpRequest',
+      'Accept': 'application/json',
+    }, opts.headers || {});
+    opts.credentials = 'same-origin';
+    const r = await fetch(url, opts);
+    if (!r.ok) {
+      let detail = '';
+      try { detail = (await r.json()).detail || ''; } catch (_) {}
+      throw new Error('Request failed (' + r.status + ')' + (detail ? ': ' + detail : ''));
+    }
+    return r.json();
+  }
+
+  async function loadConversation(convId) {
+    state.activeId = convId;
+    renderConversations();
+    try {
+      const data = await api('/accounting/api/' + convId + '/messages/');
+      renderThread(data.messages || []);
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  async function newConversation() {
+    try {
+      const data = await api('/accounting/api/new/', { method: 'POST', body: '{}' });
+      state.conversations.unshift({ id: data.conv_id, title: '', updated_at: new Date().toISOString() });
+      state.activeId = data.conv_id;
+      renderConversations();
+      renderThread([]);
+      el.input.focus();
+      return data.conv_id;
+    } catch (e) {
+      showError(e.message);
+      return null;
+    }
+  }
+
+  async function deleteConversation(convId) {
+    if (!confirm('Delete this conversation? This cannot be undone.')) return;
+    try {
+      await api('/accounting/api/' + convId + '/delete/', { method: 'POST', body: '{}' });
+      state.conversations = state.conversations.filter(c => c.id !== convId);
+      if (state.activeId === convId) {
+        state.activeId = null;
+        renderThread([]);
+      }
+      renderConversations();
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  function appendThinking() {
+    const wrap = document.createElement('div');
+    wrap.className = 'acct-msg assistant';
+    wrap.id = 'acct-thinking';
+    wrap.innerHTML =
+      '<div class="acct-msg-avatar">AK</div>' +
+      '<div class="acct-bubble"><div class="acct-thinking"><span></span><span></span><span></span></div></div>';
+    el.thread.appendChild(wrap);
+    el.thread.scrollTop = el.thread.scrollHeight;
+  }
+
+  function removeThinking() {
+    const t = document.getElementById('acct-thinking');
+    if (t) t.remove();
+  }
+
+  async function sendMessage() {
+    if (state.sending) return;
+    const text = el.input.value.trim();
+    if (!text) return;
+
+    let convId = state.activeId;
+    if (!convId) {
+      convId = await newConversation();
+      if (!convId) return;
+    }
+
+    state.sending = true;
+    el.send.disabled = true;
+    el.input.value = '';
+    el.input.style.height = 'auto';
+
+    el.empty.style.display = 'none';
+    renderMessage({ role: 'user', content: text });
+    el.thread.scrollTop = el.thread.scrollHeight;
+    appendThinking();
+
+    try {
+      const data = await api('/accounting/api/' + convId + '/', {
+        method: 'POST',
+        body: JSON.stringify({ user_message: text }),
+      });
+      removeThinking();
+      renderMessage({ id: data.msg_id, role: 'assistant', content: data.text });
+      el.thread.scrollTop = el.thread.scrollHeight;
+
+      // Update sidebar title if first message
+      const conv = state.conversations.find(c => c.id === convId);
+      if (conv) {
+        conv.title = data.title || conv.title;
+        // Move to top
+        state.conversations = [conv, ...state.conversations.filter(c => c.id !== convId)];
+        renderConversations();
+      }
+    } catch (e) {
+      removeThinking();
+      showError(e.message);
+    } finally {
+      state.sending = false;
+      el.send.disabled = false;
+      el.input.focus();
+    }
+  }
+
+  el.newBtn.addEventListener('click', () => { newConversation(); });
+
+  el.list.addEventListener('click', (ev) => {
+    const delBtn = ev.target.closest('[data-del]');
+    if (delBtn) {
+      ev.stopPropagation();
+      deleteConversation(parseInt(delBtn.dataset.del, 10));
+      return;
+    }
+    const item = ev.target.closest('.acct-conv-item');
+    if (item) {
+      loadConversation(parseInt(item.dataset.id, 10));
+    }
+  });
+
+  el.send.addEventListener('click', sendMessage);
+  el.input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      sendMessage();
+    }
+  });
+  el.input.addEventListener('input', () => {
+    el.input.style.height = 'auto';
+    el.input.style.height = Math.min(el.input.scrollHeight, 160) + 'px';
+  });
+
+  renderConversations();
+  renderThread([]);
+})();
+</script>
+{% endblock %}
