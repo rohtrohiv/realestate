@@ -7,12 +7,6 @@
 body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
 .ops-container { max-width: 1600px; margin: 0 auto; padding: 24px; }
 
-/* Page tab nav */
-.rm-page-tabs { display:flex; gap:4px; margin-bottom:20px; }
-.rm-page-tab { padding:9px 22px; background:#fff; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; font-weight:600; color:#475569; text-decoration:none; transition:all .2s; }
-.rm-page-tab:hover { border-color:#0E555A; color:#0E555A; }
-.rm-page-tab.active { background:#0E555A; border-color:#0E555A; color:#fff; }
-
 /* Header */
 .ops-header { background: linear-gradient(135deg, #0B3A3F 0%, #0E555A 55%, #2D9E8C 100%); border-radius: 16px; padding: 32px 40px; margin-bottom: 24px; color: #fff; box-shadow: 0 4px 20px rgba(14,85,90,.28); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; }
 .ops-header h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
@@ -111,13 +105,6 @@ table.rog-drill-table tbody tr:hover td { background:#FFF7F7; }
 
 {% block content %}
 <div class="ops-container">
-
-  <!-- Page Tabs -->
-  <div class="rm-page-tabs">
-    <a href="/revenue-management/" class="rm-page-tab">Revenue Management</a>
-    <a href="/revenue-management/mmr/" class="rm-page-tab">Monday Management Report</a>
-    <a href="/revenue-management/ops/" class="rm-page-tab active">Ops</a>
-  </div>
 
   <!-- Header -->
   <div class="ops-header">
