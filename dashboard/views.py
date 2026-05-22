@@ -57357,12 +57357,24 @@ def daily_focus_intake_view(request, token):
 			'meeting': meeting,
 		})
 
+	# Build attachment-map for prefill: {entry_id: [{id, filename, serve_url}, ...]}
+	attachments_by_entry = {}
+	for att in submission.attachments.all():
+		attachments_by_entry.setdefault(att.entry_id, []).append({
+			'id': att.id,
+			'filename': att.filename,
+			'content_type': att.content_type,
+			'serve_url': f'/daily-focus/{submission.token}/attachments/{att.id}/',
+		})
+
 	return render(request, 'daily_focus/intake.html', {
 		'submission': submission,
 		'meeting': meeting,
 		'topics_json': json.dumps(daily_focus.TOPICS),
 		'existing_responses_json': json.dumps(submission.responses),
 		'existing_selected_json': json.dumps(submission.selected_topics),
+		'existing_version': submission.version,
+		'attachments_by_entry_json': json.dumps(attachments_by_entry),
 	})
 
 
@@ -57403,9 +57415,8 @@ def daily_focus_submit_api(request, token):
 		return JsonResponse({'ok': False, 'error': 'bad_selected_topics'}, status=400)
 	selected_topics = [k for k in selected_topics if k in daily_focus.TOPIC_KEYS]
 
-	responses = payload.get('responses', {})
-	if not isinstance(responses, dict):
-		responses = {}
+	raw_responses = payload.get('responses', {})
+	responses = _df_normalize_responses(raw_responses, daily_focus.TOPIC_KEYS)
 
 	priority_level = payload.get('priority_level', '')
 	if priority_level not in daily_focus.PRIORITY_LEVELS and priority_level != '':
@@ -57418,9 +57429,10 @@ def daily_focus_submit_api(request, token):
 	submission.priority_level = priority_level
 	submission.additional_notes = additional_notes
 	submission.submitted_at = timezone.now()
+	submission.version = submission.version + 1
 	submission.save(update_fields=[
 		'selected_topics', 'responses', 'priority_level',
-		'additional_notes', 'submitted_at',
+		'additional_notes', 'submitted_at', 'version',
 	])
 
 	# Late-submitter auto-recompile if agenda was already patched
@@ -57496,4 +57508,134 @@ def daily_focus_regenerate_api(request, meeting_id):
 	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
 	ok = daily_focus.compile_and_patch_meeting(meeting)
 	return JsonResponse({'ok': ok, 'agenda_html': meeting.agenda_html})
+
+
+def _df_normalize_responses(raw, topic_keys):
+	"""Coerce v1 (dict) or v2 (list of entry dicts) responses into v2 form.
+
+	Each entry must have an entry_id; missing ones get assigned a fresh uuid hex.
+	Unknown topic keys are dropped silently.
+	"""
+	import uuid as _uuid
+	out = {}
+	if not isinstance(raw, dict):
+		return out
+	for key, val in raw.items():
+		if key == '__priority__':
+			out[key] = val
+			continue
+		if key not in topic_keys:
+			continue
+		if isinstance(val, list):
+			cleaned = []
+			for entry in val:
+				if isinstance(entry, dict):
+					entry = {k: v for k, v in entry.items()}
+					if not entry.get('entry_id'):
+						entry['entry_id'] = _uuid.uuid4().hex
+					cleaned.append(entry)
+			out[key] = cleaned
+		elif isinstance(val, dict):
+			entry = {k: v for k, v in val.items()}
+			if not entry.get('entry_id'):
+				entry['entry_id'] = _uuid.uuid4().hex
+			out[key] = [entry]
+		elif isinstance(val, str):
+			out[key] = [{'_text': val, 'entry_id': _uuid.uuid4().hex}]
+		else:
+			out[key] = []
+	return out
+
+
+@csrf_exempt
+def daily_focus_autosave_api(request, token):
+	"""POST partial form state. Token is auth. Increments .version on success.
+
+	Body: {selected_topics, responses, priority_level, additional_notes, version}
+	Returns:
+	  200 {ok: true, version, saved_at}
+	  403 {ok: false, error: 'cutoff'}                    — edits closed
+	  409 {ok: false, error: 'version_mismatch', server_version, server_state}
+	  413 {ok: false, error: 'too_large'}                 — body > 256 KB
+	  400 {ok: false, error: 'invalid_json'|'bad_*'}
+	"""
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	# Body-size guard
+	try:
+		body_len = int(request.headers.get('Content-Length') or len(request.body))
+	except (TypeError, ValueError):
+		body_len = len(request.body)
+	if body_len > 256 * 1024:
+		return JsonResponse({'ok': False, 'error': 'too_large'}, status=413)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	meeting = submission.meeting
+
+	# Cutoff enforcement (matches submit_api semantics)
+	from django.conf import settings as _s
+	from datetime import timedelta
+	cutoff = meeting.start_dt - timedelta(minutes=_s.DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE)
+	if timezone.now() >= cutoff:
+		return JsonResponse({
+			'ok': False,
+			'error': 'cutoff',
+			'message': 'Edits closed 5 min before meeting start',
+		}, status=403)
+
+	try:
+		payload = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'ok': False, 'error': 'invalid_json'}, status=400)
+
+	# Version check
+	client_version = payload.get('version')
+	if not isinstance(client_version, int) or client_version != submission.version:
+		return JsonResponse({
+			'ok': False,
+			'error': 'version_mismatch',
+			'server_version': submission.version,
+			'server_state': {
+				'selected_topics': submission.selected_topics,
+				'responses': submission.responses,
+				'priority_level': submission.priority_level,
+				'additional_notes': submission.additional_notes,
+			},
+		}, status=409)
+
+	# Validate + normalize
+	selected_topics = payload.get('selected_topics', [])
+	if not isinstance(selected_topics, list):
+		return JsonResponse({'ok': False, 'error': 'bad_selected_topics'}, status=400)
+	selected_topics = [k for k in selected_topics if k in daily_focus.TOPIC_KEYS]
+
+	raw_responses = payload.get('responses', {})
+	responses = _df_normalize_responses(raw_responses, daily_focus.TOPIC_KEYS)
+
+	priority_level = payload.get('priority_level', '')
+	if priority_level not in daily_focus.PRIORITY_LEVELS and priority_level != '':
+		priority_level = ''
+
+	additional_notes = str(payload.get('additional_notes', ''))[:5000]
+
+	submission.selected_topics = selected_topics
+	submission.responses = responses
+	submission.priority_level = priority_level
+	submission.additional_notes = additional_notes
+	submission.version = submission.version + 1
+	submission.save(update_fields=[
+		'selected_topics', 'responses', 'priority_level',
+		'additional_notes', 'version',
+	])
+
+	return JsonResponse({
+		'ok': True,
+		'version': submission.version,
+		'saved_at': timezone.now().isoformat(),
+	})
 
