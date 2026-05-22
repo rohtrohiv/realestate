@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load tz %}
 {% block title %}Daily Focus Intake{% endblock %}
 
 {% block content %}
@@ -180,7 +181,7 @@
     <p>
       {{ meeting.meeting_date|date:"l, F j, Y" }}
       &middot;
-      {{ meeting.start_dt|time:"g:i A" }} – {{ meeting.end_dt|time:"g:i A" }}
+      {{ meeting.start_dt|timezone:"America/Chicago"|time:"g:i A" }} – {{ meeting.end_dt|timezone:"America/Chicago"|time:"g:i A" }} CT
     </p>
     <p style="margin-top:8px;color:#E0F2FE;">
       Hi {{ submission.attendee_name|default:submission.attendee_email }} — please flag your agenda items below.
@@ -384,6 +385,26 @@
       banner.className = 'df-banner error';
       banner.style.display = 'block';
     });
+  });
+
+  // Dismiss success banner whenever any form field changes (so user can tell
+  // their latest edits aren't yet saved). The success banner becomes stale
+  // the moment ANY new edit happens — clear it to avoid misleading the user.
+  function _dismissSuccessBanner() {
+    var topBanner = document.getElementById('df-success-banner');
+    var bottomBanner = document.getElementById('df-banner-bottom');
+    if (topBanner && topBanner.style.display !== 'none' && !topBanner.classList.contains('error')) {
+      topBanner.style.display = 'none';
+    }
+    if (bottomBanner && bottomBanner.style.display !== 'none' && !bottomBanner.classList.contains('error')) {
+      bottomBanner.style.display = 'none';
+    }
+  }
+  document.addEventListener('input', _dismissSuccessBanner, true);
+  document.addEventListener('change', _dismissSuccessBanner, true);
+  // Topic toggle buttons fire neither input nor change — bind explicitly.
+  document.querySelectorAll('.df-topic-btn').forEach(function (b) {
+    b.addEventListener('click', _dismissSuccessBanner);
   });
 
   function escHtml(s) {

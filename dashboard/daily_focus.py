@@ -6,6 +6,7 @@ Three main surfaces:
   - compile_and_patch_meeting(meeting)→ bool
 """
 import uuid
+import zoneinfo
 import logging
 import urllib.parse
 from datetime import datetime, timezone
@@ -16,6 +17,13 @@ from django.utils import timezone as dj_timezone
 from dashboard import graph_api
 
 logger = logging.getLogger(__name__)
+
+_DISPLAY_TZ = zoneinfo.ZoneInfo('America/Chicago')
+
+
+def _local(dt: datetime) -> datetime:
+    """Convert an aware UTC datetime to America/Chicago for display."""
+    return dt.astimezone(_DISPLAY_TZ) if dt.tzinfo else dt.replace(tzinfo=timezone.utc).astimezone(_DISPLAY_TZ)
 
 # ── Topic definitions ─────────────────────────────────────────────────────────
 
@@ -154,13 +162,13 @@ def _build_email_html(submission) -> str:
     """Yellow-callout intake email matching claude_question.py's style."""
     cta_url = f'{settings.DAILY_FOCUS_BASE_URL}/daily-focus/{submission.token}/'
     meeting = submission.meeting
-    meeting_time = meeting.start_dt.strftime('%I:%M %p').lstrip('0')
+    meeting_time = _local(meeting.start_dt).strftime('%I:%M %p').lstrip('0') + ' CT'
     body = (
         '<div style="font-family:DM Sans,Arial,sans-serif;max-width:600px;margin:0 auto;">'
         '<div style="background:#1C2C4A;padding:18px 24px;border-radius:8px 8px 0 0;">'
         '<h2 style="color:#59E6F6;margin:0;font-size:20px;">Daily Focus Meeting</h2>'
         f'<p style="color:#C7D2FE;margin:4px 0 0;font-size:13px;">'
-        f'{meeting.meeting_date.strftime("%A, %B %-d, %Y")} &middot; {meeting_time}</p>'
+        f'{meeting.meeting_date.strftime("%A, %B ")}{meeting.meeting_date.day}, {meeting.meeting_date.year} &middot; {meeting_time}</p>'
         '</div>'
         '<div style="background:#FDFCFA;border:1px solid #E5E7EB;border-top:none;'
         'padding:20px 24px;border-radius:0 0 8px 8px;">'
@@ -410,7 +418,7 @@ def compile_agenda(meeting) -> str:
 
     sub_count = len(submissions)
     total_count = meeting.submissions.count()
-    compiled_at = dj_timezone.now().strftime('%I:%M %p').lstrip('0')
+    compiled_at = _local(dj_timezone.now()).strftime('%I:%M %p').lstrip('0') + ' CT'
 
     agenda_html = (
         '<!-- DF_AGENDA_START -->'
