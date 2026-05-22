@@ -1,18 +1,22 @@
 """Daily Focus Meeting — dispatch + agenda logic.
 
 Three main surfaces:
-  - get_or_create_meeting_for_today()  → DailyFocusMeeting | None
-  - dispatch_intake_emails(meeting)   → dict
-  - compile_and_patch_meeting(meeting)→ bool
+  - get_or_create_meeting_for_tomorrow() → DailyFocusMeeting | None
+  - dispatch_intake_emails(meeting)      → dict
+  - compile_and_patch_meeting(meeting)   → bool
 """
+import base64
 import uuid
 import zoneinfo
 import logging
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from django.conf import settings
+from django.db.models import Q
+from django.template.defaultfilters import urlize
 from django.utils import timezone as dj_timezone
+from django.utils.html import conditional_escape
 
 from dashboard import graph_api
 
@@ -136,6 +140,15 @@ PRIORITY_LEVELS = ['must_discuss', 'if_time_allows', 'fyi_only']
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
+def _next_business_day(d: date) -> date:
+    """Return the next weekday after *d*. Friday -> Monday, weekend -> Monday."""
+    nxt = d + timedelta(days=1)
+    # Mon=0 ... Sun=6
+    while nxt.weekday() >= 5:
+        nxt += timedelta(days=1)
+    return nxt
+
+
 def _iso_to_aware_dt(iso_str: str, tz_name: str = 'America/Chicago') -> datetime:
     """Parse an ISO datetime string from Graph (which returns local-tz strings
     for calendarView queries with the Prefer header) into a UTC-aware datetime."""
@@ -176,16 +189,16 @@ def _build_email_html(submission) -> str:
         f'Hi {submission.attendee_name or submission.attendee_email.split("@")[0]},</p>'
         '<p style="background:#FEF3C7;border-left:3px solid #F59E0B;padding:10px 14px;'
         'margin:0 0 16px;border-radius:4px;font-size:13px;color:#1C2C4A;">'
-        '<b>Quick heads-up:</b> the Daily Focus Meeting starts in ~60 minutes. '
-        'Take 2 minutes to flag what you want to cover so we can hit the ground running.</p>'
+        f'<b>Heads-up:</b> tomorrow\'s Daily Focus Meeting starts at {meeting_time}. '
+        'Fill out your intake any time before then — additions auto-save as you type.</p>'
         '<p style="margin:0 0 20px;color:#374151;font-size:14px;">'
-        'Click below to open your pre-meeting intake form. '
-        'It only takes a couple of minutes and helps the whole team focus on what matters most.</p>'
+        'Click below to open the intake form. Add entries as work happens throughout '
+        'the day; it will auto-submit 5 minutes before the meeting.</p>'
         f'<a href="{cta_url}" style="display:inline-block;background:#1C2C4A;color:#59E6F6;'
         'padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:600;'
         'font-size:15px;letter-spacing:.02em;">Open today\'s intake form &#8594;</a>'
         '<p style="margin:20px 0 0;font-size:11px;color:#9CA3AF;">'
-        f'This link is unique to you. Form closes 5 minutes before the meeting.</p>'
+        'This link is unique to you. Form closes 5 minutes before the meeting.</p>'
         '</div>'
         '</div>'
     )
@@ -194,25 +207,29 @@ def _build_email_html(submission) -> str:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def get_or_create_meeting_for_today():
-    """Fetch today's Daily Focus Meeting from Graph and upsert the DB row.
+def get_or_create_meeting_for_tomorrow():
+    """Fetch the next business day's Daily Focus Meeting from Graph and upsert.
+
+    Runs from the dispatch cron at weekdays 10:35 (after today's 10:00-10:30
+    meeting ends). Friday 10:35 looks up Monday's intake.
 
     On first create, fetches the full event body from the dedicated event endpoint
     (calendarView can truncate large bodies) and stores it as ``original_body_html``.
     On subsequent calls, refreshes only ``start_dt``, ``end_dt``, and ``is_cancelled``.
 
-    Returns DailyFocusMeeting or None if no meeting today.
+    Returns DailyFocusMeeting or None if no meeting on that date.
     """
-    from datetime import date
     from dashboard.models import DailyFocusMeeting
+
+    target_date = _next_business_day(date.today())
 
     event = graph_api.get_event_on_date(
         settings.DAILY_FOCUS_ORGANIZER_EMAIL,
-        date.today(),
+        target_date,
         settings.DAILY_FOCUS_MEETING_SUBJECT,
     )
     if event is None:
-        logger.info('[daily_focus] No meeting found for today, skipping.')
+        logger.info(f'[daily_focus] No meeting found for {target_date.isoformat()}, skipping.')
         return None
 
     event_id = event['id']

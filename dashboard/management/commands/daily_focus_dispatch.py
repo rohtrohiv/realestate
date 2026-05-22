@@ -1,6 +1,9 @@
 """Management command: daily_focus_dispatch.
 
-Dispatches Daily Focus Meeting intake emails for today's occurrence.
+Dispatches Daily Focus Meeting intake emails for the NEXT business day's
+occurrence (v2 timing inversion — fires from the 10:35 cron after today's
+10:00 meeting ends).
+
 Run manually: python manage.py daily_focus_dispatch [--force]
 """
 from django.core.management.base import BaseCommand
@@ -8,7 +11,7 @@ from dashboard import daily_focus
 
 
 class Command(BaseCommand):
-    help = "Dispatch Daily Focus Meeting intake emails for today's occurrence."
+    help = "Dispatch Daily Focus Meeting intake emails for tomorrow's occurrence."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -18,9 +21,9 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, force=False, **opts):
-        meeting = daily_focus.get_or_create_meeting_for_today()
+        meeting = daily_focus.get_or_create_meeting_for_tomorrow()
         if not meeting:
-            self.stdout.write('no meeting today, skipped')
+            self.stdout.write('no meeting tomorrow, skipped')
             return
         if meeting.is_cancelled:
             self.stdout.write(
