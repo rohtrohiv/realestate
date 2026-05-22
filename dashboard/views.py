@@ -53621,6 +53621,15 @@ def sms_opt_in_page(request):
     return render(request, 'dashboard/sms_opt_in.html')
 
 
+@login_required
+def git_workflow_page(request):
+    """Internal git workflow guide — restricted to spdeveloper group + superusers."""
+    group_slugs = getattr(request, 'user_group_slugs', set()) or _get_user_group_slugs(request)
+    if 'spdeveloper' not in group_slugs and not request.user.is_superuser:
+        return render(request, 'dashboard/403.html', status=403)
+    return render(request, 'dashboard/git_workflow.html')
+
+
 def privacy_policy_page(request):
     """Public privacy policy page (no login required) — referenced by Twilio A2P campaign for TCR review."""
     return render(request, 'dashboard/privacy_policy.html')

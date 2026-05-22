@@ -1,0 +1,831 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Git Workflow Guide | Olympus</title>
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}"/>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #FDFCFA; color: #1C2C4A; line-height: 1.6; }
+a { color: #3B7DD8; }
+
+.gw-topbar {
+  background: #1C2C4A; padding: 14px 32px; color: #fff;
+  display: flex; align-items: center; gap: 12px;
+}
+.gw-topbar a { color: #59E6F6; text-decoration: none; font-size: 13px; font-weight: 600; }
+.gw-topbar a:hover { text-decoration: underline; }
+.gw-topbar .sep { opacity: .4; }
+
+.gw-container { max-width: 1100px; margin: 0 auto; padding: 32px 24px 80px; }
+
+/* Hero */
+.gw-hero {
+  background: linear-gradient(135deg, #1C2C4A 0%, #2A4470 60%, #59E6F6 100%);
+  border-radius: 16px; padding: 32px 40px; margin-bottom: 28px; color: #fff;
+  box-shadow: 0 4px 24px rgba(28,44,74,.22);
+}
+.gw-hero h1 { margin: 0 0 8px; font-size: 28px; font-weight: 700; font-family: "Playfair Display", Georgia, serif; }
+.gw-hero p { margin: 0; font-size: 14px; opacity: .88; max-width: 720px; }
+.gw-hero-badge {
+  display: inline-block; margin-top: 14px; padding: 5px 12px;
+  background: rgba(255,255,255,.18); border-radius: 999px;
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+}
+
+/* Quick TOC */
+.gw-toc {
+  background: #fff; border-radius: 12px; padding: 18px 24px; margin-bottom: 22px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.06);
+}
+.gw-toc h2 {
+  margin: 0 0 12px; font-size: 13px; font-weight: 700; color: #64748B;
+  text-transform: uppercase; letter-spacing: .06em;
+}
+.gw-toc-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px;
+}
+.gw-toc a {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px;
+  color: #1C2C4A; text-decoration: none; font-size: 13px; font-weight: 600;
+  background: #F4F6FB; transition: all .15s ease;
+}
+.gw-toc a:hover { background: #59E6F6; color: #0B1F3C; text-decoration: none; }
+.gw-toc a .num { font-size: 11px; font-weight: 700; color: #6B7B9A; min-width: 18px; }
+.gw-toc a:hover .num { color: #0B1F3C; }
+
+/* Diagram box */
+.gw-diagram {
+  background: #0E1F38; color: #C9E5F4; border-radius: 12px; padding: 24px 28px;
+  margin-bottom: 18px; box-shadow: 0 4px 16px rgba(0,0,0,.18);
+  font-family: "Consolas", "Courier New", monospace; font-size: 13px; line-height: 1.65;
+  white-space: pre; overflow-x: auto;
+}
+.gw-diagram .hl-branch { color: #59E6F6; font-weight: 700; }
+.gw-diagram .hl-note { color: #A6B4CC; font-style: italic; }
+.gw-diagram .hl-server { color: #F7CA88; }
+
+/* Section cards (top level) */
+.gw-section {
+  background: #fff; border-radius: 12px; margin-bottom: 14px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.06); overflow: hidden;
+  border-left: 4px solid #1C2C4A;
+  transition: box-shadow .2s ease;
+}
+.gw-section:hover { box-shadow: 0 4px 14px rgba(0,0,0,.10); }
+.gw-section[open] { border-left-color: #59E6F6; }
+
+.gw-section summary {
+  list-style: none; cursor: pointer; padding: 18px 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  user-select: none;
+}
+.gw-section summary::-webkit-details-marker { display: none; }
+.gw-section summary:hover { background: #F8FAFD; }
+
+.gw-section-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 50%;
+  background: #1C2C4A; color: #fff; font-size: 13px; font-weight: 700;
+  flex-shrink: 0;
+}
+.gw-section[open] > summary .gw-section-num { background: #59E6F6; color: #0B1F3C; }
+
+.gw-section-title {
+  flex: 1; font-size: 16px; font-weight: 700; color: #1C2C4A;
+  font-family: "DM Sans", sans-serif;
+}
+.gw-section-sub {
+  display: block; font-size: 12px; font-weight: 500; color: #6B7B9A;
+  margin-top: 2px;
+}
+
+.gw-caret {
+  font-size: 18px; color: #6B7B9A; transition: transform .2s ease; flex-shrink: 0;
+}
+.gw-section[open] > summary .gw-caret { transform: rotate(90deg); color: #1C2C4A; }
+
+.gw-section-body { padding: 4px 24px 24px 70px; }
+.gw-section-body p { margin: 0 0 12px; font-size: 14px; color: #2A3B5C; line-height: 1.65; }
+.gw-section-body ul, .gw-section-body ol { margin: 8px 0 14px 0; padding-left: 22px; }
+.gw-section-body li { margin: 4px 0; font-size: 14px; color: #2A3B5C; line-height: 1.6; }
+.gw-section-body strong { color: #1C2C4A; font-weight: 700; }
+.gw-section-body em { color: #485775; }
+
+.gw-section-body h3 {
+  margin: 18px 0 8px; font-size: 14px; font-weight: 700; color: #1C2C4A;
+}
+.gw-section-body h4 {
+  margin: 14px 0 6px; font-size: 13px; font-weight: 700;
+  color: #485775; text-transform: uppercase; letter-spacing: .04em;
+}
+
+/* Code blocks */
+.gw-section-body code {
+  background: #F4F6FB; padding: 2px 6px; border-radius: 4px;
+  font-family: "Consolas", "Courier New", monospace; font-size: 12.5px;
+  color: #1C2C4A;
+}
+.gw-section-body pre {
+  background: #0E1F38; color: #C9E5F4; padding: 14px 18px; border-radius: 8px;
+  font-family: "Consolas", "Courier New", monospace; font-size: 12.5px;
+  line-height: 1.6; margin: 8px 0 14px; overflow-x: auto;
+}
+.gw-section-body pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+
+/* Callouts */
+.gw-callout {
+  border-radius: 8px; padding: 12px 16px; margin: 12px 0; font-size: 13.5px;
+  border-left: 4px solid #59E6F6; background: #EEFCFE; color: #0E5560;
+}
+.gw-callout.warn { border-left-color: #F59E0B; background: #FFF8EC; color: #855004; }
+.gw-callout.danger { border-left-color: #EF4444; background: #FEF2F2; color: #7F1D1D; }
+.gw-callout strong { display: block; margin-bottom: 4px; }
+
+/* Tables */
+.gw-table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 13px; }
+.gw-table th, .gw-table td { padding: 8px 12px; border-bottom: 1px solid #E5E9F0; text-align: left; vertical-align: top; }
+.gw-table th { background: #F4F6FB; color: #1C2C4A; font-weight: 700; }
+
+/* Pill labels */
+.gw-pill {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+}
+.gw-pill.safe { background: #D1FAE5; color: #065F46; }
+.gw-pill.caution { background: #FEF3C7; color: #92400E; }
+.gw-pill.danger { background: #FEE2E2; color: #991B1B; }
+.gw-pill.dev { background: #E0E7FF; color: #3730A3; margin-left: 8px; }
+
+/* Nested click-to-expand for "What it does and why" */
+.gw-why {
+  background: #F8FAFD; border: 1px solid #E5E9F0; border-radius: 8px;
+  margin: 10px 0 16px;
+}
+.gw-why > summary {
+  list-style: none; cursor: pointer; padding: 10px 16px;
+  display: flex; align-items: center; gap: 8px; user-select: none;
+  font-size: 13px; font-weight: 700; color: #1C2C4A;
+}
+.gw-why > summary::-webkit-details-marker { display: none; }
+.gw-why > summary:hover { background: #EEF2FA; border-radius: 8px 8px 0 0; }
+.gw-why[open] > summary { border-bottom: 1px solid #E5E9F0; background: #EEF2FA; border-radius: 8px 8px 0 0; }
+
+.gw-why-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: #59E6F6; color: #0B1F3C; font-size: 12px; font-weight: 800;
+  flex-shrink: 0;
+}
+.gw-why-caret { margin-left: auto; font-size: 14px; color: #6B7B9A; transition: transform .2s; }
+.gw-why[open] > summary .gw-why-caret { transform: rotate(90deg); color: #1C2C4A; }
+
+.gw-why-body { padding: 14px 18px 4px; }
+.gw-why-body p { font-size: 13.5px; color: #2A3B5C; line-height: 1.6; }
+.gw-why-body ul, .gw-why-body ol { font-size: 13.5px; }
+
+/* Smooth anchor scroll */
+html { scroll-behavior: smooth; }
+.gw-section[id] { scroll-margin-top: 16px; }
+
+@media (max-width: 700px) {
+  .gw-section-body { padding-left: 24px; }
+  .gw-toc-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<div class="gw-topbar">
+  <a href="/">← Back to dashboard</a>
+  <span class="sep">|</span>
+  <span style="font-size: 13px; opacity: .85;">Internal developer documentation</span>
+</div>
+
+<div class="gw-container">
+
+  <div class="gw-hero">
+    <h1>Git Workflow Guide — olympus-django-app</h1>
+    <p>How code moves from your laptop to the test server to production. Click any section below to expand the commands, then click the <em>"What this does and why"</em> box inside for context.</p>
+    <span class="gw-hero-badge">Developers only</span>
+  </div>
+
+  <!-- Table of contents -->
+  <div class="gw-toc">
+    <h2>Quick navigation</h2>
+    <div class="gw-toc-grid">
+      <a href="#sec-1"><span class="num">1</span> Branch structure</a>
+      <a href="#sec-2"><span class="num">2</span> One-time setup</a>
+      <a href="#sec-3"><span class="num">3</span> Start a new task</a>
+      <a href="#sec-4"><span class="num">4</span> Daily routine</a>
+      <a href="#sec-5"><span class="num">5</span> Switching branches</a>
+      <a href="#sec-6"><span class="num">6</span> Merge back to ui-improvements</a>
+      <a href="#sec-7"><span class="num">7</span> Deploy to test</a>
+      <a href="#sec-8"><span class="num">8</span> Deploy to production</a>
+      <a href="#sec-9"><span class="num">9</span> Clean up old branches</a>
+      <a href="#sec-10"><span class="num">10</span> Local testing</a>
+      <a href="#sec-11"><span class="num">11</span> Commit message format</a>
+      <a href="#sec-12"><span class="num">12</span> Safety rules</a>
+      <a href="#sec-13"><span class="num">13</span> Deep dive: git add, commit, stash</a>
+    </div>
+  </div>
+
+  <!-- 1. Branch structure -->
+  <details class="gw-section" id="sec-1" open>
+    <summary>
+      <span class="gw-section-num">1</span>
+      <div class="gw-section-title">Branch structure
+        <span class="gw-section-sub">How code flows from your laptop → test → production</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <div class="gw-diagram"><span class="hl-branch">main</span>
+ |
+ |  <span class="hl-note">(rarely used; not in this flow)</span>
+ |
+<span class="hl-branch">feature/ui-improvements</span>  ←— this is the branch deploy.py pulls
+ |
+ +───┬───────┬───────┐
+ |   |       |       |
+ short-lived  short-lived  short-lived   ←— you branch HERE for each task
+ feature      feature      feature           then merge back INTO ui-improvements
+ |           |       |
+ └── merge back ──┐  |
+                  |  |
+            <span class="hl-server">deploy.py --test</span>  →  10.200.155.15  (test server)
+            <span class="hl-server">deploy.py</span>         →  10.200.155.11  (prod, Theresa only)</div>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p>Everything ships through <code>feature/ui-improvements</code>. You never deploy directly from your task branch — you merge into ui-improvements first, then deploy from ui-improvements.</p>
+          <p><strong>Why a short-lived branch per task?</strong></p>
+          <ul>
+            <li>If a task breaks something or you change your mind, you can throw the branch away without polluting ui-improvements.</li>
+            <li>Each task's commits stay grouped together in the history.</li>
+            <li>Multiple people can work in parallel without stepping on each other.</li>
+          </ul>
+          <p><strong>Why not just commit straight to <code>feature/ui-improvements</code>?</strong> It's the deployed branch. Every commit could ship to test (or prod). A broken commit straight on ui-improvements stops everyone else from deploying until it's fixed.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 2. One-time setup -->
+  <details class="gw-section" id="sec-2">
+    <summary>
+      <span class="gw-section-num">2</span>
+      <div class="gw-section-title">One-time setup
+        <span class="gw-section-sub">Open the right folder in a terminal</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <p>All git commands below assume you're inside the project folder.</p>
+      <pre><code>cd "C:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app"</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><code>cd</code> = "change directory." Git only knows what repo you're working in by which folder your terminal is sitting in. Run a git command from outside the project and you'll get "fatal: not a git repository."</p>
+          <p>If your terminal already opens here automatically (e.g. VS Code's integrated terminal), you can skip this step.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 3. Start a new task -->
+  <details class="gw-section" id="sec-3">
+    <summary>
+      <span class="gw-section-num">3</span>
+      <div class="gw-section-title">Starting a new task → create a feature branch
+        <span class="gw-section-sub">Always branch from a freshly-pulled ui-improvements</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <h4>Step 1 — get on ui-improvements and pull the latest</h4>
+      <pre><code>git checkout feature/ui-improvements
+git pull origin feature/ui-improvements</code></pre>
+
+      <h4>Step 2 — branch off it with a short descriptive name</h4>
+      <pre><code>git checkout -b feature/&lt;short-task-name&gt;
+
+# Examples:
+git checkout -b feature/trim-revenue-mgmt-nav
+git checkout -b feature/expense-card-tooltip</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong><code>git checkout feature/ui-improvements</code></strong> — switches your working tree to the ui-improvements branch.</p>
+          <p><strong><code>git pull origin feature/ui-improvements</code></strong> — downloads the latest commits from GitHub and applies them to your local copy.</p>
+          <p><strong>Why pull first?</strong> If you branch off a stale copy, your work will be missing other people's recent changes. You'll either rediscover bugs that were already fixed, or hit avoidable merge conflicts later. Pulling first guarantees your starting point matches what's deployed.</p>
+          <p><strong><code>git checkout -b feature/&lt;name&gt;</code></strong> — creates a new branch and switches to it in one step. The new branch shares the commit history of ui-improvements at the moment you ran this.</p>
+          <p><strong>Naming rule:</strong> lowercase, dashes, prefix <code>feature/</code>. Keep it short — the branch lives only a day or two.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 4. Daily routine -->
+  <details class="gw-section" id="sec-4">
+    <summary>
+      <span class="gw-section-num">4</span>
+      <div class="gw-section-title">Daily routine — stay current with feature/ui-improvements
+        <span class="gw-section-sub">Run this each morning while working on a feature branch</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <h4>Step 1 — commit or stash anything you have in progress</h4>
+      <pre><code>git status                              # see what's modified
+git add &lt;files&gt;                         # stage what you want to keep
+git commit -m "TM 05.22.2026 02:43pm - wip: short note"
+
+# OR if not ready to commit:
+git stash push -m "wip on &lt;task&gt;"</code></pre>
+
+      <h4>Step 2 — fetch and bring ui-improvements into your feature branch</h4>
+      <pre><code>git fetch origin
+git merge origin/feature/ui-improvements</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> Deep dive: what <code>git merge origin/feature/ui-improvements</code> actually does<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p>It takes the latest commits from <code>feature/ui-improvements</code> (as last downloaded from GitHub) and combines them into the branch you're currently sitting on.</p>
+
+          <h4 style="margin-top: 12px">Breaking down the name <code>origin/feature/ui-improvements</code></h4>
+          <ul>
+            <li><strong><code>origin</code></strong> — nickname for the GitHub remote.</li>
+            <li><strong><code>feature/ui-improvements</code></strong> — the branch name on that remote.</li>
+            <li><strong><code>origin/feature/ui-improvements</code></strong> — your local <em>snapshot</em> of what GitHub had the last time you ran <code>git fetch</code>. It's a read-only pointer — not the branch itself, just your record of where it was.</li>
+          </ul>
+
+          <h4>What the merge actually does</h4>
+          <p>Say your feature branch and ui-improvements have diverged:</p>
+          <pre><code>            A───B───C                ← your feature branch (where you are)
+           /
+...───D───E                          ← ui-improvements when you branched off
+           \
+            F───G                    ← new commits Charlotte/Morgan added since</code></pre>
+          <p><code>git merge origin/feature/ui-improvements</code> makes git:</p>
+          <ol>
+            <li>Find the common ancestor (<code>E</code>).</li>
+            <li>Combine the changes from both sides.</li>
+            <li>Create a <strong>merge commit</strong> (<code>M</code>) that ties them together:</li>
+          </ol>
+          <pre><code>            A───B───C───M            ← your branch (now includes F, G)
+           /          /
+...───D───E         /
+           \       /
+            F───G                    ← ui-improvements</code></pre>
+          <p>After this, your feature branch contains everything in ui-improvements <em>plus</em> your own work.</p>
+
+          <h4>Three possible outcomes</h4>
+          <table class="gw-table">
+            <thead>
+              <tr><th>Outcome</th><th>When it happens</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Fast-forward</strong></td>
+                <td>You have no new commits of your own — git just slides your branch pointer forward. No merge commit needed.</td>
+              </tr>
+              <tr>
+                <td><strong>Clean merge</strong></td>
+                <td>Both sides changed different files (or different lines). Git creates a merge commit automatically.</td>
+              </tr>
+              <tr>
+                <td><strong>Conflict</strong></td>
+                <td>Both sides changed the same lines of the same file. Git pauses. Edit the file, look for <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> markers, <code>git add</code> the resolved files, then <code>git commit</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h4>Why this matters in the daily routine</h4>
+          <p>Without it, your feature branch slowly drifts away from ui-improvements. The longer it drifts, the more conflicts pile up when you finally try to merge back. Pulling ui-improvements INTO your feature branch each morning means you resolve any conflicts in small, manageable chunks — not all at once on merge day.</p>
+          <div class="gw-callout">
+            <strong>Note:</strong> you have to run <code>git fetch origin</code> first so your local <code>origin/feature/ui-improvements</code> snapshot is current. Otherwise you're merging a stale copy of what GitHub used to look like.
+          </div>
+        </div>
+      </details>
+
+      <h4>Step 3 — if you stashed, bring it back</h4>
+      <pre><code>git stash pop                           # only if you stashed in step 1</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> Why do this daily<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p>If you skip syncing for too long, your feature branch drifts behind. The longer it drifts, the bigger the merge conflict at the end. 30 seconds of daily sync saves hours of conflict resolution later.</p>
+          <p><strong><code>git status</code></strong> — shows you what's currently modified before you do anything else. Skipping this is how people accidentally commit <code>.env</code> files or someone else's WIP.</p>
+          <p><strong><code>git fetch origin</code></strong> — downloads the latest commits from GitHub into <em>remote-tracking</em> branches without touching your working files. It's a "look at what's new" without applying anything yet.</p>
+          <p><strong>If merge reports conflicts:</strong> edit the conflicted files, look for the <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> markers, fix the section, then <code>git add &lt;fixed-files&gt;</code> and <code>git commit</code>. The merge commit message auto-fills.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 5. Switching branches -->
+  <details class="gw-section" id="sec-5">
+    <summary>
+      <span class="gw-section-num">5</span>
+      <div class="gw-section-title">Switching between branches
+        <span class="gw-section-sub">What to do with uncommitted work first</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <h4>Clean tree (nothing modified)</h4>
+      <pre><code>git checkout feature/&lt;other-branch&gt;</code></pre>
+
+      <h4>Working tree has uncommitted changes</h4>
+      <p>Pick one of three options:</p>
+      <table class="gw-table">
+        <thead>
+          <tr><th>Option</th><th>Command</th><th>When to use</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Commit it</strong></td>
+            <td><code>git add . ; git commit -m "TM ... wip"</code></td>
+            <td>Keep the changes on the current branch.</td>
+          </tr>
+          <tr>
+            <td><strong>Stash it</strong></td>
+            <td><code>git stash push -m "wip on X"</code></td>
+            <td>Quick context switch, will resume soon.</td>
+          </tr>
+          <tr>
+            <td><strong>Discard it</strong></td>
+            <td><code>git restore &lt;file&gt;</code> or <code>git reset --hard HEAD</code> <span class="gw-pill danger">destructive</span></td>
+            <td>The changes were experimental.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>Then switch:</p>
+      <pre><code>git checkout feature/&lt;other-branch&gt;</code></pre>
+
+      <h4>Get a stash back later</h4>
+      <pre><code>git stash list                          # see all stashes
+git stash pop stash@{0}                 # pop the most recent</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong>Why can't you just switch with uncommitted changes?</strong> Git will <em>try</em> to carry uncommitted modifications over to the new branch. If the same file differs between branches, it refuses ("would be overwritten") to protect your work. You have to consciously decide: keep, set aside, or throw away.</p>
+          <p><strong>commit vs stash vs discard:</strong></p>
+          <ul>
+            <li><strong>commit</strong> is permanent and goes into branch history. Use when the work is a meaningful checkpoint.</li>
+            <li><strong>stash</strong> is temporary side storage that doesn't belong to any branch. Use when you'll come back to it in minutes/hours.</li>
+            <li><strong>discard</strong> throws the work away. Only when you're sure you don't need it — git can't recover this.</li>
+          </ul>
+          <p><strong>Warning:</strong> stashes can be forgotten. Run <code>git stash list</code> periodically to see your stash graveyard. If something is important, commit it instead.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 6. Merge back -->
+  <details class="gw-section" id="sec-6">
+    <summary>
+      <span class="gw-section-num">6</span>
+      <div class="gw-section-title">Merging your feature back to feature/ui-improvements
+        <span class="gw-section-sub">When the task is done and tested</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <h4>Step 1 — push your feature branch (creates a backup on GitHub)</h4>
+      <pre><code>git push -u origin feature/&lt;short-task-name&gt;</code></pre>
+
+      <h4>Step 2 — switch to ui-improvements and pull</h4>
+      <pre><code>git checkout feature/ui-improvements
+git pull origin feature/ui-improvements</code></pre>
+
+      <h4>Step 3 — merge your feature in</h4>
+      <pre><code>git merge feature/&lt;short-task-name&gt; --no-ff -m "Merge feature/&lt;short-task-name&gt; into feature/ui-improvements"</code></pre>
+
+      <h4>Step 4 — push ui-improvements</h4>
+      <pre><code>git push origin feature/ui-improvements</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong><code>git push -u origin feature/&lt;name&gt;</code></strong> — uploads your branch to GitHub. The <code>-u</code> (set upstream) tells your local branch which remote branch to track, so future <code>git push</code> and <code>git pull</code> commands work without arguments. This step also gives you a remote backup in case your laptop dies.</p>
+          <p><strong>Pull ui-improvements before merging</strong> — between the time you branched and now, others may have merged their features. Pulling ensures you're merging on top of the latest, not a stale snapshot.</p>
+          <p><strong>Why <code>--no-ff</code> (no fast-forward)?</strong> Keeps a visible merge commit in the history so you can always see exactly when each feature landed. Without it, small features disappear into the linear history and you can't tell which commits belonged to which task.</p>
+          <p><strong>Final <code>git push</code></strong> — uploads ui-improvements with your merge to GitHub. The test/prod servers can now pull this code.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 7. Deploy to test -->
+  <details class="gw-section" id="sec-7">
+    <summary>
+      <span class="gw-section-num">7</span>
+      <div class="gw-section-title">Deploy to test server <span class="gw-pill safe">safe</span>
+        <span class="gw-section-sub">Run anytime after merging to ui-improvements</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <pre><code>python Z:\app\deploy.py --test</code></pre>
+      <p><strong>URL:</strong> <code>https://10.200.155.15:8000</code></p>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong>What the script does:</strong></p>
+          <ol>
+            <li>SSHs to the test server (<code>10.200.155.15</code>).</li>
+            <li>Runs <code>git pull</code> on <code>feature/ui-improvements</code> on the server.</li>
+            <li>Installs any new requirements (<code>pip install -r requirements.txt</code>).</li>
+            <li>Runs database migrations (<code>manage.py migrate</code>).</li>
+            <li>Collects static files (<code>manage.py collectstatic</code>).</li>
+            <li>Restarts the Gunicorn server so the new code takes effect.</li>
+            <li>Warms the overview cache so the first user doesn't wait 30 seconds.</li>
+          </ol>
+          <p><strong>Why test before prod?</strong> Test uses the same database as prod (single shared DB), so data is real, but the app tier is isolated. You can verify your change works against live data without affecting users.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 8. Deploy to prod -->
+  <details class="gw-section" id="sec-8">
+    <summary>
+      <span class="gw-section-num">8</span>
+      <div class="gw-section-title">Deploy to production <span class="gw-pill danger">Theresa only</span>
+        <span class="gw-section-sub">Requires explicit per-deploy approval</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <pre><code>python Z:\app\deploy.py</code></pre>
+      <p>(Same script as test, just without the <code>--test</code> flag.)</p>
+      <p>The script prompts <em>Type 'yes' to continue</em> before doing anything destructive.</p>
+      <p><strong>URL:</strong> <code>https://www.olympusproperty.ai/</code></p>
+
+      <div class="gw-callout danger">
+        <strong>Rules for prod deploys</strong>
+        <ul style="margin: 4px 0 0 0">
+          <li>Only Theresa/Rohit/Morgan can request a prod deploy directly.</li>
+          <li>Anyone else must email Theresa first.</li>
+          <li>List ALL commits going to prod and get explicit "yes" for that specific deploy.</li>
+          <li>Past approval doesn't carry forward to the next deploy.</li>
+        </ul>
+      </div>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong>What the script does:</strong> Same steps as the test deploy (pull, migrate, collectstatic, restart Gunicorn), but against the prod server (<code>10.200.155.11</code>) — which is what end users actually hit.</p>
+          <p><strong>Why the strict approval rule?</strong> Test mistakes are invisible to users. Prod mistakes are visible immediately. Every deploy goes against ui-improvements which may contain other people's changes since the last prod deploy — even if your one change is safe, you're also shipping everything else that's accumulated. Listing the commits ahead of time avoids surprises.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 9. Cleanup -->
+  <details class="gw-section" id="sec-9">
+    <summary>
+      <span class="gw-section-num">9</span>
+      <div class="gw-section-title">Cleaning up after a feature ships
+        <span class="gw-section-sub">Delete the short-lived branch once it's merged + deployed</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <pre><code># Locally
+git branch -d feature/&lt;short-task-name&gt;
+
+# On GitHub
+git push origin --delete feature/&lt;short-task-name&gt;</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong><code>git branch -d</code></strong> (lowercase d) — deletes a local branch, but <em>only if</em> it's already merged. If the branch has unmerged commits, git refuses, which is the safe default.</p>
+          <p><strong><code>git branch -D</code></strong> (capital D) — force-delete even with unmerged commits. Only use this if you're certain the work is truly merged or you don't need it.</p>
+          <p><strong><code>git push origin --delete &lt;name&gt;</code></strong> — deletes the branch on GitHub. The commits don't go away (they're still on ui-improvements), but the branch pointer is gone.</p>
+          <p><strong>Why clean up?</strong> The branch list grows fast. After 50 merged features, scrolling through <code>git branch -r</code> is painful. Old branches also stay visible to deploy.py's fetch step, so cleaning keeps deploy output clean.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 10. Local testing -->
+  <details class="gw-section" id="sec-10">
+    <summary>
+      <span class="gw-section-num">10</span>
+      <div class="gw-section-title">Testing locally before pushing
+        <span class="gw-section-sub">runserver + how to kill stale processes</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <pre><code>python manage.py check          # static checks (URL config, models, etc.)
+python manage.py runserver      # http://localhost:8000</code></pre>
+
+      <h4>If localhost shows stale content after a pull</h4>
+      <pre><code>Get-Process python | Format-Table Id, Path, StartTime
+Stop-Process -Id &lt;stale-PIDs&gt; -Force
+python manage.py runserver</code></pre>
+      <p>Then hard-refresh the browser: <strong>Ctrl + Shift + R</strong>.</p>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong><code>manage.py check</code></strong> — runs Django's static checks: URL routing, model definitions, template syntax. Catches broken imports, missing views, and other "won't even start" problems before you waste time loading the page.</p>
+          <p><strong><code>manage.py runserver</code></strong> — starts Django's built-in dev server on <code>localhost:8000</code>. It auto-reloads when you change Python files, so most of the time you don't need to restart it.</p>
+          <p><strong>Why does localhost sometimes show stale content?</strong> Runserver's auto-reloader on Windows can miss file changes that happen during a git pull or merge (large bursts of file changes). You end up with old code in memory serving requests, while disk has the new version. Killing the process and starting fresh fixes it.</p>
+          <p><strong>Why hard-refresh?</strong> Browsers cache CSS/JS aggressively. Plain refresh (F5) might re-use the cached assets, so even if the server is serving the new HTML, your CSS could be the old version.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 11. Commit message format -->
+  <details class="gw-section" id="sec-11">
+    <summary>
+      <span class="gw-section-num">11</span>
+      <div class="gw-section-title">Commit message format
+        <span class="gw-section-sub">Initials + date + time + area + what changed</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <pre><code>TM MM.DD.YYYY HH:MMam/pm - &lt;area&gt;: &lt;what you changed&gt;</code></pre>
+      <p><strong>Example:</strong></p>
+      <pre><code>TM 05.22.2026 02:43pm - revenue-mgmt: trim nav to Ops + Monthly Rental Income + Investor KPIs</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong>Why this exact format?</strong></p>
+          <ul>
+            <li><strong>Initials</strong> — instant attribution. <code>git blame</code> shows author already, but having initials in the message means you can scan <code>git log --oneline</code> and tell who did what.</li>
+            <li><strong>Date + time</strong> — instant ordering when scanning logs. Helpful for tracing "when did this break?"</li>
+            <li><strong>Area</strong> — e.g. <code>revenue-mgmt</code>, <code>expenses</code>, <code>twilio-a2p</code>. Lets you grep <code>git log</code> by feature area.</li>
+            <li><strong>What changed</strong> — short summary, what behavior is now different.</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 12. Safety rules -->
+  <details class="gw-section" id="sec-12">
+    <summary>
+      <span class="gw-section-num">12</span>
+      <div class="gw-section-title">Safety rules <span class="gw-pill danger">important</span>
+        <span class="gw-section-sub">Never do these things</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+      <ul>
+        <li><strong>Never <code>git push --force</code></strong> to <code>feature/ui-improvements</code> or <code>main</code>.</li>
+        <li><strong>Never <code>git reset --hard</code></strong> unless you're certain you don't need the working-tree changes.</li>
+        <li><strong>Never deploy to production</strong> without Theresa's explicit "yes" for that specific deploy.</li>
+        <li><strong>Always pull <code>feature/ui-improvements</code></strong> before merging your feature into it.</li>
+        <li><strong>Never commit <code>.env</code></strong>, credentials files, or large binaries.</li>
+      </ul>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> What this does and why<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong>Force push</strong> rewrites shared history on the remote. If someone else has pulled the old commits, their copy now diverges from yours and merging back becomes a tangle. On <code>main</code> or <code>ui-improvements</code>, this can silently destroy other people's commits.</p>
+          <p><strong><code>git reset --hard</code></strong> throws away everything in your working tree that's not committed. There's no undo unless you remember the exact commit hash you were on (use <code>git reflog</code> as a last resort).</p>
+          <p><strong>Why prod deploys need per-deploy approval</strong> — see section 8. Every prod deploy ships all accumulated commits on ui-improvements, not just yours. Surprises are bad.</p>
+          <p><strong>Why pull before merging</strong> — see section 6. Avoids merging on top of a stale snapshot.</p>
+          <p><strong>Why <code>.env</code> and credentials are dangerous to commit</strong> — once it's in git history, it's effectively published forever, even if you delete it in a later commit. Rotating leaked credentials is annoying and embarrassing.</p>
+        </div>
+      </details>
+    </div>
+  </details>
+
+  <!-- 13. Deep dive -->
+  <details class="gw-section" id="sec-13">
+    <summary>
+      <span class="gw-section-num">13</span>
+      <div class="gw-section-title">Deep dive — git add, commit, stash
+        <span class="gw-section-sub">When to add file-by-file vs all at once</span>
+      </div>
+      <span class="gw-caret">›</span>
+    </summary>
+    <div class="gw-section-body">
+
+      <h3>git status — why first</h3>
+      <p>Shows the current state of your working tree: which files are modified, which are staged, which are untracked.</p>
+      <ul>
+        <li><strong>Red files</strong> = modified but not staged</li>
+        <li><strong>Green files</strong> = staged (ready to commit)</li>
+        <li><strong>Untracked</strong> = files git has never seen — need a <code>git add</code> to track them</li>
+      </ul>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> Why always run this first<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p>It's a "before you act, look" step. Skipping it is how people accidentally commit <code>.env</code> files, leftover debug prints, or someone else's in-progress work. 5 seconds of reading saves an hour of cleanup.</p>
+        </div>
+      </details>
+
+      <h3>git add — file-by-file vs all-at-once</h3>
+      <p><code>git add</code> moves files from "modified" → "staged" (ready to commit). Nothing is committed yet — staging is just an intermediate buffer.</p>
+
+      <h4>Option A: One file at a time (safer)</h4>
+      <pre><code>git add templates/base.html
+git add dashboard/urls.py
+git add dashboard/views.py</code></pre>
+
+      <h4>Option B: All files at once (faster)</h4>
+      <pre><code>git add .                     # adds everything in the current directory
+git add -A                    # adds everything in the entire repo, including deletions
+git commit -am "..."          # shortcut: adds + commits all tracked modified files</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> Why pick one over the other<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p><strong>One file at a time:</strong></p>
+          <ul>
+            <li>You explicitly choose what's in the commit. No accidents.</li>
+            <li>Useful when your working tree has unrelated changes — someone else's WIP, an experiment, files you tweaked for local debugging.</li>
+            <li>Forces you to look at each path and ask "do I actually want this in the commit?"</li>
+          </ul>
+          <p><strong>All at once:</strong></p>
+          <ul>
+            <li>Your working tree is clean and all changes are related to one task.</li>
+            <li>You truly want everything that's modified in one commit.</li>
+          </ul>
+          <div class="gw-callout warn">
+            <strong>When NOT to use <code>git add .</code></strong>
+            <ul style="margin: 6px 0 0 0">
+              <li>You have leftover debug code (<code>print()</code> calls, hardcoded test data).</li>
+              <li>You have a <code>.env</code>, credentials file, or large binary accidentally untracked.</li>
+              <li>Another teammate left WIP in your working tree.</li>
+              <li>You modified a file for local testing only (e.g. <code>DEBUG=True</code>).</li>
+            </ul>
+          </div>
+          <p><strong>Default rule:</strong> if you're not 100% sure what's in your working tree, run <code>git status</code> and add files one or two at a time. The 30 seconds you "save" with <code>git add .</code> can cost an hour cleaning up a bad commit.</p>
+        </div>
+      </details>
+
+      <h3>git commit — why commit at all</h3>
+      <p>A commit is a permanent snapshot of your staged changes plus a message.</p>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> Why commit instead of staying modified<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <p>Commits are restore points. If you commit, you can always go back. If you don't commit and lose your working tree (accidental <code>git reset --hard</code>, IDE crash, branch switch with dirty state), the work is gone.</p>
+          <p><strong>Rule of thumb:</strong> commit early, commit often. A messy series of small commits is fine — better than one giant commit you've been holding all day.</p>
+        </div>
+      </details>
+
+      <h3>git stash — temporary side storage</h3>
+      <p>Use stash when you need to switch branches or pull but your work isn't ready to commit.</p>
+      <pre><code>git stash push -m "wip on &lt;task&gt;"
+# later:
+git stash list                   # see all stashes
+git stash pop stash@{0}          # bring the top one back</code></pre>
+
+      <details class="gw-why">
+        <summary><span class="gw-why-icon">?</span> Stash vs commit — which to pick<span class="gw-why-caret">›</span></summary>
+        <div class="gw-why-body">
+          <table class="gw-table">
+            <thead>
+              <tr><th>Use stash if</th><th>Use commit if</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>You'll come back to it in minutes/hours.</td>
+                <td>You're done for the day or done with the task.</td>
+              </tr>
+              <tr>
+                <td>The change is half-broken and you don't want it in branch history.</td>
+                <td>The change is complete enough to be a checkpoint.</td>
+              </tr>
+              <tr>
+                <td>Quick context switch between branches.</td>
+                <td>You want a permanent restore point.</td>
+              </tr>
+            </tbody>
+          </table>
+          <p><strong>Warning:</strong> stashes can be lost if you forget about them. Run <code>git stash list</code> periodically — most people have a graveyard of forgotten stashes. If something is important, commit it.</p>
+        </div>
+      </details>
+
+    </div>
+  </details>
+
+</div>
+
+</body>
+</html>
