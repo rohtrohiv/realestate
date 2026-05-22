@@ -13,6 +13,7 @@ load_dotenv(BASE_DIR / ".env", interpolate=False, override=True)
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+ACCOUNTING_AGENT_ENABLED = os.environ.get("ACCOUNTING_AGENT_ENABLED", "0") == "1"
 AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID", "")
 AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")
 AZURE_CLIENT_SECRET = os.getenv("AZURE_CLIENT_SECRET", "")
@@ -76,6 +77,7 @@ INSTALLED_APPS = [
     'dashboard',
     'workflow',
     'mypipeline',
+    'accounting',
     'django_extensions',
 ]
 
