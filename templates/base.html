@@ -607,18 +607,13 @@
               {% endif %}
 
               <!-- 3b. Revenue Management -->
-              {% if nav_full_access or '/revenue-management/' in nav_allowed_prefixes %}
+              {% if nav_full_access or '/revenue-management/ops/' in nav_allowed_prefixes or '/revenue-management/rental-income/' in nav_allowed_prefixes or '/revenue-management/investor-kpis/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-revenue-mgmt">
                 <span class="topbar-link">Revenue Management <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
                   <div class="nav-dropdown-content-inner">
-                    {% if nav_full_access or '/revenue-management/' in nav_allowed_prefixes %}<a href="/revenue-management/">Overview</a>{% endif %}
-                    {% if nav_full_access or '/revenue-management/mmr/' in nav_allowed_prefixes %}<a href="/revenue-management/mmr/">Monday Management Report</a>{% endif %}
                     {% if nav_full_access or '/revenue-management/ops/' in nav_allowed_prefixes %}<a href="/revenue-management/ops/">Ops</a>{% endif %}
                     {% if nav_full_access or '/revenue-management/rental-income/' in nav_allowed_prefixes %}<a href="/revenue-management/rental-income/">Monthly Rental Income</a>{% endif %}
-                    {% if nav_full_access or '/revenue-management/private-rental-income/' in nav_allowed_prefixes %}<a href="/revenue-management/private-rental-income/">Private Rental Income</a>{% endif %}
-                    {% if nav_full_access or '/revenue-management/mmr-boxscore/' in nav_allowed_prefixes %}<a href="/revenue-management/mmr-boxscore/">MMR Boxscore</a>{% endif %}
-                    {% if nav_full_access or '/revenue-management/moveout-reasons/' in nav_allowed_prefixes %}<a href="/revenue-management/moveout-reasons/">Move-Out Reasons</a>{% endif %}
                     {% if nav_full_access or '/revenue-management/investor-kpis/' in nav_allowed_prefixes %}<a href="/revenue-management/investor-kpis/">Investor KPIs (Rolling 13)</a>{% endif %}
                   </div>
                 </div>

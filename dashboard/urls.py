@@ -250,14 +250,9 @@ urlpatterns = [
     path('sms-opt-in/', views.sms_opt_in_page, name='sms_opt_in_page'),
     path('privacy-policy/', views.privacy_policy_page, name='privacy_policy_page'),
     # Revenue Management
-    path('revenue-management/', views.revenue_management_page, name='revenue_management_page'),
-    path('revenue-management/mmr/', views.mmr_page, name='mmr_page'),
     path('revenue-management/ops/', views.ops_page, name='ops_page'),
     path('revenue-management/rental-income/', views.rental_income_page, name='rental_income_page'),
     path('revenue-management/rental-income/concession-gl/', views.concession_gl_drillthrough, name='concession_gl_drillthrough'),
-    path('revenue-management/private-rental-income/', views.private_rental_income_page, name='private_rental_income_page'),
-    path('revenue-management/mmr-boxscore/', views.mmr_boxscore_page, name='mmr_boxscore_page'),
-    path('revenue-management/moveout-reasons/', views.moveout_reasons_page, name='moveout_reasons_page'),
     path('revenue-management/investor-kpis/', views.investor_kpis_page, name='investor_kpis_page'),
     path('revenue-management/investor-kpis/export/', views.investor_kpis_export, name='investor_kpis_export'),
 ]
