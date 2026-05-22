@@ -185,7 +185,7 @@ class Command(BaseCommand):
             '$top': 100,
             # Need full body (HTML) to parse the Weekly Site Visit Plan table.
             # bodyPreview is truncated to ~255 chars and useless for table extraction.
-            '$select': 'id,subject,start,end,isAllDay,body,isOrganizer,organizer',
+            '$select': 'id,subject,start,end,isAllDay,body',
             '$orderby': 'start/dateTime',
         }
         headers = {'Authorization': f'Bearer {token}', 'Prefer': 'outlook.timezone="UTC"'}
@@ -237,19 +237,6 @@ class Command(BaseCommand):
         if not subject:
             return 'skipped', []
         if not is_weekly_plan_subject(subject):
-            return 'skipped', []
-
-        # Only ingest events the mailbox owner organized. Skip events where the
-        # owner is just an invitee — otherwise an event Tyler invites Mac to
-        # gets double-attributed (once to Tyler, once to Mac) when the sync
-        # processes Mac's calendar. Prefer the boolean Graph computes for us;
-        # fall back to organizer.emailAddress comparison if the field is absent.
-        is_organizer = ev.get('isOrganizer')
-        if is_organizer is None:
-            org_addr = (((ev.get('organizer') or {}).get('emailAddress') or {})
-                        .get('address') or '').strip().lower()
-            is_organizer = bool(org_addr) and org_addr == mailbox_email.lower()
-        if not is_organizer:
             return 'skipped', []
 
         event_id = ev['id']

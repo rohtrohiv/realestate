@@ -249,9 +249,12 @@ urlpatterns = [
     path('terms/', views.terms_page, name='terms_page'),
     path('sms-opt-in/', views.sms_opt_in_page, name='sms_opt_in_page'),
     path('privacy-policy/', views.privacy_policy_page, name='privacy_policy_page'),
+    # Internal docs (developer-only)
+    path('git-workflow/', views.git_workflow_page, name='git_workflow_page'),
     # Revenue Management
     path('revenue-management/ops/', views.ops_page, name='ops_page'),
     path('revenue-management/rental-income/', views.rental_income_page, name='rental_income_page'),
+    path('revenue-management/rental-income/concession-gl/', views.concession_gl_drillthrough, name='concession_gl_drillthrough'),
     path('revenue-management/investor-kpis/', views.investor_kpis_page, name='investor_kpis_page'),
     path('revenue-management/investor-kpis/export/', views.investor_kpis_export, name='investor_kpis_export'),
 ]
