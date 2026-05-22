@@ -140,6 +140,97 @@ PRIORITY_LEVELS = ['must_discuss', 'if_time_allows', 'fyi_only']
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
+def _olly_context_cache_get(email: str):
+    from django.core.cache import cache
+    return cache.get(f'df_olly_ctx:{email.lower()}')
+
+
+def _olly_context_cache_set(email: str, value: dict):
+    from django.core.cache import cache
+    cache.set(f'df_olly_ctx:{email.lower()}', value, 60)
+
+
+def build_olly_context(submission, topic_key: str, field_key: str = '') -> dict:
+    """Gather lightweight context for the Olly draft endpoint.
+
+    Returns ``{recent_calendar, open_research_items, warnings}``. Hard 5-second
+    budget across all sources; on any per-source failure we attach a warning
+    and continue. Cached per (attendee_email) for 60 seconds.
+    """
+    import os
+    import json as _json
+    import time as _time
+
+    cached = _olly_context_cache_get(submission.attendee_email)
+    if cached is not None:
+        return cached
+
+    deadline = _time.monotonic() + 5.0
+    warnings = []
+    context = {
+        'attendee_email': submission.attendee_email,
+        'attendee_name': submission.attendee_name,
+        'topic_key': topic_key,
+        'field_key': field_key,
+        'recent_calendar': [],
+        'open_research_items': [],
+        'warnings': warnings,
+    }
+
+    # Recent calendar events (next 7 days)
+    if _time.monotonic() < deadline:
+        try:
+            events = graph_api.list_user_events(submission.attendee_email, days=7) or []
+            context['recent_calendar'] = [
+                {
+                    'subject': e.get('subject', '')[:120],
+                    'start': (e.get('start') or {}).get('dateTime', ''),
+                }
+                for e in events[:15]
+            ]
+        except Exception as e:
+            warnings.append(f'calendar: {e}')
+
+    # Open research items (Z:\app\Research\*\item.json — bounded)
+    if _time.monotonic() < deadline:
+        try:
+            research_root = r'Z:\app\Research'
+            if os.path.isdir(research_root):
+                seen = 0
+                for entry in os.listdir(research_root):
+                    if seen >= 200:
+                        warnings.append('research scan capped at 200')
+                        break
+                    if _time.monotonic() >= deadline:
+                        warnings.append('context truncated (deadline)')
+                        break
+                    ipath = os.path.join(research_root, entry, 'item.json')
+                    if not os.path.isfile(ipath):
+                        continue
+                    seen += 1
+                    try:
+                        with open(ipath, 'r', encoding='utf-8') as fh:
+                            item = _json.load(fh)
+                    except Exception:
+                        continue
+                    if item.get('status') in ('done', 'on_hold'):
+                        continue
+                    title = item.get('title') or item.get('slug') or entry
+                    if submission.attendee_email.lower() in _json.dumps(item).lower():
+                        context['open_research_items'].append({
+                            'slug': item.get('slug', entry),
+                            'title': str(title)[:120],
+                            'status': item.get('status', ''),
+                        })
+                    if len(context['open_research_items']) >= 10:
+                        break
+        except Exception as e:
+            warnings.append(f'research: {e}')
+
+    _olly_context_cache_set(submission.attendee_email, context)
+    return context
+
+
 def _next_business_day(d: date) -> date:
     """Return the next weekday after *d*. Friday -> Monday, weekend -> Monday."""
     nxt = d + timedelta(days=1)
