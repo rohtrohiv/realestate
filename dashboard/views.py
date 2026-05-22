@@ -29967,10 +29967,11 @@ def renewal_tracking_drillthrough(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -30855,10 +30856,11 @@ def renewal_tracking_drillthrough(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -31139,10 +31141,11 @@ def renewal_tracking_property_breakdown(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -31291,10 +31294,11 @@ def renewal_tracking_unit_breakdown(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
