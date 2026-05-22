@@ -1491,14 +1491,24 @@ function openExpPropertyModal(){
   } else {
     document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">Loading property data...</div>';
     var qs = window.location.search;
-    fetch('/drillthrough/renewal-tracking/property-breakdown/' + qs, {headers:{'Accept':'application/json'}})
-      .then(function(r){ return r.json(); })
+    fetch('/drillthrough/renewal-tracking/property-breakdown/' + qs, {headers:{'Accept':'application/json'}, credentials:'same-origin'})
+      .then(function(r){
+        if(!r.ok){
+          if(r.status === 401 || r.status === 403){
+            throw new Error('Your session has expired — please refresh the page and sign in again.');
+          }
+          throw new Error('Server returned ' + r.status + ' ' + r.statusText);
+        }
+        return r.json();
+      })
       .then(function(data){
         _expPropData = data.months || [];
         renderExpProps(_expPropData);
       })
-      .catch(function(){
-        document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#DC2626;">Failed to load data.</div>';
+      .catch(function(err){
+        console.error('Expirations modal load failed:', err);
+        var msg = (err && err.message) ? err.message : 'Failed to load data.';
+        document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#DC2626;">' + msg + '</div>';
       });
   }
 }

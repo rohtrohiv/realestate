@@ -267,11 +267,11 @@ class Command(BaseCommand):
             if not label:
                 # Could be a date row starting with comma: ,01/31/2025,...
                 raw = line.strip()
-                if re.match(r'^,\d{2}/\d{2}/\d{4}', raw):
+                if re.match(r'^,\d{1,2}/\d{1,2}/\d{4}', raw):
                     month_columns = []
                     for cell in cells[1:]:
                         cell = cell.strip()
-                        m2 = re.match(r'(\d{2})/\d{2}/(\d{4})', cell)
+                        m2 = re.match(r'(\d{1,2})/\d{1,2}/(\d{4})', cell)
                         if m2:
                             month_columns.append((int(m2.group(1)), int(m2.group(2))))
                     if month_columns:
