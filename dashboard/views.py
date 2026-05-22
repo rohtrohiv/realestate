@@ -44026,7 +44026,7 @@ import json
 import csv
 import io
 from django.contrib.auth.decorators import login_required
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_GET, require_POST
 from django.http import JsonResponse, HttpResponse, FileResponse
 from django.utils import timezone
 from django.db import transaction
@@ -44588,6 +44588,125 @@ def attachment_delete_api(request, att_pk):
         expense=att.expense, actor=request.user, action='attachment_removed', note=fname,
     )
     return JsonResponse({'status': 'deleted'})
+
+
+# ---------------------------------------------------------------------------
+# Unassigned Receipts inbox
+# ---------------------------------------------------------------------------
+
+def _serialize_unassigned(r):
+    return {
+        'pk': r.pk,
+        'filename': r.original_filename,
+        'file_url': r.file.url if r.file else '',
+        'content_type': r.content_type,
+        'source': r.source,
+        'vendor': r.vendor,
+        'amount': float(r.amount or 0),
+        'expense_date': r.expense_date.isoformat() if r.expense_date else '',
+        'description': r.description,
+        'category': r.category,
+        'received_at': r.received_at.isoformat(),
+    }
+
+
+@login_required
+@require_GET
+def unassigned_receipt_list_api(request):
+    """List the current user's unassigned receipts (most recent first)."""
+    from .models import UnassignedReceipt
+    items = UnassignedReceipt.objects.filter(user=request.user).order_by('-received_at')
+    return JsonResponse({'receipts': [_serialize_unassigned(r) for r in items]})
+
+
+@login_required
+@require_POST
+def unassigned_receipt_claim_api(request, pk):
+    """Move an unassigned receipt onto an Expense as an ExpenseAttachment.
+
+    Authorization (mirrors expense_upload_api):
+      1. The UnassignedReceipt must belong to request.user.
+      2. The target Expense must be one request.user can edit:
+         - manager/finance_admin: any expense in their scope
+         - everyone else: only their own drafts
+      3. The expense must be in an editable status (draft or rejected).
+    """
+    from .models import UnassignedReceipt, Expense, ExpenseAttachment, ExpenseAuditLog
+
+    # 1. Load + ownership check on the receipt.
+    try:
+        ur = UnassignedReceipt.objects.get(pk=pk, user=request.user)
+    except UnassignedReceipt.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+
+    # 2. Parse target expense.
+    try:
+        body = json.loads(request.body.decode('utf-8') or '{}')
+    except ValueError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    expense_pk = body.get('expense_pk')
+    if not isinstance(expense_pk, int):
+        return JsonResponse({'error': 'expense_pk required'}, status=400)
+
+    # 3. Ownership check on the target expense (mirrors expense_upload_api).
+    role = _expense_role_name(request.user)
+    try:
+        if role in ('manager', 'finance_admin'):
+            exp = _scoped_expense_qs(request.user).get(pk=expense_pk)
+        else:
+            exp = Expense.objects.get(pk=expense_pk, submitted_by=request.user)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Expense not found or forbidden'}, status=404)
+
+    # 4. Status gate (same rule as attachment_delete_api).
+    if exp.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': 'Cannot attach to submitted expense'}, status=400)
+
+    # 5. Copy the bytes from unassigned_receipts/YYYY/MM/ to
+    #    expense_receipts/YYYY/MM/ (matching ExpenseAttachment.file.upload_to).
+    #    We COPY rather than rename so ExpenseAttachment paths always live
+    #    under the expected prefix — any downstream code that filters by path
+    #    prefix continues to work.
+    from django.core.files.storage import default_storage
+    from django.core.files.base import ContentFile
+    with default_storage.open(ur.file.name, 'rb') as src:
+        bytes_data = src.read()
+    att = ExpenseAttachment.objects.create(
+        expense=exp,
+        file=ContentFile(bytes_data, name=ur.original_filename),
+        original_filename=ur.original_filename,
+        file_size=ur.file_size,
+        content_type=ur.content_type,
+        uploaded_by=request.user,
+    )
+    # Now safe to remove the original under unassigned_receipts/.
+    ur_file_name = ur.file.name
+    ur_pk = ur.pk
+    ur.delete()
+    default_storage.delete(ur_file_name)
+
+    ExpenseAuditLog.objects.create(
+        expense=exp,
+        actor=request.user,
+        action='attachment_added_from_inbox',
+        note=f'unassigned_receipt#{ur_pk} → {att.original_filename}',
+    )
+    return JsonResponse({'attachment_pk': att.pk, 'expense_pk': exp.pk})
+
+
+@login_required
+@require_http_methods(['DELETE'])
+def unassigned_receipt_delete_api(request, pk):
+    """Delete an unassigned receipt the user no longer wants."""
+    from .models import UnassignedReceipt
+    try:
+        ur = UnassignedReceipt.objects.get(pk=pk, user=request.user)
+    except UnassignedReceipt.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if ur.file:
+        ur.file.delete(save=False)
+    ur.delete()
+    return JsonResponse({'ok': True})
 
 
 # ---------------------------------------------------------------------------

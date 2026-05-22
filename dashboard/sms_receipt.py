@@ -3,7 +3,8 @@
 When an employee texts a photo of a receipt to the Twilio number:
 1. Twilio sends the MMS to this webhook
 2. We match the sender's phone to an employee via Azure AD
-3. Create a draft expense with the receipt attached
+3. Drop the receipt into the user's Unassigned Receipts inbox (NOT a draft
+   expense). The user later claims it onto a new Spend Smart line item.
 4. Reply with confirmation or error
 
 Setup:
@@ -230,7 +231,7 @@ def _read_receipt_with_vision(image_data: bytes, content_type: str) -> dict:
 @require_POST
 def sms_receipt_webhook(request):
     """Handle incoming SMS/MMS from Twilio."""
-    from dashboard.models import Expense, ExpenseAttachment, ExpenseAuditLog
+    from dashboard.models import UnassignedReceipt
 
     sender = request.POST.get('From', '')
     body = request.POST.get('Body', '').strip()
@@ -258,7 +259,8 @@ def sms_receipt_webhook(request):
         _register_phone_verified(sender, reg_user, reg_user.get_full_name())
         return _twiml_reply(
             f"You're all set, {reg_user.get_full_name() or email}! "
-            f"From now on, just text a photo of your receipt and I'll create an expense draft for you."
+            f"From now on, text a photo of any receipt and I'll drop it into your "
+            f"Unassigned Receipts inbox at https://olympusproperty.ai/expenses/"
         )
 
     # Validate the request is from Twilio (optional but recommended)
@@ -332,40 +334,32 @@ def sms_receipt_webhook(request):
             else:
                 final_desc = f'Receipt submitted via text ({date.today().strftime("%m/%d/%Y")})'
 
-            # Create draft expense with OCR data
-            from dashboard.views import _next_expense_number
-            exp = Expense.objects.create(
-                expense_number=_next_expense_number(),
-                submitted_by=user,
-                category=ocr_category,
-                expense_type='standard',
-                vendor=ocr.get('vendor', '')[:255],
-                description=final_desc,
-                amount=ocr.get('amount', 0) or 0,
-                expense_date=ocr_date,
-                status='draft',
-            )
+            # Coerce OCR amount to Decimal for the model field (the OCR helper
+            # may return a float, str, or 0).
+            from decimal import Decimal, InvalidOperation
+            try:
+                amt = Decimal(str(ocr.get('amount', 0) or 0))
+            except (InvalidOperation, ValueError):
+                amt = Decimal('0')
 
-            # Attach the receipt
-            att = ExpenseAttachment.objects.create(
-                expense=exp,
+            # Drop the receipt into the user's Unassigned Receipts inbox —
+            # they'll claim it onto a new line item in Spend Smart.
+            ur = UnassignedReceipt.objects.create(
+                user=user,
                 file=ContentFile(data, name=filename),
                 original_filename=filename,
                 file_size=len(data),
                 content_type=content_type,
-                uploaded_by=user,
-            )
-
-            # Audit log
-            ExpenseAuditLog.objects.create(
-                expense=exp,
-                action='created_via_sms',
-                actor=user,
-                note=f'Receipt texted from {sender}',
+                source='sms',
+                vendor=(ocr.get('vendor') or '')[:255],
+                amount=amt,
+                expense_date=ocr_date,
+                description=final_desc,
+                category=ocr_category,
             )
 
             created.append({
-                'number': exp.expense_number,
+                'pk': ur.pk,
                 'vendor': ocr.get('vendor', ''),
                 'amount': ocr.get('amount', 0),
                 'date': ocr_date.strftime('%m/%d/%Y'),
@@ -381,21 +375,18 @@ def sms_receipt_webhook(request):
             reply = (
                 f"Got it, {display_name or user.get_full_name()}! "
                 f"I read your receipt: {exp_info['vendor']} — ${exp_info['amount']:.2f} on {exp_info['date']}. "
-                f"Created draft {exp_info['number']}. "
-                f"Review at olympusproperty.ai/expenses/"
+                f"It's in your Unassigned Receipts inbox at https://olympusproperty.ai/expenses/"
             )
         elif exp_info.get('vendor'):
             reply = (
                 f"Got it, {display_name or user.get_full_name()}! "
                 f"I see a receipt from {exp_info['vendor']} but couldn't read the amount. "
-                f"Created draft {exp_info['number']}. "
-                f"Please add the amount at olympusproperty.ai/expenses/"
+                f"It's in your Unassigned Receipts inbox at https://olympusproperty.ai/expenses/"
             )
         else:
             reply = (
                 f"Got it, {display_name or user.get_full_name()}! "
-                f"Receipt saved as draft {exp_info['number']}. "
-                f"I couldn't read the details — please fill them in at olympusproperty.ai/expenses/"
+                f"Your receipt is in your Unassigned Receipts inbox at https://olympusproperty.ai/expenses/"
             )
         return _twiml_reply(reply)
     else:

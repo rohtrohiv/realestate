@@ -1649,6 +1649,39 @@ class ExpenseAttachment(models.Model):
         return f"{self.original_filename} → {self.expense.expense_number}"
 
 
+class UnassignedReceipt(models.Model):
+    """Receipt captured (typically via SMS) that isn't yet attached to an Expense.
+
+    Lives in the user's "Unassigned Receipts" inbox until they claim it for a
+    new line item on a Spend Smart expense report. On claim, an
+    ExpenseAttachment is created pointing at a copy of these bytes under
+    expense_receipts/ and this row is deleted.
+    """
+    user = models.ForeignKey(
+        'auth.User', on_delete=models.CASCADE, related_name='unassigned_receipts'
+    )
+    file = models.FileField(upload_to='unassigned_receipts/%Y/%m/')
+    original_filename = models.CharField(max_length=255)
+    file_size = models.IntegerField(default=0)
+    content_type = models.CharField(max_length=100, blank=True, default='')
+    # 'sms' | 'manual_upload' | 'email'
+    source = models.CharField(max_length=20, default='sms')
+    # OCR-extracted metadata so the picker can show meaningful rows
+    vendor = models.CharField(max_length=255, blank=True, default='')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    expense_date = models.DateField(null=True, blank=True)
+    description = models.CharField(max_length=500, blank=True, default='')
+    category = models.CharField(max_length=30, blank=True, default='other')
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."unassigned_receipt"'
+        ordering = ['-received_at']
+
+    def __str__(self):
+        return f"UnassignedReceipt#{self.pk} ({self.original_filename}) → {self.user.email}"
+
+
 class ExpenseComment(models.Model):
     """Threaded comment on an expense or report."""
     expense = models.ForeignKey(

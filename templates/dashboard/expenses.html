@@ -1480,6 +1480,16 @@ const App=()=>{
   const[role,setRole]=useState(serverRole);
   const isActualAdmin=serverRole==='admin';
   const[view,setView]=useState(serverRole==='admin'?'submit':'my-expenses');
+  // Prestage: receipt picked from My Expenses "Use in new line item" or from the
+  // Spend Smart drop-zone "Browse my unassigned receipts" picker. The Spend
+  // Smart report-builder consumes this once and clears it. See README §4b.
+  const[prestageReceipt,setPrestageReceipt]=useState(null);
+  // Pre-staged receipts queued from the drop-zone picker — an array so users
+  // can multi-select. Each entry is a full unassigned-receipt object.
+  const[prestageBatch,setPrestageBatch]=useState([]);
+  // Latest list of unassigned receipts (loaded by MyExpView mount + picker
+  // refresh). Kept at App level so both views see the same count.
+  const[unassignedReceipts,setUnassignedReceipts]=useState([]);
   const[navDropdownOpen,setNavDropdownOpen]=useState(false);
   const navDropRef=useRef();
   useEffect(()=>{
@@ -1572,6 +1582,16 @@ const App=()=>{
     setReports((rd.reports||[]).map(adaptRpt));setRptHasMore(!!rd.has_more);setRptPage(1);
   };
 
+  // Refresh the unassigned-receipts inbox (banner count + grid + picker).
+  const reloadUnassigned=async()=>{
+    try{
+      const r=await fetch('/api/unassigned-receipts/');
+      const d=await r.json();
+      setUnassignedReceipts(Array.isArray(d.receipts)?d.receipts:[]);
+    }catch(err){console.error('Unassigned load error:',err);}
+  };
+  useEffect(()=>{reloadUnassigned();},[]);
+
   const loadReportDraft=()=>{const d=loadDraft('report');if(!d)return;const{rTitle:t,rPurpose:p,rItems:i}=d.data;setRTitle(t);setRPurpose(p);setRItems(i);setRDraftInfo(null);showToast('Draft restored')};
 
   const pendingExps=expenses.filter(e=>e.status==='pending');
@@ -1613,7 +1633,26 @@ const App=()=>{
       return;
     }
     try{
-      // Create expenses sequentially to avoid duplicate number race condition
+      // Create expenses sequentially to avoid duplicate number race condition.
+      // For items with a prestaged Unassigned Receipt, claim the receipt onto
+      // the freshly-created (still draft) Expense via the claim API. The
+      // status gate requires draft|rejected — see README §4b "Critical: claim
+      // must happen while Expense is still in draft status." The 404 path
+      // (receipt already used in another tab) is non-blocking; other errors
+      // surface as a toast but we continue so the line item survives.
+      const claimReceipt=async(receiptPk,expensePk)=>{
+        try{
+          const cr=await apiPost(`/api/unassigned-receipts/${receiptPk}/claim/`,{expense_pk:expensePk});
+          if(cr.status===404){
+            showToast('A pre-staged receipt was already used; line item kept without attachment','warn');
+            return;
+          }
+          if(!cr.ok){
+            const cd=await cr.json().catch(()=>({}));
+            showToast('Could not attach pre-staged receipt: '+(cd.error||cr.status),'error');
+          }
+        }catch(e){console.error('Claim error',e);showToast('Receipt claim failed (network)','error');}
+      };
       const expIds=[];
       for(const item of rItems){
         // Build base payload with type-specific fields
@@ -1633,6 +1672,7 @@ const App=()=>{
             const res=await apiPost('/api/expenses/',{...basePayload,amount:parseFloat(alloc.amount),property_name:aP,property_number:aN});
             const d=await res.json();
             if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
+            if(item._prestaged_receipt_pk)await claimReceipt(item._prestaged_receipt_pk,d.expense.id);
             expIds.push(d.expense.id);
           }
         }else{
@@ -1640,9 +1680,14 @@ const App=()=>{
           const res=await apiPost('/api/expenses/',{...basePayload,amount:parseFloat(item.amount),property_name:pName,property_number:pNum});
           const d=await res.json();
           if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
+          if(item._prestaged_receipt_pk)await claimReceipt(item._prestaged_receipt_pk,d.expense.id);
           expIds.push(d.expense.id);
         }
       }
+      // Refresh the unassigned-receipts inbox now that we've consumed any
+      // pre-staged receipts (or surfaced 404s that already had been consumed
+      // elsewhere).
+      if(typeof reloadUnassigned==='function')reloadUnassigned();
       // Create report and attach expenses
       const rr=await apiPost('/api/expense-reports/',{title:rTitle.trim(),purpose:rPurpose.trim(),expense_ids:expIds});
       const rd=await rr.json();
@@ -1802,8 +1847,8 @@ const App=()=>{
             </div>
           </div>
         )}
-        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy}/>}
-        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned}/>}
+        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onUseReceipt={(r)=>{setPrestageReceipt(r);setView('submit');}}/>}
         {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} allExpenses={expenses} allReports={reports} role={role}/>}
         {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
@@ -1851,18 +1896,110 @@ const App=()=>{
   );
 };
 
+// -- Unassigned receipts picker modal (used inside Spend Smart drop-zone) --
+const UnassignedReceiptPicker=({receipts,onClose,onAdd})=>{
+  const[picked,setPicked]=useState(new Set());
+  const toggle=(pk)=>setPicked(p=>{const n=new Set(p);n.has(pk)?n.delete(pk):n.add(pk);return n;});
+  const isImage=(r)=>(r.content_type||'').startsWith('image/');
+  const selected=receipts.filter(r=>picked.has(r.pk));
+  return(
+    <div className="paid-modal-overlay" onClick={onClose}>
+      <div className="paid-modal" onClick={e=>e.stopPropagation()} style={{maxWidth:760,width:'95%',maxHeight:'85vh',display:'flex',flexDirection:'column'}}>
+        <div className="paid-modal-title">Browse my unassigned receipts</div>
+        {receipts.length===0?
+          <div style={{padding:'30px 10px',textAlign:'center',color:'#7A7A8E',fontSize:13.5}}>
+            No receipts in your inbox. Text photos to 817-546-5043 to add them.
+          </div>:
+          <div style={{overflowY:'auto',flex:1,padding:'4px 2px'}}>
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(190px,1fr))',gap:10}}>
+              {receipts.map(r=>{
+                const sel=picked.has(r.pk);
+                return(
+                  <div key={r.pk} onClick={()=>toggle(r.pk)} style={{border:'2px solid '+(sel?'#2D7A8A':'#E5E3DA'),borderRadius:8,overflow:'hidden',cursor:'pointer',background:'#fff',position:'relative'}}>
+                    {sel&&<div style={{position:'absolute',top:6,right:6,background:'#2D7A8A',color:'#fff',width:22,height:22,borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',fontSize:13,zIndex:2}}>&#10003;</div>}
+                    <div style={{background:'#F4F3EF',height:110,display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
+                      {isImage(r)?<img src={r.file_url} alt={r.filename} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>:
+                        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#9A9AAE" strokeWidth="1.5" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>}
+                    </div>
+                    <div style={{padding:'8px 10px',fontSize:12.5}}>
+                      <div style={{fontWeight:600,color:'#1A1A2E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.vendor||r.filename||'Receipt'}</div>
+                      <div style={{fontSize:11,color:'#7A7A8E',marginTop:2}}>{r.amount?'$'+Number(r.amount).toFixed(2):'No amount'}{r.expense_date?' · '+r.expense_date:''}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        }
+        <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:14,paddingTop:12,borderTop:'1px solid #F0EEE6'}}>
+          <span style={{flex:1,alignSelf:'center',fontSize:12.5,color:'#7A7A8E'}}>{picked.size?picked.size+' selected':'Select one or more receipts'}</span>
+          <button className="btn btn-secondary btn-sm" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary btn-sm" disabled={!selected.length} onClick={()=>onAdd(selected)}>Add to report</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // -- Submit View (Report-only) --
-const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy})=>{
+const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy,prestageReceipt,setPrestageReceipt,prestageBatch,setPrestageBatch,unassignedReceipts,reloadUnassigned})=>{
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
   const removeItem=key=>{setRItems(items=>{const next=items.filter(i=>i.key!==key);if(next.length>0)setActiveKey(next[next.length-1].key);return next;})};
   const reportTotal=rItems.reduce((s,i)=>s+(parseFloat(i.amount)||0),0);
   const[activeKey,setActiveKey]=useState(rItems[0]?.key||null);
   const[dropHover,setDropHover]=useState(false);
   const[bulkScanning,setBulkScanning]=useState(0);
+  const[browseMenu,setBrowseMenu]=useState(false);
+  const[showReceiptPicker,setShowReceiptPicker]=useState(false);
   const dropRef=useRef();
+  const browseMenuRef=useRef();
   const titleInputRef=useRef();
   const purposeInputRef=useRef();
   useEffect(()=>{if(!rTitle&&!rPurpose&&titleInputRef.current)titleInputRef.current.focus();},[]);
+  // Close the Browse dropdown on outside click.
+  useEffect(()=>{
+    if(!browseMenu)return;
+    const onClick=(e)=>{if(browseMenuRef.current&&!browseMenuRef.current.contains(e.target))setBrowseMenu(false);};
+    document.addEventListener('mousedown',onClick);
+    return()=>document.removeEventListener('mousedown',onClick);
+  },[browseMenu]);
+  const openFileInput=()=>{
+    setBrowseMenu(false);
+    const inp=document.createElement('input');
+    inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png';
+    inp.onchange=e=>handleReceiptDrop(e.target.files);
+    inp.click();
+  };
+  // Build a line item from an unassigned-receipt and append (or replace the
+  // first empty one). Tags it with _prestaged_receipt_pk so the submit
+  // pipeline knows to call the claim API after creating the Expense.
+  const stageReceipts=(receipts)=>{
+    if(!receipts||!receipts.length)return;
+    const stagedItems=receipts.map(r=>({
+      ...newLineItem(),
+      category:r.category||'other',
+      amount:r.amount?String(r.amount):'',
+      date:r.expense_date||todayStr(),
+      description:r.description||'',
+      vendor:r.vendor||'',
+      receiptName:r.filename,
+      _prestaged_receipt_pk:r.pk,
+      _prestaged_receipt_name:r.filename,
+    }));
+    setRItems(prev=>{
+      const isFirstEmpty=prev.length===1&&!prev[0].amount&&!prev[0].description&&!prev[0].vendor&&!prev[0].category&&!prev[0]._prestaged_receipt_pk;
+      return isFirstEmpty?stagedItems:[...prev,...stagedItems];
+    });
+  };
+  // Prestage handler — single-receipt path from "Use in new line item" on My
+  // Expenses. (See README §4b.) Consume once.
+  useEffect(()=>{
+    if(!prestageReceipt)return;
+    const isEmpty=rItems.length===1&&!rItems[0].amount&&!rItems[0].vendor&&!rItems[0]._prestaged_receipt_pk;
+    if(!isEmpty){if(typeof setPrestageReceipt==='function')setPrestageReceipt(null);return;}
+    stageReceipts([prestageReceipt]);
+    if(typeof setPrestageReceipt==='function')setPrestageReceipt(null);
+  },[prestageReceipt]);
 
   const handleReceiptDrop=async(files)=>{
     if(!files||!files.length)return;
@@ -1965,7 +2102,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         onDragOver={e=>{e.preventDefault();e.stopPropagation();setDropHover(true);}}
         onDragLeave={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);}}
         onDrop={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);handleReceiptDrop(e.dataTransfer.files);}}
-        onClick={()=>{const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='.pdf,.jpg,.jpeg,.png';inp.onchange=e=>handleReceiptDrop(e.target.files);inp.click();}}
+        style={{position:'relative'}}
       >
         {bulkScanning>0?(
           <>
@@ -1979,12 +2116,23 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
             </div>
             <div style={{flex:1,minWidth:0}}>
               <div className="receipt-drop-title">Drop receipts to auto-create line items</div>
-              <div className="receipt-drop-sub">Images or PDFs — vendor, amount, and date auto-filled</div>
+              <div className="receipt-drop-sub">Images or PDFs &mdash; vendor, amount, and date auto-filled</div>
             </div>
-            <span className="receipt-drop-cta">Browse</span>
+            <div ref={browseMenuRef} style={{position:'relative'}} onClick={e=>e.stopPropagation()}>
+              <button type="button" className="receipt-drop-cta" style={{cursor:'pointer',background:'transparent',border:'none',font:'inherit',color:'inherit'}} onClick={()=>setBrowseMenu(v=>!v)}>Browse &#9662;</button>
+              {browseMenu&&<div style={{position:'absolute',top:'calc(100% + 6px)',right:0,minWidth:240,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 6px 22px rgba(0,0,0,0.08)',zIndex:30,padding:6}}>
+                <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={openFileInput}>Upload from computer</button>
+                <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={()=>{setBrowseMenu(false);if(typeof reloadUnassigned==='function')reloadUnassigned();setShowReceiptPicker(true);}}>Browse my unassigned receipts ({(unassignedReceipts||[]).length})</button>
+              </div>}
+            </div>
           </>
         )}
       </div>
+      {showReceiptPicker&&<UnassignedReceiptPicker
+        receipts={unassignedReceipts||[]}
+        onClose={()=>setShowReceiptPicker(false)}
+        onAdd={(selected)=>{setShowReceiptPicker(false);stageReceipts(selected);showToast(selected.length+' receipt'+(selected.length!==1?'s':'')+' staged. Save the report to attach.');}}
+      />}
       <div className="report-items-card">
         <div className="report-items-header"><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
@@ -2308,8 +2456,58 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
   );
 };
 
+// -- Unassigned receipts grid (used in My Expenses when filter='unassigned') --
+const UnassignedReceiptGrid=({receipts,onUse,onDelete})=>{
+  if(!receipts.length)return(
+    <div className="card" style={{padding:'40px 20px',textAlign:'center'}}>
+      <div style={{fontSize:30,marginBottom:8}}>&#128242;</div>
+      <div className="empty-msg">No receipts in your inbox yet</div>
+      <div className="empty-sub">Text a photo to 817-546-5043 and it'll show up here.</div>
+    </div>
+  );
+  const isImage=(r)=>(r.content_type||'').startsWith('image/');
+  const fmtRelative=(iso)=>{
+    if(!iso)return '';
+    try{
+      const t=new Date(iso).getTime();
+      const dt=(Date.now()-t)/1000;
+      if(dt<60)return 'just now';
+      if(dt<3600)return Math.floor(dt/60)+' min ago';
+      if(dt<86400)return Math.floor(dt/3600)+' hr ago';
+      return Math.floor(dt/86400)+' d ago';
+    }catch(e){return '';}
+  };
+  return(
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(240px,1fr))',gap:14}}>
+      {receipts.map(r=>
+        <div key={r.pk} className="card" style={{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
+          <div style={{background:'#F4F3EF',height:140,display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
+            {isImage(r)?<img src={r.file_url} alt={r.filename} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>:
+              <div style={{color:'#9A9AAE',fontSize:12,padding:'0 16px',textAlign:'center'}}>
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <div style={{marginTop:6,wordBreak:'break-all'}}>{r.filename||'Receipt'}</div>
+              </div>}
+          </div>
+          <div style={{padding:'10px 12px',fontSize:13,flex:1}}>
+            <div style={{fontWeight:600,color:'#1A1A2E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.vendor||<span style={{color:'#9A9AAE',fontStyle:'italic'}}>Unknown vendor</span>}</div>
+            <div style={{fontSize:12,color:'#7A7A8E',marginTop:2}}>
+              {r.amount?'$'+Number(r.amount).toFixed(2):'No amount'}{r.expense_date?' · '+r.expense_date:''}
+            </div>
+            {r.description&&<div style={{fontSize:11.5,color:'#9A9AAE',marginTop:4,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={r.description}>{r.description}</div>}
+            <div style={{fontSize:11,color:'#9A9AAE',marginTop:6}}>{r.source==='sms'?'Received via text':'Uploaded'} {fmtRelative(r.received_at)}</div>
+          </div>
+          <div style={{display:'flex',gap:6,padding:'8px 10px',borderTop:'1px solid #F0EEE6',background:'#FAFAF8'}}>
+            <button className="btn btn-primary btn-xs" style={{flex:1}} onClick={()=>onUse&&onUse(r)}>Use in new line item</button>
+            <button className="btn btn-reject btn-xs" onClick={()=>{if(confirm('Delete this receipt?'))onDelete&&onDelete(r.pk);}}><IcoTrash/></button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // -- My Expenses View --
-const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports,reloadAll,hasMore,loadingMore,onLoadMore})=>{
+const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports,reloadAll,hasMore,loadingMore,onLoadMore,unassignedReceipts,reloadUnassigned,onUseReceipt})=>{
   const[expanded,setExpanded]=useState(null);
   const[submitterQ,setSubmitterQ]=useState('');
   const[selected,setSelected]=useState(new Set());
@@ -2318,6 +2516,19 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
   const[reportModal,setReportModal]=useState(false);
   const[reportTitle,setReportTitle]=useState('');
   const[submitting,setSubmitting]=useState(false);
+  const[showSmsHelp,setShowSmsHelp]=useState(false);
+  // Keep the inbox fresh when this view mounts (the SMS pipeline may have
+  // delivered new receipts since the App-level load).
+  useEffect(()=>{if(typeof reloadUnassigned==='function')reloadUnassigned();},[]);
+  const unassignedCount=(unassignedReceipts||[]).length;
+  const deleteUnassigned=async(pk)=>{
+    try{
+      const r=await fetch(`/api/unassigned-receipts/${pk}/`,{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      if(!r.ok){showToast('Delete failed','error');return;}
+      if(typeof reloadUnassigned==='function')await reloadUnassigned();
+      showToast('Receipt removed');
+    }catch(err){showToast('Delete failed','error');}
+  };
 
   const allItems=[...exps,...rpts];
   const byStatus=s=>s==='all'?allItems:allItems.filter(i=>i.status===s);
@@ -2469,6 +2680,29 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
     <>
       <div className="page-header"><div><div className="page-title">{isAdmin?'All Expenses':'My Expenses'}</div><div className="page-subtitle">Single expenses and expense reports</div></div>{isAdmin&&<button className="btn btn-gold" onClick={onExport}><IcoDL/> Export CSV</button>}</div>
 
+      {/* SMS-receipt banner: pitches the 817-546-5043 number with an inline help modal. */}
+      <div style={{display:'flex',alignItems:'center',gap:10,padding:'9px 14px',background:'#EAF7FA',border:'1px solid #B8DDE5',borderRadius:8,marginBottom:12,fontSize:13.5,color:'#1C2C4A'}}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2D7A8A" strokeWidth="2" strokeLinecap="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
+        <span><strong>Text receipts to 817-546-5043</strong> &mdash; they land in your Unassigned Receipts inbox below.</span>
+        <button onClick={()=>setShowSmsHelp(true)} aria-label="How to use SMS receipts" style={{marginLeft:'auto',background:'transparent',border:'none',cursor:'pointer',color:'#2D7A8A',padding:4,display:'inline-flex',alignItems:'center'}}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        </button>
+      </div>
+
+      {showSmsHelp&&<div className="paid-modal-overlay" onClick={()=>setShowSmsHelp(false)}>
+        <div className="paid-modal" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
+          <div className="paid-modal-title">How to text in a receipt</div>
+          <ol style={{margin:'8px 0 16px 0',padding:'0 0 0 22px',fontSize:13.5,color:'#1C2C4A',lineHeight:1.55}}>
+            <li style={{marginBottom:10}}><strong>First-time setup.</strong> From your phone, text your <code>@olympusproperty.com</code> email address to <strong>817-546-5043</strong>. You'll get a confirmation reply.</li>
+            <li style={{marginBottom:10}}><strong>Send receipts.</strong> Once registered, text a photo of any receipt to the same number. It'll appear in <strong>Unassigned Receipts</strong> within ~30 seconds, with the vendor/amount/date auto-filled.</li>
+            <li><strong>Use them.</strong> Click <em>Use in new line item</em> on any receipt below to drop it into a new Spend Smart line item.</li>
+          </ol>
+          <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+            <button className="btn btn-primary btn-sm" onClick={()=>setShowSmsHelp(false)}>Got it</button>
+          </div>
+        </div>
+      </div>}
+
       {/* Selection action bar */}
       {hasSelection&&<div style={{display:'flex',alignItems:'center',gap:12,padding:'10px 16px',background:'#EBF2FF',border:'1px solid #C2D5EA',borderRadius:8,marginBottom:12}}>
         <span style={{fontSize:13,fontWeight:600,color:'#1C2C4A'}}>{selected.size} expense{selected.size>1?'s':''} selected</span>
@@ -2484,6 +2718,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
         {['all','pending','approved','rejected'].map(s=><button key={s} className={'filter-tab'+(filter===s?' active':'')} onClick={()=>setFilter(s)}>{s[0].toUpperCase()+s.slice(1)} ({counts[s]})</button>)}
         {counts.draft>0&&<button className={'filter-tab'+(filter==='draft'?' active':'')} onClick={()=>setFilter('draft')}>Draft ({counts.draft})</button>}
         {counts.paid>0&&<button className={'filter-tab'+(filter==='paid'?' active':'')} onClick={()=>setFilter('paid')}>Paid ({counts.paid})</button>}
+        {unassignedCount>0&&<button className={'filter-tab'+(filter==='unassigned'?' active':'')} onClick={()=>setFilter('unassigned')}>Unassigned Receipts ({unassignedCount})</button>}
         <div style={{flex:1}}/>
         <input className="search-input" type="text" placeholder="Search..." value={searchQ} onChange={e=>setSearchQ(e.target.value)}/>
         {isAdmin&&<input className="search-input" style={{minWidth:140}} type="text" placeholder="Filter by submitter..." value={submitterQ} onChange={e=>setSubmitterQ(e.target.value)}/>}
@@ -2491,6 +2726,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
         <input className="date-filter" type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} title="To date"/>
         {(dateFrom||dateTo)&&<button className="btn btn-secondary btn-xs" onClick={()=>{setDateFrom('');setDateTo('')}}>Clear dates</button>}
       </div>
+      {filter==='unassigned'?<UnassignedReceiptGrid receipts={unassignedReceipts||[]} onUse={onUseReceipt} onDelete={deleteUnassigned}/>:
       <div className="card" style={{padding:0}}>
         <div className="table-wrap">
           <table className="exp-table">
@@ -2541,9 +2777,9 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
 
-      {hasMore&&<div style={{textAlign:'center',padding:'16px 0'}}>
+      {filter!=='unassigned'&&hasMore&&<div style={{textAlign:'center',padding:'16px 0'}}>
         <button className="btn btn-secondary" onClick={onLoadMore} disabled={loadingMore}>{loadingMore?'Loading...':'Load More'}</button>
       </div>}
 
