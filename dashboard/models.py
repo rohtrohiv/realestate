@@ -1398,7 +1398,9 @@ class UserAccessOverride(models.Model):
 
 class BudgetBuilderEntry(models.Model):
     """User-entered budget values for the Budget Builder tab (next-year planning)."""
-    property_code = models.CharField(max_length=20)
+    # Stores the frontend's prop.id slug (e.g. "the_residences_at_escaya"), not a
+    # numeric property_code. Sized to fit long property-name slugs.
+    property_code = models.CharField(max_length=200)
     year = models.IntegerField()
     account_name = models.CharField(max_length=255)
     month = models.IntegerField()       # 1–12

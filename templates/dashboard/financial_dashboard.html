@@ -3446,9 +3446,10 @@ function PropBudgetBuilder({prop,pc}){
   const actCount=aMonths.length;
   const budCount=12-actCount;
 
-  // Next year months ["Jan 27",...,"Dec 27"]
-  const nextYr=(parseInt((bMonths[0]||'Jan 26').slice(-2))+1).toString().padStart(2,'0');
-  const nextYrInt=2000+parseInt(nextYr);
+  // Next year months ["Jan 27",...,"Dec 27"] — handles 99→00 rollover
+  const cyYr2=parseInt((bMonths[0]||'Jan 26').slice(-2));
+  const nextYrInt=2000+cyYr2+1;
+  const nextYr=(nextYrInt%100).toString().padStart(2,'0');
   const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const nyMonths=MON.map(m=>`${m} ${nextYr}`);
 
@@ -3460,6 +3461,8 @@ function PropBudgetBuilder({prop,pc}){
   const[nyExpanded,setNyExpanded]=useState(true);
   const[growth,setGrowth]=useState(3);
   const[budget27,setBudget27]=useState({});
+  const budget27Ref=useRef(budget27);
+  budget27Ref.current=budget27;
   const[saveState,setSaveState]=useState('idle'); // idle | saving | saved | error
 
   // Load saved entries on mount
@@ -3482,52 +3485,122 @@ function PropBudgetBuilder({prop,pc}){
   });
   const blendedByName={};blended.forEach(r=>{blendedByName[r.n]=r;});
 
-  // Leaf rows = editable; Total sub / grand / total rows = computed
-  const isLeaf=row=>row.t!=='hdr'&&row.t!=='grand'&&row.t!=='total'&&!(row.t==='sub'&&row.n.startsWith('Total '));
+  // Leaf rows = editable item lines. sub/total/grand rows are computed.
+  const isLeaf=row=>row.t!=='hdr'&&row.t!=='grand'&&row.t!=='total'&&row.t!=='sub';
 
-  // Map each computed row to the leaf rows that sum into it
-  const contributors={};
-  let pendingLeaves=[],secLeaves=[];
+  // For each computed row, build a list of leaves whose overrides should propagate
+  // into it. Walk follows the row sequence:
+  //   - Leaves accumulate into a "pending" bucket waiting for the next subtotal.
+  //   - A sub right after leaves = peer sub: it claims those leaves; itself becomes
+  //     a closed peer for any higher-level sub that may follow.
+  //   - A sub right after another sub (no leaves between) = parent sub: it claims
+  //     all recently-closed peer subs in this section.
+  //   - A `total` claims all open peers + leaves in its section.
+  //   - A `grand` (NOI / Net Income / Adj NCF) aggregates across sections, so it
+  //     also claims recently-closed totals + grand lines.
+  // Subtotals reference earlier subtotals by name; we flatten to leaves at the end.
+  const directContrib={};
+  let pendingLeaves=[],pendingPeers=[],pendingTotals=[],lastWasSub=false;
   blended.forEach(row=>{
-    if(row.t==='hdr'){pendingLeaves=[];secLeaves=[];}
-    else if(row.t==='sub'&&row.n.startsWith('Total ')){contributors[row.n]=[...pendingLeaves];secLeaves.push(...pendingLeaves);pendingLeaves=[];}
-    else if(row.t==='grand'||row.t==='total'){contributors[row.n]=[...secLeaves,...pendingLeaves];secLeaves=[];pendingLeaves=[];}
-    else if(isLeaf(row)){pendingLeaves.push(row.n);}
+    if(row.t==='hdr'){
+      if(pendingPeers.length>0)pendingTotals.push(...pendingPeers);
+      pendingLeaves=[];pendingPeers=[];lastWasSub=false;return;
+    }
+    if(isLeaf(row)){pendingLeaves.push(row.n);lastWasSub=false;return;}
+    if(row.t==='sub'){
+      if(lastWasSub&&pendingLeaves.length===0){
+        directContrib[row.n]=[...pendingPeers];
+        pendingPeers=[row.n];
+      }else{
+        directContrib[row.n]=[...pendingLeaves];
+        pendingPeers.push(row.n);pendingLeaves=[];
+      }
+      lastWasSub=true;return;
+    }
+    if(row.t==='total'){
+      directContrib[row.n]=[...pendingPeers,...pendingLeaves];
+      pendingTotals.push(row.n);
+      pendingPeers=[];pendingLeaves=[];lastWasSub=false;return;
+    }
+    if(row.t==='grand'){
+      directContrib[row.n]=[...pendingTotals,...pendingPeers,...pendingLeaves];
+      pendingTotals=[row.n];pendingPeers=[];pendingLeaves=[];lastWasSub=false;
+    }
+  });
+  // Flatten direct contributors (which may be other subtotals) down to leaves.
+  const leafContrib={};
+  const expandToLeaves=(name,seen)=>{
+    if(seen.has(name))return[];
+    seen.add(name);
+    const c=directContrib[name];
+    if(!c)return[name]; // it's a leaf
+    return c.flatMap(n=>expandToLeaves(n,seen));
+  };
+  Object.keys(directContrib).forEach(k=>{
+    leafContrib[k]=Array.from(new Set(expandToLeaves(k,new Set())));
   });
 
-  // Get 2027 value for a leaf row at month mi (manual override → growth-scaled CY)
-  const get27=(rowName,mi)=>{
-    const key=`${rowName}__${mi}`;
-    if(budget27[key]!==undefined)return budget27[key];
+  // Default 2027 value for a leaf at month mi = (CY annual / 12) * (1+growth%).
+  const defaultLeaf=(rowName)=>{
     const row=blendedByName[rowName];
     return Math.round(((row?row.cy:0)/12)*(1+growth/100));
   };
-  // Get 2027 monthly value for any row
-  const get27Any=(row,mi)=>contributors[row.n]?(contributors[row.n]||[]).reduce((s,n)=>s+get27(n,mi),0):get27(row.n,mi);
-  // Get 2027 annual total for any row
+  // Get 2027 value for a leaf at month mi (override → default).
+  const get27=(rowName,mi)=>{
+    const key=`${rowName}__${mi}`;
+    if(budget27[key]!==undefined)return budget27[key];
+    return defaultLeaf(rowName);
+  };
+  // For computed rows: use cy/12 × growth (same per-month basis as leaves), then
+  // add the sum of (override − default) over contributing leaves. This keeps the
+  // computed cell consistent with the visible leaf cells summed across months.
+  const get27Any=(row,mi)=>{
+    if(isLeaf(row))return get27(row.n,mi);
+    const base=Math.round((row.cy/12)*(1+growth/100));
+    const leaves=leafContrib[row.n]||[];
+    let delta=0;
+    leaves.forEach(n=>{
+      const key=`${n}__${mi}`;
+      if(budget27[key]!==undefined)delta+=(budget27[key]-defaultLeaf(n));
+    });
+    return base+delta;
+  };
   const getTotal27=row=>Array.from({length:12},(_,i)=>get27Any(row,i)).reduce((s,v)=>s+v,0);
 
   const updateCell=(rowName,mi,raw)=>setBudget27(prev=>({...prev,[`${rowName}__${mi}`]:parseInt(raw.replace(/[^-\d]/g,''))||0}));
-  const resetEdits=newGrowth=>{setGrowth(newGrowth);setBudget27({});};
+  const resetEdits=newGrowth=>{
+    const n=Object.keys(budget27).length;
+    if(n>0&&!window.confirm(`Discard ${n} manual edit${n>1?'s':''} and apply ${newGrowth}% growth to all cells?`))return;
+    setGrowth(newGrowth);setBudget27({});
+  };
+  const clearAllEdits=()=>{
+    const n=Object.keys(budget27).length;
+    if(n>0&&!window.confirm(`Discard ${n} manual edit${n>1?'s':''}?`))return;
+    setBudget27({});
+  };
 
   const saveEntries=()=>{
-    const allEntries={};
-    blended.forEach(row=>{
-      if(!isLeaf(row)||row.t==='hdr') return;
-      Array.from({length:12},(_,mi)=>{
-        const v=get27(row.n,mi);
-        if(v!==0) allEntries[`${row.n}__${mi}`]=v;
-      });
-    });
+    // Flush any in-progress cell edit: blur the active input so its onBlur writes to state.
+    // budget27Ref is updated synchronously on every render, so by the time the timeout
+    // callback runs, it reflects the post-blur state regardless of React's batching.
+    if(document.activeElement&&document.activeElement.tagName==='INPUT'){
+      document.activeElement.blur();
+    }
     setSaveState('saving');
-    fetch('/api/budget-builder/save/',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','X-CSRFToken':document.cookie.match(/csrftoken=([^;]+)/)?.[1]||''},
-      body:JSON.stringify({property_code:prop.id,year:nextYrInt,entries:allEntries}),
-    }).then(r=>r.ok?r.json():Promise.reject(r))
-      .then(()=>setSaveState('saved'))
-      .catch(()=>setSaveState('error'))
-      .finally(()=>setTimeout(()=>setSaveState('idle'),3000));
+    // Wait for the next animation frame so React flushes any blur-triggered state
+    // update; then a second frame so the ref reflects the post-render value.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      // Send only true manual overrides; backend replaces this property/year's rows.
+      // Cells matching the computed default are omitted, so clearing an override deletes the row.
+      fetch('/api/budget-builder/save/',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-CSRFToken':document.cookie.match(/csrftoken=([^;]+)/)?.[1]||''},
+        body:JSON.stringify({property_code:prop.id,year:nextYrInt,entries:budget27Ref.current,replace:true}),
+      }).then(r=>r.ok?r.json():Promise.reject(r))
+        .then(()=>setSaveState('saved'))
+        .catch(()=>setSaveState('error'))
+        .finally(()=>setTimeout(()=>setSaveState('idle'),3000));
+    }));
   };
 
   const exportCSV=()=>{
@@ -3550,11 +3623,11 @@ function PropBudgetBuilder({prop,pc}){
   const findNY=(...names)=>{const ns=names.map(n=>n.toLowerCase());const r=blended.find(x=>ns.includes(x.n.trim().toLowerCase()));return r?getTotal27(r):null;};
   const cyRev=findCY('total operating revenue','gross income','operating revenue');
   const cyNoi=findCY('net operating income','noi');
-  const cyOpex=findCY('total operating expenses','total expenses');
+  const cyOpex=findCY('total operating expense','total operating expenses','total expenses');
   const cyNi=findCY('net income');
   const nyRev=findNY('total operating revenue','gross income','operating revenue');
   const nyNoi=findNY('net operating income','noi');
-  const nyOpex=findNY('total operating expenses','total expenses');
+  const nyOpex=findNY('total operating expense','total operating expenses','total expenses');
   const nyNi=findNY('net income');
   const nyMargin=nyRev&&nyNoi?Math.round(nyNoi/nyRev*1000)/10:null;
 
@@ -3585,7 +3658,7 @@ function PropBudgetBuilder({prop,pc}){
             style={{width:58,padding:"4px 7px",fontSize:11.5,border:`1px solid ${C.border}`,borderRadius:6,fontFamily:"inherit",textAlign:"right",color:C.navy,fontWeight:600}}/>
           <button onClick={()=>resetEdits(growth)} style={{padding:"4px 10px",fontSize:10.5,background:C.navy,border:"none",borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:"#fff",fontWeight:500}}>Apply to All</button>
         </div>
-        {editCount>0&&<button onClick={()=>setBudget27({})} style={{padding:"4px 10px",fontSize:10.5,background:"transparent",border:`1px solid ${C.border}`,borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>{editCount} manual edit{editCount>1?"s":""} · Reset</button>}
+        {editCount>0&&<button onClick={clearAllEdits} style={{padding:"4px 10px",fontSize:10.5,background:"transparent",border:`1px solid ${C.border}`,borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>{editCount} manual edit{editCount>1?"s":""} · Reset</button>}
         <div style={{display:"flex",gap:10}}>
           <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:C.navy,display:"inline-block"}}/> Actual</span>
           <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:C.gold,opacity:.7,display:"inline-block"}}/> Budget</span>

@@ -40139,7 +40139,13 @@ def budget_builder_save(request):
     user_email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
     if not user_email:
         user_email = getattr(getattr(request, 'user', None), 'email', '') or ''
+    # If replace=True, the payload is the full set of overrides for this property+year.
+    # Delete prior rows so cleared overrides don't linger (they'd otherwise win over the
+    # recomputed default and silently freeze the cell at a stale value).
+    if body.get('replace'):
+        BudgetBuilderEntry.objects.filter(property_code=prop_code, year=year).delete()
     saved = 0
+    errors = []
     for key, value in entries.items():
         try:
             account_name, mi_str = key.rsplit('__', 1)
@@ -40150,9 +40156,12 @@ def budget_builder_save(request):
                 defaults={'value': int(value), 'updated_by': user_email},
             )
             saved += 1
-        except Exception:
-            continue
-    return JsonResponse({'status': 'ok', 'saved': saved})
+        except Exception as exc:
+            errors.append({'key': key, 'error': str(exc)})
+    resp = {'status': 'ok', 'saved': saved}
+    if errors:
+        resp['errors'] = errors[:10]  # cap to avoid huge payloads
+    return JsonResponse(resp)
 
 
 @login_required
