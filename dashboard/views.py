@@ -488,6 +488,42 @@ def _get_insights_subheader(request=None):
 		}
 
 
+def _should_serve_loading_shell(request) -> bool:
+    """Return True when a cache-miss landing page should serve the loading shell.
+
+    The shell is a self-contained skeleton page that paints instantly and then
+    fetches the real page via a follow-up request marked with ?_real=1.
+    Bypassed for the follow-up fetch, HTMX/AJAX requests, and explicit opt-out.
+    """
+    if request.GET.get('_real') == '1':
+        return False
+    if request.GET.get('shell') == '0':
+        return False
+    if request.headers.get('X-Requested-With') == 'OlyShellFetch':
+        return False
+    # Only intercept top-level navigations, not AJAX/fetch from other pages.
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return False
+    if not request.method == 'GET':
+        return False
+    return True
+
+
+def _render_loading_shell(request, kpi_count: int = 5, title: str = 'Loading | Olympus'):
+    """Render the skeleton shell that auto-fetches the real page."""
+    from django.shortcuts import render
+    import json as _json
+    qs = request.GET.copy()
+    qs['_real'] = '1'
+    real_url = f"{request.path}?{qs.urlencode()}"
+    return render(request, 'dashboard/loading_shell.html', {
+        'shell_title': title,
+        'shell_real_url': real_url,
+        'shell_real_url_json': _json.dumps(real_url),
+        'shell_kpi_range': range(kpi_count),
+    })
+
+
 def _get_user_group_slugs(request) -> set:
     """
     UUID-safe group slug resolution for access decisions.
@@ -16295,6 +16331,10 @@ def dashboard(request):
 	if _db_cached_ctx:
 		_db_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 		return render(request, 'dashboard/dashboard.html', _db_cached_ctx)
+
+	# Cache miss → paint the loading shell first; it will re-fetch with ?_real=1.
+	if _should_serve_loading_shell(request):
+		return _render_loading_shell(request, kpi_count=5, title='Dashboard | Olympus')
 
 	# Dashboard period logic:
 	# - Current month (default): show LIVE daily data (as of today)
@@ -32371,6 +32411,10 @@ def overview_page(request):
 	if _ov_cached_ctx:
 		_ov_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 		return render(request, 'dashboard/overview.html', _ov_cached_ctx)
+
+	# Cache miss → paint the loading shell first; it will re-fetch with ?_real=1.
+	if _should_serve_loading_shell(request):
+		return _render_loading_shell(request, kpi_count=5, title='Portfolio Overview | Olympus')
 
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
 	from .property_utils import get_active_properties_for_period
