@@ -118,6 +118,16 @@ def _to_int(val):
     return int(round(float(val)))
 
 
+_GL_PREFIX_RE = re.compile(r'^\s*\d+(?:\.\d+)?\s*[-–—:]\s*')
+
+
+def _strip_gl_prefix(label):
+    """Drop a leading GL code like '1710.01 - ' or '5100 – ' from an account name."""
+    if not label:
+        return label
+    return _GL_PREFIX_RE.sub('', label).strip()
+
+
 def _to_float(val):
     """Safely convert Decimal/None to float."""
     if val is None:
@@ -245,7 +255,7 @@ def _load_balance_sheet_from_db():
         for row in rows:
             cat = row['category'] or ''
             subcat = row['subcategory'] or cat
-            label = row['account_name'] or ''
+            label = _strip_gl_prefix(row['account_name'] or '')
             current = _to_int(row['current_month_amount'])
             prior = _to_int(row['prior_month_amount'])
             change = _to_int(row['net_change'])
