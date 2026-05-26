@@ -440,6 +440,14 @@ git merge origin/feature/ui-improvements</code></pre>
       <span class="gw-caret">›</span>
     </summary>
     <div class="gw-section-body">
+      <h4>List available branches</h4>
+      <p>Before switching, see what's there:</p>
+      <pre><code>git branch          # local branches (current marked with *)
+git branch -r       # remote branches (origin/...)
+git branch -a       # both local + remote
+git branch -vv      # local + last commit + tracking info</code></pre>
+      <p>If the output opens in a pager (you see <code>:</code> at the bottom and can't type), press <strong>q</strong> to exit. To disable pagination globally: <code>git config --global core.pager cat</code>.</p>
+
       <h4>Clean tree (nothing modified)</h4>
       <pre><code>git checkout feature/&lt;other-branch&gt;</code></pre>
 
