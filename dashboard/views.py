@@ -18235,6 +18235,7 @@ def dashboard(request):
 		try:
 			import calendar as _rc_cal
 			from django.db import connection as _conn
+			from .renewal_metrics import renewal_conversion as _renewal_conversion
 			# Resolve active filters to property_numbers using the same KPI queryset
 			_filter_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
 				investor__iexact='BLACKSTONE/LIVCOR'
@@ -18359,80 +18360,20 @@ def dashboard(request):
 						# Map old recap code to new
 						_pn = _rc_active.recap_map.get(_pn, _pn) if _rc_active else _pn
 						_rc_kpi_by_prop[_pn] = (int(_kb['expirations'] or 0), int(_kb['renewed'] or 0))
-					# FLER per-property (more complete for current month)
-					_rc_fler_by_prop = {}
-					try:
-						# FLER + fact_lease_report join with early-move-out exclusion
-						# (Theresa rule, 2026-04-27, memory:
-						# feedback_expirations_exclude_early_moveouts.md). Drop only
-						# leases that moved out BEFORE the start of the scheduled
-						# month — keep NULL actual_end (still occupied).
-						_rc_fler_ph = ','.join(['%s'] * len(_prop_nums))
-						with _conn.cursor() as _fler_c:
-							_fler_c.execute(f"""
-								SELECT SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int AS prop_code,
-									COUNT(*) AS total_exp,
-									COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
-								FROM web_ai.fact_lease_expiration_renewal ler
-								LEFT JOIN web_ai.fact_lease_report lr
-									ON lr.site_id_property_unit_number = ler.site_id_property_unit_number
-									AND lr."ScheduledLeaseEnd"::date = ler.lease_end_date
-								WHERE ler.lease_end_date >= %s AND ler.lease_end_date <= %s
-								AND ler.import_type = 'Current'
-								AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_rc_fler_ph})
-								AND (lr."ActualLeaseEnd" IS NULL
-								     OR lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', ler.lease_end_date))
-								GROUP BY prop_code
-							""", [_rc_latest.replace(day=1), _rc_latest] + _prop_nums)
-							for _fc, _fe, _fr in _fler_c.fetchall():
-								_fc = _rc_active.recap_map.get(int(_fc), int(_fc)) if _rc_active else int(_fc)
-								_rc_fler_by_prop[_fc] = (int(_fe), int(_fr))
-					except Exception:
-						pass
-					# Sum per-property with FLER confirmation (same logic as popup)
-					_rc_per_prop = {}  # code -> (exp, ren)
-					_rc_all_codes = set(_rc_kpi_by_prop.keys()) | set(_rc_fler_by_prop.keys())
-					if _rc_active:
-						_rc_all_codes |= _rc_active.codes
-					for _pc in _rc_all_codes:
-						# FLER is primary (matches detail view).
-						# KPI is fallback only when FLER has no data.
-						_fler = _rc_fler_by_prop.get(_pc)
-						if _fler and _fler[0] > 0:
-							_kexp, _kren = _fler
-						else:
-							_kexp, _kren = _rc_kpi_by_prop.get(_pc, (0, 0))
-						_rc_per_prop[_pc] = (_kexp, _kren)
-					# vw_fact_lease fallback: catch renewals missed by KPI/FLER
-					_vfl_zero_codes = [pc for pc, (e, r) in _rc_per_prop.items() if r == 0 and e > 0]
-					if _vfl_zero_codes:
-						try:
-							_vfl_exp = list(_vfl_zero_codes)
-							for _vc in list(_vfl_zero_codes):
-								_old_vc = _rc_recap_rev_card.get(_vc)
-								if _old_vc and _old_vc not in _vfl_exp:
-									_vfl_exp.append(_old_vc)
-							_vfl_ph = ','.join(['%s'] * len(_vfl_exp))
-							with _conn.cursor() as _vfl_c:
-								_vfl_c.execute(f"""
-									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
-										COUNT(*) AS ren_count
-									FROM web_ai.vw_fact_lease
-									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_vfl_ph})
-									AND lease_end_date >= %s AND lease_end_date <= %s
-									AND renewal_start_date IS NOT NULL
-									AND occupancy_status IN ('Current resident', 'Former resident')
-									AND (moved_out_date IS NULL OR moved_out_date >= %s)
-									GROUP BY prop_code
-								""", _vfl_exp + [_rc_latest.replace(day=1), _rc_latest, _rc_latest.replace(day=1)])
-								for _vr in _vfl_c.fetchall():
-									_vc = _rc_active.recap_map.get(int(_vr[0]), int(_vr[0])) if _rc_active else int(_vr[0])
-									if _vc in _rc_per_prop and _rc_per_prop[_vc][1] == 0:
-										_rc_per_prop[_vc] = (_rc_per_prop[_vc][0], int(_vr[1]))
-						except Exception:
-							pass
-					_rc_kpi_exp = sum(e for e, r in _rc_per_prop.values())
-					_rc_kpi_ren = sum(r for e, r in _rc_per_prop.values())
+					# Authoritative renewal conversion - shared with the Renewal Tracker.
+					# Source: web_ai.vw_fact_lease_expiration_renewal (import_type='Current').
+					# FLER decision counts primary; KPI table fallback for codes with no
+					# decision rows; vw_fact_lease.renewal_start_date catch. Early move-outs
+					# excluded (Theresa rule). See dashboard/renewal_metrics.py.
+					_rc_res = _renewal_conversion(
+						_prop_nums, _rc_latest.replace(day=1), _rc_latest,
+						exclude_early_moveouts=True,
+						kpi_fallback=_rc_kpi_by_prop,
+						vfl_fallback=True,
+						recap_map=(_rc_active.recap_map if _rc_active else None),
+					)
+					_rc_kpi_exp = _rc_res['expirations']
+					_rc_kpi_ren = _rc_res['renewed']
 				else:
 					_rc_kpi_exp = 0
 					_rc_kpi_ren = 0
@@ -18444,164 +18385,69 @@ def dashboard(request):
 				_rc_use_kpi_table = True
 
 			if not _rc_use_kpi_table:
-				# Use fact_lease_report for historical months (accurate for completed months)
-				rc_sql = f"""
-				SELECT COUNT(*) AS total_exp,
-				       COUNT(*) FILTER (
-				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-				           AND lr."ActualLeaseEnd" IS NOT NULL
-				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-				       ) AS total_renewed
-				FROM web_ai.fact_lease_report lr
-				LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-					AND ler.import_type = 'Current'
-					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-				LEFT JOIN LATERAL (
-					SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-					FROM web_ai.vw_fact_lease fl2
-					WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-						AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-					ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-					LIMIT 1
-				) fl ON true
-				WHERE {' AND '.join(rc_where)}
-			"""
-				with _conn.cursor() as _cur:
-					_cur.execute(rc_sql, rc_params)
-					rc_row = _cur.fetchone()
-				if rc_row and rc_row[0] and rc_row[0] > 0:
-					kpi_overrides['renewal_conversion'] = round(rc_row[1] / rc_row[0] * 100, 1)
-					kpi_overrides['renewal_renewed_count'] = rc_row[1]
-					kpi_overrides['renewal_expirations_count'] = rc_row[0]
-					print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
-
-				# ── Prior-year renewal conversion for YoY comparison ──
-				# Uses same fact_lease_report methodology as current year
-				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')",
-				               """(
-				                   (lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-				                   OR (lr."ActualLeaseEnd" IS NULL)
-				               )"""]
-				rc_py_params = []
-				if _prop_nums:
-					ph = ','.join(['%s'] * len(_prop_nums))
-					rc_py_where.append(f"SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({ph})")
-					rc_py_params.extend(_prop_nums)
-
-				_rc_py_date_clauses = []
+				# Historical / multi-month selections use the SAME authoritative LER calc
+				# as the current month and the Renewal Tracker (renewal_metrics), so every
+				# selected period aligns across pages. Build the date range(s) and aggregate.
+				import calendar as _rc_cal3
+				_rc_ranges = []
 				if sel_mode == 'month' and selected_months:
 					for pm in selected_months:
-						mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+						mm = re.match(r'([A-Za-z]{3})[- ]([0-9]{4})', pm)
 						if mm:
-							mon_abbr, yr = mm.groups()
 							try:
-								mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
-								_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
-								rc_py_params.extend([mon_num, int(yr) - 1])
+								_mn = list(_rc_cal.month_abbr).index(mm.group(1)); _yr = int(mm.group(2))
+								_rc_ranges.append((date(_yr, _mn, 1), date(_yr, _mn, _rc_cal3.monthrange(_yr, _mn)[1])))
 							except Exception:
 								pass
 				elif sel_mode == 'quarter' and selected_quarters:
 					for pq in selected_quarters:
-						parts = re.split('[-_]', pq)
-						qpart = parts[0].upper()
-						yr = parts[-1]
+						_parts = re.split('[-_]', pq); _yr = int(_parts[-1])
 						try:
-							qnum = int(re.sub('[^0-9]', '', qpart))
-							start_month = (qnum - 1) * 3 + 1
-							for m in range(start_month, start_month + 3):
-								_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
-								rc_py_params.extend([m, int(yr) - 1])
+							_qn = int(re.sub('[^0-9]', '', _parts[0])); _sm = (_qn - 1) * 3 + 1; _em = _sm + 2
+							_rc_ranges.append((date(_yr, _sm, 1), date(_yr, _em, _rc_cal3.monthrange(_yr, _em)[1])))
 						except Exception:
 							pass
 				elif sel_mode == 'year' and selected_years:
-					for py in selected_years:
-						if py and py != 'all' and str(py).isdigit():
-							_rc_py_date_clauses.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s')
-							rc_py_params.append(int(py) - 1)
-				else:
-					# Default: same KPI month, prior year (matches Portfolio Overview)
-					if _rc_latest:
-						_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
-						rc_py_params.extend([_rc_latest.month, _rc_latest.year - 1])
-					else:
-						_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(YEAR FROM CURRENT_DATE) - 1)')
+					for _py in selected_years:
+						if _py and _py != 'all' and str(_py).isdigit():
+							_yr = int(_py); _rc_ranges.append((date(_yr, 1, 1), date(_yr, 12, 31)))
+				_rc_h_exp = 0
+				_rc_h_ren = 0
+				for _rs, _re_ in _rc_ranges:
+					_rc_h = _renewal_conversion(
+						_prop_nums, _rs, _re_,
+						exclude_early_moveouts=True, vfl_fallback=True,
+						recap_map=(_rc_active.recap_map if _rc_active else None),
+					)
+					_rc_h_exp += _rc_h['expirations']
+					_rc_h_ren += _rc_h['renewed']
+				if _rc_h_exp > 0:
+					kpi_overrides['renewal_conversion'] = round(_rc_h_ren / _rc_h_exp * 100, 1)
+					kpi_overrides['renewal_renewed_count'] = _rc_h_ren
+					kpi_overrides['renewal_expirations_count'] = _rc_h_exp
+					print('[RENEWAL_CONV] mode=%s (shared LER) renewed=%s total=%s' % (sel_mode, _rc_h_ren, _rc_h_exp))
 
-				if _rc_py_date_clauses:
-					rc_py_where.append(f"({' OR '.join(_rc_py_date_clauses)})")
-					rc_py_sql = f"""
-						SELECT COUNT(*) AS total_exp,
-						       COUNT(*) FILTER (
-						           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-						           AND lr."ActualLeaseEnd" IS NOT NULL
-						           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-						           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-						       ) AS total_renewed
-						FROM web_ai.fact_lease_report lr
-						LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-							AND ler.import_type = 'Current'
-							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-						LEFT JOIN LATERAL (
-							SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-							FROM web_ai.vw_fact_lease fl2
-							WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-								AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-							ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-							LIMIT 1
-						) fl ON true
-						WHERE {' AND '.join(rc_py_where)}
-					"""
-					with _conn.cursor() as _cur_py:
-						_cur_py.execute(rc_py_sql, rc_py_params)
-						rc_py_row = _cur_py.fetchone()
-					pass  # Original PY calc removed — using override below
-
-			# Override renewal YoY: use same fact_lease_report PY formula as Portfolio Overview
-			# Query PY without property code filter (same as Portfolio popup)
+			# Renewal YoY pill: prior-year via the shared authoritative LER calc
+			# (same method/filters as the current period, for an apples-to-apples delta).
 			if _rc_latest and kpi_overrides.get('renewal_conversion'):
 				try:
-					_rc_py_month2 = _rc_latest.month
-					_rc_py_year2 = _rc_latest.year - 1
-					with connection.cursor() as _rc_py_cur2:
-						_rc_py_cur2.execute("""
-							SELECT COUNT(*) AS total_exp,
-							       COUNT(*) FILTER (
-							           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-							           AND lr."ActualLeaseEnd" IS NOT NULL
-							           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-							           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-							       ) AS total_renewed
-							FROM web_ai.fact_lease_report lr
-							LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-								ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-								AND ler.import_type = 'Current'
-								AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-							LEFT JOIN LATERAL (
-								SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-								FROM web_ai.vw_fact_lease fl2
-								WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-									AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-								ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-								LIMIT 1
-							) fl ON true
-							WHERE EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-								AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-								AND fl.occupancy_status IN ('Current resident', 'Former resident')
-								AND (
-									(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-									OR (lr."ActualLeaseEnd" IS NULL)
-								)
-						""", [_rc_py_month2, _rc_py_year2])
-						_rc_py2 = _rc_py_cur2.fetchone()
-						if _rc_py2 and _rc_py2[0] and _rc_py2[0] > 0:
-							py_rate = round(_rc_py2[1] / _rc_py2[0] * 100, 1)
-							cy_rate = kpi_overrides['renewal_conversion']
-							yoy_diff = round(cy_rate - py_rate, 1)
-							kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
-							kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
-							kpi_overrides['renewal_yoy_show'] = True
+					import calendar as _rc_cal4
+					_py2_year = _rc_latest.year - 1
+					_py2_month = _rc_latest.month
+					_py2_end_day = _rc_cal4.monthrange(_py2_year, _py2_month)[1]
+					# Prior-year via the shared authoritative calc (same method as current period)
+					_rc_py2res = _renewal_conversion(
+						_prop_nums, date(_py2_year, _py2_month, 1), date(_py2_year, _py2_month, _py2_end_day),
+						exclude_early_moveouts=True, vfl_fallback=True,
+						recap_map=(_rc_active.recap_map if _rc_active else None),
+					)
+					if _rc_py2res['expirations'] > 0:
+						py_rate = _rc_py2res['rate']
+						cy_rate = kpi_overrides['renewal_conversion']
+						yoy_diff = round(cy_rate - py_rate, 1)
+						kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
+						kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
+						kpi_overrides['renewal_yoy_show'] = True
 				except Exception as _rc_yoy_exc:
 					print(f'Renewal YoY override failed: {_rc_yoy_exc}')
 
@@ -29890,6 +29736,7 @@ def renewal_tracking_drillthrough(request):
 	from django.db import connection
 	from django.urls import reverse
 	from urllib.parse import urlencode
+	from .renewal_metrics import renewal_conversion as _renewal_conversion
 
 	ctx = _apply_sso_context({}, request)
 	flt = _build_renewal_tracking_filters(request)
@@ -29923,23 +29770,21 @@ def renewal_tracking_drillthrough(request):
 		m = cur.fetchone()
 		total_units = m[0] or 0
 
-		# Renewal rate from decision data
-		rate_sql = ROAR_CTE + f"""
-		SELECT
-			COUNT(*) AS total,
-			COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
-		FROM roar_pivoted rp
-		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = rp."Current_Lease_Expiration"
-		WHERE {where_sql}
-		"""
-		cur.execute(rate_sql, params)
-		rate_row = cur.fetchone()
-		renewed_count = rate_row[1] or 0
-		renewal_rate = round(renewed_count / rate_row[0] * 100, 1) if rate_row[0] else 0
+		# Renewal conversion over the selected expiry window — authoritative LER
+		# decision counts (web_ai.vw_fact_lease_expiration_renewal,
+		# import_type='Current'), shared with the Portfolio Overview via
+		# dashboard/renewal_metrics.py. This counts the FULL expiring population,
+		# NOT just the ROAR offer snapshot (ROAR only covers units with generated
+		# offers, ~21% of expirations), which is why the Tracker headline now
+		# agrees with the Overview for the same month.
+		_rt_conv = _renewal_conversion(
+			prop_nums,
+			filters.get('expiry_start') or f'{date.today().year}-01-01',
+			filters.get('expiry_end') or f'{date.today().year}-12-31',
+		)
+		_rt_total_exp = _rt_conv['expirations']
+		renewed_count = _rt_conv['renewed']
+		renewal_rate = _rt_conv['rate']
 
 		# Full-year expirations from fact_lease (captures all historical + future expirations,
 		# unlike ROAR which only has the current snapshot and misses already-expired units).
@@ -29960,10 +29805,10 @@ def renewal_tracking_drillthrough(request):
 			yr_params.extend(list(set(prop_nums)))
 		cur.execute(yr_fact_sql, yr_params)
 		full_year_expirations = cur.fetchone()[0] or 0
-		exp_pct_of_year = round(total_units / full_year_expirations * 100, 1) if full_year_expirations else 0
+		exp_pct_of_year = round(_rt_total_exp / full_year_expirations * 100, 1) if full_year_expirations else 0
 
 		metrics = {
-			'total_expirations': total_units,
+			'total_expirations': _rt_total_exp,
 			'renewal_rate': renewal_rate,
 			'renewed_count': renewed_count,
 			'avg_increase_dollar': round(float(m[3] or 0), 0),
@@ -30041,9 +29886,11 @@ def renewal_tracking_drillthrough(request):
 			'labels': [r[0] for r in dec_rows],
 			'values': [r[1] for r in dec_rows],
 		}
-		total_units = sum(decision_chart['values'])
-		metrics['total_expirations'] = total_units
-		metrics['exp_pct_of_year'] = round(total_units / metrics['full_year_expirations'] * 100, 1) if metrics['full_year_expirations'] else 0
+		# Headline totals come from the authoritative LER conversion above
+		# (renewal_metrics), NOT the decision-chart sum, so the KPI cards match
+		# the Portfolio Overview. The donut below stays a vw_fact_lease breakdown
+		# for the richer move-out categories (Early Termination / Skip / Eviction).
+		_decision_chart_total = sum(decision_chart['values'])
 
 		# Build decision breakdown (YOY now uses KPI data, computed later)
 		_dec_colors = {
@@ -30949,8 +30796,8 @@ def renewal_tracking_drillthrough(request):
 			})
 
 	# ── YOY comparison ──
-	# Current period: use already-computed ROAR metrics (matches page numbers).
-	# Prior year: use fact_lease (ROAR snapshot only has current state).
+	# Both periods use the shared authoritative LER conversion (renewal_metrics),
+	# so current vs prior year are computed identically.
 	_exp_s = filters.get('expiry_start', '')
 	_exp_e = filters.get('expiry_end', '')
 	_kpi_yoy = {}
@@ -30962,33 +30809,33 @@ def renewal_tracking_drillthrough(request):
 		_cur_ren = metrics['renewed_count']
 		_cur_conv = metrics['renewal_rate']
 		_cur_pct = metrics['avg_increase_pct']
-		# Prior year from fact_lease
+		# Prior year via the shared authoritative calc (same settings as the
+		# current period, so the YoY comparison is apples-to-apples).
 		_py_start = _sel_start - relativedelta(years=1)
 		_py_end = _sel_end - relativedelta(years=1)
-		_py_fact_sql = """
-			SELECT COUNT(*) AS expirations,
-			       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
-			       AVG(CASE WHEN ler.decision = 'Renewed'
-			                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
-			                     AND ler.actual_rent::numeric > 0
-			                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
-			                     / ler.actual_rent::numeric * 100 END) AS avg_inc_pct
+		_py_conv_res = _renewal_conversion(prop_nums, _py_start, _py_end)
+		_py_exp = _py_conv_res['expirations']
+		_py_ren = _py_conv_res['renewed']
+		_py_conv = _py_conv_res['rate']
+		# Prior-year avg rent-increase % (rent metric, not part of conversion calc)
+		_py_pct_sql = """
+			SELECT AVG(CASE WHEN ler.decision = 'Renewed'
+				AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				AND ler.actual_rent::numeric > 0
+			THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
+				/ ler.actual_rent::numeric * 100 END)
 			FROM web_ai.vw_fact_lease_expiration_renewal ler
 			WHERE ler.import_type = 'Current'
 			  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 		"""
-		_py_params = [_py_start, _py_end]
+		_py_pct_params = [_py_start, _py_end]
 		if prop_nums:
 			_ph = ','.join(['%s'] * len(set(prop_nums)))
-			_py_fact_sql += f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
-			_py_params.extend(list(set(prop_nums)))
+			_py_pct_sql += f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
+			_py_pct_params.extend(list(set(prop_nums)))
 		with connection.cursor() as _yoy_cur:
-			_yoy_cur.execute(_py_fact_sql, _py_params)
-			_py_row = _yoy_cur.fetchone()
-			_py_exp = _py_row[0] or 0
-			_py_ren = _py_row[1] or 0
-			_py_conv = round(_py_ren / _py_exp * 100, 1) if _py_exp else 0
-			_py_pct = round(float(_py_row[2] or 0), 1)
+			_yoy_cur.execute(_py_pct_sql, _py_pct_params)
+			_py_pct = round(float((_yoy_cur.fetchone()[0]) or 0), 1)
 		# YOY diffs
 		_kpi_yoy = {
 			'expirations': _cur_exp - _py_exp,
