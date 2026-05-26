@@ -944,6 +944,9 @@
         if (reviewBits.length) metaBits.push('<span><strong>reviewers:</strong> ' + reviewBits.join(' | ') + '</span>');
         if (approval.approved_ts)
           metaBits.push('<span><strong>approved:</strong> ' + escapeHtml(approval.approved_ts.slice(0,10)) + '</span>');
+        if (item.status === 'in_progress' && execution && execution.started_ts)
+          metaBits.push('<span style="color:#ff8c00"><strong>🏃 in progress since:</strong> '
+            + escapeHtml(execution.started_ts.slice(0,16).replace('T',' ')) + '</span>');
         if (execution.completed_ts)
           metaBits.push('<span><strong>completed:</strong> ' + escapeHtml(execution.completed_ts.slice(0,10)) + '</span>');
 

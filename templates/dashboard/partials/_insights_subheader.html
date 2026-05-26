@@ -5,12 +5,18 @@
   <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
     {{ insights_community_list.0.property_name }}
   </span>
-  &middot; {{ insights_community_list.0.total_units|intcomma }} Units
+  &middot;
+  <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
+    {{ insights_community_list.0.total_units|intcomma }} Units
+  </span>
   {% else %}
   <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
     {{ insights_communities }} Communit{{ insights_communities|pluralize:"y,ies" }}
   </span>
-  &middot; {{ insights_units|intcomma }} Units
+  &middot;
+  <span onclick="document.getElementById('insightsCommunityModal').style.display='flex'" style="text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:#4A90D9;font-weight:600;">
+    {{ insights_units|intcomma }} Units
+  </span>
   {% endif %}
   &middot;
   <span style="display:inline-flex;align-items:center;gap:4px;">

@@ -22,6 +22,7 @@ WORKFLOW_OWNER_EMAILS = os.getenv("WORKFLOW_OWNER_EMAILS", "theresa.morgan@olymp
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 GOOGLE_VISION_API_KEY = os.getenv("GOOGLE_VISION_API_KEY", "AIzaSyBimoWN5qsx4n8tTDX0pw_HR-pdTfKFPIc")
+GSA_API_KEY = os.getenv("GSA_API_KEY", "n88UXdJ7TbDgF4ReumrFYXePnuL4bK6xeCdTC0WP")
 HAPPYFOX_API_KEY = os.getenv("HAPPYFOX_API_KEY", "")
 HAPPYFOX_AUTH_CODE = os.getenv("HAPPYFOX_AUTH_CODE", "")
 HAPPYFOX_SUBDOMAIN = os.getenv("HAPPYFOX_SUBDOMAIN", "olympusproperty")
@@ -295,6 +296,43 @@ LOGGING = {
         },
     },
 }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HR Jobs Summary — what counts as an "official" open role
+# ─────────────────────────────────────────────────────────────────────────────
+# Mirrors the 'Open Role = x' flag HR maintains in the workbook's Mapped Data
+# tab. A scanned row is treated as an open role for the /hr/jobs/ dashboard
+# only if its job title matches one of HR_OPEN_ROLE_TITLES AND its office
+# string does not match any of HR_EXCLUDE_OFFICE_PATTERNS.
+#
+# The list is derived from the workbook's "Data Reference" tab → "*All Open
+# Positions" column. Aliases (e.g. "Business Manager (Property Manager)")
+# normalize to the same canonical title via prefix match in the scanner.
+HR_OPEN_ROLE_TITLES = [
+    'Assistant Manager',
+    'Business Manager',                  # also matches "Business Manager (Property Manager)"
+    'Concierge',
+    'Facilities Manager',
+    'Groundskeeper',
+    'Housekeeper',
+    'Lead Maintenance Technician',
+    'Leasing Consultant',
+    'Leasing Manager',
+    'Maintenance Technician',
+    'Make Ready Technician',
+    'Make Ready',
+]
+# Substring patterns (case-insensitive) — office strings containing any of
+# these are excluded from the open-roles count. Kept conservative: structural
+# exclusions only (templates, HQ). HR's actual 'Open Role = x' flag in the
+# workbook is editorial (manual per-row), so a rule-based filter can only
+# approximate it — typically ~47 vs HR's hand-curated ~37.
+HR_EXCLUDE_OFFICE_PATTERNS = [
+    'DRAFT Template',
+    'Future Growth',
+    'Home Office',
+    'Acquisition Office',
+]
 
 # Local-only overrides (not tracked by git) — MUST be at the very end
 try:

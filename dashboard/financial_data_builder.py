@@ -176,7 +176,7 @@ _BS_TOTAL_KEYS = {
 def _load_balance_sheet_from_db():
     """Load comparative balance sheet data from the database.
 
-    Returns dict keyed by *slugified* property name → {
+    Returns dict keyed by *property_code* (str) → {
         'as_of': str,             # e.g. '03/12/2026'
         'prior_label': str,       # prior month label
         'units': int,
@@ -305,8 +305,7 @@ def _load_balance_sheet_from_db():
                     'total': total,
                 })
 
-        slug = _slugify(prop_name)
-        result[slug] = {
+        result[str(prop_code)] = {
             'property_name': prop_name,
             'as_of': as_of,
             'prior_label': '',
@@ -381,22 +380,35 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
     except Exception:
         pass
 
-    # Fallback: fill any missing city/state from web_ai.vw_property_source_of_truth (keyed by property_code)
+    # Fallback: fill any missing city/state from web_ai.vw_property_source_of_truth.
+    # Build both code- and name-keyed maps so recapped properties (which carry a
+    # legacy code in financial tables but a new code in SOT) still resolve a city.
+    prop_location_by_name = {}  # normalized community name -> {city, state}
+
+    def _norm_name(s):
+        return ' '.join((s or '').strip().lower().split())
+
     try:
         from django.db import connection as _conn
         with _conn.cursor() as _cur:
             _cur.execute(
-                "SELECT property_code, city, state "
+                "SELECT property_code, community_name, city, state "
                 "FROM web_ai.vw_property_source_of_truth "
-                "WHERE property_code IS NOT NULL AND city IS NOT NULL"
+                "WHERE city IS NOT NULL AND city <> ''"
             )
-            for _pnum, _city, _state in _cur.fetchall():
-                _code = str(int(_pnum))
-                if _code not in prop_location or not prop_location[_code].get('city'):
-                    prop_location[_code] = {
-                        'city': (_city or '').strip(),
-                        'state': (_state or '').strip(),
-                    }
+            for _pnum, _cname, _city, _state in _cur.fetchall():
+                _city_s = (_city or '').strip()
+                _state_s = (_state or '').strip()
+                if _pnum is not None:
+                    try:
+                        _code = str(int(_pnum))
+                        if _code not in prop_location or not prop_location[_code].get('city'):
+                            prop_location[_code] = {'city': _city_s, 'state': _state_s}
+                    except (TypeError, ValueError):
+                        pass
+                _nkey = _norm_name(_cname)
+                if _nkey and _nkey not in prop_location_by_name:
+                    prop_location_by_name[_nkey] = {'city': _city_s, 'state': _state_s}
     except Exception:
         pass
 
@@ -460,15 +472,40 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
         logger.warning('build_financial_data: failed to load disposed property codes', exc_info=True)
 
     # Exclude legacy recap codes — their new codes already represent them.
-    # The mapping table's property_id / property_mapped_id columns do NOT
-    # consistently name the "old" side (e.g. Fusion: id=402 old, mapped=403 new;
-    # Sundance: id=140 new, mapped=131 old). Join SOT.is_current_flag='N' to pick
-    # whichever side of each pair is actually retired.
+    # For each (property_id, property_mapped_id) pair where the two differ,
+    # the "current" side is the one that exists in SOT with is_current_flag='Y'
+    # and the "legacy" side is whatever the OTHER value is.
+    # Two orientations are observed in the table:
+    #   (legacy_id, current_mapped) — e.g. Fusion: property_id=402 old, mapped=403 new
+    #   (current_id, legacy_mapped) — e.g. Sundance: property_id=140 new, mapped=131 old
+    # We also have to handle the case where the legacy code has been retired
+    # from SOT entirely (e.g. Sundance 131 — sold_date set, no SOT row),
+    # so we can't rely on joining the legacy side to SOT.
     try:
         from django.db import connection as _conn
         with _conn.cursor() as _cur:
             _cur.execute(
                 "SELECT DISTINCT code::text FROM ("
+                # Case A: property_id is current in SOT → property_mapped_id is legacy
+                "  SELECT m.property_mapped_id::text AS code "
+                "  FROM web_ai.map_recap_finincials_property m "
+                "  JOIN web_ai.vw_property_source_of_truth s "
+                "    ON s.property_code::text = m.property_id::text "
+                "  WHERE m.property_mapped_id IS NOT NULL AND m.property_id IS NOT NULL "
+                "    AND m.property_mapped_id <> m.property_id "
+                "    AND s.is_current_flag = 'Y' "
+                "  UNION "
+                # Case B: property_mapped_id is current in SOT → property_id is legacy
+                "  SELECT m.property_id::text AS code "
+                "  FROM web_ai.map_recap_finincials_property m "
+                "  JOIN web_ai.vw_property_source_of_truth s "
+                "    ON s.property_code::text = m.property_mapped_id::text "
+                "  WHERE m.property_mapped_id IS NOT NULL AND m.property_id IS NOT NULL "
+                "    AND m.property_mapped_id <> m.property_id "
+                "    AND s.is_current_flag = 'Y' "
+                "  UNION "
+                # Case C: legacy_flagged side is in SOT with is_current_flag='N'
+                # (covers any pair where both sides survived in SOT)
                 "  SELECT m.property_id::text AS code "
                 "  FROM web_ai.map_recap_finincials_property m "
                 "  JOIN web_ai.vw_property_source_of_truth s "
@@ -612,10 +649,10 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
 
     # ── 6b. Load balance sheet data from database ──────────────────────────
     try:
-        bs_by_slug = _load_balance_sheet_from_db()
+        bs_by_code = _load_balance_sheet_from_db()
     except Exception:
         logger.warning('build_financial_data: failed to load balance sheet from DB', exc_info=True)
-        bs_by_slug = {}
+        bs_by_code = {}
 
     # ── 7. Index data by property ─────────────────────────────────────────
     actual_by_prop = defaultdict(list)
@@ -676,6 +713,14 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
         location = prop_location.get(code, {})
         city = location.get('city', '')
         state = location.get('state', '') or _PROPERTY_STATE_MAP.get(pname, '')
+        # Recap fallback: legacy codes won't appear in SOT by code, but the
+        # community name will. Resolve by name when the code-keyed lookup missed.
+        if not city or not state:
+            _name_loc = prop_location_by_name.get(_norm_name(pname), {})
+            if not city:
+                city = _name_loc.get('city', '')
+            if not state:
+                state = _name_loc.get('state', '')
 
         prop_actuals = actual_by_prop.get(code, [])
         prop_budget = budget_by_prop.get(code, [])
@@ -692,9 +737,12 @@ def build_financial_data(investor_exclude='LivCor', year=None, as_of_month=None)
             t12_rows=prop_t12,
         )
 
-        # Attach balance sheet data (match by slugified property name)
-        prop_slug = _slugify(pname)
-        bs_data = bs_by_slug.get(prop_slug)
+        # Attach balance sheet data — join by property_code with recap fallback.
+        # Joining by name slug was fragile when accounting's name drifted from
+        # the dashboard's (e.g. "Alleia Luxury" vs "Alleia Luxury Apartments").
+        bs_data = bs_by_code.get(code) or (
+            bs_by_code.get(_RECAP_CODE_MAP.get(code)) if code in _RECAP_CODE_MAP else None
+        )
         if bs_data:
             prop_data['bs'] = bs_data
 

@@ -408,36 +408,40 @@ def _get_insights_subheader(request=None):
 								_sot_names = _sot_names & _sot_filter_names
 							except Exception as _sf_exc:
 								print(f'[SUBHEADER] investor/RM SOT lookup failed: {_sf_exc}')
-					# Filter snap community_list to SOT active set
-					_sot_community_list = [c for c in community_list if c.get('property_name') in _sot_names]
-					# Fill in SOT-active properties missing from lease-trend
-					# (e.g. newly acquired properties with no snapshot yet)
-					_lt_names = set(c.get('property_name') for c in _sot_community_list)
-					_missing_names = _sot_names - _lt_names
-					if _missing_names:
-						_sot_unit_map = {}  # name -> (code, unit_count)
+					# Authoritative unit counts come from SOT.unit_count (same source
+					# as Portfolio Overview's Total Units card).  We must NOT sum
+					# OlympusLeaseTrendAnalysis.total_units — those values can drift
+					# from SOT and produce a different headline number than the
+					# overview page.
+					_active_codes_filtered = [
+						code for code, name in _sot_active.names.items() if name in _sot_names
+					]
+					_sot_unit_by_name = {}  # community_name -> (property_code, unit_count)
+					if _active_codes_filtered:
 						try:
 							with connection.cursor() as _sub_cur:
+								_sub_ph = ','.join(['%s'] * len(_active_codes_filtered))
 								_sub_cur.execute(
-									"SELECT community_name, property_code, unit_count "
-									"FROM web_ai.vw_property_source_of_truth "
-									"WHERE community_name IS NOT NULL"
+									f"SELECT community_name, property_code, COALESCE(unit_count::int, 0) "
+									f"FROM web_ai.vw_property_source_of_truth "
+									f"WHERE is_current_flag = 'Y' AND property_code::int IN ({_sub_ph})",
+									list(_active_codes_filtered),
 								)
 								for _cn, _pc, _uc in _sub_cur.fetchall():
-									if _cn and _cn.strip() in _missing_names:
-										_sot_unit_map[_cn.strip()] = (int(_pc or 0), int(_uc or 0))
-						except Exception:
-							pass
-						for _mn in sorted(_missing_names):
-							_mc, _mu = _sot_unit_map.get(_mn, (0, 0))
-							_sot_community_list.append({
-								'property_number': _mc,
-								'property_name': _mn,
-								'total_units': _mu,
-							})
-						_sot_community_list.sort(key=lambda x: (x.get('property_name') or '').lower())
+									if _cn:
+										_sot_unit_by_name[_cn.strip()] = (int(_pc or 0), int(_uc or 0))
+						except Exception as _sub_exc:
+							print(f'[SUBHEADER] SOT unit query failed: {_sub_exc}')
+					_sot_community_list = []
+					for _name in sorted(_sot_names, key=lambda n: (n or '').lower()):
+						_pc, _uc = _sot_unit_by_name.get(_name, (0, 0))
+						_sot_community_list.append({
+							'property_number': _pc,
+							'property_name': _name,
+							'total_units': _uc,
+						})
 					_sot_count = len(_sot_names)
-					_sot_units = sum(c.get('total_units') or 0 for c in _sot_community_list)
+					_sot_units = sum(_uc for _, _uc in _sot_unit_by_name.values())
 		except Exception as _sot_exc:
 			print(f'[SUBHEADER] SOT override failed: {_sot_exc}')
 
@@ -21778,52 +21782,50 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 		import traceback
 		traceback.print_exc()
 
-	# ── Total Units: current month from drill-through, historical from SOT ──
-	# Both paths use vw_property_source_of_truth (via get_active_properties_for_period)
-	# as the authority for which properties are active and their unit counts.
-	# Current month: drill-through for live unit counts.
-	# Historical months: SOT unit_count field.
-	if _viewing_current_month:
-		try:
-			_tu_sql = (
-				"SELECT d.community_name, MIN(d.property_code) AS property_code, COUNT(*) AS unit_count"
-				" FROM web_ai.total_unit_occupancy_drill_through d"
-				" LEFT JOIN web_ai.vw_property_source_of_truth sot"
-				"   ON sot.community_name = d.community_name"
-				" WHERE d.community_name IS NOT NULL"
-				"   AND TRIM(d.community_name::text) <> ''"
-				"   AND d.equity_partner NOT ILIKE '%%Livcor%%'"
-				"   AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
-				"   AND (sot.original_sold_date IS NULL)"
-			)
-			_tu_params = []
+	# ── Total Units: always sourced from vw_property_source_of_truth ──
+	# Current and historical months alike sum SOT.unit_count. The drill-through
+	# COUNT(*) was previously used for the current month but can overcount
+	# lease-up properties (e.g. Alameda Phase II showed 367 rows vs SOT's 135).
+	# Single SOT path keeps this popup tied to Financial Reporting and the
+	# Overview headline.
+	try:
+		_tu_active = _snap_active  # ActivePropertySet — already RLS/state/livcor filtered
+		_tu_codes = list(_tu_active.codes) if _tu_active and _tu_active.codes else []
+		if _tu_codes:
+			_tu_ph = ','.join(['%s'] * len(_tu_codes))
+			_tu_sql = f"""
+				SELECT community_name, property_code, unit_count
+				FROM web_ai.vw_property_source_of_truth
+				WHERE property_code IN ({_tu_ph})
+			"""
+			_tu_params = list(_tu_codes)
+			# Apply comm_list / allowed_property_names filters at the SQL level
+			# so the popup honors the user's community picker.
 			if allowed_property_names is not None:
 				if allowed_property_names:
 					_tu_rls_ph = ','.join(['%s'] * len(allowed_property_names))
-					_tu_sql += f" AND d.community_name IN ({_tu_rls_ph})"
+					_tu_sql += f" AND community_name IN ({_tu_rls_ph})"
 					_tu_params.extend(allowed_property_names)
 				else:
 					_tu_sql += " AND 1=0"
 			if comm_list:
 				_tu_comm_ph = ','.join(['%s'] * len(comm_list))
-				_tu_sql += f" AND d.community_name IN ({_tu_comm_ph})"
+				_tu_sql += f" AND community_name IN ({_tu_comm_ph})"
 				_tu_params.extend(comm_list)
-			if _state_prop_nums is not None:
-				if _state_prop_nums:
-					_tu_st_ph = ','.join(['%s'] * len(_state_prop_nums))
-					_tu_sql += f" AND d.property_code IN ({_tu_st_ph})"
-					_tu_params.extend(_state_prop_nums)
-				else:
-					_tu_sql += " AND 1=0"
-			_tu_sql += " GROUP BY d.community_name ORDER BY d.community_name"
+			_tu_sql += " ORDER BY community_name"
 			with connection.cursor() as _tu_cur:
 				_tu_cur.execute(_tu_sql, _tu_params)
 				_tu_rows = []
+				_tu_seen = set()
 				for _tu_name, _tu_code, _tu_count in _tu_cur.fetchall():
+					_tu_name = (_tu_name or '').strip()
+					if not _tu_name or _tu_name in _tu_seen:
+						continue
+					_tu_seen.add(_tu_name)
 					_tu_rows.append({
 						'name': _tu_name,
 						'code': int(_tu_code) if _tu_code else 0,
-						'value': int(_tu_count),
+						'value': int(_tu_count or 0),
 					})
 				_tu_rows.sort(key=lambda r: r['value'], reverse=True)
 				snap['total_units'] = {
@@ -21832,44 +21834,8 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					'prefix': '',
 					'rows': _tu_rows,
 				}
-		except Exception as _tu_exc:
-			print(f'[SNAPSHOT] Total units drill-through failed: {_tu_exc}')
-	else:
-		# ── Historical: use SOT unit_count via get_active_properties_for_period ──
-		try:
-			_hist_ref = _as_of_date or date.today()
-			_hist_active = _snap_active  # already computed above
-			if _hist_active and _hist_active.codes:
-				_hist_codes = list(_hist_active.codes)
-				_hist_ph = ','.join(['%s'] * len(_hist_codes))
-				with connection.cursor() as _hist_cur:
-					_hist_cur.execute(f"""
-						SELECT community_name, property_code, unit_count
-						FROM web_ai.vw_property_source_of_truth
-						WHERE property_code IN ({_hist_ph})
-						ORDER BY community_name
-					""", _hist_codes)
-					_hist_rows = []
-					_hist_seen = set()
-					for _hn, _hc, _hu in _hist_cur.fetchall():
-						_hn = (_hn or '').strip()
-						if not _hn or _hn in _hist_seen:
-							continue
-						_hist_seen.add(_hn)
-						_hist_rows.append({
-							'name': _hn,
-							'code': int(_hc) if _hc else 0,
-							'value': int(_hu or 0),
-						})
-					_hist_rows.sort(key=lambda r: r['value'], reverse=True)
-					snap['total_units'] = {
-						'label': 'Total Units',
-						'unit': '',
-						'prefix': '',
-						'rows': _hist_rows,
-					}
-		except Exception as _hist_exc:
-			print(f'[SNAPSHOT] Total units SOT (historical) failed: {_hist_exc}')
+	except Exception as _tu_exc:
+		print(f'[SNAPSHOT] Total units SOT query failed: {_tu_exc}')
 
 	# ── Revenue: SOT property list + KPI/ISA revenue data ──
 	# Same pattern as Total Units and Occupancy — SOT determines active properties,
@@ -33833,81 +33799,35 @@ def overview_page(request):
 		pass
 
 	# ── Property list & unit count ──
-	# Both current and historical months use vw_property_source_of_truth
-	# (via get_active_properties_for_period) as the single source of truth
-	# for which properties are active and their unit counts.
-	# Current month: unit counts from drill-through (live).
-	# Historical months: unit counts from SOT unit_count field.
+	# Always use vw_property_source_of_truth (via get_active_properties_for_period)
+	# for both property membership AND unit counts, current and historical.
+	# Keeps the Overview consistent with Financial Reporting and any other page
+	# that reads SOT.unit_count. The drill-through table's COUNT(*) can disagree
+	# (e.g. it returned 367 rows for Alameda Phase II while SOT correctly says 135).
 	property_list = []
 	property_list_with_units = []  # [{name, units, code}, ...]
 	portfolio_unit_count = 0
 	try:
-		if _is_current_month_selected:
-			# ── Current month: SOT for the property list, drill-through for unit counts ──
-			_occ_view = 'web_ai.total_unit_occupancy_drill_through'
-			_plist_sql = (
-				"SELECT d.community_name, COUNT(*) as unit_count FROM " + _occ_view + " d"
-				+ " LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name"
-				+ " WHERE d.community_name IS NOT NULL AND TRIM(d.community_name::text) <> ''"
-				+ " AND d.equity_partner NOT ILIKE '%%Livcor%%' AND d.equity_partner NOT ILIKE '%%BLACKSTONE/LIVCOR%%'"
-				+ " AND (sot.original_sold_date IS NULL)"
-			)
-			_plist_params = []
-			if allowed_property_names is not None:
-				if allowed_property_names:
-					_plist_sql += f" AND d.community_name IN ({','.join(['%s'] * len(allowed_property_names))})"
-					_plist_params.extend(allowed_property_names)
-				else:
-					_plist_sql += ' AND 1=0'
-			if _state_property_numbers:
-				_plist_sql += f" AND d.property_code IN ({','.join(['%s'] * len(_state_property_numbers))})"
-				_plist_params.extend(_state_property_numbers)
-			elif _state_filter:
-				_plist_sql += ' AND 1=0'
-			_plist_sql += ' GROUP BY d.community_name ORDER BY d.community_name'
-			_comm_name_code = {}
-			try:
-				with connection.cursor() as _cc:
-					_cc.execute(
-						"SELECT d.community_name, MIN(d.property_code)"
-						" FROM web_ai.total_unit_occupancy_drill_through d"
-						" LEFT JOIN web_ai.vw_property_source_of_truth sot ON sot.community_name = d.community_name"
-						" WHERE d.community_name IS NOT NULL AND (sot.original_sold_date IS NULL)"
-						" GROUP BY d.community_name"
-					)
-					for _cn, _pc in _cc.fetchall():
-						if _cn and _pc:
-							_comm_name_code[_cn.strip()] = _pc
-			except Exception:
-				pass
-			with connection.cursor() as cur:
-				cur.execute(_plist_sql, _plist_params)
-				for r in cur.fetchall():
-					property_list.append(r[0])
-					property_list_with_units.append({'name': r[0], 'units': int(r[1]), 'code': _comm_name_code.get(r[0].strip(), '')})
-					portfolio_unit_count += int(r[1])
-		else:
-			# ── Historical: use SOT (get_active_properties_for_period) for property list + unit_count ──
-			_sot_codes = _active_props.code_list() if _active_props else []
-			if _sot_codes:
-				_sot_ph = ','.join(['%s'] * len(_sot_codes))
-				with connection.cursor() as _sot_cur:
-					_sot_cur.execute(f"""
-						SELECT community_name, property_code, unit_count
-						FROM web_ai.vw_property_source_of_truth
-						WHERE property_code IN ({_sot_ph})
-						ORDER BY community_name
-					""", _sot_codes)
-					_seen_names = set()
-					for _sn, _sc, _su in _sot_cur.fetchall():
-						_sn = (_sn or '').strip()
-						if not _sn or _sn in _seen_names:
-							continue
-						_seen_names.add(_sn)
-						_su = int(_su or 0)
-						property_list.append(_sn)
-						property_list_with_units.append({'name': _sn, 'units': _su, 'code': _sc or ''})
-						portfolio_unit_count += _su
+		_sot_codes = _active_props.code_list() if _active_props else []
+		if _sot_codes:
+			_sot_ph = ','.join(['%s'] * len(_sot_codes))
+			with connection.cursor() as _sot_cur:
+				_sot_cur.execute(f"""
+					SELECT community_name, property_code, unit_count
+					FROM web_ai.vw_property_source_of_truth
+					WHERE property_code IN ({_sot_ph})
+					ORDER BY community_name
+				""", _sot_codes)
+				_seen_names = set()
+				for _sn, _sc, _su in _sot_cur.fetchall():
+					_sn = (_sn or '').strip()
+					if not _sn or _sn in _seen_names:
+						continue
+					_seen_names.add(_sn)
+					_su = int(_su or 0)
+					property_list.append(_sn)
+					property_list_with_units.append({'name': _sn, 'units': _su, 'code': _sc or ''})
+					portfolio_unit_count += _su
 		property_list_with_units.sort(key=lambda x: x['name'].lower())
 		property_list.sort(key=str.lower)
 	except Exception as _ov_exc:
@@ -34110,17 +34030,20 @@ def overview_page(request):
 				""", [_ov_exp_cutoff_str, _ov_exp_today_str, _ov_exp_cutoff_str,
 				      '%livcor%', _ov_exp_codes_expanded])
 				_dt_r = _ov_exp_cur.fetchone() or (0, 0, 0, 0)
-				_dt_total = int(_dt_r[0] or 0)
+				# Denominator: always sum SOT for portfolio consistency.
+				# (The drill-through COUNT(*) overcounts lease-up properties
+				# like Alameda Phase II — 367 rows vs SOT's correct 135.)
+				_sot_total = int(portfolio_unit_count or 0)
 				# "Exposed" = vacant + ntv only — matches the
 				# Exposure (8 wks) by Community popup display, which queries
 				# `expiring` separately but does NOT include it in the
 				# Exposed column total. Including expiring here would push
 				# the card ~50% above the popup (e.g. 9.0% vs 6.1%).
 				_dt_exposed = int((_dt_r[1] or 0) + (_dt_r[2] or 0))
-				if _dt_total > 0:
-					exp_curr_rate = round(_dt_exposed / _dt_total * 100, 2)
+				if _sot_total > 0:
+					exp_curr_rate = round(_dt_exposed / _sot_total * 100, 2)
 					exposure_unit_count = _dt_exposed
-					exposure_total_units = _dt_total
+					exposure_total_units = _sot_total
 		elif _ov_exp_active_codes:
 			# Historical month — keep the kpi_monthly unit-weighted calc.
 			with connection.cursor() as _ov_exp_cur:
@@ -34152,10 +34075,14 @@ def overview_page(request):
 						       OR LOWER(k.equity_partner) NOT LIKE %s)
 					""", [_exp_effective_month, _exp_effective_month, _ov_exp_active_codes, '%livcor%'])
 					_ov_exp_r = _ov_exp_cur.fetchone()
-					if _ov_exp_r and _ov_exp_r[1] and float(_ov_exp_r[1]) > 0:
-						exp_curr_rate = round(float(_ov_exp_r[0]) / float(_ov_exp_r[1]) * 100, 2)
+					# Denominator: always sum SOT for portfolio consistency,
+					# matching the current-month branch above and the rest of
+					# the Overview's unit-total reporting.
+					_sot_total_hist = int(portfolio_unit_count or 0)
+					if _ov_exp_r and _ov_exp_r[1] and float(_ov_exp_r[1]) > 0 and _sot_total_hist > 0:
+						exp_curr_rate = round(float(_ov_exp_r[0]) / _sot_total_hist * 100, 2)
 						exposure_unit_count = int(round(float(_ov_exp_r[0])))
-						exposure_total_units = int(float(_ov_exp_r[1]))
+						exposure_total_units = _sot_total_hist
 		# For the YoY pill below to work, ensure _exp_effective_month is
 		# set even on the current-month path (anchor PY one year before
 		# the latest available KPI month).
@@ -40044,29 +39971,35 @@ def expense_portal(request):
     })
     from django.conf import settings as _settings
     context['google_maps_key'] = getattr(_settings, 'GOOGLE_MAPS_API_KEY', '')
+    context['gsa_api_key'] = getattr(_settings, 'GSA_API_KEY', '')
 
     # Pre-fetch static lookups (properties + categories) and embed in template.
     # Eliminates 2 API round-trips on every page load.
+    # Cache the SOT property list for 5 min — it barely changes and the view query is slow.
+    from django.core.cache import cache
     from django.db import connection
-    raw_props = []
-    try:
-        with connection.cursor() as cur:
-            cur.execute("""
-                SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
-                FROM web_ai.vw_property_source_of_truth
-                WHERE original_sold_date IS NULL
-                ORDER BY community_name
-            """)
-            for pn, name, street, city, state, zipcode in cur.fetchall():
-                addr = f"{street}, {city}, {state} {zipcode}" if street else ''
-                raw_props.append({'code': pn, 'name': name or '', 'address': addr})
-    except Exception:
+    raw_props = cache.get('expense_portal_properties')
+    if raw_props is None:
+        raw_props = []
         try:
-            from .models import PropertyMaster
-            db_props = PropertyMaster.objects.all().order_by('property_number')
-            raw_props = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in db_props]
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT property_code, community_name, street_address, city, state, zip_code
+                    FROM web_ai.vw_property_source_of_truth
+                    WHERE original_sold_date IS NULL
+                    ORDER BY community_name
+                """)
+                for pn, name, street, city, state, zipcode in cur.fetchall():
+                    addr = f"{street}, {city}, {state} {zipcode}" if street else ''
+                    raw_props.append({'code': pn, 'name': name or '', 'address': addr})
         except Exception:
-            raw_props = []
+            try:
+                from .models import PropertyMaster
+                db_props = PropertyMaster.objects.all().order_by('property_number')
+                raw_props = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in db_props]
+            except Exception:
+                raw_props = []
+        cache.set('expense_portal_properties', raw_props, 300)
     # Sort by code (matches the JS sort the template used to do client-side)
     raw_props.sort(key=lambda p: p['code'] if p['code'] is not None else 0)
     context['expense_properties'] = [f"{p['code']} - {p['name']}" for p in raw_props]
@@ -40138,15 +40071,17 @@ def financial_dashboard(request):
     else:
         print("financial_dashboard: using cached D object")
 
-    # Compute total_units from source of truth
+    # Total units must match the cards (and Portfolio Overview): sum the unit count
+    # for each property the dashboard actually displays, after recap dedup.
+    # Previously this used OlympusLeaseTrendAnalysis, which counts a different
+    # property set and mismatched both the cards and the Portfolio Overview page.
     _total_units = 0
     try:
-        from dashboard.models import OlympusLeaseTrendAnalysis
-        from django.db.models import Sum, Max
-        _t_qs = OlympusLeaseTrendAnalysis.objects.exclude(investor__iexact='LivCor')
-        _t_latest = _t_qs.aggregate(latest=Max('snapshotdate'))['latest']
-        if _t_latest:
-            _total_units = _t_qs.filter(snapshotdate=_t_latest).aggregate(tu=Sum('total_units'))['tu'] or 0
+        _fd = _json.loads(financial_data_json) if isinstance(financial_data_json, str) else (financial_data_json or {})
+        for _p in _fd.get('props', []) or []:
+            _u = _p.get('units')
+            if isinstance(_u, (int, float)):
+                _total_units += int(_u)
     except Exception:
         pass
 
@@ -40584,6 +40519,31 @@ def market_rent_search(request):
         return JsonResponse({'error': f'AI request failed: {str(e)}'}, status=500)
 
 
+# Multi-phase year_built values — can't fit in property_stage.year_built (smallint).
+# Sourced from "Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx".
+# Override applied at view layer since we lack ALTER TABLE permission on the analytics schema.
+_YEAR_BUILT_OVERRIDES = {
+	163: '2015 & 2018',  # Parkside at Memorial
+	707: '1927 & 2011',  # Roosevelt Lofts
+	710: '1985 & 2010',  # Cielo on Gilbert
+	724: '1991 & 2017',  # Montair at Somerset Hill
+	725: '1990 & 2015',  # Stonepointe University Place
+	726: '1986 & 2013',  # 81 Fifty at West Hills
+	727: '1968 & 2015',  # Montclair Terrace
+}
+
+
+def _yb_to_int(yb):
+	"""Coerce a year_built value (int, str, or multi-phase '1968 & 2015') to int. Uses earliest year for multi-phase."""
+	if yb is None:
+		return None
+	if isinstance(yb, int):
+		return yb
+	import re as _re
+	years = [int(m) for m in _re.findall(r'\b(19\d{2}|20\d{2})\b', str(yb))]
+	return min(years) if years else None
+
+
 def _load_acquisitions_db():
 	"""Read from PostgreSQL tables and return (D, TP, TL, TS) for the acquisitions dashboard."""
 	import re
@@ -40662,35 +40622,66 @@ def _load_acquisitions_db():
 	active_rows = [p for p in all_props if not p['disposition_date']]
 	disposed_rows = [p for p in all_props if p['disposition_date']]
 
-	# Build loan lookup by property name
-	loan_by_name = defaultdict(list)
+	# Build loan lookup by property_id (not name — name-based lookup silently
+	# double-counts when an orphan loan_details row shares a name with an active property).
+	loan_by_id = defaultdict(list)
 	for loan in all_loans:
-		name = (loan['property_name'] or '').strip()
-		if name:
-			loan_by_name[name].append(loan)
+		pid = loan['property_id']
+		if pid is not None:
+			loan_by_id[pid].append(loan)
 
 	# ── TP: active portfolio ──
 	TP = []
 	for r in active_rows:
 		name = (r['property_name'] or '').strip()
-		loans = loan_by_name.get(name, [])
+		loans = loan_by_id.get(r['property_id'], [])
 		lender = (r['lender'] or '').strip() or ((loans[0]['agency'] or '').strip() if loans else '')
 		loan_mat = _ds(max((l['maturity_date'] for l in loans if l['maturity_date']), default=None)) if loans else ''
 		current_debt = sum(_f(l['current_loan_balance']) for l in loans) if loans else _f(r['current_total_loan_balance'])
+		# LTV: prefer stored origination LTV, else compute from initial loan / purchase price,
+		# else fall back to current loan / purchase price (accurate for newly originated loans).
+		ltv_val = _f(r['ltv']) if r['ltv'] is not None else None
+		if ltv_val is None and _f(r['purchase_price']) > 0:
+			if _f(r['initial_loan_balance']) > 0:
+				ltv_val = _f(r['initial_loan_balance']) / _f(r['purchase_price'])
+			elif current_debt > 0:
+				ltv_val = current_debt / _f(r['purchase_price'])
+		# Refi detection: a loan is a refi if its inferred origination date
+		# (maturity_date − term_months, or loan_date if present) is >18 months after acquisition.
+		refi_year = None
+		acq_dt = r.get('acquisition_date')
+		if acq_dt:
+			for l in loans:
+				orig_dt = l.get('loan_date')
+				if not orig_dt and l.get('maturity_date') and l.get('term_months'):
+					try:
+						mat = l['maturity_date']
+						months_total = mat.year * 12 + (mat.month - 1) - int(l['term_months'])
+						orig_dt = _date(months_total // 12, (months_total % 12) + 1, 1)
+					except Exception:
+						orig_dt = None
+				if orig_dt:
+					months_after = (orig_dt.year - acq_dt.year) * 12 + (orig_dt.month - acq_dt.month)
+					if months_after > 18 and (refi_year is None or orig_dt.year > refi_year):
+						refi_year = orig_dt.year
+		yb_display = _YEAR_BUILT_OVERRIDES.get(r['property_id'])
+		if yb_display is None and r['year_built']:
+			yb_display = str(r['year_built'])
 		TP.append([
 			name,
 			(r['city'] or '').strip(),
 			(r['state'] or '').strip(),
 			_i(r['unit_count']),
-			str(r['year_built']) if r['year_built'] else None,
+			yb_display,
 			_f(r['purchase_price']),
 			_f(r['price_per_unit']),
-			_f(r['ltv']) if r['ltv'] is not None else None,
+			ltv_val,
 			current_debt,
 			(r['equity_partner'] or '').strip(),
 			lender,
 			loan_mat,
 			_ds(r['acquisition_date']),
+			refi_year,
 		])
 
 	# ── TL: loan list ──
@@ -40748,7 +40739,11 @@ def _load_acquisitions_db():
 			all_ppu.append(_f(r['price_per_unit']))
 		elif _f(r['purchase_price']) > 0 and _i(r['unit_count']) > 0:
 			all_ppu.append(_f(r['purchase_price']) / _i(r['unit_count']))
-	all_yb = [_i(r['year_built']) for r in active_rows if r['year_built']]
+	all_yb = []
+	for r in active_rows:
+		yb = _yb_to_int(_YEAR_BUILT_OVERRIDES.get(r['property_id']) or r['year_built'])
+		if yb:
+			all_yb.append(yb)
 
 	all_ltv = []
 	for r in active_rows:
@@ -40866,7 +40861,8 @@ def _load_acquisitions_db():
 	# Year-built buckets (active)
 	yb_buckets = [0, 0, 0, 0, 0]
 	for r in active_rows:
-		yb = _i(r['year_built'])
+		yb = _yb_to_int(_YEAR_BUILT_OVERRIDES.get(r['property_id']) or r['year_built'])
+		if yb is None: continue
 		if yb < 2000: yb_buckets[0] += 1
 		elif yb < 2010: yb_buckets[1] += 1
 		elif yb < 2015: yb_buckets[2] += 1
@@ -42437,9 +42433,10 @@ def critical_incidents(request):
             # Run import + AI assessment in a background thread so the page loads immediately
             import threading
             def _bg_import(_file, _stamp, _mtime):
+                from django.db import connections as _bgi_conns
+                # Drop any stale connection inherited by this thread.
+                _bgi_conns.close_all()
                 try:
-                    import django
-                    django.db.connections.close_all()
                     result = _import_incident_file(_file)
                     if result.startswith('success:'):
                         try:
@@ -42451,6 +42448,14 @@ def critical_incidents(request):
                     try:
                         os.remove(_stamp)
                     except OSError:
+                        pass
+                finally:
+                    # Close the thread's DB connection on exit (per Muhammad's
+                    # idle-connection report 2026-05-19). Without this, the
+                    # connection sits idle until the worker process restarts.
+                    try:
+                        _bgi_conns.close_all()
+                    except Exception:
                         pass
             t = threading.Thread(target=_bg_import, args=(_incident_file, _stamp_file, _file_mtime), daemon=True)
             t.start()
@@ -44154,7 +44159,7 @@ def _serialize_expense(exp, user=None):
             'text': c.text,
             'created_at': c.created_at.isoformat(),
         }
-        for c in exp.db_comments.order_by('created_at')
+        for c in sorted(exp.db_comments.all(), key=lambda x: x.created_at)
     ]
     return {
         'id': exp.id,
@@ -44200,7 +44205,7 @@ def _serialize_expense(exp, user=None):
                 'at': a.created_at.isoformat(),
                 'note': a.note or '',
             }
-            for a in exp.audit_entries.order_by('-created_at')
+            for a in sorted(exp.audit_entries.all(), key=lambda x: x.created_at, reverse=True)
         ],
     }
 
@@ -44214,7 +44219,7 @@ def _serialize_report(rpt, user=None):
             'text': c.text,
             'created_at': c.created_at.isoformat(),
         }
-        for c in rpt.db_comments.order_by('created_at')
+        for c in sorted(rpt.db_comments.all(), key=lambda x: x.created_at)
     ]
     return {
         'id': rpt.id,
@@ -44241,7 +44246,7 @@ def _serialize_report(rpt, user=None):
                 'at': a.created_at.isoformat(),
                 'note': a.note or '',
             }
-            for a in rpt.audit_entries.order_by('-created_at')
+            for a in sorted(rpt.audit_entries.all(), key=lambda x: x.created_at, reverse=True)
         ],
     }
 
@@ -47718,10 +47723,77 @@ def renewal_pipeline(request):
 @register_page('site_visit', 'Site Visit', url_prefix='/site-visit/')
 @login_required
 def site_visit_app(request):
-	"""Render the Site Visit PWA page."""
+	"""Render the Site Visit PWA page.
+
+	Injects president_coverage (portfolio-pct KPI for the header card) and
+	is_site_visit_admin (gates the 4 admin tabs) into context.
+	"""
+	from .site_visit_cadence import compute_president_portfolio_coverage
+
 	context = {}
 	_apply_sso_context(context, request)
+	try:
+		context['president_coverage'] = compute_president_portfolio_coverage()
+	except Exception:
+		logger.exception('compute_president_portfolio_coverage failed')
+		context['president_coverage'] = None
+	context['is_site_visit_admin'] = _is_site_visit_admin(request)
+	context['is_site_visit_developer'] = _is_site_visit_developer(request)
 	return render(request, 'dashboard/site_visit.html', context)
+
+
+def _is_site_visit_admin(request) -> bool:
+	"""Per Theresa 2026-05-07: anyone with page access can edit Cadence Rules,
+	Red List, and Unmatched Events. Page-level access is the only gate.
+	"""
+	return bool(request.user and request.user.is_authenticated)
+
+
+def _is_site_visit_developer(request) -> bool:
+	"""Per Theresa 2026-05-07: Sync Status tab is developer-only.
+	Sync Status exposes infrastructure detail (per-mailbox errors, Graph
+	throttling messages) that's noise for executives.
+
+	During impersonation the impersonator's developer-ness is what matters,
+	not the impersonated user's. Sync Status is an ops/infrastructure
+	surface — a developer impersonating a regional manager still needs
+	visibility into the sync pipeline to debug why that manager's plan
+	didn't show up. (Per Theresa 2026-05-19 — Sync Status came up blank
+	with HTTP 403 while she was impersonating a non-developer user.)
+	"""
+	try:
+		slugs = _get_user_group_slugs(request)
+	except Exception:
+		slugs = set()
+	if 'spdeveloper' in slugs:
+		return True
+	# Fall back to the impersonator's identity if this is an impersonation
+	# session — they keep their developer privileges for ops surfaces.
+	if getattr(request, 'is_impersonating', False):
+		real_user = getattr(request, 'real_user', None)
+		if real_user is not None:
+			try:
+				from .impersonation import _user_group_slugs as _imp_user_group_slugs
+				real_slugs = _imp_user_group_slugs(real_user) or set()
+			except Exception:
+				real_slugs = set()
+			if 'spdeveloper' in real_slugs:
+				return True
+	return False
+
+
+def _require_site_visit_admin(request):
+	"""Returns None on success, JsonResponse(403) on failure."""
+	if _is_site_visit_admin(request):
+		return None
+	return JsonResponse({'error': 'authentication required'}, status=403)
+
+
+def _require_site_visit_developer(request):
+	"""Returns None on success, JsonResponse(403) on failure (developer-only)."""
+	if _is_site_visit_developer(request):
+		return None
+	return JsonResponse({'error': 'spdeveloper group required'}, status=403)
 
 
 @csrf_exempt
@@ -47766,69 +47838,77 @@ def site_visit_create_api(request):
 	visit.save()
 
 	# ── Create Outlook calendar event via MS Graph ──
+	# Reuses graph_api.get_access_token() which caches the token for ~55min
+	# rather than fetching a fresh one per submit.
 	outlook_event_id = None
 	outlook_error = None
 	if regional_manager_email:
 		try:
-			tenant_id = os.environ.get('tenant_id', '')
-			client_id = os.environ.get('client_id', '')
-			client_secret = os.environ.get('MS_GRAPH_CLIENT_SECRET', '')
-
-			if tenant_id and client_id and client_secret:
-				token_url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-				token_resp = requests.post(token_url, data={
-					'grant_type': 'client_credentials',
-					'client_id': client_id,
-					'client_secret': client_secret,
-					'scope': 'https://graph.microsoft.com/.default',
+			from .graph_api import get_access_token
+			access_token = get_access_token()
+			if access_token:
+				end_date = visit_date + timedelta(hours=1)
+				event_body = {
+					'subject': f'Site Visit - {property_name}',
+					'body': {
+						'contentType': 'HTML',
+						'content': (
+							f'<b>Visit Type:</b> {visit_type}<br>'
+							f'<b>Property:</b> {property_name} (#{property_number})<br>'
+							f'<b>Notes:</b> {notes or "N/A"}'
+						),
+					},
+					'start': {
+						'dateTime': visit_date.strftime('%Y-%m-%dT%H:%M:%S'),
+						'timeZone': 'America/Chicago',
+					},
+					'end': {
+						'dateTime': end_date.strftime('%Y-%m-%dT%H:%M:%S'),
+						'timeZone': 'America/Chicago',
+					},
+					'location': {'displayName': property_name},
+					'isReminderOn': True,
+					'reminderMinutesBeforeStart': 30,
+				}
+				cal_url = f"https://graph.microsoft.com/v1.0/users/{regional_manager_email}/calendar/events"
+				cal_resp = requests.post(cal_url, json=event_body, headers={
+					'Authorization': f'Bearer {access_token}',
+					'Content-Type': 'application/json',
 				}, timeout=15)
 
-				if token_resp.status_code == 200:
-					access_token = token_resp.json().get('access_token')
-					end_date = visit_date + timedelta(hours=1)
-					event_body = {
-						'subject': f'Site Visit - {property_name}',
-						'body': {
-							'contentType': 'HTML',
-							'content': (
-								f'<b>Visit Type:</b> {visit_type}<br>'
-								f'<b>Property:</b> {property_name} (#{property_number})<br>'
-								f'<b>Notes:</b> {notes or "N/A"}'
-							),
-						},
-						'start': {
-							'dateTime': visit_date.strftime('%Y-%m-%dT%H:%M:%S'),
-							'timeZone': 'America/Chicago',
-						},
-						'end': {
-							'dateTime': end_date.strftime('%Y-%m-%dT%H:%M:%S'),
-							'timeZone': 'America/Chicago',
-						},
-						'location': {'displayName': property_name},
-						'isReminderOn': True,
-						'reminderMinutesBeforeStart': 30,
-					}
-					cal_url = f"https://graph.microsoft.com/v1.0/users/{regional_manager_email}/calendar/events"
-					cal_resp = requests.post(cal_url, json=event_body, headers={
-						'Authorization': f'Bearer {access_token}',
-						'Content-Type': 'application/json',
-					}, timeout=15)
-
-					if cal_resp.status_code in (200, 201):
-						outlook_event_id = cal_resp.json().get('id')
-						visit.outlook_event_id = outlook_event_id
-						visit.save(update_fields=['outlook_event_id'])
-					else:
-						outlook_error = f'Calendar API returned {cal_resp.status_code}'
-						logger.warning("Graph calendar create failed: %s | %s", cal_resp.status_code, cal_resp.text[:500])
+				if cal_resp.status_code in (200, 201):
+					outlook_event_id = cal_resp.json().get('id')
+					visit.outlook_event_id = outlook_event_id
+					visit.save(update_fields=['outlook_event_id'])
 				else:
-					outlook_error = f'Token request returned {token_resp.status_code}'
-					logger.warning("Graph token request failed: %s", token_resp.status_code)
+					# Fail loud: delete the row so the puller doesn't later create
+					# a duplicate when the same calendar event reappears via pull.
+					outlook_error = f'Calendar API returned {cal_resp.status_code}'
+					logger.warning("Graph calendar create failed: %s | %s", cal_resp.status_code, cal_resp.text[:500])
+					visit.delete()
+					return JsonResponse({
+						'success': False,
+						'error': 'Outlook calendar create failed; visit not saved.',
+						'outlook_error': outlook_error,
+					}, status=502)
 			else:
-				outlook_error = 'MS Graph credentials not configured'
+				outlook_error = 'MS Graph access token unavailable'
+				logger.warning("get_access_token() returned None")
+				visit.delete()
+				return JsonResponse({
+					'success': False,
+					'error': 'MS Graph token unavailable; visit not saved.',
+					'outlook_error': outlook_error,
+				}, status=502)
 		except Exception as exc:
 			outlook_error = str(exc)
 			logger.exception("Outlook calendar event creation failed")
+			visit.delete()
+			return JsonResponse({
+				'success': False,
+				'error': 'Outlook calendar create exception; visit not saved.',
+				'outlook_error': outlook_error,
+			}, status=502)
 
 	return JsonResponse({
 		'success': True,
@@ -47840,10 +47920,19 @@ def site_visit_create_api(request):
 
 @login_required
 def site_visit_list_api(request):
-	"""GET: Return site visits as JSON for the calendar view."""
-	from .models import SiteVisit
+	"""GET: Return site visits as JSON for the calendar view.
+	Tombstoned events (deleted_in_outlook=True) are excluded.
 
-	visits = SiteVisit.objects.all().order_by('-visit_date')
+	Optional filters:
+	  property_number     int
+	  regional_manager    name substring (icontains)
+	  months              comma-separated 'YYYY-MM' list (e.g., '2026-05,2026-06')
+	  limit               1..2000, default 500
+	"""
+	from .models import SiteVisit
+	from datetime import date as _date
+
+	visits = SiteVisit.objects.exclude(deleted_in_outlook=True).order_by('-visit_date')
 
 	# Optional filters
 	prop = request.GET.get('property_number')
@@ -47857,6 +47946,29 @@ def site_visit_list_api(request):
 	if manager:
 		visits = visits.filter(regional_manager__icontains=manager)
 
+	months_raw = request.GET.get('months')
+	if months_raw:
+		# Build a Q union across each YYYY-MM window
+		from django.db.models import Q
+		q = Q()
+		for tok in months_raw.split(','):
+			tok = tok.strip()
+			if not tok or len(tok) != 7 or tok[4] != '-':
+				continue
+			try:
+				y, m = int(tok[:4]), int(tok[5:7])
+			except ValueError:
+				continue
+			win_start = _date(y, m, 1)
+			if m == 12:
+				win_end = _date(y, 12, 31)
+			else:
+				from datetime import timedelta as _td
+				win_end = _date(y, m + 1, 1) - _td(days=1)
+			q |= Q(visit_date__date__gte=win_start, visit_date__date__lte=win_end)
+		if q:
+			visits = visits.filter(q)
+
 	limit = min(int(request.GET.get('limit', 500)), 2000)
 	visits = visits[:limit]
 
@@ -47867,11 +47979,14 @@ def site_visit_list_api(request):
 			'property_number': v.property_number,
 			'property_name': v.property_name,
 			'visit_date': v.visit_date.isoformat() if v.visit_date else None,
+			'visit_end_date': v.visit_end_date.isoformat() if v.visit_end_date else None,
+			'is_all_day': v.is_all_day,
 			'visit_type': v.visit_type,
 			'notes': v.notes,
 			'regional_manager': v.regional_manager,
 			'regional_manager_email': v.regional_manager_email,
 			'outlook_event_id': v.outlook_event_id,
+			'source': v.source,
 			'created_at': v.created_at.isoformat() if v.created_at else None,
 		})
 
@@ -47879,38 +47994,2005 @@ def site_visit_list_api(request):
 
 
 @login_required
-def site_visit_properties_api(request):
-	"""GET: Return properties visible to the current user for the site visit form."""
-	allowed_numbers, _ = _get_user_property_access(request)
-
-	sql = """
-		SELECT property_code, community_name, city, state
-		FROM web_ai.vw_property_source_of_truth
-		WHERE community_name IS NOT NULL
-		  AND is_current_flag = 'Y'
-		ORDER BY community_name
+def site_visit_compliance_api(request):
+	"""GET: Per-property compliance dots + last-visit dates for the All Communities table.
+	One row per active non-development property; cadence engine handles role lookup
+	and Red List membership.
 	"""
+	from .site_visit_cadence import compute_property_compliance
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+
+	with connection.cursor() as cur:
+		cur.execute(
+			"""
+			SELECT property_code, community_name
+			  FROM web_ai.vw_property_source_of_truth
+			 WHERE is_current_flag = 'Y'
+			   AND type <> 'Development'
+			   AND community_name IS NOT NULL
+			 ORDER BY community_name
+			"""
+		)
+		rows = cur.fetchall()
+
+	out = []
+	allowed = set(allowed_numbers) if allowed_numbers is not None else None
+	for pc, name in rows:
+		if pc is None:
+			continue
+		code = int(pc)
+		if allowed is not None and code not in allowed:
+			continue
+		try:
+			c = compute_property_compliance(code, today)
+		except Exception:
+			logger.exception('compute_property_compliance failed for %s', code)
+			c = {}
+		out.append({
+			'property_code': code,
+			'property_name': (name or '').strip(),
+			'red': bool(c.get('red')),
+			'rm_status': c.get('rm_status'),
+			'rm_last_visit': c.get('rm_last_visit').isoformat() if c.get('rm_last_visit') else None,
+			'svp_status': c.get('svp_status'),
+			'svp_last_visit': c.get('svp_last_visit').isoformat() if c.get('svp_last_visit') else None,
+			'president_red_status': c.get('president_red_status'),
+		})
+	return JsonResponse({'properties': out})
+
+
+# ── Phase 3: Compliance Matrix + Drill-down ──
+
+def _parse_months_param(raw: str) -> list:
+	"""'2026-05,2026-06' -> [(2026,5), (2026,6)]. Skips invalid tokens."""
+	out = []
+	if not raw:
+		return out
+	for tok in raw.split(','):
+		tok = tok.strip()
+		if not tok or len(tok) != 7 or tok[4] != '-':
+			continue
+		try:
+			y, m = int(tok[:4]), int(tok[5:7])
+			if 1 <= m <= 12 and 2020 <= y <= 2100:
+				out.append((y, m))
+		except ValueError:
+			continue
+	return out
+
+
+@login_required
+def site_visit_compliance_matrix_api(request):
+	"""GET: per-property × per-role current-status grid (single dot per role).
+
+	Query params:
+	  property      optional property_code filter
+	  rm            optional RM-name substring filter
+	  olympus_only  '1'/'true' → hide LivCor-managed Olympus properties so the
+	                matrix + cadence colors only reference non-LivCor stock.
+	                Default (omitted) = include LivCor properties.
+
+	Cadence is evaluated as a rolling window of period_days ending today,
+	floored at CADENCE_EVAL_FLOOR_2026 (2026-04-01) so Q1 2026 doesn't count
+	against anyone (per Theresa 2026-05-11).
+	"""
+	try:
+		from .site_visit_cadence import (
+			compute_property_current_status,
+			compute_property_overall_status,
+			get_property_name_override,
+		)
+		from .property_utils import get_active_properties_for_period
+		from datetime import date as _date
+
+		allowed_numbers, _ = _get_user_property_access(request)
+		today = _date.today()
+
+		# `property` may be a single code, a comma-joined list, OR a repeated
+		# query param (?property=1&property=2). Normalize to a set of ints.
+		raw_props = request.GET.getlist('property') or []
+		prop_filter_set = set()
+		for raw in raw_props:
+			for tok in (raw or '').split(','):
+				tok = tok.strip()
+				if not tok:
+					continue
+				try:
+					prop_filter_set.add(int(tok))
+				except ValueError:
+					pass
+		rm_filter = (request.GET.get('rm') or '').strip().lower()
+		olympus_only = (request.GET.get('olympus_only') or '').strip().lower() in ('1', 'true', 'yes')
+
+		aps = get_active_properties_for_period(
+			today,
+			allowed_property_numbers=list(allowed_numbers) if allowed_numbers is not None else None,
+			exclude_livcor=olympus_only,
+		)
+
+		rm_by_code = {}
+		if aps.codes:
+			ph = ','.join(['%s'] * len(aps.codes))
+			with connection.cursor() as cur:
+				cur.execute(
+					f"""SELECT property_code, regional_area_manager, type
+					    FROM web_ai.vw_property_source_of_truth
+					    WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
+					list(aps.codes),
+				)
+				rm_by_code = {
+					int(r[0]): {'rm': (r[1] or ''), 'type': (r[2] or '')}
+					for r in cur.fetchall() if r[0] is not None
+				}
+
+		prop_list = sorted(aps.details, key=lambda d: (d.get('name') or '').lower())
+
+		out_rows = []
+		for d in prop_list:
+			code = d['code']
+			name = get_property_name_override(code) or d['name']
+			meta = rm_by_code.get(code) or {}
+			rm_name = meta.get('rm', '')
+			ptype = meta.get('type', '')
+			# Skip property types Olympus RMs don't site-visit:
+			#   - 'Owned/Not Managed': Olympus owns the building but a 3rd-party PMS
+			#     runs it (e.g. 75 West). Not in our cadence universe.
+			if ptype == 'Owned/Not Managed':
+				continue
+			if prop_filter_set and code not in prop_filter_set:
+				continue
+			if rm_filter and rm_filter not in (rm_name or '').lower():
+				continue
+			try:
+				m = compute_property_current_status(code, today)
+			except Exception:
+				logger.exception('compute_property_current_status failed for %s', code)
+				continue
+			# Property-level "any-visitor" dot: aggregates across RM/RVP/SVP
+			# cadence rules counting visits by ANYONE since Q2 2026 floor.
+			# Surfaces overall property compliance regardless of who held each
+			# role at visit time.
+			try:
+				overall = compute_property_overall_status(code, today)
+			except Exception:
+				logger.exception('compute_property_overall_status failed for %s', code)
+				overall = None
+			out_rows.append({
+				'property_code': code,
+				'property_name': (name or '').strip(),
+				'red_now': bool(m.get('red_now')),
+				'overall_status': overall,
+				'rm':  m.get('rm', {}),
+				'rvp': m.get('rvp', {}),
+				'svp': m.get('svp', {}),
+			})
+
+		return JsonResponse({'rows': out_rows})
+	except Exception as exc:
+		logger.exception('site_visit_compliance_matrix_api failed')
+		return JsonResponse({'rows': [], 'error': str(exc)[:300]}, status=500)
+
+
+@login_required
+def site_visit_drilldown_api(request):
+	"""GET: drill-down detail for one (property, role[, month]) cell.
+
+	Query params:
+	  property_code  required
+	  role           required: 'RM' | 'RVP' | 'SVP' | 'President' | 'all'
+	  months         comma-separated 'YYYY-MM' list (multi-month: all roles
+	                 across all months, with one detail per (role, month))
+
+	Returns JSON suitable for direct modal rendering.
+	"""
+	from .site_visit_cadence import compute_property_gaps
+	from datetime import date as _date
+
+	try:
+		code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	role = (request.GET.get('role') or 'all').strip()
+	months = _parse_months_param(request.GET.get('months', ''))
+	if not months:
+		t = _date.today()
+		months = [(t.year, t.month)]
+
+	roles = ['RM', 'RVP', 'SVP'] if role == 'all' else [role]
+	if not all(r in {'RM', 'RVP', 'SVP', 'President'} for r in roles):
+		return JsonResponse({'error': 'invalid role'}, status=400)
+
+	# Property header
+	with connection.cursor() as cur:
+		cur.execute(
+			"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+			   WHERE property_code = %s AND is_current_flag = 'Y' LIMIT 1""",
+			[code],
+		)
+		row = cur.fetchone()
+	property_name = (row[0] or '').strip() if row else ''
+
+	sections = []  # one per (role, month)
+	for r in roles:
+		for (y, mo) in months:
+			try:
+				detail = compute_property_gaps(code, r, y, mo)
+			except Exception:
+				logger.exception('compute_property_gaps failed (%s, %s, %s, %s)', code, r, y, mo)
+				continue
+			# Skip sections with no person assigned (avoids empty modal noise)
+			if not detail.get('person', {}).get('email'):
+				continue
+			sections.append(detail)
+
+	return JsonResponse({
+		'property_code': code,
+		'property_name': property_name,
+		'months': [f"{y:04d}-{mo:02d}" for (y, mo) in months],
+		'sections': sections,
+	})
+
+
+# ── Cadence Rules admin endpoints ──
+
+@login_required
+def site_visit_cadence_rules_api(request):
+	"""GET list rules; POST upsert one rule (admin only, audit-logged)."""
+	from .models import SiteVisitCadenceRule, SiteVisitCadenceAudit
+
+	if request.method == 'GET':
+		rules = list(SiteVisitCadenceRule.objects.values(
+			'id', 'role', 'status', 'expectation', 'period_days',
+			'expected_count', 'portfolio_pct', 'notes', 'updated_by', 'updated_at',
+		))
+		for r in rules:
+			r['portfolio_pct'] = float(r['portfolio_pct']) if r['portfolio_pct'] is not None else None
+			r['updated_at'] = r['updated_at'].isoformat() if r['updated_at'] else None
+		return JsonResponse({'rules': rules})
+
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	role = data.get('role')
+	status = data.get('status')
+	if role not in {'President', 'SVP_RVP', 'RM', 'BM'} or status not in {'standard', 'red'}:
+		return JsonResponse({'error': 'invalid role/status'}, status=400)
+
+	expectation = (data.get('expectation') or '').strip()
+	period_days = int(data.get('period_days') or 0)
+	expected_count = data.get('expected_count')
+	portfolio_pct = data.get('portfolio_pct')
+	notes = data.get('notes') or None
+
+	if (expected_count is None) == (portfolio_pct is None):
+		return JsonResponse({'error': 'Exactly one of expected_count / portfolio_pct must be set'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+	existing = SiteVisitCadenceRule.objects.filter(role=role, status=status).first()
+	before = None
+	if existing:
+		before = {
+			'role': existing.role, 'status': existing.status,
+			'expectation': existing.expectation, 'period_days': existing.period_days,
+			'expected_count': existing.expected_count,
+			'portfolio_pct': float(existing.portfolio_pct) if existing.portfolio_pct is not None else None,
+			'notes': existing.notes,
+		}
+		existing.expectation = expectation
+		existing.period_days = period_days
+		existing.expected_count = int(expected_count) if expected_count is not None else None
+		existing.portfolio_pct = portfolio_pct
+		existing.notes = notes
+		existing.updated_by = editor
+		existing.save()
+		rule_id = existing.id
+	else:
+		obj = SiteVisitCadenceRule.objects.create(
+			role=role, status=status, expectation=expectation, period_days=period_days,
+			expected_count=int(expected_count) if expected_count is not None else None,
+			portfolio_pct=portfolio_pct, notes=notes, updated_by=editor,
+		)
+		rule_id = obj.id
+	after = {
+		'role': role, 'status': status, 'expectation': expectation, 'period_days': period_days,
+		'expected_count': int(expected_count) if expected_count is not None else None,
+		'portfolio_pct': float(portfolio_pct) if portfolio_pct is not None else None,
+		'notes': notes,
+	}
+	SiteVisitCadenceAudit.objects.create(
+		rule_id=rule_id, changed_by=editor, before_json=before, after_json=after,
+	)
+	return JsonResponse({'success': True, 'id': rule_id})
+
+
+# ── Red List admin endpoints ──
+
+@login_required
+def site_visit_red_list_api(request):
+	"""GET active red entries; POST add/expire (admin only)."""
+	from .models import SiteVisitRedList, SiteVisitRedListAudit
+	from datetime import date as _date
+
+	if request.method == 'GET':
+		today = _date.today()
+		qs = SiteVisitRedList.objects.filter(effective_from__lte=today).order_by('-effective_from')
+		entries = []
+		for r in qs:
+			# Active means effective_to is null or >= today
+			active = (r.effective_to is None) or (r.effective_to >= today)
+			entries.append({
+				'id': r.id,
+				'property_code': r.property_code,
+				'effective_from': r.effective_from.isoformat() if r.effective_from else None,
+				'effective_to': r.effective_to.isoformat() if r.effective_to else None,
+				'added_by': r.added_by,
+				'source_note': r.source_note,
+				'created_at': r.created_at.isoformat() if r.created_at else None,
+				'active': active,
+			})
+		return JsonResponse({'entries': entries})
+
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+	action = (data.get('action') or 'add').lower()
+	if action == 'add':
+		try:
+			pc = int(data.get('property_code'))
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid property_code'}, status=400)
+		from datetime import date as _date2
+		ef = data.get('effective_from')
+		try:
+			ef_date = _date2.fromisoformat(ef) if ef else _date2.today()
+		except ValueError:
+			return JsonResponse({'error': 'invalid effective_from'}, status=400)
+		obj = SiteVisitRedList.objects.create(
+			property_code=pc, effective_from=ef_date,
+			added_by=editor, source_note=(data.get('source_note') or ''),
+		)
+		SiteVisitRedListAudit.objects.create(
+			red_list_id=obj.id, action='add', changed_by=editor,
+			before_json=None,
+			after_json={'property_code': pc, 'effective_from': ef_date.isoformat()},
+		)
+		return JsonResponse({'success': True, 'id': obj.id})
+
+	if action == 'expire':
+		try:
+			rid = int(data.get('id'))
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid id'}, status=400)
+		from datetime import date as _date2
+		entry = SiteVisitRedList.objects.filter(id=rid).first()
+		if not entry:
+			return JsonResponse({'error': 'not found'}, status=404)
+		before = {'effective_to': entry.effective_to.isoformat() if entry.effective_to else None}
+		entry.effective_to = _date2.today()
+		entry.save(update_fields=['effective_to'])
+		SiteVisitRedListAudit.objects.create(
+			red_list_id=entry.id, action='expire', changed_by=editor,
+			before_json=before,
+			after_json={'effective_to': entry.effective_to.isoformat()},
+		)
+		return JsonResponse({'success': True})
+
+	return JsonResponse({'error': 'unknown action'}, status=400)
+
+
+# ── Unmatched events admin endpoints ──
+
+@login_required
+def site_visit_unmatched_api(request):
+	"""GET list of unmatched calendar events (admin only — they reveal subjects/RMs).
+	Default returns only active (ignored=False) rows; pass ?include_ignored=1 to see all."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+	qs = SiteVisitUnmatched.objects.order_by('-last_seen_at')
+	if request.GET.get('include_ignored') not in ('1', 'true', 'yes'):
+		qs = qs.filter(ignored=False)
+	rows = list(qs[:500])
+	out = [{
+		'id': r.id,
+		'outlook_event_id': r.outlook_event_id,
+		'regional_manager_email': r.regional_manager_email,
+		'raw_subject': r.raw_subject,
+		'start_dt': r.start_dt.isoformat() if r.start_dt else None,
+		'end_dt': r.end_dt.isoformat() if r.end_dt else None,
+		'last_seen_at': r.last_seen_at.isoformat() if r.last_seen_at else None,
+		'ignored': bool(r.ignored),
+	} for r in rows]
+	return JsonResponse({'unmatched': out})
+
+
+def _fetch_graph_event(mailbox: str, real_event_id: str) -> tuple[dict, int]:
+	"""Fetch a single Outlook event from Microsoft Graph.
+	Returns (response_dict, http_status). response_dict has either the event
+	fields or {'error': ..., 'mailbox': ..., 'real_event_id': ...} on failure."""
+	import urllib.parse as _up
+	import urllib.request as _ur
+	import json as _json
+	from .graph_api import get_access_token, GRAPH_BASE
+
+	if not real_event_id or not mailbox:
+		return ({'error': 'missing event id or mailbox',
+		         'mailbox': mailbox, 'real_event_id': real_event_id}, 400)
+	try:
+		token = get_access_token()
+	except Exception as exc:
+		return ({'error': f'graph auth failed: {exc}',
+		         'mailbox': mailbox, 'real_event_id': real_event_id}, 502)
+
+	url = (
+		f'{GRAPH_BASE}/users/{_up.quote(mailbox)}/events/{_up.quote(real_event_id)}'
+		f'?$select=id,subject,start,end,isAllDay,body,bodyPreview,organizer'
+	)
+	req = _ur.Request(url, headers={
+		'Authorization': f'Bearer {token}',
+		'Accept': 'application/json',
+		'Prefer': 'outlook.body-content-type="html"',
+	})
+	try:
+		with _ur.urlopen(req, timeout=20) as resp:
+			ev = _json.loads(resp.read())
+	except Exception as exc:
+		return ({'error': f'graph fetch failed: {exc}',
+		         'mailbox': mailbox, 'real_event_id': real_event_id}, 502)
+
+	body = (ev.get('body') or {})
+	return ({
+		'event_id': ev.get('id'),
+		'subject': ev.get('subject') or '',
+		'start': (ev.get('start') or {}).get('dateTime') or '',
+		'end': (ev.get('end') or {}).get('dateTime') or '',
+		'is_all_day': bool(ev.get('isAllDay')),
+		'organizer_name': ((ev.get('organizer') or {}).get('emailAddress') or {}).get('name') or '',
+		'organizer_email': ((ev.get('organizer') or {}).get('emailAddress') or {}).get('address') or '',
+		'body_content_type': body.get('contentType') or '',
+		'body_html': body.get('content') or '',
+		'body_preview': ev.get('bodyPreview') or '',
+		'mailbox': mailbox,
+	}, 200)
+
+
+@login_required
+def site_visit_unmatched_event_api(request, unmatched_id: int):
+	"""GET: fetch the original Outlook event from Graph for an unmatched row.
+	Synthetic IDs (e.g. ``<realId>::wd0::unmatched`` from weekly-plan-row
+	parses) are stripped down to the real Graph event id before fetching.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+	row = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not row:
+		return JsonResponse({'error': 'not found'}, status=404)
+
+	real_event_id = (row.outlook_event_id or '').split('::', 1)[0]
+	mailbox = row.regional_manager_email or ''
+	payload, status = _fetch_graph_event(mailbox, real_event_id)
+	payload['synthetic'] = row.outlook_event_id != real_event_id
+	return JsonResponse(payload, status=status)
+
+
+@login_required
+def site_visit_visit_event_for_pair_api(request):
+	"""GET: fetch the Outlook event for a (person, property) pair.
+
+	Query params (required): property_code, email
+	Picks the most relevant visit on the calendar:
+	  - The NEXT scheduled visit (future), or
+	  - If none, the MOST RECENT past visit.
+	Then fetches that visit's Outlook event from Graph and returns it.
+
+	Adds 'candidates' to the response — a small list of other visits for the
+	same pair (so the frontend can render a 'view another visit' switcher
+	later if needed).
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	try:
+		property_code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+	email = (request.GET.get('email') or '').strip().lower()
+	if not email:
+		return JsonResponse({'error': 'email required'}, status=400)
+
+	from datetime import date as _date
+	today = _date.today()
+	with connection.cursor() as c:
+		# Visit metadata: visit_date, outlook_event_id, subject (for the
+		# switcher list). Coalesce visit_end_date so we sort by start day.
+		c.execute(
+			"""
+			SELECT v.id, v.outlook_event_id, v.visit_date::date AS day,
+			       v.property_name, v.notes
+			  FROM web_ai.site_visit v
+			 WHERE v.property_number = %s
+			   AND lower(v.regional_manager_email) = %s
+			   AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+			   AND v.outlook_event_id IS NOT NULL
+			   AND v.outlook_event_id <> ''
+			 ORDER BY v.visit_date DESC
+			 LIMIT 50
+			""",
+			[property_code, email],
+		)
+		rows = c.fetchall()
+
+	if not rows:
+		return JsonResponse({
+			'error': 'no visits on calendar for this person+property',
+			'property_code': property_code, 'email': email,
+		}, status=404)
+
+	# Pick the next scheduled (smallest day >= today); fallback to most recent past
+	future = [r for r in rows if r[2] and r[2] >= today]
+	if future:
+		future.sort(key=lambda r: r[2])
+		chosen = future[0]
+	else:
+		chosen = rows[0]  # already sorted DESC by visit_date
+
+	# Strip synthetic suffix (weekly-plan-row visits have ::wdN::pNNN)
+	real_event_id = (chosen[1] or '').split('::', 1)[0]
+	payload, status = _fetch_graph_event(email, real_event_id)
+	payload['synthetic'] = chosen[1] != real_event_id
+
+	# Candidate list for a possible "view another visit" switcher
+	payload['candidates'] = [
+		{
+			'visit_id': r[0],
+			'visit_date': r[2].isoformat() if r[2] else None,
+			'outlook_event_id': r[1],
+			'is_chosen': r[0] == chosen[0],
+		}
+		for r in rows[:10]
+	]
+	payload['property_code'] = property_code
+	payload['property_name'] = (chosen[3] or '').strip()
+	return JsonResponse(payload, status=status)
+
+
+@login_required
+def site_visit_event_history_api(request):
+	"""GET: 3-month history of Weekly Site Visit Plan events for either:
+	  - a property (no email): events from this property's SOT assignees
+	    (RM, RVP, SVP) in the past N days
+	  - a (property, person) pair: events from that one mailbox in the past N days
+
+	Returns a list of events, most-recent-first. Each event includes the full
+	Outlook body so the frontend can render a stacked list.
+
+	Query params:
+	  property_code  required
+	  email          optional — restrict history to one mailbox (the role cell case)
+	  days           default 90 (≈3 months); clamped to [30, 180]
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	# Either property_code OR email is required (or both).
+	prop_raw = request.GET.get('property_code')
+	email = (request.GET.get('email') or '').strip().lower() or None
+	property_code: int | None = None
+	if prop_raw:
+		try:
+			property_code = int(prop_raw)
+		except (TypeError, ValueError):
+			return JsonResponse({'error': 'invalid property_code'}, status=400)
+	if property_code is None and not email:
+		return JsonResponse({'error': 'property_code OR email required'}, status=400)
+	try:
+		days = max(30, min(180, int(request.GET.get('days') or 90)))
+	except ValueError:
+		days = 90
+
+	from datetime import date as _date, timedelta as _td
+	today = _date.today()
+	since = today - _td(days=days)
+
+	# Property metadata + assignee emails (only when a property is in scope).
+	property_name = ''
+	assignee_emails: list[str] = []
+	if property_code is not None and not email:
+		from .site_visit_cadence import (
+			_find_email_by_full_name,
+			_PROPERTY_OVERRIDES as _EH_OVERRIDES,
+			get_property_name_override as _eh_name_override,
+		)
+		with connection.cursor() as c:
+			c.execute(
+				"""SELECT community_name, regional_area_manager,
+				          "Regional VP", "Senior VP"
+				     FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code = %s AND is_current_flag='Y'
+				    LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+		if row:
+			property_name = _eh_name_override(property_code) or (row[0] or '').strip()
+			rm_eh = row[1] or (_EH_OVERRIDES.get(int(property_code)) or {}).get('rm')
+			for name in (rm_eh, row[2], row[3]):
+				em = _find_email_by_full_name(name) if name else None
+				if em and em not in assignee_emails:
+					assignee_emails.append(em)
+	elif property_code is not None and email:
+		with connection.cursor() as c:
+			c.execute(
+				"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code = %s AND is_current_flag='Y' LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+		if row:
+			property_name = (row[0] or '').strip()
+	# else: email-only — no property metadata, no assignee resolution
+
+	# Collect distinct parent outlook_event_ids from any matched visits in the
+	# window, restricted to the relevant mailbox(es) and (optionally) property.
+	target_emails = [email] if email else assignee_emails
+	if not target_emails:
+		return JsonResponse({
+			'property_code': property_code,
+			'property_name': property_name,
+			'email': email,
+			'days': days,
+			'events': [],
+			'note': 'No mailbox to pull from',
+		})
+
+	ph = ','.join(['%s'] * len(target_emails))
+	# Optional property filter: when both code + email are present we want only
+	# events that actually touched THIS property. When email-only, all the
+	# person's events qualify.
+	prop_filter_sql = ''
+	prop_filter_params: list = []
+	if property_code is not None and email:
+		prop_filter_sql = ' AND property_number = %s'
+		prop_filter_params = [property_code]
+
+	with connection.cursor() as c:
+		c.execute(
+			f"""
+			SELECT DISTINCT
+			       SPLIT_PART(outlook_event_id, '::', 1) AS parent_id,
+			       lower(regional_manager_email) AS mailbox,
+			       MIN(visit_date)::date AS week_anchor
+			  FROM web_ai.site_visit
+			 WHERE lower(regional_manager_email) IN ({ph})
+			   AND visit_date >= %s
+			   AND outlook_event_id IS NOT NULL AND outlook_event_id <> ''
+			   AND COALESCE(deleted_in_outlook, FALSE) = FALSE
+			   {prop_filter_sql}
+			 GROUP BY parent_id, lower(regional_manager_email)
+			 ORDER BY week_anchor DESC
+			""",
+			[*target_emails, since, *prop_filter_params],
+		)
+		event_keys = c.fetchall()  # [(parent_id, mailbox, week_anchor), ...]
+
+	# Fetch each event from Graph and build the response list.
+	events: list[dict] = []
+	for parent_id, mailbox, week_anchor in event_keys[:30]:
+		payload, status = _fetch_graph_event(mailbox, parent_id)
+		if status != 200:
+			# Skip silently — the event was likely deleted from Outlook.
+			# Tombstone path elsewhere handles cleanup.
+			continue
+		payload['week_anchor'] = week_anchor.isoformat() if week_anchor else None
+		events.append(payload)
+
+	return JsonResponse({
+		'property_code': property_code,
+		'property_name': property_name,
+		'email': email,
+		'days': days,
+		'events': events,
+	})
+
+
+@login_required
+def site_visit_property_chart_api(request):
+	"""GET: per-week visit counts for a property, split by role (RM/RVP/SVP).
+
+	Returns a 12-month window centered on today, suitable for a Chart.js line
+	chart. A visit is classified by matching the visitor email to whoever
+	currently holds the RM/RVP/SVP role for the property in SOT. Visits by
+	people NOT in any current role are bucketed as 'Other'.
+
+	Query param: property_code (required)
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	try:
+		property_code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	from datetime import date as _date, timedelta as _td
+	from .site_visit_cadence import (
+		_find_email_by_full_name, is_red_property, get_count_rule,
+	)
+	today = _date.today()
+	# 26 weeks back, 26 weeks forward (≈ ±6 months → 1-year window)
+	win_start = today - _td(weeks=26)
+	win_end = today + _td(weeks=26)
+	# Snap window to Monday so weekly buckets align
+	mon_offset = win_start.weekday()
+	win_start = win_start - _td(days=mon_offset)
+
+	# Property metadata + role assignments
+	from .site_visit_cadence import _PROPERTY_OVERRIDES as _PCH_OVERRIDES, get_property_name_override as _pch_name_override
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT community_name, regional_area_manager,
+			          "Regional VP", "Senior VP"
+			     FROM web_ai.vw_property_source_of_truth
+			    WHERE property_code = %s AND is_current_flag='Y' LIMIT 1""",
+			[property_code],
+		)
+		row = c.fetchone()
+	if not row:
+		return JsonResponse({'error': f'property {property_code} not in SOT'}, status=404)
+	property_name = _pch_name_override(property_code) or (row[0] or '').strip()
+	rm_name, rvp_name, svp_name = row[1], row[2], row[3]
+	if not rm_name:
+		rm_name = (_PCH_OVERRIDES.get(int(property_code)) or {}).get('rm')
+	rm_email  = (_find_email_by_full_name(rm_name)  if rm_name  else None) or None
+	rvp_email = (_find_email_by_full_name(rvp_name) if rvp_name else None) or None
+	svp_email = (_find_email_by_full_name(svp_name) if svp_name else None) or None
+
+	# Cadence expectations (red overrides standard)
+	red_now = is_red_property(property_code, today)
+	status_word = 'red' if red_now else 'standard'
+	cadence_by_role: dict = {}
+	for role in ('RM', 'RVP', 'SVP'):
+		r = get_count_rule(role, status_word)
+		if r:
+			cadence_by_role[role] = {
+				'expectation': r.get('expectation') or '',
+				'period_days': r['period_days'],
+				'expected_count': r['expected_count'],
+			}
+
+	# Pull all visits in window
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT visit_date::date AS day, lower(regional_manager_email) AS mailbox
+			     FROM web_ai.site_visit
+			    WHERE property_number = %s
+			      AND visit_date::date >= %s
+			      AND visit_date::date <= %s
+			      AND COALESCE(deleted_in_outlook, FALSE) = FALSE
+			      AND regional_manager_email IS NOT NULL""",
+			[property_code, win_start, win_end],
+		)
+		visits = c.fetchall()  # [(day, mailbox), ...]
+
+	# Build weekly buckets keyed by Monday-of-week ISO date
+	def _monday(d: _date) -> _date:
+		return d - _td(days=d.weekday())
+	weeks: list[_date] = []
+	cur = win_start
+	while cur <= win_end:
+		weeks.append(cur)
+		cur = cur + _td(weeks=1)
+	week_index = {w: i for i, w in enumerate(weeks)}
+
+	by_role_weekly: dict = {
+		'RM': [0] * len(weeks),
+		'RVP': [0] * len(weeks),
+		'SVP': [0] * len(weeks),
+		'Other': [0] * len(weeks),
+	}
+	for day, mailbox in visits:
+		mon = _monday(day)
+		idx = week_index.get(mon)
+		if idx is None:
+			continue
+		if mailbox == rm_email:
+			by_role_weekly['RM'][idx] += 1
+		elif mailbox == rvp_email:
+			by_role_weekly['RVP'][idx] += 1
+		elif mailbox == svp_email:
+			by_role_weekly['SVP'][idx] += 1
+		else:
+			by_role_weekly['Other'][idx] += 1
+
+	# Today's week index, for the "current week" highlight on the chart
+	today_idx = week_index.get(_monday(today))
+
+	return JsonResponse({
+		'property_code': property_code,
+		'property_name': property_name,
+		'red_now': red_now,
+		'roles': {
+			'RM':  {'name': rm_name,  'email': rm_email,  'cadence': cadence_by_role.get('RM')},
+			'RVP': {'name': rvp_name, 'email': rvp_email, 'cadence': cadence_by_role.get('RVP')},
+			'SVP': {'name': svp_name, 'email': svp_email, 'cadence': cadence_by_role.get('SVP')},
+		},
+		'week_starts': [w.isoformat() for w in weeks],
+		'today_week_idx': today_idx,
+		'visits_per_week': by_role_weekly,
+		'total_visits': sum(sum(v) for v in by_role_weekly.values()),
+	})
+
+
+@login_required
+def site_visit_property_synopsis_api(request):
+	"""GET: per-role cadence synopsis for one property.
+
+	For each of RM / RVP / SVP returns the cadence rule that applies (red vs
+	standard) and a list of *display buckets* (monthly for weekly/bi-weekly/
+	monthly cadences, quarterly for quarterly / 4x-annual, yearly for annual).
+	Each bucket carries the expected count, the visits already completed in
+	that bucket, and the visits already scheduled in that bucket.
+
+	Query param: property_code (required)
+
+	Window: from CADENCE_EVAL_FLOOR_2026 (2026-04-01) → 12 months out.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	try:
+		property_code = int(request.GET.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'property_code required'}, status=400)
+
+	from datetime import date as _date, timedelta as _td
+	from .site_visit_cadence import (
+		_find_email_by_full_name, is_red_property, get_count_rule,
+		CADENCE_EVAL_FLOOR_2026,
+		_PROPERTY_OVERRIDES, get_property_name_override,
+	)
+
+	today = _date.today()
+	floor = CADENCE_EVAL_FLOOR_2026
+	# Scan window: floor → 12 months past today (so we surface upcoming
+	# quarters and annual obligations).
+	scan_start = floor
+	scan_end = _date(today.year + 1, today.month, 1) - _td(days=1) if today.month != 1 else _date(today.year, 12, 31)
+	# Make scan_end at least 12 months out from today, last day of that month
+	probe = today
+	for _ in range(12):
+		y, m = probe.year, probe.month + 1
+		if m > 12: y += 1; m = 1
+		probe = _date(y, m, 1)
+	scan_end = probe - _td(days=1)
+
+	# Property metadata + assignees
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT community_name, regional_area_manager,
+			          "Regional VP", "Senior VP"
+			     FROM web_ai.vw_property_source_of_truth
+			    WHERE property_code = %s AND is_current_flag='Y' LIMIT 1""",
+			[property_code],
+		)
+		row = c.fetchone()
+	if not row:
+		return JsonResponse({'error': f'property {property_code} not in SOT'}, status=404)
+	property_name = get_property_name_override(property_code) or (row[0] or '').strip()
+	# Apply RM override when SOT is missing the row (Pratiksha stopgap).
+	rm_name = row[1] or (_PROPERTY_OVERRIDES.get(int(property_code)) or {}).get('rm')
+	role_assignees = {
+		'RM':  {'name': rm_name, 'email': _find_email_by_full_name(rm_name) if rm_name else None},
+		'RVP': {'name': row[2], 'email': _find_email_by_full_name(row[2]) if row[2] else None},
+		'SVP': {'name': row[3], 'email': _find_email_by_full_name(row[3]) if row[3] else None},
+	}
+	red_now = is_red_property(property_code, today)
+	status_word = 'red' if red_now else 'standard'
+
+	# Pull every visit in window, grouped by mailbox, day-resolution.
+	# We also pull the parent event's visit_date (datetime) + is_all_day so we
+	# can show MM/DD/YYYY HH:MM in the synopsis when a real time exists.
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT d.visit_date_only AS day,
+			          lower(d.regional_manager_email) AS mailbox,
+			          v.visit_date AS start_dt,
+			          v.is_all_day AS all_day
+			     FROM web_ai.site_visit_day d
+			     JOIN web_ai.site_visit v ON v.id = d.visit_id
+			    WHERE d.property_code = %s
+			      AND d.visit_date_only >= %s
+			      AND d.visit_date_only <= %s
+			      AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+			      AND d.regional_manager_email IS NOT NULL
+			    ORDER BY d.visit_date_only ASC""",
+			[property_code, scan_start, scan_end],
+		)
+		all_visits = c.fetchall()
+
+	# Index visits by mailbox → {date: ISO label}. Each date gets the EARLIEST
+	# associated start time; if any visit on that day was all_day, the label
+	# is date-only (no time). Multiple events on the same day collapse into
+	# one label using the earliest time.
+	from collections import defaultdict
+	visits_by_mb: dict = defaultdict(dict)  # email → {date: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'}
+	for day, mb, start_dt, all_day in all_visits:
+		if not day or not mb:
+			continue
+		bucket = visits_by_mb[mb]
+		# Prefer date-only when any source row is all-day OR start_dt missing.
+		new_label: str
+		if all_day or start_dt is None:
+			new_label = day.isoformat()
+		else:
+			# 'YYYY-MM-DDTHH:MM' (drop seconds + tz; UI renders local-style)
+			new_label = start_dt.strftime('%Y-%m-%dT%H:%M')
+		existing = bucket.get(day)
+		if existing is None:
+			bucket[day] = new_label
+		else:
+			# If existing has time but new is date-only → keep date-only (all-day wins)
+			# If both have times → keep the earliest
+			existing_is_date_only = len(existing) == 10
+			new_is_date_only = len(new_label) == 10
+			if new_is_date_only and not existing_is_date_only:
+				bucket[day] = new_label
+			elif not new_is_date_only and not existing_is_date_only and new_label < existing:
+				bucket[day] = new_label
+
+	# ── Display-bucket sizing per cadence rule ────────────────────────────
+	# Map cadence period to a calendar-aligned display bucket so the synopsis
+	# reads naturally ("April: 1 of 5 expected"). This differs from the cadence
+	# engine's rolling/nominal buckets — those are correct for status, but
+	# users think monthly.
+	def _weeks_in_month(y: int, m: int) -> int:
+		if m == 12:
+			last = _date(y, 12, 31)
+		else:
+			last = _date(y, m + 1, 1) - _td(days=1)
+		# # of Mondays in the month — proxy for "weeks" used by RMs.
+		first = _date(y, m, 1)
+		first_mon = first + _td(days=(7 - first.weekday()) % 7)
+		mondays = 0
+		cur = first_mon
+		while cur <= last:
+			mondays += 1
+			cur = cur + _td(days=7)
+		return max(4, mondays)  # never below 4 so "1 of 4" floor
+
+	def _month_iter(start: _date, end: _date):
+		y, m = start.year, start.month
+		while _date(y, m, 1) <= end:
+			yield (y, m)
+			m += 1
+			if m > 12: y += 1; m = 1
+
+	def _quarter_iter(start: _date, end: _date):
+		# Yield (year, quarter_idx 1..4) bucket whose start <= end
+		first_q = (start.month - 1) // 3 + 1
+		y, q = start.year, first_q
+		while True:
+			q_start = _date(y, (q - 1) * 3 + 1, 1)
+			if q_start > end:
+				return
+			yield (y, q)
+			q += 1
+			if q > 4: y += 1; q = 1
+
+	def _bucket_status(actual: int, scheduled: int, expected: int,
+	                   bucket_end: _date) -> str:
+		combined = actual + scheduled
+		if combined >= expected:
+			return 'green'
+		if combined > 0:
+			return 'yellow'
+		# zero visits — red if we're past the bucket's end, yellow if still open
+		return 'red' if today >= bucket_end else 'yellow'
+
+	def _build_buckets_for_rule(rule: dict, email: str | None) -> tuple[list[dict], dict]:
+		"""Returns (buckets, totals)."""
+		pd = rule['period_days']
+		ec = rule['expected_count'] or 1
+		# Decide bucket cadence
+		if pd <= 7:
+			grain = 'month'  # weekly cadence → 4-5 visits per month
+		elif pd <= 14:
+			grain = 'month'  # bi-weekly → 2-3 per month
+		elif pd <= 31:
+			grain = 'month'  # monthly
+		elif pd <= 100:
+			grain = 'quarter'
+		else:
+			grain = 'quarter' if ec >= 4 else 'year'
+
+		# {date: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'} for this mailbox.
+		mailbox_visits: dict = visits_by_mb.get((email or '').lower(), {}) if email else {}
+
+		out: list[dict] = []
+		total_expected = 0
+		total_actual = 0
+		total_scheduled = 0
+		MONTH_NAMES = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+		MONTH_FULL  = ['','January','February','March','April','May','June','July','August','September','October','November','December']
+
+		if grain == 'month':
+			for y, m in _month_iter(scan_start, scan_end):
+				b_start = max(_date(y, m, 1), floor)
+				if m == 12:
+					b_end = _date(y, 12, 31)
+				else:
+					b_end = _date(y, m + 1, 1) - _td(days=1)
+				# Expected count by cadence
+				if pd <= 7:
+					expected = _weeks_in_month(y, m)
+				elif pd <= 14:
+					expected = max(2, (_weeks_in_month(y, m) + 1) // 2)
+				else:
+					expected = ec
+				dates_in = sorted(d for d in mailbox_visits if b_start <= d <= b_end)
+				done = [d for d in dates_in if d <= today]
+				sched = [d for d in dates_in if d > today]
+				out.append({
+					'label': f'{MONTH_FULL[m]} {y}',
+					'short_label': f'{MONTH_NAMES[m]} {y}',
+					'start': b_start.isoformat(),
+					'end': b_end.isoformat(),
+					'expected': expected,
+					'actual_count': len(done),
+					'scheduled_count': len(sched),
+					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
+					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
+					'status': _bucket_status(len(done), len(sched), expected, b_end),
+					'is_past': b_end < today,
+					'is_current': b_start <= today <= b_end,
+				})
+				total_expected += expected
+				total_actual += len(done)
+				total_scheduled += len(sched)
+		elif grain == 'quarter':
+			for y, q in _quarter_iter(scan_start, scan_end):
+				q_start = _date(y, (q - 1) * 3 + 1, 1)
+				if q == 4:
+					q_end = _date(y, 12, 31)
+				else:
+					q_end = _date(y, q * 3 + 1, 1) - _td(days=1)
+				b_start = max(q_start, floor)
+				if pd <= 100:
+					expected = ec  # 1 per quarter for "1x Quarterly" / "Monthly red" rolled to quarter
+				elif ec >= 4:
+					expected = max(1, ec // 4)  # 4x/yr → 1/quarter
+				else:
+					expected = ec
+				dates_in = sorted(d for d in mailbox_visits if b_start <= d <= q_end)
+				done = [d for d in dates_in if d <= today]
+				sched = [d for d in dates_in if d > today]
+				out.append({
+					'label': f'Q{q} {y}',
+					'short_label': f'Q{q} {y}',
+					'start': b_start.isoformat(),
+					'end': q_end.isoformat(),
+					'expected': expected,
+					'actual_count': len(done),
+					'scheduled_count': len(sched),
+					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
+					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
+					'status': _bucket_status(len(done), len(sched), expected, q_end),
+					'is_past': q_end < today,
+					'is_current': b_start <= today <= q_end,
+				})
+				total_expected += expected
+				total_actual += len(done)
+				total_scheduled += len(sched)
+		else:  # year
+			for y in range(scan_start.year, scan_end.year + 1):
+				y_start = max(_date(y, 1, 1), floor)
+				y_end = _date(y, 12, 31)
+				dates_in = sorted(d for d in mailbox_visits if y_start <= d <= y_end)
+				done = [d for d in dates_in if d <= today]
+				sched = [d for d in dates_in if d > today]
+				out.append({
+					'label': str(y),
+					'short_label': str(y),
+					'start': y_start.isoformat(),
+					'end': y_end.isoformat(),
+					'expected': ec,
+					'actual_count': len(done),
+					'scheduled_count': len(sched),
+					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
+					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
+					'status': _bucket_status(len(done), len(sched), ec, y_end),
+					'is_past': y_end < today,
+					'is_current': y_start <= today <= y_end,
+				})
+				total_expected += ec
+				total_actual += len(done)
+				total_scheduled += len(sched)
+
+		return out, {
+			'expected': total_expected,
+			'actual': total_actual,
+			'scheduled': total_scheduled,
+			'grain': grain,
+		}
+
+	roles_out: dict = {}
+	for role in ('RM', 'RVP', 'SVP'):
+		assignee = role_assignees[role]
+		rule = get_count_rule(role, status_word)
+		if not rule:
+			roles_out[role] = {
+				'name': assignee['name'],
+				'email': assignee['email'],
+				'cadence': None,
+				'note': f'No {status_word} cadence rule defined for {role}',
+				'buckets': [],
+				'totals': {'expected': 0, 'actual': 0, 'scheduled': 0},
+			}
+			continue
+		buckets, totals = _build_buckets_for_rule(rule, assignee['email'])
+		roles_out[role] = {
+			'name': assignee['name'],
+			'email': assignee['email'],
+			'cadence': {
+				'expectation': rule.get('expectation') or '',
+				'period_days': rule['period_days'],
+				'expected_count': rule['expected_count'],
+			},
+			'buckets': buckets,
+			'totals': totals,
+		}
+
+	# ── Operational KPI snapshot + simple analysis ──────────────────────────
+	# Pull the most recent occupancy snapshot + last complete KPI month for the
+	# property. Compares against portfolio averages so we can comment on whether
+	# the property is above or below its peers — and surface a recommendation
+	# tying visit cadence to KPI signals (e.g. "behind on visits and exposure
+	# is high → prioritize a visit").
+	kpis: dict = {}
+	analysis: dict = {'summary': '', 'concerns': [], 'highlights': []}
+	try:
+		with connection.cursor() as c:
+			# Latest property snapshot (occupancy). Filter to rows with real data.
+			c.execute(
+				"""SELECT snapshot_date, total_units, occupied_units, percentage_occupacy
+				     FROM web_ai.olympus_lease_trend_analysis
+				    WHERE property_code = %s AND percentage_occupacy > 0
+				    ORDER BY snapshot_date DESC LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+			if row:
+				snap_date, total_units, occupied_units, occ_pct = row
+				kpis['snapshot_date'] = snap_date.isoformat() if snap_date else None
+				kpis['total_units'] = int(total_units) if total_units else None
+				kpis['occupied_units'] = int(occupied_units) if occupied_units else None
+				kpis['occupancy_pct'] = round(float(occ_pct), 1) if occ_pct is not None else None
+				# Portfolio average occupancy for the same snapshot day
+				c.execute(
+					"""SELECT AVG(percentage_occupacy)
+					     FROM web_ai.olympus_lease_trend_analysis
+					    WHERE snapshot_date = %s AND percentage_occupacy > 0""",
+					[snap_date],
+				)
+				p_avg = c.fetchone()
+				if p_avg and p_avg[0] is not None:
+					kpis['portfolio_avg_occupancy_pct'] = round(float(p_avg[0]), 1)
+
+			# Latest COMPLETE KPI month (revenue not NULL)
+			c.execute(
+				"""SELECT enddateofmonth, exposure, delinquency, average_turn_time,
+				          service_request, renewel_conversion, total_rental_income
+				     FROM web_ai.olympus_lease_kpis_trend_monthly
+				    WHERE property_code = %s
+				      AND total_rental_income IS NOT NULL
+				      AND delinquency >= 0 AND delinquency <= 1
+				    ORDER BY enddateofmonth DESC LIMIT 1""",
+				[property_code],
+			)
+			row = c.fetchone()
+			if row:
+				end_m, expo, delq, turn, sr, renew, rev = row
+				kpis['kpi_month'] = end_m.isoformat() if end_m else None
+				kpis['exposure_pct'] = round(float(expo) * 100, 1) if expo is not None else None
+				kpis['delinquency_pct'] = round(float(delq) * 100, 1) if delq is not None else None
+				kpis['avg_turn_time_days'] = int(turn) if turn is not None else None
+				kpis['service_requests'] = int(sr) if sr is not None else None
+				kpis['renewal_conversion_pct'] = round(float(renew) * 100, 1) if renew is not None else None
+				kpis['monthly_revenue'] = int(rev) if rev is not None else None
+				# Portfolio averages for the same KPI month
+				c.execute(
+					"""SELECT AVG(exposure) FILTER (WHERE exposure >= 0 AND exposure <= 1),
+					          AVG(delinquency) FILTER (WHERE delinquency >= 0 AND delinquency <= 1),
+					          AVG(average_turn_time) FILTER (WHERE average_turn_time > 0)
+					     FROM web_ai.olympus_lease_kpis_trend_monthly
+					    WHERE enddateofmonth = %s AND total_rental_income IS NOT NULL""",
+					[end_m],
+				)
+				avgs = c.fetchone()
+				if avgs:
+					if avgs[0] is not None:
+						kpis['portfolio_avg_exposure_pct'] = round(float(avgs[0]) * 100, 1)
+					if avgs[1] is not None:
+						kpis['portfolio_avg_delinquency_pct'] = round(float(avgs[1]) * 100, 1)
+					if avgs[2] is not None:
+						kpis['portfolio_avg_turn_time_days'] = round(float(avgs[2]), 1)
+	except Exception:
+		logger.exception('site_visit_property_synopsis_api: KPI fetch failed for %s', property_code)
+
+	# ── Heuristic analysis ──────────────────────────────────────────────────
+	# Builds short, scannable sentences that tie operational signals to visit
+	# compliance. Pure rule-based — no LLM. Anything surprising goes into
+	# `concerns`; anything reassuring goes into `highlights`.
+	worst_role_status = 'green'
+	for role in ('RM', 'RVP', 'SVP'):
+		info = roles_out.get(role) or {}
+		# Look at the CURRENT bucket's status as the per-role indicator
+		current = next((b for b in (info.get('buckets') or []) if b.get('is_current')), None)
+		st = (current or {}).get('status')
+		if st == 'red':
+			worst_role_status = 'red'
+			break
+		if st == 'yellow' and worst_role_status != 'red':
+			worst_role_status = 'yellow'
+
+	occ = kpis.get('occupancy_pct')
+	occ_avg = kpis.get('portfolio_avg_occupancy_pct')
+	expo = kpis.get('exposure_pct')
+	expo_avg = kpis.get('portfolio_avg_exposure_pct')
+	delq = kpis.get('delinquency_pct')
+	delq_avg = kpis.get('portfolio_avg_delinquency_pct')
+
+	parts = []
+	if occ is not None:
+		if occ_avg is not None:
+			gap = round(occ - occ_avg, 1)
+			if gap <= -2:
+				parts.append(f'Occupancy {occ}% — <strong>{abs(gap)}pp below</strong> portfolio average ({occ_avg}%).')
+				analysis['concerns'].append(f'Occupancy {occ}% trails portfolio by {abs(gap)}pp.')
+			elif gap >= 2:
+				parts.append(f'Occupancy {occ}% — <strong>{gap}pp above</strong> portfolio average ({occ_avg}%).')
+				analysis['highlights'].append(f'Occupancy {occ}% leads portfolio by {gap}pp.')
+			else:
+				parts.append(f'Occupancy {occ}% (portfolio {occ_avg}%, in line).')
+		else:
+			parts.append(f'Occupancy {occ}%.')
+	if expo is not None:
+		if expo_avg is not None and expo - expo_avg >= 2:
+			parts.append(f'Exposure {expo}% — <strong>elevated</strong> vs portfolio ({expo_avg}%).')
+			analysis['concerns'].append(f'Exposure {expo}% running above portfolio ({expo_avg}%).')
+		elif expo >= 10:
+			parts.append(f'Exposure {expo}% — high in absolute terms.')
+			analysis['concerns'].append(f'Exposure {expo}% is high (above 10% rule of thumb).')
+		else:
+			parts.append(f'Exposure {expo}%.')
+	if delq is not None:
+		if delq_avg is not None and delq - delq_avg >= 2:
+			parts.append(f'Delinquency {delq}% — <strong>elevated</strong> vs portfolio ({delq_avg}%).')
+			analysis['concerns'].append(f'Delinquency {delq}% running above portfolio ({delq_avg}%).')
+		elif delq >= 5:
+			parts.append(f'Delinquency {delq}% — high in absolute terms.')
+			analysis['concerns'].append(f'Delinquency {delq}% is high (above 5% rule of thumb).')
+		else:
+			parts.append(f'Delinquency {delq}%.')
+	if kpis.get('avg_turn_time_days') is not None:
+		ttn = kpis['avg_turn_time_days']
+		ttn_avg = kpis.get('portfolio_avg_turn_time_days')
+		if ttn_avg is not None and ttn - ttn_avg >= 5:
+			analysis['concerns'].append(f'Avg turn time {ttn}d vs portfolio {ttn_avg}d.')
+
+	# Tie visits to KPIs in one closing recommendation
+	rec = ''
+	if worst_role_status == 'red' and analysis['concerns']:
+		rec = ('<strong>Recommendation:</strong> behind on visit cadence this period '
+		       'AND operational signals are flashing — a leadership visit this week is warranted.')
+	elif worst_role_status == 'red':
+		rec = ('<strong>Recommendation:</strong> behind on visit cadence this period — '
+		       'schedule a visit to stay current.')
+	elif worst_role_status == 'yellow' and analysis['concerns']:
+		rec = ('<strong>Recommendation:</strong> partial cadence + operational concerns — '
+		       'confirm an upcoming visit and review with the on-site team.')
+	elif red_now and worst_role_status != 'green':
+		rec = ('<strong>Recommendation:</strong> on the Red List — keep the elevated cadence and '
+		       'don\'t let any role slip to yellow.')
+	elif worst_role_status == 'green' and not analysis['concerns']:
+		rec = ('<strong>Recommendation:</strong> cadence is on track and operational signals are healthy — '
+		       'maintain the current rhythm.')
+
+	if parts:
+		analysis['summary'] = ' '.join(parts) + (' ' + rec if rec else '')
+	elif rec:
+		analysis['summary'] = rec
+
+	return JsonResponse({
+		'property_code': property_code,
+		'property_name': property_name,
+		'red_now': red_now,
+		'status_word': status_word,
+		'today': today.isoformat(),
+		'floor': floor.isoformat(),
+		'roles': roles_out,
+		'kpis': kpis,
+		'analysis': analysis,
+	})
+
+
+@csrf_exempt
+@login_required
+def site_visit_ask_olly_api(request):
+	"""POST: ask the scoped Site Visit Olly a question.
+
+	Body: {'question': '...', 'history': [{'role':'user'|'assistant','content':'...'}, ...]}
+
+	Scoped to site-visit data only:
+	  - Current matrix snapshot (all 78 active properties × 3 roles)
+	  - Cadence rules (RM/RVP/SVP standard + red)
+	  - Red list (which properties carry elevated cadence)
+	  - Q2 2026 cadence-evaluation floor
+
+	Anyone who can load /site-visit/ can use this — no global Olly access
+	required. The model is told NOT to answer questions outside this scope.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	question = (data.get('question') or '').strip()
+	if not question:
+		return JsonResponse({'error': 'question required'}, status=400)
+	history = data.get('history') or []
+	if not isinstance(history, list):
+		history = []
+
+	from django.conf import settings as _s
+	api_key = getattr(_s, 'ANTHROPIC_API_KEY', '')
+	if not api_key:
+		return JsonResponse({'reply': 'Site Visit Olly is not configured (missing ANTHROPIC_API_KEY).'})
+
+	# Build the data context. Compact text snapshot — Claude reads it once per turn.
+	context_text = _build_site_visit_olly_context()
+
+	system_prompt = (
+		"You are Site Visit Olly — a focused assistant for the Olympus Property "
+		"Site Visit dashboard. You answer questions ONLY about site visit cadence, "
+		"compliance, schedules, and the data snapshot below. If asked anything off-topic "
+		"(financials, lease data, payroll, other Olympus systems), politely redirect: "
+		"\"I'm specialized just for site visit data. For that, please use the main Olympus AI.\"\n\n"
+		"Format answers in short, scannable Markdown. Use bullet lists or small tables "
+		"when listing multiple properties or people. Be concrete — quote dates, names, "
+		"and property codes from the data. Don't speculate beyond what's in the snapshot.\n\n"
+		"=== USE THE DATA, DON'T PROJECT ===\n"
+		"You have access to the FULL site-visit data the dashboard uses:\n"
+		"  - VISIT HISTORY: every completed visit since Q2 floor (2026-04-01)\n"
+		"  - FORWARD SCHEDULE: every visit on the calendar through 12 months out\n"
+		"For ANY question about visit counts, history, schedules, or cadence, look at "
+		"those blocks below — don't say you only have the next visit. You have ALL of them.\n"
+		"Do NOT extrapolate beyond what's on the calendar. If the user asks for a "
+		"longer window than what's scheduled, show what IS scheduled and say "
+		"'these are the visits currently on the calendar — nothing further scheduled yet.' "
+		"Never invent or estimate dates that aren't in the data.\n\n"
+		"=== CHARTS ===\n"
+		"You CAN render charts inline. When the user asks for a graph, chart, or visual "
+		"report, emit a fenced code block with the language `chart` containing JSON. "
+		"The frontend will render it with Chart.js. Supported types: bar, line, pie, "
+		"doughnut, radar, polarArea, horizontalBar (use type='bar' with indexAxis='y').\n\n"
+		"Spec format (Chart.js-compatible):\n"
+		"```chart\n"
+		"{\n"
+		"  \"type\": \"bar\",\n"
+		"  \"title\": \"Visits per week — Efrain Villagrana\",\n"
+		"  \"data\": {\n"
+		"    \"labels\": [\"Week of 5/5\", \"Week of 5/12\", \"Week of 5/19\"],\n"
+		"    \"datasets\": [\n"
+		"      {\"label\": \"Completed\", \"data\": [2, 4, 3], \"backgroundColor\": \"#4F9D69\"},\n"
+		"      {\"label\": \"Scheduled\", \"data\": [0, 0, 2], \"backgroundColor\": \"#D4A24C\"}\n"
+		"    ]\n"
+		"  }\n"
+		"}\n"
+		"```\n\n"
+		"Color palette to use consistently:\n"
+		"  green (on track / completed) = #4F9D69\n"
+		"  yellow (drifting / scheduled) = #D4A24C\n"
+		"  red (behind / never visited)  = #C16464\n"
+		"  navy (neutral / total)        = #1C2C4A\n"
+		"  gold (highlight)              = #E8B74A\n\n"
+		"Rules:\n"
+		"  - Use type='pie' or 'doughnut' for share-of-total questions.\n"
+		"  - Use type='bar' for comparisons across people / properties / weeks.\n"
+		"  - Use type='line' for trends over time.\n"
+		"  - Switch chart type if the user asks (e.g. 'show as line', 'pie chart instead').\n"
+		"  - Always emit a short title in the spec AND a 1-2 sentence text caption before "
+		"    the chart so the user understands what they're looking at.\n"
+		"  - Only emit a chart when the user actually asks for one. Plain questions get "
+		"    text answers.\n\n"
+		"Today's date: " + str(date.today().isoformat()) + ".\n"
+		"Cadence color evaluation starts Q2 2026 (2026-04-01) — visits before that "
+		"don't count toward current-period checks.\n\n"
+		"=== SITE VISIT DATA SNAPSHOT ===\n" + context_text
+	)
+
+	# Build the messages list. Anthropic Claude takes alternating user/assistant.
+	# Cap history at 8 turns to keep cost in check.
+	msgs = []
+	for m in history[-16:]:
+		role = m.get('role')
+		content = (m.get('content') or '').strip()
+		if role not in ('user', 'assistant') or not content:
+			continue
+		msgs.append({'role': role, 'content': content[:4000]})
+	msgs.append({'role': 'user', 'content': question[:2000]})
+
+	try:
+		import anthropic as _anth
+		client = _anth.Anthropic(api_key=api_key)
+		# Sonnet 4.6 for crisp answers; small max_tokens since responses stay tight.
+		resp = client.messages.create(
+			model='claude-sonnet-4-6',
+			max_tokens=4000,  # bumped from 800 so chart specs don't truncate mid-JSON
+			system=system_prompt,
+			messages=msgs,
+		)
+		reply = (resp.content[0].text or '').strip() if resp.content else ''
+	except Exception as exc:
+		logger.exception('site_visit_ask_olly_api Claude call failed')
+		return JsonResponse({'reply': f'Sorry — Site Visit Olly hit an error: {exc}'}, status=200)
+
+	return JsonResponse({'reply': reply})
+
+
+def _build_site_visit_olly_context() -> str:
+	"""Compact text snapshot of the current site-visit universe — used as Olly's
+	system context. Includes cadence rules, red list, and per-property matrix
+	rows (property name, RM/RVP/SVP names + cadence status + last visit + next)."""
+	from .site_visit_cadence import (
+		compute_property_current_status, CADENCE_EVAL_FLOOR_2026,
+	)
+	from .property_utils import get_active_properties_for_period
+	from datetime import date as _date
+
+	today = _date.today()
+	lines: list[str] = []
+
+	# Cadence rules
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT role, status, expectation, period_days, expected_count, portfolio_pct
+			     FROM web_ai.site_visit_cadence_rule
+			    ORDER BY role, status"""
+		)
+		rules = c.fetchall()
+	lines.append('Cadence rules (role / status / expectation / period_days / expected_count or portfolio_pct):')
+	for r in rules:
+		role, status, exp, pd, ec, pp = r
+		spec = f'{ec} visits / {pd}d' if ec is not None else f'{pp}% portfolio / {pd}d'
+		lines.append(f'  - {role} {status}: {exp}  ({spec})')
+	lines.append('Cadence floor: visits before 2026-04-01 (Q2 start) do not count.')
+	lines.append('')
+
+	# Red List
+	with connection.cursor() as c:
+		c.execute(
+			"""SELECT r.property_code, p.community_name, r.effective_from
+			     FROM web_ai.site_visit_red_list r
+			     LEFT JOIN web_ai.vw_property_source_of_truth p
+			           ON p.property_code = r.property_code AND p.is_current_flag='Y'
+			    WHERE r.effective_from <= %s
+			      AND (r.effective_to IS NULL OR r.effective_to >= %s)
+			    ORDER BY p.community_name""",
+			[today, today],
+		)
+		reds = c.fetchall()
+	lines.append(f'Red List ({len(reds)} properties on elevated cadence today):')
+	for rc, rn, ef in reds:
+		lines.append(f'  - {rc} {rn} (red since {ef.isoformat() if ef else "?"})')
+	lines.append('')
+
+	# Active property matrix
+	aps = get_active_properties_for_period(today, exclude_livcor=False)
+	# Lookup property type so Olly can answer "how many Owned/Managed" type questions
+	type_by_code: dict = {}
+	if aps.codes:
+		ph = ','.join(['%s'] * len(aps.codes))
+		with connection.cursor() as c:
+			c.execute(
+				f"""SELECT property_code, type, equity_partner
+				      FROM web_ai.vw_property_source_of_truth
+				     WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
+				list(aps.codes),
+			)
+			for code, ptype, partner in c.fetchall():
+				type_by_code[int(code)] = (ptype or '', partner or '')
+
+	matrix_lines: list[str] = []
+	skipped_unmanaged = 0
+	for d in sorted(aps.details, key=lambda x: (x.get('name') or '').lower()):
+		code = d['code']
+		ptype, partner = type_by_code.get(code, ('', ''))
+		# Skip 'Owned/Not Managed' to match the matrix view
+		if ptype == 'Owned/Not Managed':
+			skipped_unmanaged += 1
+			continue
+		try:
+			row = compute_property_current_status(code, today)
+		except Exception:
+			continue
+		red_flag = ' [RED]' if row.get('red_now') else ''
+		parts = [f'{code} {d.get("name","")}{red_flag} ({ptype}, {partner})']
+		for k, label in (('rm','RM'), ('rvp','RVP'), ('svp','SVP')):
+			r = row[k]
+			nm = r.get('name') or '—'
+			st = r.get('status') or '—'
+			lv = r.get('last_visit') or 'never'
+			nv = r.get('next_visit') or 'none'
+			parts.append(f'  {label}: {nm} | status={st} | last_visit={lv} | next_visit={nv}')
+		matrix_lines.append('\n'.join(parts))
+
+	lines.append(f'Active properties ({len(matrix_lines)} shown; {skipped_unmanaged} Owned/Not Managed hidden):')
+	lines.append('\n\n'.join(matrix_lines))
+
+	# ── Full visit history + forward schedule per person ──
+	# Past visits since the Q2 floor (2026-04-01) + every scheduled future visit
+	# on the calendar through 12 months out. Olly uses this for any visit-count,
+	# history, or scheduling question.
+	from datetime import timedelta as _td
+	past_start = CADENCE_EVAL_FLOOR_2026  # 2026-04-01
+	horizon_end = today + _td(days=365)
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			SELECT lower(v.regional_manager_email)        AS mailbox,
+			       v.property_number,
+			       COALESCE(p.community_name, v.property_name) AS prop_name,
+			       v.visit_date::date                    AS day
+			  FROM web_ai.site_visit v
+			  LEFT JOIN web_ai.vw_property_source_of_truth p
+			         ON p.property_code = v.property_number
+			        AND p.is_current_flag='Y'
+			 WHERE v.visit_date::date >= %s
+			   AND v.visit_date::date <= %s
+			   AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+			   AND v.regional_manager_email IS NOT NULL
+			 ORDER BY mailbox, day, v.property_number
+			""",
+			[past_start, horizon_end],
+		)
+		all_visits = c.fetchall()
+
+	past_by_mailbox: dict = {}
+	future_by_mailbox: dict = {}
+	for mailbox, code, name, day in all_visits:
+		bucket = future_by_mailbox if day >= today else past_by_mailbox
+		bucket.setdefault(mailbox, []).append((day, code, (name or '').strip()))
+
+	lines.append('')
+	lines.append(f'=== VISIT HISTORY (Q2 floor {past_start.isoformat()} → today {today.isoformat()}) ===')
+	lines.append('Every visit already completed since cadence tracking started, grouped by mailbox.')
+	if not past_by_mailbox:
+		lines.append('(No completed visits yet.)')
+	for mailbox in sorted(past_by_mailbox.keys()):
+		visits = past_by_mailbox[mailbox]
+		lines.append(f'\n{mailbox} — {len(visits)} completed visits:')
+		for day, code, name in visits:
+			lines.append(f'  {day.isoformat()}  prop {code}  {name}')
+
+	lines.append('')
+	lines.append(f'=== FORWARD SCHEDULE (today {today.isoformat()} → {horizon_end.isoformat()}) ===')
+	lines.append('Every visit currently on the calendar for the next 12 months, grouped by mailbox.')
+	lines.append('Use these dates verbatim. Do NOT project past these — if the user asks for a longer window than the calendar carries, just say so.')
+	if not future_by_mailbox:
+		lines.append('(No future visits on calendar yet.)')
+	for mailbox in sorted(future_by_mailbox.keys()):
+		visits = future_by_mailbox[mailbox]
+		lines.append(f'\n{mailbox} — {len(visits)} scheduled visits:')
+		for day, code, name in visits:
+			lines.append(f'  {day.isoformat()}  prop {code}  {name}')
+
+	return '\n'.join(lines)
+
+
+@login_required
+def site_visit_unmatched_ignore_api(request, unmatched_id: int):
+	"""POST: mark one unmatched event as 'not a real visit'. The sync's upsert
+	keeps the ignored flag intact, so the row won't come back next pull.
+	Body: optional {'unignore': true} to flip it back to active.
+
+	DELETE: hard-delete the row (without ignored=True). NOT recommended — the
+	next sync will re-create it. Provided for cleanup of orphans."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	from .models import SiteVisitUnmatched
+
+	row = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not row:
+		return JsonResponse({'error': 'not found'}, status=404)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+
+	if request.method == 'DELETE':
+		row.delete()
+		return JsonResponse({'success': True, 'action': 'deleted'})
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST or DELETE required'}, status=405)
+
+	try:
+		data = json.loads(request.body) if request.body else {}
+	except (json.JSONDecodeError, ValueError):
+		data = {}
+
+	unignore = bool(data.get('unignore'))
+	if unignore:
+		row.ignored = False
+		row.ignored_at = None
+		row.ignored_by = ''
+		row.save(update_fields=['ignored', 'ignored_at', 'ignored_by'])
+		return JsonResponse({'success': True, 'action': 'unignored'})
+
+	row.ignored = True
+	row.ignored_at = timezone.now()
+	row.ignored_by = editor
+	row.save(update_fields=['ignored', 'ignored_at', 'ignored_by'])
+	return JsonResponse({'success': True, 'action': 'ignored'})
+
+
+@login_required
+def site_visit_unmatched_bulk_ignore_api(request):
+	"""POST: bulk-ignore unmatched events matching a subject pattern.
+	Body: {'subject_contains': 'weekly plan row', 'pattern_type': 'ilike'}
+	Returns the count of rows flagged. Use for one-shot cleanup of synthetic
+	noise rows (Pack 2 Interviews, DD Support, etc.)."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	needle = (data.get('subject_contains') or '').strip()
+	if not needle:
+		return JsonResponse({'error': 'subject_contains required'}, status=400)
+	if len(needle) < 4:
+		return JsonResponse({'error': 'subject_contains must be at least 4 chars'}, status=400)
+
+	from .models import SiteVisitUnmatched
+	editor = (request.user.email or request.user.username or 'unknown')
+	now = timezone.now()
+	# Only flip rows that aren't already ignored
+	n = SiteVisitUnmatched.objects.filter(
+		ignored=False, raw_subject__icontains=needle,
+	).update(ignored=True, ignored_at=now, ignored_by=editor)
+	return JsonResponse({'success': True, 'flagged': n})
+
+
+@login_required
+def site_visit_unmatched_alias_api(request, unmatched_id: int):
+	"""POST: create an alias and re-ingest the unmatched event.
+	Body: {'property_code': 138}.
+	Lifecycle: insert alias -> upsert SiteVisit (using the unmatched row's outlook_event_id)
+	-> rebuild site_visit_day -> delete the unmatched row.
+	"""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+	try:
+		pc = int(data.get('property_code'))
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'invalid property_code'}, status=400)
+
+	from .models import (
+		SiteVisitUnmatched, SiteVisitAlias, SiteVisitAliasAudit, SiteVisit,
+	)
+	from .site_visit_matcher import invalidate_caches
+	import re as _re
+
+	u = SiteVisitUnmatched.objects.filter(id=unmatched_id).first()
+	if not u:
+		return JsonResponse({'error': 'unmatched row not found'}, status=404)
+
+	# Confirm property exists and is active non-dev
+	with connection.cursor() as cur:
+		cur.execute(
+			"""SELECT community_name FROM web_ai.vw_property_source_of_truth
+			   WHERE property_code = %s AND is_current_flag = 'Y' AND type <> 'Development'""",
+			[pc],
+		)
+		row = cur.fetchone()
+	if not row:
+		return JsonResponse({'error': 'property_code not active'}, status=400)
+	property_name = (row[0] or '').strip()
+
+	# Compute alias_text from the raw subject (strip 'Site Visit -' prefix)
+	subject = u.raw_subject or ''
+	alias_text = _re.sub(r'^\s*site\s*visit\s*[-–:]\s*', '', subject, flags=_re.IGNORECASE).strip().lower()
+	if not alias_text:
+		return JsonResponse({'error': 'cannot derive alias_text from subject'}, status=400)
+
+	editor = (request.user.email or request.user.username or 'unknown')
+
+	with transaction.atomic():
+		alias, created = SiteVisitAlias.objects.get_or_create(
+			alias_text=alias_text,
+			defaults={'property_code': pc, 'created_by': editor},
+		)
+		if not created and alias.property_code != pc:
+			# Update existing alias to new code
+			before = {'property_code': alias.property_code}
+			alias.property_code = pc
+			alias.save(update_fields=['property_code'])
+			SiteVisitAliasAudit.objects.create(
+				alias_id=alias.id, action='update', changed_by=editor,
+				before_json=before, after_json={'property_code': pc},
+			)
+		elif created:
+			SiteVisitAliasAudit.objects.create(
+				alias_id=alias.id, action='create', changed_by=editor,
+				before_json=None,
+				after_json={'alias_text': alias_text, 'property_code': pc},
+			)
+		invalidate_caches()
+
+		# Upsert SiteVisit using the unmatched event's id (we already have outlook_event_id)
+		with connection.cursor() as cur:
+			cur.execute(
+				"""
+				INSERT INTO web_ai.site_visit
+				  (property_number, property_name, visit_date, visit_end_date,
+				   is_all_day, visit_type, notes, regional_manager, regional_manager_email,
+				   outlook_event_id, source, last_synced_at, deleted_in_outlook, created_at)
+				VALUES
+				  (%s, %s, %s, %s, FALSE, 'Routine', '', %s, %s, %s, 'outlook_pull', NOW(), FALSE, NOW())
+				ON CONFLICT (outlook_event_id) DO UPDATE SET
+				  property_number = EXCLUDED.property_number,
+				  property_name = EXCLUDED.property_name,
+				  visit_date = EXCLUDED.visit_date,
+				  visit_end_date = EXCLUDED.visit_end_date,
+				  source = 'outlook_pull',
+				  last_synced_at = NOW(),
+				  deleted_in_outlook = FALSE
+				RETURNING id
+				""",
+				[pc, property_name, u.start_dt, u.end_dt,
+				 u.regional_manager_email, u.regional_manager_email, u.outlook_event_id],
+			)
+			vid = cur.fetchone()[0]
+
+			# Rebuild day rows
+			cur.execute("DELETE FROM web_ai.site_visit_day WHERE visit_id = %s", [vid])
+			from datetime import timedelta as _td
+			d = (u.start_dt or u.end_dt).date() if (u.start_dt or u.end_dt) else None
+			d_end = (u.end_dt or u.start_dt).date() if (u.end_dt or u.start_dt) else d
+			if d:
+				cur_d = d
+				while cur_d <= d_end:
+					cur.execute(
+						"""INSERT INTO web_ai.site_visit_day
+						   (visit_id, regional_manager_email, property_code, visit_date_only)
+						   VALUES (%s, %s, %s, %s)
+						   ON CONFLICT (regional_manager_email, property_code, visit_date_only) DO NOTHING""",
+						[vid, (u.regional_manager_email or '').lower(), pc, cur_d],
+					)
+					cur_d = cur_d + _td(days=1)
+
+		# Delete the unmatched row
+		u.delete()
+
+	return JsonResponse({'success': True, 'visit_id': vid, 'alias_id': alias.id})
+
+
+@login_required
+def site_visit_sync_status_api(request):
+	"""GET per-RM sync state (developers only — exposes Graph errors / infra detail)."""
+	denied = _require_site_visit_developer(request)
+	if denied:
+		return denied
+	from .models import SiteVisitSyncState
+	rows = SiteVisitSyncState.objects.order_by('regional_manager_email')
+	out = [{
+		'regional_manager_email': r.regional_manager_email,
+		'last_sync_at': r.last_sync_at.isoformat() if r.last_sync_at else None,
+		'events_ingested': r.events_ingested,
+		'last_error': r.last_error,
+	} for r in rows]
+	return JsonResponse({'sync_states': out})
+
+
+# Background sync thread + lock so concurrent page loads don't fire duplicate
+# Graph API pulls. Lives in module scope so it's shared across all requests in
+# a worker process. With multiple gunicorn workers each has its own lock, which
+# is fine — they coordinate through the SiteVisitSyncState DB rows (last_sync_at).
+import threading as _sv_threading
+
+_sv_sync_lock = _sv_threading.Lock()
+_sv_sync_running = {'value': False}
+
+
+def _site_visit_last_sync_iso():
+	"""Newest last_sync_at across all RM mailboxes, as ISO string (or None)."""
+	from .models import SiteVisitSyncState
+	row = SiteVisitSyncState.objects.order_by('-last_sync_at').first()
+	if not row or not row.last_sync_at:
+		return None
+	return row.last_sync_at.isoformat()
+
+
+@login_required
+def site_visit_last_sync_api(request):
+	"""GET: most recent sync timestamp + whether a sync is currently in flight.
+	No PII/error detail — safe for all logged-in users."""
+	return JsonResponse({
+		'last_sync_at': _site_visit_last_sync_iso(),
+		'in_progress': bool(_sv_sync_running['value']),
+		'now': timezone.now().isoformat(),
+	})
+
+
+@login_required
+def site_visit_run_sync_api(request):
+	"""POST: kick off sync_site_visits in a background thread (admin only).
+	Returns immediately. Guarded by an in-process lock so concurrent requests
+	don't trigger duplicate Graph pulls in the same worker."""
+	denied = _require_site_visit_admin(request)
+	if denied:
+		return denied
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	# Bail fast if a sync is already running in THIS worker
+	if not _sv_sync_lock.acquire(blocking=False):
+		return JsonResponse({
+			'started': False,
+			'reason': 'A sync is already running in this worker process',
+		})
+	# Double-check via the running flag (acquired the lock = we just claimed it)
+	if _sv_sync_running['value']:
+		_sv_sync_lock.release()
+		return JsonResponse({'started': False, 'reason': 'Already running'})
+	_sv_sync_running['value'] = True
+	_sv_sync_lock.release()
+
+	def _runner():
+		try:
+			from django.core.management import call_command
+			call_command('sync_site_visits', days=90)
+		except Exception:
+			logger.exception('site_visit_run_sync_api background thread failed')
+		finally:
+			_sv_sync_running['value'] = False
+			# Close this thread's DB connection. Django opens a connection
+			# per thread; without an explicit close, it sits idle until the
+			# worker process restarts (per Muhammad's idle-connection report
+			# 2026-05-19).
+			from django.db import connection as _conn
+			try:
+				_conn.close()
+			except Exception:
+				pass
+
+	t = _sv_threading.Thread(target=_runner, name='site-visit-sync', daemon=True)
+	t.start()
+	return JsonResponse({
+		'started': True,
+		'triggered_by': request.user.email or request.user.username,
+		'last_sync_at': _site_visit_last_sync_iso(),
+	})
+
+
+@login_required
+def site_visit_properties_api(request):
+	"""GET: Active properties for the Communities filter dropdown.
+
+	Query param:
+	  olympus_only  '1'/'true' → hide LivCor-managed properties.
+	                Default (omitted) = include LivCor.
+
+	Uses the same active-property helper as the compliance matrix so the
+	dropdown stays consistent with what's actually shown on the dashboard.
+	"""
+	from .property_utils import get_active_properties_for_period
+	from datetime import date as _date
+
+	allowed_numbers, _ = _get_user_property_access(request)
+	today = _date.today()
+	olympus_only = (request.GET.get('olympus_only') or '').strip().lower() in ('1', 'true', 'yes')
+
+	aps = get_active_properties_for_period(
+		today,
+		allowed_property_numbers=list(allowed_numbers) if allowed_numbers is not None else None,
+		exclude_livcor=olympus_only,
+	)
+
 	properties = []
+	if not aps.codes:
+		return JsonResponse({'properties': properties})
+
+	from .site_visit_cadence import get_property_name_override as _props_name_override
+
+	# Pull the currently-red set in one shot so the dropdown can mark them.
+	red_codes: set[int] = set()
 	try:
 		with connection.cursor() as cur:
-			cur.execute(sql)
+			cur.execute(
+				"""SELECT property_code FROM web_ai.site_visit_red_list
+				    WHERE effective_from <= %s
+				      AND (effective_to IS NULL OR effective_to >= %s)""",
+				[today, today],
+			)
+			red_codes = {int(r[0]) for r in cur.fetchall() if r[0] is not None}
+	except Exception:
+		logger.exception("site_visit_properties_api: failed to load red list")
+
+	ph = ','.join(['%s'] * len(aps.codes))
+	try:
+		with connection.cursor() as cur:
+			cur.execute(
+				f'''SELECT property_code, community_name, city, state, type,
+				          regional_area_manager, "Regional VP", "Senior VP"
+				    FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code IN ({ph}) AND is_current_flag = 'Y' ''',
+				list(aps.codes),
+			)
 			for row in cur.fetchall():
-				pn, pname, city, state = row
+				pn, pname, city, state, ptype, rm, rvp, svp = row
 				if pn is None:
 					continue
-				# If user has restricted access, filter to their properties
-				if allowed_numbers is not None and int(pn) not in set(allowed_numbers):
+				# Same exclusion as the compliance matrix: Olympus RMs don't
+				# site-visit Owned/Not Managed buildings (75 West etc.).
+				if ptype == 'Owned/Not Managed':
 					continue
+				pn_int = int(pn)
 				properties.append({
-					'property_number': int(pn),
-					'property_name': (pname or '').strip(),
+					'property_number': pn_int,
+					'property_name': _props_name_override(pn_int) or (pname or '').strip(),
 					'city': (city or '').strip(),
 					'state': (state or '').strip(),
+					'red_now': pn_int in red_codes,
 				})
 	except Exception as exc:
 		logger.exception("site_visit_properties_api failed")
 		return JsonResponse({'error': str(exc)}, status=500)
 
+	properties.sort(key=lambda p: p['property_name'].lower())
 	return JsonResponse({'properties': properties})
 
 
@@ -49049,8 +51131,59 @@ def investor_asset_summary(request):
 	avg_occupancy = round(sum(occ_values) / len(occ_values), 1) if occ_values else 0
 	total_revenue = sum(revenue_map.values())
 	total_noi = sum(v for v in noi_map.values() if v is not None)
-	delinq_values = [v for v in delinq_map.values() if v is not None]
-	avg_delinquency = round(sum(delinq_values) / len(delinq_values), 2) if delinq_values else 0
+
+	# Delinquency: match Portfolio Overview methodology — dollar-weighted
+	# (total_delinquent / collected_amount) for the CURRENT calendar month,
+	# the same fiscal period Overview defaults to when no as_of param is set.
+	# Falls back to the equal-weighted per-property KPI average if either
+	# side of the ratio is missing.
+	avg_delinquency = 0
+	try:
+		from datetime import date as _date_cls
+		_today_del = _date_cls.today()
+		_del_fp = f'{_today_del.month:02d}{_today_del.year}'
+		if True:
+			_delinq_balance = None
+			_collections_total = None
+			with connection.cursor() as _del_cur:
+				_del_cur.execute(
+					"SELECT SUM(total_delinquent::numeric) "
+					"FROM web_ai.delinquency_drill_through "
+					"WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE %s "
+					"  AND total_delinquent::numeric > 0 "
+					"  AND \"Fiscal As Of month Year\" = %s",
+					['%livcor%', _del_fp],
+				)
+				_row = _del_cur.fetchone()
+				if _row and _row[0] is not None:
+					_delinq_balance = float(_row[0])
+				_del_cur.execute(
+					"SELECT SUM(c.collected_amount) "
+					"FROM web_ai.vw_property_source_of_truth sot "
+					"INNER JOIN web_ai.management_fee_collected c "
+					"  ON c.property_code = sot.property_code::int "
+					"INNER JOIN ("
+					"  SELECT property_code, MAX(report_date) AS max_date "
+					"  FROM web_ai.management_fee_collected "
+					"  WHERE fiscal_period = %s "
+					"  GROUP BY property_code"
+					") latest ON latest.property_code = c.property_code "
+					"        AND latest.max_date = c.report_date "
+					"WHERE sot.is_current_flag = 'Y' "
+					"  AND c.fiscal_period = %s",
+					[_del_fp, _del_fp],
+				)
+				_row = _del_cur.fetchone()
+				if _row and _row[0] is not None:
+					_collections_total = float(_row[0])
+			if _delinq_balance is not None and _collections_total and _collections_total > 0:
+				avg_delinquency = round((_delinq_balance / _collections_total) * 100, 2)
+	except Exception as _del_exc:
+		logger.warning('investor_asset_summary: collections-based delinquency failed: %s', _del_exc)
+	# Fallback to equal-weighted KPI average if collections-based calc returned 0.
+	if not avg_delinquency:
+		_delinq_values = [v for v in delinq_map.values() if v is not None]
+		avg_delinquency = round(sum(_delinq_values) / len(_delinq_values), 2) if _delinq_values else 0
 
 	# Debt maturity buckets for timeline chart
 	from datetime import date
@@ -49074,14 +51207,34 @@ def investor_asset_summary(request):
 		except Exception:
 			pass
 
-	# Match Portfolio Overview counts (from OlympusLeaseTrendAnalysis, excluding LivCor)
+	# Match Portfolio Overview / Financial Reporting counts: sum SOT unit_count
+	# for active properties (vw_property_source_of_truth via
+	# get_active_properties_for_period). Same source as the Overview headline,
+	# the Financial Reporting header, and the Communities popup so all
+	# four surfaces reconcile to one number.
 	try:
-		from dashboard.models import OlympusLeaseTrendAnalysis
-		_ov_snap = OlympusLeaseTrendAnalysis.objects.aggregate(d=Max('snapshotdate'))['d']
-		_ov_qs = OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=_ov_snap).exclude(investor__iexact='LivCor')
-		_ov_agg = _ov_qs.aggregate(total=Sum('total_units'), count=Count('property_number', distinct=True))
-		_ov_prop_count = _ov_agg['count'] or len(properties)
-		_ov_total_units = _ov_agg['total'] or total_units
+		from dashboard.property_utils import get_active_properties_for_period
+		from datetime import date as _date_cls
+		import calendar as _cal_mod
+		_today = _date_cls.today()
+		_period = _date_cls(_today.year, _today.month, _cal_mod.monthrange(_today.year, _today.month)[1])
+		_ap = get_active_properties_for_period(_period, exclude_livcor=True)
+		_codes = list(_ap.codes) if _ap else []
+		if _codes:
+			_ph = ','.join(['%s'] * len(_codes))
+			with connection.cursor() as _ov_cur:
+				_ov_cur.execute(
+					f"SELECT COUNT(*), COALESCE(SUM(unit_count::int), 0) "
+					f"FROM web_ai.vw_property_source_of_truth "
+					f"WHERE is_current_flag = 'Y' AND property_code::int IN ({_ph})",
+					_codes,
+				)
+				_cnt, _sum = _ov_cur.fetchone()
+				_ov_prop_count = int(_cnt or 0) or len(properties)
+				_ov_total_units = int(_sum or 0) or total_units
+		else:
+			_ov_prop_count = len(properties)
+			_ov_total_units = total_units
 	except Exception:
 		_ov_prop_count = len(properties)
 		_ov_total_units = total_units
@@ -49113,6 +51266,21 @@ def investor_asset_summary(request):
 			}
 	except Exception as _exc:
 		logger.warning('investor_asset_summary: financial data load failed: %s', _exc)
+
+	# Reconcile per-property Loan Balance KPI to the Balance Sheet's
+	# Long-Term Liabilities figure (when the BS data has it). The stage-table
+	# `current_total_loan_balance` lags behind monthly amortization, so the
+	# KPI strip was reading a different number than the BS shown right below it.
+	_patched_total_debt = 0.0
+	for _tr in table_rows:
+		_bs = (_fin_data.get(_tr['name']) or {}).get('bs') or {}
+		_ltl = ((_bs.get('summary') or {}).get('total_long_term_liabilities') or {}).get('current')
+		if _ltl is not None:
+			_tr['debt'] = float(_ltl)
+		_patched_total_debt += float(_tr['debt'] or 0)
+	# Keep the portfolio-level total_debt aligned with the patched per-row values.
+	if _patched_total_debt:
+		total_debt = _patched_total_debt
 
 	context = {
 		'total_value': total_value,
@@ -51576,6 +53744,16 @@ def terms_page(request):
     return render(request, 'dashboard/terms.html')
 
 
+def sms_opt_in_page(request):
+    """Public SMS opt-in CTA page (no login required) — referenced by Twilio A2P campaign for TCR CTA verification."""
+    return render(request, 'dashboard/sms_opt_in.html')
+
+
+def privacy_policy_page(request):
+    """Public privacy policy page (no login required) — referenced by Twilio A2P campaign for TCR review."""
+    return render(request, 'dashboard/privacy_policy.html')
+
+
 @csrf_exempt
 def scheduler_notify(request):
     """API endpoint for the master scheduler to send Teams notifications.
@@ -51779,12 +53957,20 @@ def concessions_dashboard(request):
 	# current_month_conc forward for past-dated and NULL-end-date units, which
 	# inflates the front of the curve (~$1M of phantom April burn) and breaks
 	# coherence with the remaining-liability total in the headline narrative.
+	# Use latest report_date PER property (not a global MAX): each property's
+	# OneSite file is dated independently, so a single straggler with a newer
+	# report_date would otherwise collapse the chart to that one property.
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT p.projection_year, p.projection_month, COALESCE(SUM(p.amount), 0)
 			FROM web_ai.concession_projection_by_unit p
 			JOIN web_ai.concession_by_unit c
 			  ON c.pms_id = p.pms_id AND c.bldg_unit = p.bldg_unit AND c.is_current = true
+			JOIN (
+			    SELECT pms_id, MAX(report_date) AS rd
+			    FROM web_ai.concession_projection_by_unit
+			    GROUP BY pms_id
+			) latest ON latest.pms_id = p.pms_id AND latest.rd = p.report_date
 			WHERE p.is_future = false
 			  AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')}
 			  AND c.conc_end_date >= CURRENT_DATE
@@ -52222,10 +54408,16 @@ def concessions_dashboard(request):
 	leaseup_share_pct = (leaseup_rem / float(lu[2]) * 100.0) if lu[2] else 0.0
 
 	# ── Unit-level drill-down (resident + employee together, with type tag) ──
+	# lease_end_date is derived: source report stores lease_start_date + lease_term
+	# (months), not an explicit end date.
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT property_name, bldg_unit, floorplan, resident_name,
-			       lease_start_date, conc_end_date,
+			       lease_start_date,
+			       CASE WHEN lease_start_date IS NOT NULL AND lease_term IS NOT NULL
+			            THEN (lease_start_date + (lease_term * INTERVAL '1 month'))::date
+			            ELSE NULL END AS lease_end_date,
+			       conc_end_date,
 			       COALESCE(total_conc_amount, 0),
 			       COALESCE(total_conc_remaining, 0),
 			       COALESCE(current_month_conc, 0),
@@ -52244,15 +54436,118 @@ def concessions_dashboard(request):
 		'floorplan':   r[2] or '',
 		'resident':    r[3] or '',
 		'lease_start': r[4].strftime('%Y-%m-%d') if r[4] else '',
-		'conc_end':    r[5].strftime('%Y-%m-%d') if r[5] else '',
-		'granted':     float(r[6] or 0),
-		'remaining':   float(r[7] or 0),
-		'curr_month':  float(r[8] or 0),
-		'market':      float(r[9] or 0),
-		'lease':       float(r[10] or 0),
-		'lease_type':  r[11],
+		'lease_end':   r[5].strftime('%Y-%m-%d') if r[5] else '',
+		'conc_end':    r[6].strftime('%Y-%m-%d') if r[6] else '',
+		'granted':     float(r[7] or 0),
+		'remaining':   float(r[8] or 0),
+		'curr_month':  float(r[9] or 0),
+		'market':      float(r[10] or 0),
+		'lease':       float(r[11] or 0),
+		'lease_type':  r[12],
 	} for r in unit_rows]
 	filter_properties = sorted({u['property'] for u in unit_details if u['property']})
+
+	# ── Concession schedule by month × property (actual, not modeled) ──
+	# Source: web_ai.concession_projection_by_unit — Yardi's per-unit, per-month
+	# scheduled concession amount. Joined to concession_by_unit for the resident
+	# filter; is_future=false drops the 9999 catch-all bucket.
+	from collections import defaultdict as _amort_dd
+	prop_month: dict = _amort_dd(float)
+	all_months: set = set()
+	with connection.cursor() as cur:
+		cur.execute(f"""
+			SELECT p.property_name, p.projection_year, p.projection_month,
+			       COALESCE(SUM(p.amount), 0)
+			FROM web_ai.concession_projection_by_unit p
+			JOIN web_ai.concession_by_unit c
+			  ON c.pms_id = p.pms_id
+			 AND c.bldg_unit = p.bldg_unit
+			 AND c.is_current = true
+			JOIN (
+			    SELECT pms_id, MAX(report_date) AS rd
+			    FROM web_ai.concession_projection_by_unit
+			    GROUP BY pms_id
+			) latest ON latest.pms_id = p.pms_id AND latest.rd = p.report_date
+			WHERE p.is_future = false
+			  AND p.projection_year BETWEEN 2020 AND 2098
+			  AND {RES_EXPR.replace('conc_end_date','c.conc_end_date')}
+			  {rls_clause.replace('property_name','p.property_name')}
+			GROUP BY p.property_name, p.projection_year, p.projection_month
+		""", rls_params)
+		for _row in cur.fetchall():
+			_p = _row[0] or '—'
+			_ym = (int(_row[1]), int(_row[2]))
+			_v = float(_row[3] or 0)
+			if _v <= 0:
+				continue
+			prop_month[(_p, _ym)] += _v
+			all_months.add(_ym)
+
+	# YTD historical actuals — all closed months of current year.
+	# Source: ISA "Rent Concession*" lines (rent-only; employee benefits live in
+	# separate GLs — Service Units/Employee, Courtesy Officer Units — so this
+	# filter is already resident-only). The unit-ledger snapshot's
+	# current_month_conc was found to mislabel concessions across months and is
+	# not used for closed-month attribution.
+	_proj_year = latest_date.year
+	_proj_month = latest_date.month
+	if _proj_month > 1:
+		try:
+			with connection.cursor() as cur:
+				cur.execute(f"""
+					WITH scope AS (
+						SELECT DISTINCT property_name
+						FROM web_ai.concession_by_unit
+						WHERE is_current = true {rls_clause}
+					)
+					SELECT s.property_name, i.year, i.month,
+					       COALESCE(SUM(ABS(i.amount)), 0) AS amt
+					FROM web_ai.income_statement_actual i
+					JOIN scope s ON LOWER(TRIM(i.property_name)) = LOWER(TRIM(s.property_name))
+					WHERE LOWER(i.account_name) LIKE 'rent concession%%'
+					  AND i.year = %s
+					  AND i.month < %s
+					GROUP BY s.property_name, i.year, i.month
+				""", rls_params + [_proj_year, _proj_month])
+				for _row in cur.fetchall():
+					_p = _row[0] or '—'
+					_ym = (int(_row[1]), int(_row[2]))
+					_v = float(_row[3] or 0)
+					if _v <= 0:
+						continue
+					prop_month[(_p, _ym)] += _v
+					all_months.add(_ym)
+		except Exception:
+			pass  # graceful: chart renders with projection-only data on failure
+
+	_sorted_months = sorted(all_months)
+	_month_idx = {_ym: _i for _i, _ym in enumerate(_sorted_months)}
+	# {property: [value_per_month_aligned_to amort_month_labels]}
+	amort_by_property: dict = {}
+	for (_p, _ym), _v in prop_month.items():
+		if _p not in amort_by_property:
+			amort_by_property[_p] = [0.0] * len(_sorted_months)
+		amort_by_property[_p][_month_idx[_ym]] = round(_v, 2)
+
+	# Trim leading/trailing months whose portfolio total is below 2% of peak —
+	# strips stragglers from old leases that drag the schedule years backward.
+	if _sorted_months:
+		_totals = [0.0] * len(_sorted_months)
+		for _vals in amort_by_property.values():
+			for _i, _v in enumerate(_vals):
+				_totals[_i] += _v
+		_peak = max(_totals) if _totals else 0.0
+		_thr = _peak * 0.02
+		_lo = next((_i for _i, _t in enumerate(_totals) if _t >= _thr), 0)
+		_hi = next((_i for _i in range(len(_totals) - 1, -1, -1) if _totals[_i] >= _thr), len(_totals) - 1)
+		if _lo > 0 or _hi < len(_totals) - 1:
+			_sorted_months = _sorted_months[_lo:_hi + 1]
+			amort_by_property = {_p: _v[_lo:_hi + 1] for _p, _v in amort_by_property.items()}
+		# Drop properties that have no activity within the trimmed window.
+		amort_by_property = {_p: _v for _p, _v in amort_by_property.items() if any(_v)}
+
+	amort_month_labels = [f"{_m:02d}-{_y}" for (_y, _m) in _sorted_months]
+	amort_communities = sorted(amort_by_property.keys())
 
 	# Headline-strip narrative numbers (precomputed for template clarity)
 	res_prop_pct = (res['prop_ct'] / portfolio_prop_count * 100.0) if portfolio_prop_count else 0.0
@@ -52347,6 +54642,11 @@ def concessions_dashboard(request):
 		'unit_details':       unit_details,
 		'unit_row_count':     len(unit_details),
 		'filter_properties':  filter_properties,
+		# Amortized schedule (granted spread lease_start → conc_end)
+		'amort_month_labels': json.dumps(amort_month_labels),
+		'amort_by_property':  json.dumps(amort_by_property),
+		'amort_communities':  amort_communities,
+		'amort_has_data':     bool(amort_month_labels and amort_by_property),
 	}
 	context.update(_get_insights_subheader(request))
 	# Concessions is a point-in-time current-state ledger, not period-dependent:
@@ -52358,6 +54658,139 @@ def concessions_dashboard(request):
 	context['insights_period_from_filter'] = ''
 	context['dashboard_as_of_display'] = None
 	return render(request, 'dashboard/concessions.html', context)
+
+
+@login_required
+def concessions_month_detail(request):
+	"""JSON drill-down for one bar of the Activity-by-Month chart.
+
+	Query params:
+	  ym         YYYY-MM of the clicked bar (required)
+	  community  exact property_name to scope to one community (optional)
+
+	Returns scheduled concession amounts (resident only) for the month, sourced
+	from web_ai.concession_projection_by_unit. Closed-month GL drift (rent
+	concessions booked outside the schedule) is NOT included — kept consistent
+	with how the unit-level numbers were generated.
+	"""
+	ym = (request.GET.get('ym') or '').strip()
+	community = (request.GET.get('community') or '').strip()
+	try:
+		_y, _m = ym.split('-')
+		year, month = int(_y), int(_m)
+		if not (2000 <= year <= 2099) or not (1 <= month <= 12):
+			raise ValueError
+	except (ValueError, AttributeError):
+		return JsonResponse({'error': 'invalid ym, expected YYYY-MM'}, status=400)
+
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names: list = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	if rls_active and not allowed_names:
+		return JsonResponse({'properties': [], 'units': []})
+
+	# Build WHERE additions inline so we control alias prefixes per column.
+	where_p = ''
+	params: list = [year, month]
+	if rls_active and allowed_names:
+		where_p += ' AND p.property_name = ANY(%s)'
+		params.append(list(allowed_names))
+	if community:
+		where_p += ' AND p.property_name = %s'
+		params.append(community)
+
+	emp_c = "COALESCE(EXTRACT(YEAR FROM c.conc_end_date) >= 2099, false)"
+	res_c = f"NOT {emp_c}"
+
+	with connection.cursor() as cur:
+		# Per-property totals for the month.
+		cur.execute(f"""
+			SELECT p.property_name, COALESCE(SUM(p.amount), 0)
+			FROM web_ai.concession_projection_by_unit p
+			JOIN web_ai.concession_by_unit c
+			  ON c.pms_id = p.pms_id
+			 AND c.bldg_unit = p.bldg_unit
+			 AND c.is_current = true
+			JOIN (
+			    SELECT pms_id, MAX(report_date) AS rd
+			    FROM web_ai.concession_projection_by_unit
+			    GROUP BY pms_id
+			) latest ON latest.pms_id = p.pms_id AND latest.rd = p.report_date
+			WHERE p.is_future = false
+			  AND p.projection_year = %s
+			  AND p.projection_month = %s
+			  AND {res_c}
+			  {where_p}
+			GROUP BY p.property_name
+			HAVING COALESCE(SUM(p.amount), 0) > 0
+			ORDER BY 2 DESC
+		""", params)
+		properties = [{'name': r[0] or '—', 'amount': float(r[1] or 0)} for r in cur.fetchall()]
+
+		# Per-unit detail for the month. Limit kept generous; portfolio-wide a
+		# single month is usually < 1500 units. Sort by amount desc so the top
+		# rows are most-actionable.
+		cur.execute(f"""
+			SELECT p.property_name, c.bldg_unit, c.floorplan, c.resident_name,
+			       c.lease_start_date, c.conc_end_date,
+			       COALESCE(SUM(p.amount), 0) AS amt
+			FROM web_ai.concession_projection_by_unit p
+			JOIN web_ai.concession_by_unit c
+			  ON c.pms_id = p.pms_id
+			 AND c.bldg_unit = p.bldg_unit
+			 AND c.is_current = true
+			JOIN (
+			    SELECT pms_id, MAX(report_date) AS rd
+			    FROM web_ai.concession_projection_by_unit
+			    GROUP BY pms_id
+			) latest ON latest.pms_id = p.pms_id AND latest.rd = p.report_date
+			WHERE p.is_future = false
+			  AND p.projection_year = %s
+			  AND p.projection_month = %s
+			  AND {res_c}
+			  {where_p}
+			GROUP BY p.property_name, c.bldg_unit, c.floorplan, c.resident_name,
+			         c.lease_start_date, c.conc_end_date
+			HAVING COALESCE(SUM(p.amount), 0) > 0
+			ORDER BY amt DESC
+			LIMIT 2000
+		""", params)
+		units = [{
+			'property':    r[0] or '',
+			'unit':        r[1] or '',
+			'floorplan':   r[2] or '',
+			'resident':    r[3] or '',
+			'lease_start': r[4].strftime('%Y-%m-%d') if r[4] else '',
+			'conc_end':    r[5].strftime('%Y-%m-%d') if r[5] else '',
+			'amount':      float(r[6] or 0),
+		} for r in cur.fetchall()]
+
+	return JsonResponse({
+		'ym': f'{year:04d}-{month:02d}',
+		'community': community,
+		'properties': properties,
+		'units': units,
+	})
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -53414,7 +55847,7 @@ def rental_income_page(request):
 	from datetime import date as _date
 	from dashboard.property_utils import get_active_properties_for_period, month_end
 
-	_CONCESSION_CODES = ('4310', '4330', '4332', '4333', '4335')
+	_CONCESSION_CODES = ('4330', '4332', '4333', '4335')
 
 	# ── All available periods (union of actuals + budget months) ──────────────
 	with connection.cursor() as _cur:
@@ -53485,8 +55918,19 @@ def rental_income_page(request):
 			periods_in_range = []
 			period_label = selected_quarter
 	elif view_by == 'year' and selected_year:
-		periods_in_range = [p for p in all_periods if p.year == selected_year]
-		period_label = str(selected_year)
+		# Cap to the most recent finalized actuals month so Budget doesn't
+		# include future months that have no actuals yet (otherwise Actual=YTD
+		# but Budget=full year, making $/% Delta misleading).
+		from datetime import date as _date
+		periods_in_range = [
+			p for p in all_periods
+			if p.year == selected_year and p <= _finalized_cutoff
+		]
+		if periods_in_range and max(periods_in_range) < _date(selected_year, 12, 1):
+			_last_mo = max(periods_in_range).month
+			period_label = f"{selected_year} YTD (Jan–{calendar.month_abbr[_last_mo]})"
+		else:
+			period_label = str(selected_year)
 	else:
 		view_by = 'month'
 		period_date = None
@@ -53574,33 +56018,39 @@ def rental_income_page(request):
 			),
 			actuals AS (
 				SELECT
-					(year*100 + month) AS ym,
-					(property_code)::int AS pcode,
-					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
-					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
-					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
-					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
-						AS total_rental
-				FROM web_ai.income_statement_actual
-				WHERE property_code ~ '^[0-9]+$'
-				  AND (year*100 + month) IN (SELECT ym FROM periods)
-				  AND (property_code)::int IN (SELECT pcode FROM codes)
-				GROUP BY year, month, property_code
+					ym, pcode, gross, vacancy, concession,
+					(gross + vacancy + concession) AS total_rental
+				FROM (
+					SELECT
+						(year*100 + month) AS ym,
+						(property_code)::int AS pcode,
+						SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)       AS gross,
+						SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)       AS vacancy,
+						SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END) AS concession
+					FROM web_ai.income_statement_actual
+					WHERE property_code ~ '^[0-9]+$'
+					  AND (year*100 + month) IN (SELECT ym FROM periods)
+					  AND (property_code)::int IN (SELECT pcode FROM codes)
+					GROUP BY year, month, property_code
+				) _a
 			),
 			budget AS (
 				SELECT
-					(year*100 + month) AS ym,
-					(property_code)::int AS pcode,
-					SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)         AS gross,
-					SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)         AS vacancy,
-					SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END)   AS concession,
-					SUM(CASE WHEN is_summary_line AND account_name='Total Rental Income' THEN amount ELSE 0 END)
-						AS total_rental
-				FROM web_ai.budget_line_item
-				WHERE property_code ~ '^[0-9]+$'
-				  AND (year*100 + month) IN (SELECT ym FROM periods)
-				  AND (property_code)::int IN (SELECT pcode FROM codes)
-				GROUP BY year, month, property_code
+					ym, pcode, gross, vacancy, concession,
+					(gross + vacancy + concession) AS total_rental
+				FROM (
+					SELECT
+						(year*100 + month) AS ym,
+						(property_code)::int AS pcode,
+						SUM(CASE WHEN account_code='GROSS_INCOME' THEN amount ELSE 0 END)       AS gross,
+						SUM(CASE WHEN account_code='4301'         THEN amount ELSE 0 END)       AS vacancy,
+						SUM(CASE WHEN account_code = ANY(%s::varchar[]) THEN amount ELSE 0 END) AS concession
+					FROM web_ai.budget_line_item
+					WHERE property_code ~ '^[0-9]+$'
+					  AND (year*100 + month) IN (SELECT ym FROM periods)
+					  AND (property_code)::int IN (SELECT pcode FROM codes)
+					GROUP BY year, month, property_code
+				) _b
 			)
 			SELECT
 				COALESCE(a.ym, b.ym) AS ym,
@@ -53625,10 +56075,14 @@ def rental_income_page(request):
 				a_c = float(a_c or 0); a_t = float(a_t or 0)
 				b_g = float(b_g or 0); b_v = float(b_v or 0)
 				b_c = float(b_c or 0); b_t = float(b_t or 0)
-				# Drop properties with no budget at all for this period (gross
-				# and total rental budget both zero = unbudgeted / not on plan).
-				if b_g == 0 and b_t == 0:
-					continue
+				# Properties with no budget for the period (typically new
+				# acquisitions whose budget hasn't been loaded yet) get actuals
+				# substituted as budget so their actuals roll into market /
+				# portfolio totals without producing a misleading variance.
+				# Template + Excel export highlight these rows in golden yellow.
+				budget_missing = (b_g == 0 and b_t == 0)
+				if budget_missing:
+					b_g, b_v, b_c, b_t = a_g, a_v, a_c, a_t
 				# Economic occupancy (actuals): (gross + vacancy + concession) / gross * 100
 				# vacancy and concession are negative, so the numerator is effective gross
 				if a_g:
@@ -53650,6 +56104,7 @@ def rental_income_page(request):
 					total_rental_actual = a_t,
 					total_rental_budget = b_t,
 					economic_occupancy  = econ,
+					budget_missing      = budget_missing,
 				))
 
 	# ── Helper ─────────────────────────────────────────────────────────────────
@@ -53690,11 +56145,13 @@ def rental_income_page(request):
 			vacancy_actual=d['vacancy_actual'],
 			vacancy_budget=d['vacancy_budget'],
 			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
-			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (vacancy is stored negative).
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], abs(d['vacancy_budget'])),
 			concession_actual=d['concession_actual'],
 			concession_budget=d['concession_budget'],
 			concession_delta=d['concession_actual'] - d['concession_budget'],
-			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (concession is stored negative).
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], abs(d['concession_budget'])),
 			total_rental_actual=d['total_actual'],
 			total_rental_budget=d['total_budget'],
 			total_rental_delta=d['total_actual'] - d['total_budget'],
@@ -53707,12 +56164,16 @@ def rental_income_page(request):
 	prop_agg = {}
 	prop_mkt  = {}
 	prop_sub  = {}
+	prop_num  = {}
+	prop_budget_missing = {}
 	econ_sum  = {}
 	econ_cnt  = {}
 	for r in all_prop_rows:
 		key = r.asset_name
 		prop_mkt[key] = r.market or ''
 		prop_sub[key] = getattr(r, 'submarket', '') or ''
+		prop_num[key] = r.property_number
+		prop_budget_missing[key] = prop_budget_missing.get(key, False) or bool(getattr(r, 'budget_missing', False))
 		if key not in prop_agg:
 			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
 				vacancy_actual=0, vacancy_budget=0,
@@ -53733,9 +56194,65 @@ def rental_income_page(request):
 			econ_sum[key] += r.economic_occupancy
 			econ_cnt[key] += 1
 
+	# ── Effective Trade Out (per property) ────────────────────────────────────
+	# Mirrors the Monthly Rental Income Review workbook, Rental Income tab,
+	# columns U (New), V (Renewals), W (Combined). New/Renewal exclude term
+	# outliers (>8 and <25 months); Combined is unfiltered (matches workbook).
+	_to_by_code = {}  # property_code -> dict(new, renewal, combined) as fractions
+	if _all_codes and periods_in_range:
+		_to_start = min(p for p in periods_in_range if p)
+		_to_end_p = max(p for p in periods_in_range if p)
+		_to_end   = month_end(_to_end_p.year, _to_end_p.month)
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					"""
+					SELECT
+						property_code,
+						SUM(CASE WHEN "Renewal/New Lease" = 'New'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Trade Out $")::numeric ELSE 0 END) AS new_num,
+						SUM(CASE WHEN "Renewal/New Lease" = 'New'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Previous Lease Effective Rent")::numeric ELSE 0 END) AS new_den,
+						SUM(CASE WHEN "Renewal/New Lease" = 'Renewal'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Trade Out $")::numeric ELSE 0 END) AS ren_num,
+						SUM(CASE WHEN "Renewal/New Lease" = 'Renewal'
+						          AND "Current Lease Term" > 8 AND "Current Lease Term" < 25
+						         THEN ("Previous Lease Effective Rent")::numeric ELSE 0 END) AS ren_den,
+						SUM(("Trade Out $")::numeric)                       AS comb_num,
+						SUM(("Previous Lease Effective Rent")::numeric)     AS comb_den
+					FROM web_ai.trade_out_drill_through
+					WHERE property_code = ANY(%s::int[])
+					  AND "Current Lease Start Date" >= %s
+					  AND "Current Lease Start Date" <= %s
+					GROUP BY property_code
+					""",
+					[list(_all_codes), _to_start, _to_end],
+				)
+				for pc, n_n, n_d, r_n, r_d, c_n, c_d in _cur.fetchall():
+					def _ratio(num, den):
+						try:
+							den_f = float(den or 0)
+							return (float(num or 0) / den_f * 100) if den_f else None
+						except Exception:
+							return None
+					_to_by_code[int(pc)] = {
+						'new':      _ratio(n_n, n_d),
+						'renewal':  _ratio(r_n, r_d),
+						'combined': _ratio(c_n, c_d),
+					}
+		except Exception as _to_ex:
+			print('Effective trade-out query failed:', _to_ex)
+
 	all_prop_obj = sorted([
 		SimpleNamespace(
 			asset_name=key,
+			property_number=prop_num.get(key),
+			eff_to_new      = (_to_by_code.get(prop_num.get(key) or 0) or {}).get('new'),
+			eff_to_renewal  = (_to_by_code.get(prop_num.get(key) or 0) or {}).get('renewal'),
+			eff_to_combined = (_to_by_code.get(prop_num.get(key) or 0) or {}).get('combined'),
 			market=prop_mkt[key],
 			submarket=prop_sub.get(key, ''),
 			gross_income_actual=d['gross_actual'],
@@ -53745,17 +56262,20 @@ def rental_income_page(request):
 			vacancy_actual=d['vacancy_actual'],
 			vacancy_budget=d['vacancy_budget'],
 			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
-			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (vacancy is stored negative).
+			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], abs(d['vacancy_budget'])),
 			concession_actual=d['concession_actual'],
 			concession_budget=d['concession_budget'],
 			concession_delta=d['concession_actual'] - d['concession_budget'],
-			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
+			# Use abs(budget) so % Delta sign matches $ Delta sign (concession is stored negative).
+			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], abs(d['concession_budget'])),
 			total_rental_actual=d['total_actual'],
 			total_rental_budget=d['total_budget'],
 			total_rental_delta=d['total_actual'] - d['total_budget'],
 			total_rental_pct_delta=_pct(d['total_actual'] - d['total_budget'], d['total_budget']),
 			economic_occupancy=round(econ_sum[key] / econ_cnt[key], 1) if econ_cnt[key] else None,
 			status='',
+			budget_missing=prop_budget_missing.get(key, False),
 		)
 		for key, d in prop_agg.items()
 	], key=lambda r: (r.market, r.asset_name))
@@ -53807,6 +56327,32 @@ def rental_income_page(request):
 	b5_concession = _bottom5('concession_pct_delta')
 	b5_total      = _bottom5('total_rental_pct_delta')
 
+	# ── Top/Bottom 5 markets by Total Rental Income % Delta vs Budget ────────
+	_mkt_pairs = [
+		(r.market, round(r.total_rental_pct_delta or 0, 2))
+		for r in pivot_rows
+		if r.market and r.total_rental_pct_delta is not None
+	]
+	_mkt_pairs.sort(key=lambda x: x[1])
+	_m_bottom5 = _mkt_pairs[:5]
+	_m_top5    = list(reversed(_mkt_pairs[-5:]))
+	def _mkt_colors(vals):
+		return ['rgba(16,185,129,.85)' if v >= 0 else 'rgba(239,68,68,.85)' for v in vals]
+	_top5_vals = [m[1] for m in _m_top5]
+	_bot5_vals = [m[1] for m in _m_bottom5]
+	market_total_top5 = {
+		'labels': [m[0] for m in _m_top5],
+		'values': _top5_vals,
+		'colors': _mkt_colors(_top5_vals),
+	}
+	market_total_bot5 = {
+		'labels': [m[0] for m in _m_bottom5],
+		'values': _bot5_vals,
+		'colors': _mkt_colors(_bot5_vals),
+	}
+
+	budget_missing_count = sum(1 for r in prop_rows if getattr(r, 'budget_missing', False))
+
 	context = {
 		'page_title':        'Monthly Rental Income',
 		'view_by':           view_by,
@@ -53821,6 +56367,7 @@ def rental_income_page(request):
 		'pivot_rows':        pivot_rows,
 		'prop_rows':         prop_rows,
 		'prop_count':        len(prop_rows),
+		'budget_missing_count': budget_missing_count,
 		'markets':           markets,
 		'port_gross_actual':      round(port_gross_actual),
 		'port_gross_budget':      round(port_gross_budget),
@@ -53841,10 +56388,311 @@ def rental_income_page(request):
 		'b5_vacancy_json':    _json.dumps(b5_vacancy),
 		'b5_concession_json': _json.dumps(b5_concession),
 		'b5_total_json':      _json.dumps(b5_total),
+		'market_total_top5_json': _json.dumps(market_total_top5),
+		'market_total_bot5_json': _json.dumps(market_total_bot5),
 		'sso_profile':     getattr(request, 'sso_profile', {}),
 		'sso_group_names': getattr(request, 'sso_group_names', {}),
 	}
+
+	# ── Excel export of Property Detail table ─────────────────────────────────
+	if (request.GET.get('export') or '').lower() == 'xlsx':
+		import openpyxl
+		from openpyxl.utils import get_column_letter
+		from openpyxl.styles import Font, Alignment, PatternFill
+		from io import BytesIO
+
+		wb = openpyxl.Workbook()
+		ws = wb.active
+		ws.title = 'Property Detail'
+
+		headers = [
+			'Property', 'Market',
+			'Gross Actual', 'Gross Budget', 'Gross $ Delta', 'Gross % Delta',
+			'Concession Actual', 'Concession Budget', 'Concession $ Delta', 'Concession %',
+			'Vacancy Actual', 'Vacancy Budget', 'Vacancy $ Delta', 'Vacancy %',
+			'Total Rental Actual', 'Total Rental Budget', 'Total $ Delta', 'Total % Delta',
+			'Econ Occupancy', 'Eff New', 'Eff Renewal', 'Eff Combined', 'Status',
+		]
+
+		# Row 1: filter context banner — "View by: Month  |  Period: April 2026"
+		view_by_label = {'month': 'Month', 'quarter': 'Quarter', 'year': 'Year'}.get(view_by, view_by.title() or 'Month')
+		banner_text = f"View by: {view_by_label}    |    Period: {period_label}"
+		if selected_market:
+			banner_text += f"    |    Market: {selected_market}"
+		banner_font = Font(bold=True, size=12, color='FF1C2C4A')
+		banner_fill = PatternFill('solid', fgColor='FFEAF6F7')
+		# Put the text in A1 and apply the light-aqua fill across every header column
+		# (no cell merging — keeps columns independently sortable/filterable in Excel)
+		for col_idx in range(1, len(headers) + 1):
+			cell = ws.cell(row=1, column=col_idx)
+			cell.fill = banner_fill
+			if col_idx == 1:
+				cell.value = banner_text
+				cell.font = banner_font
+				cell.alignment = Alignment(horizontal='left', vertical='center', indent=1)
+		ws.row_dimensions[1].height = 24
+
+		# Column indices (1-based) per format type
+		currency_cols = {3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17}
+		pct_cols      = {6, 10, 14, 18, 19, 20, 21, 22}  # values stored as percentage points (e.g., -1.21 for -1.21%)
+
+		# Layout: row 1 = banner, row 2 = Average, row 3 = Sum, row 4 = headers, rows 5+ = data
+		data_start_row = 5
+		data_end_row   = data_start_row + len(prop_rows) - 1
+		# If there are no rows the SUBTOTAL formula needs at least a 1-cell range; use start row.
+		data_last_for_range = max(data_end_row, data_start_row)
+
+		subtotal_font = Font(bold=True, color='FF1C2C4A')
+		subtotal_fill_avg = PatternFill('solid', fgColor='FFF8FAFC')
+		subtotal_fill_sum = PatternFill('solid', fgColor='FFEEF2F7')
+		label_align = Alignment(horizontal='right', vertical='center', indent=1)
+
+		# Row 2: Average row — SUBTOTAL(1, ...) only counts/averages visible (unfiltered) rows
+		ws.cell(row=2, column=2, value='Average').font = subtotal_font
+		ws.cell(row=2, column=2).alignment = label_align
+		# Row 3: Sum row — SUBTOTAL(9, ...) only sums visible (unfiltered) rows
+		ws.cell(row=3, column=2, value='Sum').font = subtotal_font
+		ws.cell(row=3, column=2).alignment = label_align
+		for col_idx in range(1, len(headers) + 1):
+			ws.cell(row=2, column=col_idx).fill = subtotal_fill_avg
+			ws.cell(row=3, column=col_idx).fill = subtotal_fill_sum
+		for col_idx in (currency_cols | pct_cols):
+			col_letter = get_column_letter(col_idx)
+			rng = f"{col_letter}{data_start_row}:{col_letter}{data_last_for_range}"
+			avg_cell = ws.cell(row=2, column=col_idx, value=f"=SUBTOTAL(1,{rng})")
+			sum_cell = ws.cell(row=3, column=col_idx, value=f"=SUBTOTAL(9,{rng})")
+			avg_cell.font = subtotal_font
+			sum_cell.font = subtotal_font
+			if col_idx in currency_cols:
+				avg_cell.number_format = '"$"#,##0;[Red]-"$"#,##0'
+				sum_cell.number_format = '"$"#,##0;[Red]-"$"#,##0'
+			else:
+				avg_cell.number_format = '0.00%;[Red]-0.00%'
+				sum_cell.number_format = '0.00%;[Red]-0.00%'
+
+		# Row 4: column headers
+		bold = Font(bold=True, color='FFFFFFFF')
+		hdr_fill = PatternFill('solid', fgColor='FF1C2C4A')
+		for col_idx, h in enumerate(headers, 1):
+			cell = ws.cell(row=4, column=col_idx, value=h)
+			cell.font = bold
+			cell.fill = hdr_fill
+			cell.alignment = Alignment(horizontal='center', vertical='center')
+
+		budget_missing_fill = PatternFill('solid', fgColor='FFFEF3C7')  # golden-yellow tint
+
+		for row_idx, r in enumerate(prop_rows, data_start_row):
+			vals = [
+				getattr(r, 'asset_name', '') or '',
+				getattr(r, 'market', '') or '',
+				getattr(r, 'gross_income_actual', None),
+				getattr(r, 'gross_income_budget', None),
+				getattr(r, 'gross_income_delta', None),
+				getattr(r, 'gross_income_pct_delta', None),
+				getattr(r, 'concession_actual', None),
+				getattr(r, 'concession_budget', None),
+				getattr(r, 'concession_delta', None),
+				getattr(r, 'concession_pct_delta', None),
+				getattr(r, 'vacancy_actual', None),
+				getattr(r, 'vacancy_budget', None),
+				getattr(r, 'vacancy_delta', None),
+				getattr(r, 'vacancy_pct_delta', None),
+				getattr(r, 'total_rental_actual', None),
+				getattr(r, 'total_rental_budget', None),
+				getattr(r, 'total_rental_delta', None),
+				getattr(r, 'total_rental_pct_delta', None),
+				getattr(r, 'economic_occupancy', None),
+				getattr(r, 'eff_to_new', None),
+				getattr(r, 'eff_to_renewal', None),
+				getattr(r, 'eff_to_combined', None),
+				getattr(r, 'status', '') or '',
+			]
+			row_budget_missing = bool(getattr(r, 'budget_missing', False))
+			for col_idx, v in enumerate(vals, 1):
+				cell = ws.cell(row=row_idx, column=col_idx)
+				if col_idx in currency_cols:
+					try:
+						cell.value = float(v) if v is not None else None
+						cell.number_format = '"$"#,##0;[Red]-"$"#,##0'
+					except (TypeError, ValueError):
+						cell.value = v
+				elif col_idx in pct_cols:
+					try:
+						# Stored as percentage points (e.g., 1.21 means 1.21%), so divide by 100 for Excel %
+						cell.value = (float(v) / 100.0) if v is not None else None
+						cell.number_format = '0.00%;[Red]-0.00%'
+					except (TypeError, ValueError):
+						cell.value = v
+				else:
+					cell.value = v
+				if row_budget_missing:
+					cell.fill = budget_missing_fill
+
+		# Auto-size columns (sample the data rows, skipping the banner/subtotal/header rows)
+		for col_idx in range(1, len(headers) + 1):
+			col_letter = get_column_letter(col_idx)
+			max_len = len(headers[col_idx - 1])
+			for row_idx in range(data_start_row, min(data_end_row + 1, data_start_row + 100)):
+				cell_val = ws.cell(row=row_idx, column=col_idx).value
+				if cell_val is not None:
+					max_len = max(max_len, len(str(cell_val)))
+			ws.column_dimensions[col_letter].width = min(max_len + 3, 32)
+
+		# Freeze banner + subtotal rows + header row + first two columns
+		ws.freeze_panes = 'C5'
+
+		# Enable Excel auto-filter on the column-header row (row 4) through last data row
+		last_col_letter = get_column_letter(len(headers))
+		ws.auto_filter.ref = f"A4:{last_col_letter}{data_end_row}"
+
+		buf = BytesIO()
+		wb.save(buf)
+		buf.seek(0)
+
+		safe_label = (period_label or 'period').replace(' ', '_').replace('/', '-').replace('–', '-')
+		filename = f"property_detail_{safe_label}.xlsx"
+		response = HttpResponse(
+			buf.getvalue(),
+			content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		)
+		response['Content-Disposition'] = f'attachment; filename="{filename}"'
+		return response
+
 	return render(request, 'dashboard/rental_income.html', context)
+
+
+@login_required
+def concession_gl_drillthrough(request):
+	"""Drill-through: each Concession GL contributing to a property's
+	Concession Actual or Concession Budget for the period selected on
+	the Monthly Rental Income page.
+
+	Mirrors the SQL pattern in rental_income_page so totals tie out.
+	"""
+	from datetime import date as _date
+	from types import SimpleNamespace
+	from urllib.parse import urlencode
+
+	_CONCESSION_CODES = ('4330', '4332', '4333', '4335')
+
+	# ── Query params ──────────────────────────────────────────────────────────
+	try:
+		property_code = int(request.GET.get('property_code') or 0)
+	except (TypeError, ValueError):
+		property_code = 0
+	source  = (request.GET.get('source')  or 'actual').strip().lower()
+	if source not in ('actual', 'budget'):
+		source = 'actual'
+	view_by = (request.GET.get('view_by') or 'month').strip().lower()
+	if view_by not in ('month', 'quarter', 'year'):
+		view_by = 'month'
+
+	period_str    = (request.GET.get('period')  or '').strip()
+	quarter_str   = (request.GET.get('quarter') or '').strip()
+	try:
+		year_int  = int(request.GET.get('year') or 0)
+	except (TypeError, ValueError):
+		year_int  = 0
+
+	# ── Resolve period range ──────────────────────────────────────────────────
+	periods_in_range = []
+	period_label = ''
+	if view_by == 'quarter' and quarter_str:
+		try:
+			qyr, qn = quarter_str.split('-Q')
+			qyr, qn = int(qyr), int(qn)
+			q_months = {1:[1,2,3], 2:[4,5,6], 3:[7,8,9], 4:[10,11,12]}[qn]
+			periods_in_range = [_date(qyr, m, 1) for m in q_months]
+			period_label = f"Q{qn} {qyr}"
+		except Exception:
+			pass
+	elif view_by == 'year' and year_int:
+		periods_in_range = [_date(year_int, m, 1) for m in range(1, 13)]
+		period_label = str(year_int)
+	elif period_str:
+		try:
+			y, m = period_str.split('-')
+			periods_in_range = [_date(int(y), int(m), 1)]
+			period_label = f"{calendar.month_name[int(m)]} {y}"
+		except Exception:
+			pass
+
+	# ── Lookup property name + market from SOT ────────────────────────────────
+	asset_name = str(property_code)
+	market = ''
+	if property_code:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT community_name, city, state "
+				"FROM web_ai.vw_property_source_of_truth "
+				"WHERE property_code = %s LIMIT 1",
+				[property_code],
+			)
+			row = _cur.fetchone()
+			if row:
+				asset_name = (row[0] or str(property_code)).strip()
+				city, state = (row[1] or '').strip(), (row[2] or '').strip()
+				market = f"{city}, {state}" if city and state else city
+
+	# ── Query the GL breakdown ────────────────────────────────────────────────
+	gl_rows = []
+	total_amount = 0.0
+	if property_code and periods_in_range:
+		ym_list = [p.year * 100 + p.month for p in periods_in_range]
+		table = 'web_ai.income_statement_actual' if source == 'actual' else 'web_ai.budget_line_item'
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f"""
+				SELECT account_code,
+				       MAX(account_name) AS account_name,
+				       SUM(amount)       AS amount
+				FROM {table}
+				WHERE property_code ~ '^[0-9]+$'
+				  AND (property_code)::int = %s
+				  AND (year*100 + month) = ANY(%s::int[])
+				  AND account_code = ANY(%s::varchar[])
+				GROUP BY account_code
+				HAVING SUM(amount) <> 0
+				ORDER BY SUM(amount) ASC
+				""",
+				[property_code, ym_list, list(_CONCESSION_CODES)],
+			)
+			for code, name, amt in _cur.fetchall():
+				amt = float(amt or 0)
+				gl_rows.append(SimpleNamespace(
+					account_code=code,
+					account_name=(name or '').strip(),
+					amount=amt,
+				))
+				total_amount += amt
+
+	# ── Build back URL preserving the page's period selector ──────────────────
+	_back_params = {'view_by': view_by}
+	if view_by == 'quarter' and quarter_str:
+		_back_params['quarter'] = quarter_str
+	elif view_by == 'year' and year_int:
+		_back_params['year'] = str(year_int)
+	elif period_str:
+		_back_params['period'] = period_str
+	back_url = '/revenue-management/rental-income/?' + urlencode(_back_params)
+
+	context = {
+		'page_title':     'Concession GL Detail',
+		'source':         source,
+		'source_label':   'Actual' if source == 'actual' else 'Budget',
+		'view_by':        view_by,
+		'period_label':   period_label,
+		'property_code':  property_code,
+		'asset_name':     asset_name,
+		'market':         market,
+		'gl_rows':        gl_rows,
+		'total_amount':   total_amount,
+		'gl_count':       len(gl_rows),
+		'back_url':       back_url,
+		'sso_profile':     getattr(request, 'sso_profile', {}),
+		'sso_group_names': getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/concession_gl_drillthrough.html', context)
 
 
 @login_required
@@ -54621,4 +57469,409 @@ def moveout_reasons_page(request):
 	}
 	return render(request, 'dashboard/moveout_reasons.html', context)
 
+
+@login_required
+def hr_jobs_dashboard(request):
+	"""HR / Jobs Summary Weekly dashboard.
+
+	On each page load, kicks off a background scan of Z:\\HR\\Jobs Summary Weekly\\
+	so any newly-dropped weekly report is loaded into web_ai.jobs_summary_weekly
+	before the next render. The current render uses the latest data already in DB.
+	"""
+	import threading
+	import json
+	import re
+	from collections import Counter
+	from django.db import connection
+
+	# Fire-and-forget scan in a background thread so the page load isn't blocked.
+	def _bg_scan():
+		try:
+			from dashboard.management.commands.scan_jobs_summary import scan_and_load
+			scan_and_load()
+		except Exception:
+			logger.warning('hr_jobs_dashboard: background scan failed', exc_info=True)
+	threading.Thread(target=_bg_scan, daemon=True).start()
+
+	latest_date = None
+	rows = []
+	totals = {'open_roles': 0, 'avg_days_open': 0, 'candidates_active': 0, 'offers_extended': 0}
+	by_department = []
+	by_state = []
+	by_state_json = '[]'
+	by_community = []
+	funnel = {'created': 0, 'extended': 0, 'accepted': 0, 'rejected': 0}
+	top_managers = []
+	trend = []
+	trend_json = '[]'
+
+	with connection.cursor() as cur:
+		cur.execute("SELECT MAX(report_date) FROM web_ai.jobs_summary_weekly")
+		latest_date = cur.fetchone()[0]
+
+		if latest_date:
+			cur.execute("""
+				SELECT job_name, community, job_id, open_date, days_open, close_date,
+				       job_board_status, candidates_added, active_candidates,
+				       candidates_rejected, hiring_managers, department, offices,
+				       offers_created, offers_accepted, offers_extended, offers_rejected
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND is_official_open IS TRUE
+				ORDER BY days_open DESC NULLS LAST, job_name
+			""", [latest_date])
+			cols = [d[0] for d in cur.description]
+			rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+			cur.execute("""
+				SELECT
+					COUNT(*) FILTER (WHERE is_official_open IS TRUE),
+					COALESCE(ROUND(AVG(days_open) FILTER (WHERE is_official_open IS TRUE))::int, 0),
+					COALESCE(SUM(active_candidates) FILTER (WHERE is_official_open IS TRUE), 0),
+					COALESCE(SUM(offers_extended) FILTER (WHERE is_official_open IS TRUE), 0)
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s
+			""", [latest_date])
+			open_n, avg_dop, cand_n, offers_n = cur.fetchone()
+			totals = {
+				'open_roles': int(open_n or 0),
+				'avg_days_open': int(avg_dop or 0),
+				'candidates_active': int(cand_n or 0),
+				'offers_extended': int(offers_n or 0),
+			}
+
+			cur.execute("""
+				SELECT COALESCE(NULLIF(TRIM(department), ''), '(Unspecified)') AS dept,
+				       COUNT(*) AS open_n,
+				       COALESCE(ROUND(AVG(days_open))::int, 0) AS avg_days
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND is_official_open IS TRUE
+				GROUP BY dept
+				ORDER BY open_n DESC, dept
+			""", [latest_date])
+			by_department = [
+				{'department': r[0], 'open_roles': r[1], 'avg_days_open': r[2]}
+				for r in cur.fetchall()
+			]
+
+			cur.execute("""
+				SELECT community,
+				       COUNT(*) AS open_n,
+				       COALESCE(ROUND(AVG(days_open))::int, 0) AS avg_days,
+				       COALESCE(SUM(active_candidates), 0) AS active_cand
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND is_official_open IS TRUE AND community IS NOT NULL
+				GROUP BY community
+				ORDER BY open_n DESC, community
+				LIMIT 15
+			""", [latest_date])
+			by_community = [
+				{'community': r[0], 'open_roles': r[1], 'avg_days_open': r[2], 'active_candidates': r[3]}
+				for r in cur.fetchall()
+			]
+
+			# Offers funnel — across ALL roles in latest report, not just open
+			cur.execute("""
+				SELECT COALESCE(SUM(offers_created),  0),
+				       COALESCE(SUM(offers_extended), 0),
+				       COALESCE(SUM(offers_accepted), 0),
+				       COALESCE(SUM(offers_rejected), 0)
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s
+			""", [latest_date])
+			c_created, c_extended, c_accepted, c_rejected = cur.fetchone()
+			funnel = {
+				'created':  int(c_created or 0),
+				'extended': int(c_extended or 0),
+				'accepted': int(c_accepted or 0),
+				'rejected': int(c_rejected or 0),
+			}
+
+			# By state — parse trailing ", ST" out of offices column for open roles
+			state_re = re.compile(r',\s*([A-Z]{2})\s*$')
+			state_counter = Counter()
+			state_days = {}
+			for r in rows:
+				office = (r.get('offices') or '').strip()
+				m = state_re.search(office)
+				if not m:
+					continue
+				st = m.group(1)
+				state_counter[st] += 1
+				state_days.setdefault(st, []).append(r.get('days_open') or 0)
+			by_state = [
+				{
+					'state': st,
+					'open_roles': cnt,
+					'avg_days_open': int(round(sum(state_days[st]) / len(state_days[st]))) if state_days[st] else 0,
+				}
+				for st, cnt in state_counter.most_common()
+			]
+			by_state_json = json.dumps(by_state)
+
+			# Top hiring managers — split comma-separated, count open-role appearances
+			mgr_counter = Counter()
+			for r in rows:
+				raw = r.get('hiring_managers') or ''
+				for name in [n.strip() for n in raw.split(',') if n.strip()]:
+					mgr_counter[name] += 1
+			top_managers = [
+				{'manager': name, 'open_roles': cnt}
+				for name, cnt in mgr_counter.most_common(10)
+			]
+
+			# Week-over-week trend (last 12 report_dates)
+			cur.execute("""
+				SELECT report_date,
+				       COUNT(*) FILTER (WHERE is_official_open IS TRUE)                              AS open_n,
+				       COALESCE(ROUND(AVG(days_open) FILTER (WHERE is_official_open IS TRUE))::int, 0) AS avg_days,
+				       COALESCE(SUM(active_candidates) FILTER (WHERE is_official_open IS TRUE), 0)   AS active_cand
+				FROM web_ai.jobs_summary_weekly
+				GROUP BY report_date
+				ORDER BY report_date DESC
+				LIMIT 12
+			""")
+			trend = [
+				{
+					'report_date': r[0].isoformat(),
+					'open_roles':  int(r[1] or 0),
+					'avg_days':    int(r[2] or 0),
+					'candidates':  int(r[3] or 0),
+				}
+				for r in cur.fetchall()
+			]
+			trend.reverse()  # oldest-first for chart
+			trend_json = json.dumps(trend)
+
+	context = {
+		'page_title': 'HR — Jobs Summary',
+		'latest_date': latest_date,
+		'rows': rows,
+		'totals': totals,
+		'by_department': by_department,
+		'by_state': by_state,
+		'by_state_json': by_state_json,
+		'by_community': by_community,
+		'funnel': funnel,
+		'top_managers': top_managers,
+		'trend': trend,
+		'trend_json': trend_json,
+	}
+	context = _apply_sso_context(context, request)
+	return render(request, 'dashboard/hr_jobs.html', context)
+
+
+@login_required
+def hr_jobs_email_outlook(request):
+	"""Generate .eml file that opens as an Outlook draft with the HR open-roles
+	report. Matches the trade-out-email-outlook pattern (X-Unsent: 1 → Outlook
+	opens as a draft for the user to address and send).
+	"""
+	from django.http import HttpResponse
+	from django.db import connection
+	import uuid
+
+	with connection.cursor() as cur:
+		cur.execute("SELECT MAX(report_date) FROM web_ai.jobs_summary_weekly")
+		latest_date = cur.fetchone()[0]
+
+		open_rows = []
+		if latest_date:
+			cur.execute("""
+				SELECT job_name, community, department, offices, days_open,
+				       active_candidates, hiring_managers
+				FROM web_ai.jobs_summary_weekly
+				WHERE report_date = %s AND is_official_open IS TRUE
+				ORDER BY days_open DESC NULLS LAST, job_name
+			""", [latest_date])
+			open_rows = cur.fetchall()
+
+	report_label = latest_date.strftime('%B %d, %Y') if latest_date else 'Latest'
+	open_count = len(open_rows)
+
+	# Use 11pt body, 10pt table — Outlook reads pt sizes natively
+	NAVY = '#1C2C4A'
+	GOLD = '#C9A24D'
+	GREY_RULE = '#D6D3CC'
+	GREY_TEXT = '#5A554F'
+
+	intro = (
+		"Team &ndash; please see attached for the open roles report. We currently have "
+		f"<strong>{open_count} open positions</strong>, not counting some Home Office positions "
+		"(RMs, interns, etc.). My teams&rsquo; priorities are below. We have changed up this format "
+		"a bit to provide a bit more transparency, specifically to highlight priority positions "
+		"and any particular challenges we are experiencing with process. If we need to pivot, "
+		"please don&rsquo;t hesitate to reach out &ndash; but know that we are prioritizing "
+		"<strong>Regional Manager, Business Manager and Lead Maintenance</strong> positions first, "
+		"since once hired, they can assist with bringing on their own team members."
+	)
+	callout = (
+		"IF THERE ARE UPDATES TO POSITION OPENINGS, PLEASE RESPOND TO THIS EMAIL WITH ANY UPDATES."
+	)
+	callout_sub = (
+		"We know that often, people are being moved around, and we don&rsquo;t want to waste "
+		"time on positions that are being filled by internal movement."
+	)
+	note = (
+		"Please note that &ldquo;generic&rdquo; positions (those not assigned to a particular "
+		"property) are not included on this report. On this report, the RM positions are not "
+		"shown, as they would throw the report off. Thanks for your continued support!"
+	)
+
+	# ── Section helper for clean, repeatable headers ──
+	def recruiter_header(name):
+		return (
+			f'<div style="margin:28px 0 10px;border-bottom:2px solid {NAVY};padding-bottom:6px;">'
+			f'<span style="font-size:14pt;font-weight:700;color:{NAVY};letter-spacing:.02em;">{name}</span>'
+			f'</div>'
+		)
+
+	def subsection_label(label, tone='priority'):
+		color = GOLD if tone == 'priority' else NAVY
+		return (
+			f'<p style="margin:14px 0 6px;font-size:11pt;font-weight:700;color:{color};'
+			f'text-transform:uppercase;letter-spacing:.04em;">{label}</p>'
+		)
+
+	UL = 'style="margin:4px 0 6px 26px;padding:0;font-size:11pt;line-height:1.5;color:#1D1B18;"'
+	UL_NESTED = 'style="margin:4px 0 6px 22px;padding:0;font-size:10.5pt;line-height:1.45;color:' + GREY_TEXT + ';"'
+
+	sections_html = (
+		recruiter_header('Lucia')
+		+ subsection_label('Priority Positions', 'priority')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Assistant Manager &ndash; Monte Viejo</strong>'
+		+ f'<ul {UL_NESTED}><li>Two positions open at Monte; vetting candidates; scheduling prescreens</li></ul></li>'
+		+ '<li><strong>Leasing Consultant &ndash; The Preserve at Greenway Park</strong>'
+		+ f'<ul {UL_NESTED}><li>Vetting candidates; scheduling prescreens</li></ul></li>'
+		+ '<li><strong>Lead Maintenance Technician &ndash; The Preserve at Greenway Park</strong>'
+		+ f'<ul {UL_NESTED}><li>Reaching out to newly applied candidates; scheduling for prescreens; sourcing past candidates for availability</li></ul></li>'
+		+ '<li><strong>Lead Maintenance Technician &ndash; Avion</strong>'
+		+ f'<ul {UL_NESTED}><li>Advertised on social media; prescreen confirmed</li></ul></li>'
+		+ '</ul>'
+		+ subsection_label('General Recruiting', 'general')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Leasing Consultant &ndash; Cielo on Gilbert:</strong> vetting candidates; conducting and scheduling prescreens</li>'
+		+ '<li><strong>Leasing Consultant &ndash; The Residences at Escaya:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Leasing Consultant &ndash; Monte Viejo:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Montair at Somerset:</strong> vetting candidates</li>'
+		+ '<li><strong>Maintenance Technician &ndash; The Plaza Taos:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Ocio Plaza Del Rio:</strong> vetting candidates; scheduling prescreens</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Harper:</strong> vetting candidates</li>'
+		+ '<li><strong>Maintenance Technician &ndash; Olympus Fenwick:</strong> vetting candidates</li>'
+		+ '</ul>'
+
+		+ recruiter_header('Shelley')
+		+ subsection_label('Priority Positions', 'priority')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Director of Facilities</strong>'
+		+ f'<ul {UL_NESTED}><li>Little new candidate activity; job posted externally on LinkedIn resulted in few candidates; reached out to placement agencies</li></ul></li>'
+		+ '<li><strong>Regional Manager &ndash; Florida Panhandle</strong>'
+		+ f'<ul {UL_NESTED}><li>Scheduling interviews from last week; vetting and scheduling additional interviews</li></ul></li>'
+		+ '</ul>'
+		+ subsection_label('General Recruiting', 'general')
+		+ f'<ul {UL}>'
+		+ '<li><strong>Business Manager &ndash; The Terra:</strong> vetting candidates; posting external ad on LinkedIn; sourcing candidates from LinkedIn</li>'
+		+ '<li><strong>Business Manager &ndash; Olympus at Memorial:</strong> vetting candidates</li>'
+		+ '</ul>'
+
+		+ recruiter_header('Amy')
+		+ f'<ul {UL}>'
+		+ '<li>OOO Monday and Tuesday &ndash; priorities TBD</li>'
+		+ '</ul>'
+	)
+
+	# ── Open roles table (current week, all open positions) ──
+	table_rows = ''
+	for i, (job_name, community, department, offices, days_open, active_cand, _hms) in enumerate(open_rows, 1):
+		bg = '#FFFFFF' if i % 2 else '#FAF9F6'
+		role = (job_name or '').strip() or '—'
+		comm = community or '—'
+		dept = department or '—'
+		dop = days_open if days_open is not None else '—'
+		cnd = active_cand if active_cand is not None else 0
+		table_rows += (
+			f'<tr style="background:{bg};">'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;">{role}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;">{comm}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;color:{GREY_TEXT};">{dept}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;text-align:center;font-variant-numeric:tabular-nums;font-weight:600;">{dop}</td>'
+			f'<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;text-align:center;font-variant-numeric:tabular-nums;">{cnd}</td>'
+			f'</tr>'
+		)
+	if not open_rows:
+		table_rows = '<tr><td colspan="5" style="padding:18px;text-align:center;color:#94A3B8;">No open roles in latest report.</td></tr>'
+
+	table_html = (
+		f'<div style="margin:32px 0 8px;border-top:1px solid {GREY_RULE};padding-top:18px;">'
+		f'<h3 style="margin:0 0 12px;font-size:13pt;font-weight:700;color:{NAVY};letter-spacing:.02em;">'
+		f'Open Roles &mdash; {report_label}</h3>'
+		f'<table style="width:100%;border-collapse:collapse;font-size:10pt;font-family:Calibri,Arial,sans-serif;border:1px solid #EFEDE7;">'
+		f'<thead><tr style="background:{NAVY};color:#fff;">'
+		f'<th style="text-align:left;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Role</th>'
+		f'<th style="text-align:left;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Community</th>'
+		f'<th style="text-align:left;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Department</th>'
+		f'<th style="text-align:center;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Days Open</th>'
+		f'<th style="text-align:center;padding:9px 10px;font-weight:600;letter-spacing:.04em;font-size:9.5pt;text-transform:uppercase;">Cands.</th>'
+		f'</tr></thead>'
+		f'<tbody>{table_rows}</tbody>'
+		f'</table></div>'
+	)
+
+	# ── Executive memo header bar ──
+	header_bar = (
+		f'<table cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:900px;border-collapse:collapse;">'
+		f'<tr><td style="background:{NAVY};padding:22px 28px;border-radius:6px 6px 0 0;">'
+		f'<div style="font-size:10pt;color:{GOLD};font-weight:600;letter-spacing:.18em;text-transform:uppercase;">Olympus Property &middot; Talent Acquisition</div>'
+		f'<div style="font-size:20pt;font-weight:700;color:#FFFFFF;margin-top:4px;letter-spacing:.01em;">Open Roles Weekly Report</div>'
+		f'<div style="font-size:11pt;color:rgba(255,255,255,.78);margin-top:4px;">{report_label} &middot; {open_count} open positions</div>'
+		f'</td></tr></table>'
+	)
+
+	# ── Callout banner ──
+	callout_html = (
+		f'<div style="margin:18px 0;border-left:4px solid {GOLD};background:#FBF7EE;padding:14px 18px;">'
+		f'<div style="font-size:11pt;font-weight:700;color:{NAVY};letter-spacing:.02em;">{callout}</div>'
+		f'<div style="font-size:10.5pt;color:{GREY_TEXT};margin-top:6px;line-height:1.5;">{callout_sub}</div>'
+		f'</div>'
+	)
+
+	body_html = f"""<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1D1B18;line-height:1.55;max-width:900px;">
+	{header_bar}
+	<div style="border:1px solid {GREY_RULE};border-top:none;padding:24px 28px 28px;background:#FFFFFF;border-radius:0 0 6px 6px;">
+
+	<p style="margin:0 0 14px;">{intro}</p>
+
+	{callout_html}
+
+	<p style="margin:0 0 14px;color:{GREY_TEXT};font-size:10.5pt;font-style:italic;">{note}</p>
+
+	<p style="margin:18px 0 0;font-size:11pt;">Best,<br><strong>Lucia</strong></p>
+
+	{sections_html}
+
+	{table_html}
+
+	<p style="margin:24px 0 0;font-size:9pt;color:#94A3B8;border-top:1px solid {GREY_RULE};padding-top:12px;">
+	Generated by Olympus Property &middot; Report date: {report_label}
+	</p>
+
+	</div></div>"""
+
+	subject = f'Open Roles Report - {report_label}'
+	boundary = f'----=_Part_{uuid.uuid4().hex[:12]}'
+
+	eml = f'Subject: {subject}\r\n'
+	eml += 'X-Unsent: 1\r\n'
+	eml += 'MIME-Version: 1.0\r\n'
+	eml += f'Content-Type: multipart/mixed; boundary="{boundary}"\r\n\r\n'
+	eml += f'--{boundary}\r\n'
+	eml += 'Content-Type: text/html; charset=UTF-8\r\n'
+	eml += 'Content-Transfer-Encoding: 7bit\r\n\r\n'
+	eml += f'<html><body>{body_html}</body></html>\r\n'
+	eml += f'--{boundary}--\r\n'
+
+	safe_date = latest_date.strftime('%Y%m%d') if latest_date else 'latest'
+	response = HttpResponse(eml, content_type='message/rfc822')
+	response['Content-Disposition'] = f'attachment; filename="Open_Roles_{safe_date}.eml"'
+	return response
 

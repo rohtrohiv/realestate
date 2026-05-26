@@ -4,9 +4,9 @@
 {% block extra_head %}
 <style>
 *{box-sizing:border-box}
-.container{padding-top:96px!important}
-.sv-app{max-width:none;margin:0;padding:0 24px 80px;font-family:'DM Sans',system-ui,sans-serif}
-.sv-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:12px}
+.container{padding-top:18px!important}
+.sv-app{max-width:none;margin:0;padding:0 24px 60px;font-family:'DM Sans',system-ui,sans-serif}
+.sv-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:8px}
 .sv-header h1{font-size:24px;font-weight:700;color:var(--t1);margin:0}
 .sv-sync-info{font-size:11px;color:var(--t3)}
 
@@ -54,99 +54,254 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   <div class="sv-header">
     <div>
       <h1>Site Visits</h1>
-      <div class="sv-sync-info">Synced from Outlook calendars · Events matching "Site Visit - {property #}"</div>
+      <div class="sv-sync-info" id="svSyncInfo">Synced from Outlook calendars · Events matching "Site Visit - &lt;property&gt;"</div>
+      <div id="svLastSyncBar" style="margin-top:6px;display:flex;align-items:center;gap:10px;font-size:11px;color:var(--t3);">
+        <span id="svLastSyncLabel">Loading sync status…</span>
+        {% if is_site_visit_admin %}
+        <button type="button" id="svSyncNowBtn" onclick="triggerSiteVisitSync()"
+                style="padding:4px 10px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;">
+          Sync Now
+        </button>
+        {% endif %}
+      </div>
     </div>
   </div>
 
-  <!-- Stats -->
-  <div style="display:flex;gap:16px;margin-bottom:20px;flex-wrap:wrap;">
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:180px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">This Month</div>
-      <div id="statMonth" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
-      <div style="font-size:11px;color:var(--t3);">site visits</div>
-    </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:180px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">YTD</div>
-      <div id="statYTD" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
-      <div style="font-size:11px;color:var(--t3);">site visits</div>
-    </div>
-    <div style="background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);padding:14px 20px;flex:1;min-width:180px;">
-      <div style="font-size:11px;font-weight:600;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;">Unique Properties</div>
-      <div id="statProps" style="font-size:28px;font-weight:700;color:var(--t1);line-height:1.2;">0</div>
-      <div style="font-size:11px;color:var(--t3);">visited this month</div>
-    </div>
+  {% if is_site_visit_admin %}
+  <!-- Admin tab nav (gated to site_visit_admins / spdeveloper) -->
+  <div id="svTabNav" style="display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--bdr);">
+    <button class="sv-tab active" data-tab="dashboard" onclick="svSwitchTab('dashboard')">Dashboard</button>
+    <button class="sv-tab" data-tab="redlist" onclick="svSwitchTab('redlist')">Red List</button>
+    <button class="sv-tab" data-tab="unmatched" onclick="svSwitchTab('unmatched')">Unmatched Events <span id="unmatchedBadge" style="display:none;background:#C16464;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;"></span></button>
+    {% if is_site_visit_developer %}
+    <button class="sv-tab" data-tab="sync" onclick="svSwitchTab('sync')" title="Developer-only">Sync Status</button>
+    {% endif %}
   </div>
+  <style>
+    .sv-tab{background:transparent;border:none;border-bottom:2px solid transparent;padding:10px 16px;cursor:pointer;font-size:13px;font-weight:600;color:var(--t3);font-family:inherit}
+    .sv-tab:hover{color:var(--t1)}
+    .sv-tab.active{color:var(--t1);border-bottom-color:var(--accent-gold)}
+    .sv-tab-pane{display:none}
+    .sv-tab-pane.active{display:block}
+  </style>
+  {% endif %}
+
+  <div id="svDashboardPane" class="sv-tab-pane active" style="display:block;">
+
+  <!-- Schedule & Expectations (drives cadence rules) -->
+  <details id="svExpectationsDetails" style="margin-bottom:20px;">
+    <summary class="sv-expectations-summary" style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;display:flex;align-items:center;gap:10px;list-style:none;">
+      <span class="sv-chevron" style="display:inline-block;width:10px;color:var(--t2);transition:transform .15s;">▼</span>
+      <span style="flex:1;">Travel &amp; Site Visit Schedule and Expectations</span>
+      <span style="font-size:11px;font-weight:400;color:var(--t3);">{% if is_site_visit_admin %}Click a cell to change cadence{% else %}Read-only{% endif %}</span>
+    </summary>
+    <style>
+      /* Hide default disclosure marker in WebKit + Firefox so the explicit chevron is the only indicator */
+      #svExpectationsDetails > summary::-webkit-details-marker { display:none; }
+      #svExpectationsDetails:not([open]) .sv-chevron { transform:rotate(-90deg); }
+    </style>
+    <div class="sv-table-wrap" id="svExpectationsWrap" style="margin-top:8px;">
+      <table class="sv-tbl" id="svExpectationsTbl">
+        <thead>
+          <tr>
+            <th style="width:25%;">Title</th>
+            <th style="width:25%;color:#1C2C4A;">Standard</th>
+            <th style="width:25%;color:#C16464;">Red Status</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody id="expectationsBody">
+          <tr><td colspan="4" class="sv-no-data">Loading…</td></tr>
+        </tbody>
+      </table>
+      <div style="padding:10px 20px;font-size:11px;color:var(--t3);border-top:1px solid var(--bdr);">
+        President row is shown for reference only and not tracked on the matrix below. Cadence color on the matrix evaluates from Q2 2026 onward.
+      </div>
+    </div>
+  </details>
 
   <!-- Filter -->
   <div class="sv-filter">
     <select id="filterRM" onchange="applyFilters()">
       <option value="">All Regional Managers</option>
     </select>
-    <select id="filterProp" onchange="applyFilters()">
-      <option value="">All Communities</option>
-    </select>
-    <div style="display:flex;align-items:center;gap:4px;">
-      <label style="font-size:11px;color:var(--t3);font-weight:600;">FROM</label>
-      <input type="date" id="filterFrom" onchange="applyFilters()" title="From date">
-      <label style="font-size:11px;color:var(--t3);font-weight:600;">TO</label>
-      <input type="date" id="filterTo" onchange="applyFilters()" title="To date">
+
+    <!-- Multi-select property picker (replaces <select id="filterProp">). -->
+    <div id="propMultiWrap" style="position:relative;min-width:260px;">
+      <button type="button" id="propMultiBtn" onclick="propMultiToggle()" style="padding:8px 12px;border:1px solid var(--bdr2);border-radius:var(--radius-sm);background:#fff;font-size:13px;color:var(--t1);cursor:pointer;text-align:left;min-width:260px;">All Communities</button>
+      <div id="propMultiPanel" style="display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:60;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.12);width:340px;max-height:380px;display:none;flex-direction:column;">
+        <div style="padding:8px;border-bottom:1px solid var(--bdr);display:flex;gap:6px;align-items:center;">
+          <input id="propMultiSearch" type="text" placeholder="Search community…" oninput="propMultiFilter()" style="flex:1;padding:6px 10px;border:1px solid var(--bdr2);border-radius:4px;font-size:12px;">
+          <button type="button" onclick="propMultiClearAll()" style="padding:4px 8px;background:var(--bg3);border:1px solid var(--bdr);border-radius:4px;cursor:pointer;font-size:11px;color:var(--t2);">Clear</button>
+        </div>
+        <div id="propMultiList" style="overflow-y:auto;max-height:300px;padding:4px 0;"></div>
+      </div>
     </div>
+    <!-- Hidden legacy element kept for any code that still reads .value (now always blank) -->
+    <input type="hidden" id="filterProp" value="">
+
     <button onclick="clearFilters()" style="padding:8px 14px;background:var(--bg3);border:1px solid var(--bdr);border-radius:var(--radius-sm);cursor:pointer;font-size:12px;color:var(--t2)">Clear</button>
   </div>
 
-  <!-- Calendar -->
-  <div class="sv-cal">
-    <div class="sv-cal-header">
-      <div class="sv-cal-nav"><button onclick="calNav(-1)">&larr;</button></div>
-      <h3 id="calTitle">March 2026</h3>
-      <div class="sv-cal-nav"><button onclick="calNav(1)">&rarr;</button></div>
+  <!-- By-Person Matrix: RM / RVP / SVP each with their properties + dates + dots -->
+  <details id="svPeopleMatrixDetails" style="margin-bottom:20px;">
+    <summary class="sv-people-summary" style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;display:flex;align-items:center;gap:10px;list-style:none;">
+      <span class="sv-chevron" style="display:inline-block;width:10px;color:var(--t2);transition:transform .15s;">▼</span>
+      <span style="flex:1;">Site Visit Matrix by Person</span>
+      <span style="font-size:11px;font-weight:400;color:var(--t3);">Last visited &amp; next scheduled · color from Q2 2026 cadence</span>
+    </summary>
+    <style>
+      #svPeopleMatrixDetails > summary::-webkit-details-marker { display:none; }
+      #svPeopleMatrixDetails:not([open]) .sv-chevron { transform:rotate(-90deg); }
+      .sv-people-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; margin-top:8px; }
+      .sv-people-col { background:#fff; border:1px solid var(--bdr); border-radius:var(--radius); overflow:hidden; display:flex; flex-direction:column; }
+      .sv-people-col-header { padding:10px 14px; background:#F7F4EE; font-size:11px; font-weight:700; color:var(--t2); text-transform:uppercase; letter-spacing:.06em; border-bottom:1px solid var(--bdr); display:flex; align-items:center; gap:8px; }
+      .sv-people-col-body { padding:6px; max-height:520px; overflow-y:auto; }
+      .sv-person-card { padding:8px 10px; border-radius:6px; margin-bottom:4px; }
+      .sv-person-card:hover { background:var(--bg2); }
+      .sv-person-header { display:flex; align-items:center; gap:8px; padding:4px 4px 6px; font-weight:700; font-size:13px; color:var(--t1); cursor:pointer; }
+      .sv-person-header:hover .sv-person-name-link { color:var(--accent-gold); text-decoration:underline; }
+      .sv-person-properties .sv-prop-name { cursor:pointer; }
+      .sv-person-properties .sv-prop-name:hover { color:var(--accent-gold); text-decoration:underline; }
+      .sv-person-count { font-size:11px; color:var(--t3); font-weight:400; margin-left:auto; }
+      .sv-person-properties { list-style:none; margin:0; padding:0 0 0 6px; border-left:2px solid var(--bdr); }
+      .sv-person-properties li { padding:4px 6px; display:flex; align-items:center; gap:6px; font-size:12px; }
+      .sv-person-properties li:hover { background:var(--bg3); border-radius:4px; cursor:pointer; }
+      .sv-person-properties .sv-prop-name { color:var(--t1); font-weight:600; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .sv-person-properties .sv-prop-dates { font-size:11px; color:var(--t2); white-space:nowrap; }
+      .sv-dot { display:inline-block; width:10px; height:10px; border-radius:50%; border:1px solid rgba(0,0,0,.06); flex-shrink:0; }
+      .sv-dot.green  { background:#4F9D69; }
+      .sv-dot.yellow { background:#D4A24C; }
+      .sv-dot.red    { background:#C16464; }
+      .sv-dot.grey   { background:#D9D5CC; }
+    </style>
+    <div class="sv-people-grid" id="svPeopleGrid">
+      <div class="sv-people-col">
+        <div class="sv-people-col-header"><span class="sv-chip" style="background:#1C2C4A;color:#fff;padding:1px 8px;border-radius:10px;font-size:10px;">RM</span>Regional Manager</div>
+        <div class="sv-people-col-body" id="peopleColRM"><div class="sv-no-data" style="padding:20px;text-align:center;color:var(--t3);font-size:12px;">Loading…</div></div>
+      </div>
+      <div class="sv-people-col">
+        <div class="sv-people-col-header"><span class="sv-chip" style="background:#1C2C4A;color:#fff;padding:1px 8px;border-radius:10px;font-size:10px;">RVP</span>Regional Vice President</div>
+        <div class="sv-people-col-body" id="peopleColRVP"><div class="sv-no-data" style="padding:20px;text-align:center;color:var(--t3);font-size:12px;">Loading…</div></div>
+      </div>
+      <div class="sv-people-col">
+        <div class="sv-people-col-header"><span class="sv-chip" style="background:#1C2C4A;color:#fff;padding:1px 8px;border-radius:10px;font-size:10px;">SVP</span>Senior Vice President</div>
+        <div class="sv-people-col-body" id="peopleColSVP"><div class="sv-no-data" style="padding:20px;text-align:center;color:var(--t3);font-size:12px;">Loading…</div></div>
+      </div>
     </div>
-    <div class="sv-cal-grid" id="calGrid"></div>
-  </div>
+  </details>
 
-  <!-- Table -->
-  <div class="sv-table-wrap">
-    <div class="sv-table-header">
-      <h3>Site Visit Schedule</h3>
-      <span class="sv-table-count" id="visitCount">0 visits</span>
+  <!-- Cadence Compliance Matrix (single-dot current-status view) -->
+  <div class="sv-table-wrap" id="svComplianceMatrixWrap">
+    <div class="sv-table-header" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <h3>Property Cadence Compliance</h3>
+      <span style="font-size:11px;color:var(--t3);">Current cadence · Q2 2026 onward</span>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="font-size:11px;color:var(--t3);">Sort:</span>
+        <button type="button" id="matrixSortNameBtn" onclick="matrixSort('property')"
+                style="padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;cursor:pointer;font-size:12px;color:var(--t1);">Name</button>
+        <button type="button" id="matrixSortStatusBtn" onclick="matrixSort('overall')"
+                title="Sort by color: red → yellow → green (or reverse on second click)"
+                style="padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;cursor:pointer;font-size:12px;color:var(--t1);">Status (color)</button>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--t1);margin-left:6px;cursor:pointer;user-select:none;padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;">
+          <input type="checkbox" id="matrixRedOnly" onchange="renderMatrix()" style="margin:0;">
+          <span>Red List only</span>
+        </label>
+        <span class="sv-table-count" id="matrixCount">…</span>
+      </div>
     </div>
-    <table class="sv-tbl">
+    <table class="sv-tbl" id="svComplianceMatrix">
       <thead>
         <tr>
-          <th>Date</th>
-          <th>Community #</th>
-          <th>Community Name</th>
-          <th>Regional Manager</th>
+          <th class="sv-sort" data-key="property" onclick="matrixSort('property')" style="cursor:pointer;">Property <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="rm" onclick="matrixSort('rm')" style="cursor:pointer;">Regional Manager <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="rvp" onclick="matrixSort('rvp')" style="cursor:pointer;">RVP <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="svp" onclick="matrixSort('svp')" style="cursor:pointer;">SVP <span class="sv-sort-arrow"></span></th>
         </tr>
       </thead>
-      <tbody id="visitTableBody">
-        <tr><td colspan="4" class="sv-no-data">Loading...</td></tr>
+      <tbody id="matrixTableBody">
+        <tr><td colspan="4" class="sv-no-data">Loading…</td></tr>
       </tbody>
     </table>
+    <div style="padding:10px 20px;font-size:11px;color:var(--t3);border-top:1px solid var(--bdr);">
+      🟢 on track  ·  🟡 drifting  ·  🔴 behind  ·  — no one assigned. Click a dot to see what's missing. Click a property name to drill into all roles.
+    </div>
   </div>
 
-  <!-- Property List with Last Visited -->
-  <div style="margin-top:24px;" class="sv-table-wrap">
-    <div class="sv-table-header">
-      <h3>All Communities</h3>
-      <span class="sv-table-count" id="propCount">0 communities</span>
+  <!-- Calendar (collapsed by default) -->
+  <details style="margin-top:24px;">
+    <summary style="cursor:pointer;padding:14px 20px;background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);font-weight:700;font-size:14px;color:var(--t1);user-select:none;">
+      Calendar View
+    </summary>
+    <div class="sv-cal" style="margin-top:8px;">
+      <div class="sv-cal-header">
+        <div class="sv-cal-nav"><button onclick="calNav(-1)">&larr;</button></div>
+        <h3 id="calTitle">March 2026</h3>
+        <div class="sv-cal-nav"><button onclick="calNav(1)">&rarr;</button></div>
+      </div>
+      <div class="sv-cal-grid" id="calGrid"></div>
     </div>
-    <table class="sv-tbl">
+  </details>
+
+  </div><!-- /svDashboardPane -->
+
+  {% if is_site_visit_admin %}
+  <!-- Admin: Red List -->
+  <div id="svRedlistPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header" style="display:flex;align-items:center;gap:14px;">
+      <h3 style="margin:0;flex:1;">Red Property List</h3>
+      <input type="number" id="redlistAddCode" placeholder="Property #" style="padding:6px 10px;border:1px solid var(--bdr);border-radius:6px;font-size:13px;width:120px;">
+      <input type="date" id="redlistAddFrom" style="padding:6px 10px;border:1px solid var(--bdr);border-radius:6px;font-size:13px;">
+      <input type="text" id="redlistAddNote" placeholder="Note (optional)" style="padding:6px 10px;border:1px solid var(--bdr);border-radius:6px;font-size:13px;flex:1;">
+      <button onclick="redlistAdd()" style="padding:7px 16px;background:var(--accent-gold);color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;">Add</button>
+    </div>
+    <table class="sv-tbl" id="redlistTable">
       <thead>
         <tr>
-          <th>Community #</th>
-          <th>Community Name</th>
-          <th>Last Visited</th>
-          <th>Last Visited By</th>
-          <th>Total Visits</th>
+          <th class="sv-sort" data-key="property_code"  onclick="redlistSort('property_code')"  style="cursor:pointer;user-select:none;">Property # <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="effective_from" onclick="redlistSort('effective_from')" style="cursor:pointer;user-select:none;">Effective From <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="effective_to"   onclick="redlistSort('effective_to')"   style="cursor:pointer;user-select:none;">Effective To <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="added_by"       onclick="redlistSort('added_by')"       style="cursor:pointer;user-select:none;">Added By <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="source_note"    onclick="redlistSort('source_note')"    style="cursor:pointer;user-select:none;">Note <span class="sv-sort-arrow"></span></th>
           <th></th>
         </tr>
       </thead>
-      <tbody id="propTableBody">
-        <tr><td colspan="6" class="sv-no-data">Loading...</td></tr>
-      </tbody>
+      <tbody id="redlistTableBody"><tr><td colspan="6" class="sv-no-data">Loading...</td></tr></tbody>
     </table>
   </div>
+
+  <!-- Admin: Unmatched Events -->
+  <div id="svUnmatchedPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header" style="display:flex;align-items:center;gap:12px;">
+      <h3 style="margin:0;flex:1;">Unmatched Calendar Events</h3>
+      <button onclick="unmatchedBulkHideWeeklyRows()" style="padding:6px 12px;background:#FEE2E2;color:#B91C1C;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;" title="Hide all 'Weekly plan row' synthetic entries (Pack 2 Interviews, DD Support, etc.)">Hide weekly-plan-row noise</button>
+    </div>
+    <div style="padding:8px 20px 0;font-size:12px;color:var(--t3);">Events whose subject couldn't be auto-matched. Pick a Community # to map them to a property, or click <strong>Ignore</strong> if it isn't a real site visit. Ignored events stay hidden after the next sync.</div>
+    <table class="sv-tbl">
+      <thead>
+        <tr>
+          <th class="sv-sort" data-key="event_date" onclick="unmatchedSort('event_date')" style="cursor:pointer;user-select:none;">Event Date <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="rm" onclick="unmatchedSort('rm')" style="cursor:pointer;user-select:none;">RM <span class="sv-sort-arrow"></span></th>
+          <th class="sv-sort" data-key="subject" onclick="unmatchedSort('subject')" style="cursor:pointer;user-select:none;">Subject <span class="sv-sort-arrow"></span></th>
+          <th>Map to Community #</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="unmatchedTableBody"><tr><td colspan="5" class="sv-no-data">Loading...</td></tr></tbody>
+    </table>
+  </div>
+
+  {% if is_site_visit_developer %}
+  <!-- Admin: Sync Status (developers only) -->
+  <div id="svSyncPane" class="sv-tab-pane sv-table-wrap" style="display:none;">
+    <div class="sv-table-header"><h3>Per-Mailbox Sync Status</h3></div>
+    <table class="sv-tbl">
+      <thead><tr><th>Mailbox</th><th>Last Sync</th><th title="Cumulative total of calendar events ingested from this mailbox since the sync was first set up.">Events Ingested (Cumulative)</th><th>Last Error</th></tr></thead>
+      <tbody id="syncTableBody"><tr><td colspan="4" class="sv-no-data">Loading...</td></tr></tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% endif %}
 
   <!-- Property Drill-down Modal -->
   <div id="propDrillModal" style="position:fixed;z-index:1200;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;">
@@ -183,20 +338,125 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       </div>
     </div>
   </div>
+
+  <!-- Phase 3 Compliance Drill-down Modal — z-index 1350 keeps it above the
+       event-history modal (1300) if both happen to be open. -->
+  <div id="complianceDrillModal" style="position:fixed;z-index:1350;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;">
+    <div id="cdrillCard" style="background:#fff;border-radius:14px;width:920px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 24px 80px rgba(0,0,0,.35);position:relative;">
+      <div id="cdrillHeader" style="display:flex;align-items:center;justify-content:space-between;padding:18px 24px 14px;border-bottom:1px solid #ECEAE5;cursor:move;user-select:none;" title="Drag to move">
+        <div>
+          <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Cadence Compliance &nbsp;·&nbsp; <span style="text-transform:none;color:#9aa0a6;font-weight:400;">drag header to move</span></div>
+          <h3 id="cdrillTitle" style="margin:4px 0 0;font-size:18px;color:#1D1B18;"></h3>
+        </div>
+        <button onclick="document.getElementById('complianceDrillModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;">&times;</button>
+      </div>
+      <div id="cdrillBody" style="padding:18px 24px;"></div>
+    </div>
+  </div>
+
+  <!-- ── Site Visit Olly — scoped AI assistant ────────────────────────────
+       Available to anyone with site-visit page access, even if they don't
+       have main-Olly access. Answers ONLY about cadence + matrix data. -->
+  <button type="button" id="svOllyBtn" onclick="svOllyToggle()"
+          title="Ask Site Visit Olly anything about cadence, properties, or visits"
+          style="position:fixed;bottom:24px;right:24px;z-index:1400;
+                 padding:12px 18px;border:none;border-radius:30px;
+                 background:linear-gradient(135deg,#1C2C4A,#273B56);color:#fff;
+                 font-family:'DM Sans',sans-serif;font-size:13px;font-weight:600;
+                 cursor:pointer;box-shadow:0 6px 20px rgba(28,44,74,.4);
+                 display:inline-flex;align-items:center;gap:8px;transition:all .2s;">
+    <span style="color:#E8B74A;">✦</span>
+    <span>Site Visit Olly</span>
+  </button>
+
+  <div id="svOllyPanel" style="position:fixed;bottom:80px;right:24px;z-index:1399;
+                                width:420px;max-width:calc(100vw - 48px);
+                                height:540px;max-height:calc(100vh - 120px);
+                                background:#fff;border:1px solid var(--bdr);
+                                border-radius:14px;box-shadow:0 16px 48px rgba(0,0,0,.25);
+                                display:none;flex-direction:column;overflow:hidden;
+                                font-family:'DM Sans',sans-serif;">
+    <div style="display:flex;align-items:center;gap:10px;padding:12px 14px;
+                background:linear-gradient(135deg,#1C2C4A,#273B56);color:#fff;">
+      <span style="color:#E8B74A;font-size:16px;">✦</span>
+      <div style="flex:1;">
+        <div style="font-size:13px;font-weight:700;">Site Visit Olly</div>
+        <div style="font-size:10px;color:#CBD5E1;">Scoped to cadence + matrix data</div>
+      </div>
+      <button onclick="svOllyToggle()" style="background:none;border:none;color:#CBD5E1;font-size:18px;cursor:pointer;line-height:1;">×</button>
+    </div>
+    <div id="svOllyMessages" style="flex:1;overflow-y:auto;padding:14px;background:#FAFAF8;font-size:13px;line-height:1.5;">
+      <div class="sv-olly-msg sv-olly-msg-bot" style="background:#fff;border:1px solid var(--bdr);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+        Hi! I can answer questions about site visit cadence, who's on track or behind, recent visits, the red list, and what's expected per role. What would you like to know?
+        <div style="margin-top:8px;font-size:11px;color:var(--t3);">
+          <strong>Try:</strong> "Who is behind on Stone Glen?" · "When did Loryne Reid last visit Aiya?" · "How many red properties are there?" · "What's the cadence for SVP at red properties?"
+        </div>
+      </div>
+    </div>
+    <form id="svOllyForm" onsubmit="svOllyAsk(event)"
+          style="display:flex;gap:6px;padding:12px;border-top:1px solid var(--bdr);background:#fff;">
+      <button type="button" id="svOllyMicBtn" onclick="svOllyToggleMic()" title="Hold-to-talk: click to start, click again to stop"
+              style="padding:9px 11px;background:var(--bg3);color:var(--t2);border:1px solid var(--bdr2);border-radius:8px;cursor:pointer;font-size:14px;line-height:1;flex-shrink:0;">
+        <span id="svOllyMicIcon">🎤</span>
+      </button>
+      <input type="text" id="svOllyInput" placeholder="Ask about site visits…" autocomplete="off"
+             style="flex:1;padding:9px 12px;border:1px solid var(--bdr2);border-radius:8px;
+                    font-size:13px;font-family:inherit;color:var(--t1);outline:none;">
+      <button type="submit" id="svOllySendBtn"
+              style="padding:9px 16px;background:var(--accent-gold);color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;">Ask</button>
+    </form>
+    <style>
+      #svOllyMicBtn.recording { background:#C16464 !important; border-color:#C16464 !important; color:#fff !important; animation: svMicPulse 1.4s infinite; }
+      @keyframes svMicPulse { 0%,100% { box-shadow:0 0 0 0 rgba(193,100,100,.5); } 50% { box-shadow:0 0 0 6px rgba(193,100,100,0); } }
+    </style>
+  </div>
+
+  <!-- Unmatched-event preview modal (renders the original Outlook event body)
+       Drag header to reposition; reset on each open. -->
+  <div id="unmatchedEventModal" style="position:fixed;z-index:1300;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;">
+    <div id="uevCard" style="background:#fff;border-radius:14px;width:960px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 24px 80px rgba(0,0,0,.35);position:relative;">
+      <div id="uevHeader" style="display:flex;align-items:flex-start;justify-content:space-between;padding:16px 24px;border-bottom:1px solid #ECEAE5;cursor:move;user-select:none;" title="Drag header to move">
+        <div style="flex:1;">
+          <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Outlook event &nbsp;·&nbsp; <span style="text-transform:none;color:#9aa0a6;font-weight:400;">drag header to move</span></div>
+          <h3 id="uevTitle" style="margin:4px 0 0;font-size:17px;color:#1D1B18;">Loading…</h3>
+          <div id="uevMeta" style="margin-top:6px;font-size:12px;color:var(--t3);"></div>
+        </div>
+        <button onclick="document.getElementById('unmatchedEventModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;flex-shrink:0;margin-left:12px;">&times;</button>
+      </div>
+      <div id="uevBody" style="padding:18px 24px;">Loading…</div>
+    </div>
+  </div>
+
+  <!-- ── Property Visit Chart modal ────────────────────────────────────────
+       Line chart of weekly visits across RM/RVP/SVP roles for one property,
+       12-month window. Draggable header. -->
+  <div id="propChartModal" style="position:fixed;z-index:1320;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;">
+    <div id="pchCard" style="background:#fff;border-radius:14px;width:1000px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 24px 80px rgba(0,0,0,.35);position:relative;">
+      <div id="pchHeader" style="display:flex;align-items:flex-start;justify-content:space-between;padding:16px 24px;border-bottom:1px solid #ECEAE5;cursor:move;user-select:none;" title="Drag header to move">
+        <div style="flex:1;">
+          <div style="font-size:11px;color:#6B7280;text-transform:uppercase;letter-spacing:.06em;">Property visit cadence synopsis &nbsp;·&nbsp; <span style="text-transform:none;color:#9aa0a6;font-weight:400;">drag header to move</span></div>
+          <h3 id="pchTitle" style="margin:4px 0 0;font-size:18px;color:#1D1B18;">Loading…</h3>
+          <div id="pchMeta" style="margin-top:6px;font-size:12px;color:var(--t3);"></div>
+        </div>
+        <button onclick="document.getElementById('propChartModal').style.display='none'" style="background:none;border:none;font-size:24px;cursor:pointer;color:#6D6A63;line-height:1;flex-shrink:0;margin-left:12px;">&times;</button>
+      </div>
+      <div id="pchBody" style="padding:20px 24px;">Loading…</div>
+    </div>
+  </div>
 </div>
 
 <script>
 (function(){
   let visits = [];
   let filteredVisits = [];
+  let matrixRows = [];          // compliance matrix rows
+  // (Month picker was removed 2026-05-11 — matrix shows current cadence only.)
+  let matrixSortKey = 'property';
+  let matrixSortDir = 'asc';
   let calYear, calMonth;
   const now = new Date();
   calYear = now.getFullYear();
   calMonth = now.getMonth();
-
-  // Set month filter to current
-  const monthInput = document.getElementById('filterMonth');
-  monthInput.value = `${calYear}-${String(calMonth+1).padStart(2,'0')}`;
 
   // ── Load Visits ──
   function loadVisits() {
@@ -216,16 +476,18 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       })
       .catch(e => {
         console.error('Failed to load visits:', e);
-        document.getElementById('visitTableBody').innerHTML = '<tr><td colspan="4" class="sv-no-data">Failed to load site visits: ' + e.message + '</td></tr>';
       });
   }
   loadVisits();
 
-  // ── Load ALL properties (no investor filter) ──
+  // ── Load ALL properties for the Communities dropdown. ──
   let allProperties = [];
   fetch('/api/site-visit/properties/', {credentials: 'same-origin'})
     .then(r => r.json())
-    .then(data => { allProperties = data.properties || []; })
+    .then(data => {
+      allProperties = data.properties || [];
+      if (typeof populatePropertyFilter === 'function') populatePropertyFilter();
+    })
     .catch(e => console.error('Failed to load properties:', e));
 
   // ── Populate filters ──
@@ -235,51 +497,99 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     sel.innerHTML = '<option value="">All Regional Managers</option>' +
       rms.map(r => `<option value="${r}">${r}</option>`).join('');
   }
+  // ── Multi-select property filter ──
+  // selectedPropCodes is the source of truth for which properties are filtered.
+  // Empty set = no filter (i.e. show all). populatePropertyFilter() rebuilds
+  // the checkbox list whenever allProperties refreshes.
+  const selectedPropCodes = new Set();
+
   function populatePropertyFilter() {
-    // Wait for allProperties to load, retry if not ready
-    if (!allProperties.length) {
-      setTimeout(populatePropertyFilter, 500);
-      return;
+    if (!allProperties.length) { setTimeout(populatePropertyFilter, 500); return; }
+    const list = document.getElementById('propMultiList');
+    list.innerHTML = allProperties.map(p => {
+      const redBadge = p.red_now
+        ? ' <span style="background:#FEE2E2;color:#B91C1C;border-radius:8px;padding:0 5px;font-size:9px;font-weight:700;margin-left:4px;" title="On Red List">R</span>'
+        : '';
+      const checked = selectedPropCodes.has(String(p.property_number)) ? 'checked' : '';
+      const dataName = (p.property_name || '').toLowerCase().replace(/"/g, '&quot;');
+      return `<label class="prop-multi-item" data-name="${dataName}" data-code="${p.property_number}" style="display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:12px;color:var(--t1);cursor:pointer;">
+        <input type="checkbox" value="${p.property_number}" ${checked} onchange="propMultiChange(this)" style="margin:0;">
+        <span style="flex:1;">${p.property_name} - ${p.property_number}${redBadge}</span>
+      </label>`;
+    }).join('');
+    propMultiUpdateButtonLabel();
+  }
+
+  window.propMultiToggle = function() {
+    const panel = document.getElementById('propMultiPanel');
+    const show = panel.style.display !== 'flex';
+    panel.style.display = show ? 'flex' : 'none';
+    if (show) {
+      // Close on outside click (one-shot listener)
+      setTimeout(() => {
+        document.addEventListener('mousedown', _propMultiOutsideClick);
+      }, 0);
     }
-    const sel = document.getElementById('filterProp');
-    sel.innerHTML = '<option value="">All Communities</option>' +
-      allProperties.map(p => `<option value="${p.property_number}">${p.property_name} - ${p.property_number}</option>`).join('');
+  };
+
+  function _propMultiOutsideClick(ev) {
+    const wrap = document.getElementById('propMultiWrap');
+    if (!wrap.contains(ev.target)) {
+      document.getElementById('propMultiPanel').style.display = 'none';
+      document.removeEventListener('mousedown', _propMultiOutsideClick);
+    }
+  }
+
+  window.propMultiChange = function(cb) {
+    if (cb.checked) selectedPropCodes.add(cb.value);
+    else selectedPropCodes.delete(cb.value);
+    propMultiUpdateButtonLabel();
+    applyFilters();
+  };
+
+  window.propMultiClearAll = function() {
+    selectedPropCodes.clear();
+    document.querySelectorAll('#propMultiList input[type=checkbox]').forEach(c => { c.checked = false; });
+    propMultiUpdateButtonLabel();
+    applyFilters();
+  };
+
+  window.propMultiFilter = function() {
+    const q = (document.getElementById('propMultiSearch').value || '').toLowerCase();
+    document.querySelectorAll('#propMultiList .prop-multi-item').forEach(el => {
+      const hay = (el.dataset.name || '') + ' ' + (el.dataset.code || '');
+      el.style.display = hay.indexOf(q) >= 0 ? 'flex' : 'none';
+    });
+  };
+
+  function propMultiUpdateButtonLabel() {
+    const btn = document.getElementById('propMultiBtn');
+    if (!btn) return;
+    const n = selectedPropCodes.size;
+    if (n === 0)      btn.textContent = 'All Communities';
+    else if (n === 1) {
+      const code = [...selectedPropCodes][0];
+      const p = allProperties.find(x => String(x.property_number) === code);
+      btn.textContent = p ? `${p.property_name} - ${p.property_number}` : `${n} selected`;
+    } else            btn.textContent = `${n} properties selected`;
   }
 
   // ── Filter ──
   window.applyFilters = function() {
     const rm = document.getElementById('filterRM').value;
-    const prop = document.getElementById('filterProp').value;
-    const fromDate = document.getElementById('filterFrom').value;
-    const toDate = document.getElementById('filterTo').value;
-
-    // Sync calendar to from date
-    if (fromDate) {
-      const parts = fromDate.split('-');
-      calYear = parseInt(parts[0]);
-      calMonth = parseInt(parts[1]) - 1;
-    }
+    const propSet = selectedPropCodes;
 
     filteredVisits = visits.filter(v => {
       if (rm && v.regional_manager !== rm) return false;
-      if (prop && String(v.property_number) !== prop) return false;
-      const vd = v.visit_date ? v.visit_date.slice(0, 10) : '';
-      if (fromDate && vd && vd < fromDate) return false;
-      if (toDate && vd && vd > toDate) return false;
+      if (propSet.size && !propSet.has(String(v.property_number))) return false;
       return true;
     });
 
-    // Collapse calendar when property + date range are both selected
-    const calEl = document.querySelector('.sv-cal');
-    if (prop && (fromDate || toDate)) {
-      calEl.style.display = 'none';
-    } else {
-      calEl.style.display = '';
-      renderCalendar();
-    }
-
-    renderTable();
+    renderCalendar();
     updateStats();
+
+    // Filter changes also re-drive the matrix
+    if (typeof loadComplianceMatrix === 'function') loadComplianceMatrix();
   };
 
   function updateStats() {
@@ -291,29 +601,44 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const ytdVisits = filteredVisits.filter(v => v.visit_date && v.visit_date.startsWith(currentYear));
     const uniqueProps = new Set(filteredVisits.map(v => v.property_number).filter(Boolean));
 
-    document.getElementById('statMonth').textContent = filteredVisits.length;
-    document.getElementById('statYTD').textContent = ytdVisits.length;
-    document.getElementById('statProps').textContent = uniqueProps.size;
-
-    // Update labels based on context
-    const fromDate = document.getElementById('filterFrom').value;
-    const toDate = document.getElementById('filterTo').value;
-    const statMonthLabel = document.querySelector('#statMonth + div');
-    const statPropsLabel = document.querySelector('#statProps + div');
-    if (fromDate || toDate) {
-      statMonthLabel.textContent = 'in date range';
-      statPropsLabel.textContent = 'communities in range';
-    } else {
-      statMonthLabel.textContent = 'site visits';
-      statPropsLabel.textContent = 'visited this month';
+    // Days in Field = distinct (RM, property, day) tuples across visit_date..visit_end_date
+    function expandDays(visit) {
+      const out = [];
+      if (!visit.visit_date) return out;
+      const startStr = visit.visit_date.slice(0, 10);
+      const endStr = (visit.visit_end_date || visit.visit_date).slice(0, 10);
+      let cur = new Date(startStr + 'T00:00:00');
+      const endD = new Date(endStr + 'T00:00:00');
+      if (visit.is_all_day && endStr > startStr) endD.setDate(endD.getDate() - 1);
+      while (cur <= endD) {
+        out.push(`${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`);
+        cur.setDate(cur.getDate() + 1);
+      }
+      return out;
     }
+    const daysMonthSet = new Set();
+    const daysYTDSet = new Set();
+    filteredVisits.forEach(v => {
+      const key = (v.regional_manager_email || v.regional_manager || '').toLowerCase() + '|' + v.property_number + '|';
+      expandDays(v).forEach(d => {
+        if (d.startsWith(currentMonth)) daysMonthSet.add(key + d);
+        if (d.startsWith(currentYear))  daysYTDSet.add(key + d);
+      });
+    });
+
+    // Stats cards were removed in Phase 3 cleanup; guard against missing elements.
+    const sm = document.getElementById('statMonth'); if (sm) sm.textContent = filteredVisits.length;
+    const sy = document.getElementById('statYTD'); if (sy) sy.textContent = ytdVisits.length;
+    const sp = document.getElementById('statProps'); if (sp) sp.textContent = uniqueProps.size;
+    const dm = document.getElementById('statDaysMonth'); if (dm) dm.textContent = daysMonthSet.size;
+    const dy = document.getElementById('statDaysYTD'); if (dy) dy.textContent = daysYTDSet.size;
   }
 
   window.clearFilters = function() {
     document.getElementById('filterRM').value = '';
-    document.getElementById('filterProp').value = '';
-    document.getElementById('filterFrom').value = '';
-    document.getElementById('filterTo').value = '';
+    selectedPropCodes.clear();
+    document.querySelectorAll('#propMultiList input[type=checkbox]').forEach(c => { c.checked = false; });
+    propMultiUpdateButtonLabel();
     applyFilters();
   };
 
@@ -322,7 +647,6 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     calMonth += dir;
     if (calMonth < 0) { calMonth = 11; calYear--; }
     if (calMonth > 11) { calMonth = 0; calYear++; }
-    document.getElementById('filterMonth').value = `${calYear}-${String(calMonth+1).padStart(2,'0')}`;
     applyFilters();
   };
 
@@ -341,16 +665,27 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const today = new Date();
     const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
 
-    // Build visit lookup by date - show ALL visits for the visible calendar month
+    // Build visit lookup by date — expand visit_end_date so multi-day events
+    // render on every day they cover (Tue-Thu becomes 3 grid cells).
     const rm = document.getElementById('filterRM').value;
-    const calMonthStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}`;
     const visitsByDate = {};
     visits.forEach(v => {
       if (!v.visit_date) return;
       if (rm && v.regional_manager !== rm) return;
-      const d = v.visit_date.slice(0, 10);
-      if (!visitsByDate[d]) visitsByDate[d] = [];
-      visitsByDate[d].push(v);
+      const startStr = v.visit_date.slice(0, 10);
+      const endStr = (v.visit_end_date || v.visit_date).slice(0, 10);
+      let cur = new Date(startStr + 'T00:00:00');
+      const endD = new Date(endStr + 'T00:00:00');
+      // Outlook all-day events have end at next-day 00:00; collapse that case
+      if (v.is_all_day && endStr > startStr) {
+        endD.setDate(endD.getDate() - 1);
+      }
+      while (cur <= endD) {
+        const d = `${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`;
+        if (!visitsByDate[d]) visitsByDate[d] = [];
+        visitsByDate[d].push(v);
+        cur.setDate(cur.getDate() + 1);
+      }
     });
 
     // Previous month days
@@ -374,109 +709,6 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       html += `<div class="sv-cal-day other-month"><div class="sv-cal-day-num">${i}</div></div>`;
     }
     grid.innerHTML = html;
-  }
-
-  // ── Table ──
-  function renderTable() {
-    const tbody = document.getElementById('visitTableBody');
-    const countEl = document.getElementById('visitCount');
-
-    // Sort by date ascending (earliest first)
-    const sorted = [...filteredVisits].sort((a, b) => {
-      const da = a.visit_date || '';
-      const db = b.visit_date || '';
-      return da.localeCompare(db);
-    });
-
-    countEl.textContent = sorted.length + ' visit' + (sorted.length !== 1 ? 's' : '');
-
-    if (!sorted.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">No site visits found for the selected filters</td></tr>';
-      return;
-    }
-
-    const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    tbody.innerHTML = sorted.map(v => {
-      let dateHtml = '—';
-      if (v.visit_date) {
-        const parts = v.visit_date.slice(0, 10).split('-');
-        dateHtml = `${parts[1]}/${parts[2]}/${parts[0]}`;
-      }
-      return `<tr>
-        <td>${dateHtml}</td>
-        <td style="font-weight:600;color:var(--t2)">${v.property_number || '—'}</td>
-        <td>${v.property_name || '—'}</td>
-        <td>${v.regional_manager || '—'}</td>
-      </tr>`;
-    }).join('');
-  }
-  // ── Property Table (All Communities) ──
-  function renderPropertyTable() {
-    const rm = document.getElementById('filterRM').value;
-    const prop = document.getElementById('filterProp').value;
-
-    // Group visits by property number
-    const visitMap = {};
-    visits.forEach(v => {
-      if (!v.property_number) return;
-      if (rm && v.regional_manager !== rm) return;
-      const key = v.property_number;
-      if (!visitMap[key]) visitMap[key] = [];
-      visitMap[key].push(v);
-    });
-    // Sort visits within each property by date desc
-    Object.values(visitMap).forEach(arr => arr.sort((a, b) => (b.visit_date || '').localeCompare(a.visit_date || '')));
-
-    // Build full list from allProperties (ALL communities)
-    let propList = allProperties.map(p => ({
-      number: p.property_number,
-      name: p.property_name,
-      visits: visitMap[p.property_number] || []
-    }));
-
-    // Also include any visited properties not in allProperties
-    const allNums = new Set(allProperties.map(p => p.property_number));
-    Object.keys(visitMap).forEach(num => {
-      const n = parseInt(num);
-      if (!allNums.has(n) && visitMap[n] && visitMap[n].length) {
-        propList.push({ number: n, name: visitMap[n][0].property_name || 'Unknown', visits: visitMap[n] });
-      }
-    });
-
-    // Apply property filter
-    if (prop) propList = propList.filter(p => String(p.number) === prop);
-
-    propList.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-
-    const tbody = document.getElementById('propTableBody');
-    document.getElementById('propCount').textContent = propList.length + ' communit' + (propList.length !== 1 ? 'ies' : 'y');
-
-    if (!propList.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="sv-no-data">No communities found</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = propList.map(p => {
-      const last = p.visits.length ? p.visits[0] : null;
-      let lastDate = '—';
-      let dateStyle = 'color:var(--t3)';
-      if (last && last.visit_date) {
-        const parts = last.visit_date.slice(0, 10).split('-');
-        lastDate = `${parts[1]}/${parts[2]}/${parts[0]}`;
-        dateStyle = '';
-      }
-      const lastBy = last ? (last.regional_manager || '—') : '—';
-      const total = p.visits.length;
-      const totalStyle = total === 0 ? 'background:#FEF2F2;color:#D44040;' : 'background:var(--bg3);';
-      return `<tr style="cursor:pointer" onclick="openPropDrill(${p.number}, '${(p.name || '').replace(/'/g, "\\'")}')">
-        <td style="font-weight:600;color:var(--t2)">${p.number}</td>
-        <td>${p.name || '—'}</td>
-        <td style="${dateStyle}">${lastDate}</td>
-        <td>${lastBy}</td>
-        <td style="text-align:center"><span style="${totalStyle}padding:2px 10px;border-radius:12px;font-weight:600;font-size:12px;">${total}</span></td>
-        <td style="color:var(--accent-gold);font-size:16px;">&#8250;</td>
-      </tr>`;
-    }).join('');
   }
 
   // ── Property Drill-down ──
@@ -571,12 +803,1809 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     }).join('');
   }
 
-  // Update applyFilters to also render property table
-  const origApply = window.applyFilters;
-  window.applyFilters = function() {
-    origApply();
-    renderPropertyTable();
+  // ─────────────────────────────────────────────────────────────────────────
+  // Admin tabs (Cadence / Red List / Unmatched / Sync) — lazy loaded
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const TAB_PANE_ID = {
+    dashboard: 'svDashboardPane',
+    redlist:   'svRedlistPane',
+    unmatched: 'svUnmatchedPane',
+    sync:      'svSyncPane',
   };
+  const tabLoaded = {};
+
+  window.svSwitchTab = function(name) {
+    Object.entries(TAB_PANE_ID).forEach(([n, id]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.style.display = (n === name) ? 'block' : 'none';
+    });
+    document.querySelectorAll('.sv-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === name);
+    });
+    if (!tabLoaded[name]) {
+      tabLoaded[name] = true;
+      if (name === 'redlist') loadRedList();
+      if (name === 'unmatched') loadUnmatched();
+      if (name === 'sync') loadSyncStatus();
+    }
+  };
+
+  function csrf() {
+    const m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  // ── Schedule & Expectations table (drives cadence) ──
+  // Each role/status maps to a preset of (period_days, expected_count). Picking
+  // a preset POSTs to /api/site-visit/cadence-rules/ and reloads the matrix.
+  const CADENCE_PRESETS = [
+    {label: 'Weekly',         period_days: 7,   expected_count: 1, portfolio_pct: null},
+    {label: 'Bi-Weekly',      period_days: 14,  expected_count: 1, portfolio_pct: null},
+    {label: 'Monthly',        period_days: 30,  expected_count: 1, portfolio_pct: null},
+    {label: '1 x Quarter',    period_days: 91,  expected_count: 1, portfolio_pct: null},
+    {label: '4 x’s Annually', period_days: 365, expected_count: 4, portfolio_pct: null},
+    {label: '2 x’s Annually', period_days: 365, expected_count: 2, portfolio_pct: null},
+    {label: '1 x’s Annually', period_days: 365, expected_count: 1, portfolio_pct: null},
+    {label: '50% of Portfolio', period_days: 365, expected_count: null, portfolio_pct: 50},
+  ];
+  const IS_SITE_VISIT_ADMIN = {{ is_site_visit_admin|yesno:"true,false" }};
+  // Role display labels (left column) — President kept for reference, greyed.
+  const EXPECTATIONS_ROWS = [
+    {role: 'RM',        label: 'Regional Manager', greyed: false, note: '*Onsite a minimum of 3-4 days per week with 1-2 Admin Days'},
+    {role: 'RVP',       label: 'Regional Vice President', greyed: false, note: ''},
+    {role: 'SVP',       label: 'Senior Vice President', greyed: false, note: ''},
+    {role: 'President', label: 'President', greyed: true,  note: 'Not tracked on matrix'},
+  ];
+
+  function presetLabelFor(rule) {
+    // Match an existing rule to the canonical preset label (or return its
+    // stored expectation text if no match).
+    if (!rule) return '—';
+    const pd = rule.period_days || 0;
+    const ec = rule.expected_count;
+    const pp = rule.portfolio_pct;
+    for (const p of CADENCE_PRESETS) {
+      if (p.period_days === pd && p.expected_count === ec && p.portfolio_pct === pp) return p.label;
+    }
+    return rule.expectation || '—';
+  }
+
+  function loadExpectationsTable() {
+    fetch('/api/site-visit/cadence-rules/', {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        // Index rules by (role, status)
+        const byKey = {};
+        (data.rules || []).forEach(r => { byKey[r.role + '|' + r.status] = r; });
+        const tbody = document.getElementById('expectationsBody');
+        if (!tbody) return;
+        tbody.innerHTML = EXPECTATIONS_ROWS.map(row => {
+          const std = byKey[row.role + '|standard'];
+          const red = byKey[row.role + '|red'];
+          const greyStyle = row.greyed ? 'color:var(--t3);background:#FAFAFA;' : '';
+          const stdCell = renderExpectationCell(row.role, 'standard', std, row.greyed);
+          const redCell = renderExpectationCell(row.role, 'red',      red, row.greyed);
+          return `<tr style="${greyStyle}">
+            <td style="font-weight:600;${row.greyed ? 'color:var(--t3);' : 'color:var(--t1);'}">${row.label}${row.greyed ? ' <span style="font-size:10px;background:#E5E7EB;color:#6B7280;padding:1px 6px;border-radius:8px;margin-left:6px;">REFERENCE</span>' : ''}</td>
+            <td>${stdCell}</td>
+            <td>${redCell}</td>
+            <td style="color:var(--t3);font-size:11px;">${row.note}</td>
+          </tr>`;
+        }).join('');
+      })
+      .catch(e => {
+        const tbody = document.getElementById('expectationsBody');
+        if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="sv-no-data">Failed to load: ${e}</td></tr>`;
+      });
+  }
+
+  function renderExpectationCell(role, status, rule, greyed) {
+    const label = presetLabelFor(rule);
+    const canEdit = IS_SITE_VISIT_ADMIN && !greyed;
+    if (!canEdit) {
+      return `<span style="font-weight:600;">${label}</span>`;
+    }
+    return `<span class="sv-expectation-cell" data-role="${role}" data-status="${status}"
+                  style="cursor:pointer;font-weight:600;display:inline-block;padding:3px 8px;border-radius:4px;border:1px dashed transparent;"
+                  onclick="openExpectationEditor('${role}', '${status}', this)"
+                  onmouseover="this.style.borderColor='var(--bdr2)';this.style.background='var(--bg2)'"
+                  onmouseout="this.style.borderColor='transparent';this.style.background='transparent'"
+                  title="Click to change cadence">${label} <span style="color:var(--t3);font-size:11px;">▾</span></span>`;
+  }
+
+  window.openExpectationEditor = function(role, status, anchor) {
+    // Replace the anchor span with an inline <select>.
+    const current = anchor.textContent.replace(/[\s▾]+$/,'').trim();
+    const optsHtml = CADENCE_PRESETS.map(p =>
+      `<option value="${p.label}" ${p.label === current ? 'selected' : ''}>${p.label}</option>`
+    ).join('');
+    anchor.outerHTML =
+      `<select onblur="saveExpectationFromSelect(this, '${role}', '${status}')"
+               onchange="saveExpectationFromSelect(this, '${role}', '${status}')"
+               style="padding:4px 8px;border:1px solid var(--bdr2);border-radius:4px;font-size:13px;font-weight:600;">${optsHtml}</select>`;
+    // Focus the freshly inserted select
+    const sel = document.querySelector(`#expectationsBody select`);
+    if (sel) sel.focus();
+  };
+
+  window.saveExpectationFromSelect = function(selectEl, role, status) {
+    const chosenLabel = selectEl.value;
+    const preset = CADENCE_PRESETS.find(p => p.label === chosenLabel);
+    if (!preset) { loadExpectationsTable(); return; }
+    fetch('/api/site-visit/cadence-rules/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({
+        role: role, status: status,
+        expectation: chosenLabel,
+        period_days: preset.period_days,
+        expected_count: preset.expected_count,
+        portfolio_pct: preset.portfolio_pct,
+      }),
+    }).then(r => r.json()).then(d => {
+      if (!d.success) alert('Save failed: ' + (d.error || 'unknown'));
+      loadExpectationsTable();
+      loadComplianceMatrix();
+    }).catch(e => { alert('Save failed: ' + e); loadExpectationsTable(); });
+  };
+
+  // ── Red List ──
+  let redlistRows = [];
+  let redlistSortKey = 'property_code';
+  let redlistSortDir = 'asc';
+
+  function loadRedList() {
+    fetch('/api/site-visit/red-list/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        redlistRows = data.entries || [];
+        renderRedList();
+      })
+      .catch(e => { document.getElementById('redlistTableBody').innerHTML = `<tr><td colspan="6" class="sv-no-data">Failed: ${e}</td></tr>`; });
+  }
+
+  function renderRedList() {
+    const tbody = document.getElementById('redlistTableBody');
+    if (!redlistRows.length) { tbody.innerHTML = '<tr><td colspan="6" class="sv-no-data">No red properties on file</td></tr>'; return; }
+    const rows = [...redlistRows];
+    rows.sort((a, b) => {
+      const k = redlistSortKey;
+      let av, bv;
+      if (k === 'property_code') {
+        av = a.property_code || 0; bv = b.property_code || 0;
+      } else {
+        av = (a[k] || '').toString().toLowerCase();
+        bv = (b[k] || '').toString().toLowerCase();
+      }
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return redlistSortDir === 'asc' ? cmp : -cmp;
+    });
+    tbody.innerHTML = rows.map(r => `
+      <tr style="${r.active ? '' : 'opacity:0.5;'}">
+        <td style="font-weight:600;">${r.property_code}</td>
+        <td>${r.effective_from || '—'}</td>
+        <td>${r.effective_to || (r.active ? '<em style="color:var(--t3);">active</em>' : '—')}</td>
+        <td style="font-size:11px;color:var(--t3);">${r.added_by || ''}</td>
+        <td>${r.source_note || ''}</td>
+        <td>${r.active ? `<button onclick="redlistExpire(${r.id})" style="padding:4px 10px;background:#FEE2E2;color:#B91C1C;border:none;border-radius:4px;cursor:pointer;font-size:12px;">Expire</button>` : ''}</td>
+      </tr>
+    `).join('');
+    // Update arrows
+    document.querySelectorAll('#redlistTable th.sv-sort').forEach(th => {
+      const arrow = th.querySelector('.sv-sort-arrow');
+      if (!arrow) return;
+      arrow.textContent = (th.dataset.key === redlistSortKey)
+        ? (redlistSortDir === 'asc' ? ' ▲' : ' ▼') : '';
+    });
+  }
+
+  window.redlistSort = function(key) {
+    if (redlistSortKey === key) {
+      redlistSortDir = redlistSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      redlistSortKey = key;
+      redlistSortDir = 'asc';
+    }
+    renderRedList();
+  };
+  window.redlistAdd = function() {
+    const code = parseInt(document.getElementById('redlistAddCode').value);
+    const ef = document.getElementById('redlistAddFrom').value || new Date().toISOString().slice(0, 10);
+    const note = document.getElementById('redlistAddNote').value;
+    if (!code) { alert('Property # required'); return; }
+    fetch('/api/site-visit/red-list/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({action: 'add', property_code: code, effective_from: ef, source_note: note}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) {
+        document.getElementById('redlistAddCode').value = '';
+        document.getElementById('redlistAddNote').value = '';
+        loadRedList();
+        loadComplianceMatrix();
+      } else alert('Add failed: ' + (d.error || 'unknown'));
+    }).catch(e => alert('Add failed: ' + e));
+  };
+  window.redlistExpire = function(id) {
+    if (!confirm('Expire this red list entry?')) return;
+    fetch('/api/site-visit/red-list/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({action: 'expire', id: id}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) { loadRedList(); loadComplianceMatrix(); }
+      else alert('Expire failed: ' + (d.error || 'unknown'));
+    });
+  };
+
+  // ── Unmatched ──
+  // Unmatched sort state — defaults: event_date, descending (newest first)
+  let unmatchedRows = [];
+  let unmatchedSortKey = 'event_date';
+  let unmatchedSortDir = 'desc';
+
+  function loadUnmatched() {
+    fetch('/api/site-visit/unmatched/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        unmatchedRows = data.unmatched || [];
+        const badge = document.getElementById('unmatchedBadge');
+        if (badge) {
+          badge.textContent = unmatchedRows.length;
+          badge.style.display = unmatchedRows.length ? 'inline-block' : 'none';
+        }
+        renderUnmatched();
+      })
+      .catch(e => { document.getElementById('unmatchedTableBody').innerHTML = `<tr><td colspan="5" class="sv-no-data">Failed: ${e}</td></tr>`; });
+  }
+
+  function renderUnmatched() {
+    const tbody = document.getElementById('unmatchedTableBody');
+    if (!unmatchedRows.length) { tbody.innerHTML = '<tr><td colspan="5" class="sv-no-data">No unmatched events 🎉</td></tr>'; return; }
+
+    const sorted = [...unmatchedRows].sort((a, b) => {
+      let av, bv;
+      if (unmatchedSortKey === 'event_date') {
+        av = a.start_dt || '';
+        bv = b.start_dt || '';
+      } else if (unmatchedSortKey === 'rm') {
+        av = (a.regional_manager_email || '').toLowerCase();
+        bv = (b.regional_manager_email || '').toLowerCase();
+      } else { // subject
+        av = (a.raw_subject || '').toLowerCase();
+        bv = (b.raw_subject || '').toLowerCase();
+      }
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return unmatchedSortDir === 'asc' ? cmp : -cmp;
+    });
+
+    tbody.innerHTML = sorted.map(r => {
+      // MM/DD/YYYY HH:MM if a time component is present on start_dt, else MM/DD/YYYY.
+      let dateCell = '—';
+      if (r.start_dt) {
+        const p = r.start_dt.slice(0, 10).split('-');
+        let cell = `${p[1]}/${p[2]}/${p[0]}`;
+        const tm = r.start_dt.slice(11, 16);
+        if (/^\d{2}:\d{2}$/.test(tm) && tm !== '00:00') cell += ` ${tm}`;
+        dateCell = cell;
+      }
+      return `
+        <tr>
+          <td>${dateCell}</td>
+          <td style="font-size:12px;">${r.regional_manager_email || ''}</td>
+          <td><a href="#" onclick="event.preventDefault(); unmatchedViewEvent(${r.id}); return false;" title="Click to view the original Outlook event" style="color:var(--t1);text-decoration:none;border-bottom:1px dashed var(--bdr2);cursor:pointer;">${r.raw_subject || ''}</a></td>
+          <td><input type="number" id="aliasCode_${r.id}" placeholder="Property #" style="width:120px;padding:4px 8px;border:1px solid var(--bdr);border-radius:4px;font-size:12px;"></td>
+          <td style="white-space:nowrap;">
+            <button onclick="aliasResolve(${r.id})" style="padding:5px 12px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;margin-right:4px;">Resolve</button>
+            <button onclick="unmatchedIgnore(${r.id})" title="Hide this event — not a real site visit. Stays hidden after future Outlook pulls." style="padding:5px 10px;background:#FEE2E2;color:#B91C1C;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600;">Ignore</button>
+          </td>
+        </tr>`;
+    }).join('');
+
+    // Update arrow indicators on headers
+    document.querySelectorAll('#svUnmatchedPane th.sv-sort').forEach(th => {
+      const arrow = th.querySelector('.sv-sort-arrow');
+      if (!arrow) return;
+      if (th.dataset.key === unmatchedSortKey) {
+        arrow.textContent = unmatchedSortDir === 'asc' ? ' ▲' : ' ▼';
+        arrow.style.color = 'var(--accent-gold)';
+      } else {
+        arrow.textContent = '';
+      }
+    });
+  }
+
+  window.unmatchedSort = function(key) {
+    if (unmatchedSortKey === key) {
+      unmatchedSortDir = unmatchedSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      unmatchedSortKey = key;
+      unmatchedSortDir = (key === 'event_date') ? 'desc' : 'asc';
+    }
+    renderUnmatched();
+  };
+  window.aliasResolve = function(unmatchedId) {
+    const code = parseInt(document.getElementById('aliasCode_' + unmatchedId).value);
+    if (!code) { alert('Property # required'); return; }
+    fetch(`/api/site-visit/unmatched/${unmatchedId}/alias/`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({property_code: code}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) {
+        loadUnmatched();
+        loadVisits();      // pull the newly-matched visit into the calendar
+        loadComplianceMatrix();
+      } else alert('Resolve failed: ' + (d.error || 'unknown'));
+    });
+  };
+
+  // Shared modal renderer used by both Unmatched Events and the by-person matrix.
+  // Pass a fetch URL and (optionally) a context-specific note for the error path.
+  function _renderEventModal(fetchUrl, opts) {
+    opts = opts || {};
+    const modal = document.getElementById('unmatchedEventModal');
+    // Reset any drag position from a prior open so the card re-centers.
+    const _card = document.getElementById('uevCard');
+    if (_card) { _card.style.position=''; _card.style.left=''; _card.style.top=''; _card.style.margin=''; }
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
+    document.getElementById('uevTitle').textContent = 'Loading…';
+    document.getElementById('uevMeta').textContent = '';
+    document.getElementById('uevBody').innerHTML = '<div class="sv-no-data">Loading…</div>';
+    modal.style.display = 'flex';
+    fetch(fetchUrl, {credentials: 'same-origin'})
+      .then(r => r.json().then(d => ({ok: r.ok, status: r.status, d})))
+      .then(({ok, status, d}) => {
+        if (!ok) {
+          document.getElementById('uevTitle').textContent = 'Could not load event';
+          document.getElementById('uevBody').innerHTML =
+            `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">
+              <strong>${status}:</strong> ${d.error || 'Unknown error'}<br>
+              <span style="font-size:11px;color:#7F1D1D;">Mailbox: ${d.mailbox || '?'} · Event id: ${d.real_event_id || '?'}</span>
+              ${opts.errorHint ? `<div style="margin-top:8px;font-size:12px;color:var(--t2);">${opts.errorHint}</div>` : ''}
+            </div>`;
+          return;
+        }
+        function fmtDt(s) {
+          // MM/DD/YYYY HH:MM
+          if (!s) return '';
+          const p = s.slice(0, 16).split('T');
+          if (p.length !== 2) return s;
+          const [y, m, dd] = p[0].split('-');
+          return `${String(parseInt(m,10)).padStart(2,'0')}/${String(parseInt(dd,10)).padStart(2,'0')}/${y} ${p[1]}`;
+        }
+        const synthBadge = d.synthetic
+          ? '<span style="display:inline-block;background:#FEF3C7;color:#92400E;font-size:10px;font-weight:700;padding:2px 6px;border-radius:8px;margin-left:6px;vertical-align:middle;" title="This is one parsed row from a larger weekly plan event">PARSED FROM WEEKLY PLAN</span>'
+          : '';
+        const propBadge = (opts.propertyName && opts.personName)
+          ? `<div style="font-size:11px;color:var(--t3);margin-bottom:2px;">${opts.propertyName} · ${opts.personName}</div>`
+          : '';
+        document.getElementById('uevTitle').innerHTML = propBadge + (d.subject || '(no subject)') + synthBadge;
+        const meta = [
+          d.is_all_day ? 'All day' : null,
+          d.start ? `${fmtDt(d.start)} → ${fmtDt(d.end)}` : null,
+          d.mailbox ? `Mailbox: ${d.mailbox}` : null,
+          d.organizer_name ? `Organizer: ${d.organizer_name}` : null,
+        ].filter(Boolean).join(' · ');
+        document.getElementById('uevMeta').textContent = meta;
+        const isHtml = (d.body_content_type || '').toLowerCase() === 'html';
+        const bodyHtml = d.body_html || d.body_preview || '';
+        if (isHtml) {
+          document.getElementById('uevBody').innerHTML =
+            `<div style="border:1px solid var(--bdr);border-radius:8px;padding:14px;background:#FAFAF8;max-height:60vh;overflow:auto;">
+              <style scoped>
+                #uevBody table { border-collapse:collapse; margin:8px 0; }
+                #uevBody table td, #uevBody table th { border:1px solid #DDD; padding:6px 10px; font-size:13px; vertical-align:top; }
+                #uevBody table th { background:#F1EDE5; font-weight:600; }
+                #uevBody img { max-width:100%; height:auto; }
+              </style>
+              ${bodyHtml}
+            </div>`;
+        } else {
+          document.getElementById('uevBody').innerHTML =
+            `<pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;background:#FAFAF8;border:1px solid var(--bdr);border-radius:8px;padding:14px;max-height:60vh;overflow:auto;">${(bodyHtml || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>`;
+        }
+      })
+      .catch(e => {
+        document.getElementById('uevTitle').textContent = 'Could not load event';
+        document.getElementById('uevBody').innerHTML =
+          `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">Network error: ${e}</div>`;
+      });
+  }
+
+  window.unmatchedViewEvent = function(unmatchedId) {
+    _renderEventModal(`/api/site-visit/unmatched/${unmatchedId}/event/`, {
+      errorHint: 'If this event was deleted from Outlook, click <strong>Ignore</strong> on the row to remove it from this list.',
+    });
+  };
+
+  window.openVisitEventForPair = function(propertyCode, email, propertyName, personName) {
+    // Legacy single-event modal kept for unmatched-tab parity. Matrix clicks
+    // now use openEventHistory() instead.
+    const qs = new URLSearchParams({property_code: propertyCode, email: email});
+    _renderEventModal(`/api/site-visit/visit-event-for-pair/?${qs.toString()}`, {
+      errorHint: 'If the visit was just scheduled, refresh after the next Outlook sync.',
+      propertyName: propertyName,
+      personName: personName,
+    });
+  };
+
+  // ── 3-month event-history modal (matrix click target) ──
+  // Renders a stacked list of Weekly Site Visit Plan events.
+  //   propertyCode required
+  //   email        optional — when present, history is filtered to that mailbox
+  //                (the role-cell click case). Omit to show the property's
+  //                full assignee-set history (the property-name click case).
+  window.openEventHistory = function(propertyCode, email, propertyName, personName, role) {
+    const modal = document.getElementById('unmatchedEventModal');
+    // Reset any drag position from a prior open so the card re-centers.
+    const _card = document.getElementById('uevCard');
+    if (_card) { _card.style.position=''; _card.style.left=''; _card.style.top=''; _card.style.margin=''; }
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
+    const titleEl = document.getElementById('uevTitle');
+    const metaEl  = document.getElementById('uevMeta');
+    const bodyEl  = document.getElementById('uevBody');
+    // Header reflects what we're showing
+    const subline = email
+      ? `${propertyName || ''} · ${personName || ''}${role ? ' ('+role+')' : ''}`
+      : (propertyName || `Property ${propertyCode}`);
+    titleEl.innerHTML = `<div style="font-size:11px;color:var(--t3);margin-bottom:2px;">Site Visit history</div>${subline}`;
+    metaEl.textContent = 'Loading last 3 months of Weekly Site Visit Plan events…';
+    bodyEl.innerHTML = '<div class="sv-no-data" style="padding:20px;">Loading…</div>';
+    modal.style.display = 'flex';
+
+    const qs = new URLSearchParams({property_code: propertyCode, days: 90});
+    if (email) qs.set('email', email);
+    fetch(`/api/site-visit/event-history/?${qs.toString()}`, {credentials: 'same-origin'})
+      .then(r => r.json().then(d => ({ok: r.ok, status: r.status, d})))
+      .then(({ok, status, d}) => {
+        if (!ok) {
+          bodyEl.innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">${status}: ${d.error || 'Unknown error'}</div>`;
+          metaEl.textContent = '';
+          return;
+        }
+        const events = d.events || [];
+        metaEl.innerHTML = `${events.length} weekly plan event${events.length === 1 ? '' : 's'} in the last ${d.days} days` +
+          (d.note ? ` &nbsp;·&nbsp; <span style="color:#C16464;">${d.note}</span>` : '') +
+          ` &nbsp;·&nbsp; <a href="#" onclick="event.preventDefault(); document.getElementById('unmatchedEventModal').style.display='none'; openComplianceDrill(${propertyCode}, '${(role||'all')}', '${(propertyName||'').replace(/'/g,"\\'")}'); return false;" style="color:var(--accent-gold);">View cadence detail</a>`;
+        if (!events.length) {
+          bodyEl.innerHTML = '<div class="sv-no-data" style="padding:20px;text-align:center;color:var(--t3);">No Weekly Site Visit Plan events found in the last 3 months.</div>';
+          return;
+        }
+        function fmtDt(s) {
+          // MM/DD/YYYY — used in week labels where the time component isn't
+          // meaningful (the week_anchor is date-only).
+          if (!s) return '';
+          const p = s.slice(0, 16).split('T');
+          if (p.length !== 2) return s;
+          const [y, m, dd] = p[0].split('-');
+          return `${String(parseInt(m,10)).padStart(2,'0')}/${String(parseInt(dd,10)).padStart(2,'0')}/${y}`;
+        }
+        // Compute today's week-of-Monday so we can anchor the scroll position
+        // on the current week. Server returns events sorted DESC (newest first),
+        // so future weeks sit ABOVE the current-week card and past weeks BELOW.
+        // User scrolls up for future, down for past.
+        function _mondayISO(d) {
+          const day = (d.getDay() + 6) % 7; // 0=Mon..6=Sun
+          const m = new Date(d);
+          m.setDate(d.getDate() - day);
+          const yy = m.getFullYear();
+          const mm = String(m.getMonth() + 1).padStart(2, '0');
+          const dd = String(m.getDate()).padStart(2, '0');
+          return `${yy}-${mm}-${dd}`;
+        }
+        function _isoToMondayISO(iso) {
+          if (!iso) return '';
+          const parts = iso.split('-');
+          if (parts.length !== 3) return '';
+          return _mondayISO(new Date(parseInt(parts[0],10), parseInt(parts[1],10)-1, parseInt(parts[2],10)));
+        }
+        const currentWeekMon = _mondayISO(new Date());
+
+        // Render each event as a card, most-recent first (server sorts DESC).
+        bodyEl.innerHTML = `
+          <style scoped>
+            .sv-evcard table { border-collapse:collapse; margin:8px 0; max-width:100%; }
+            .sv-evcard table td, .sv-evcard table th { border:1px solid #DDD; padding:6px 10px; font-size:13px; vertical-align:top; }
+            .sv-evcard table th { background:#F1EDE5; font-weight:600; }
+            .sv-evcard img { max-width:100%; height:auto; }
+            .sv-evcard { margin-bottom:14px; border:1px solid var(--bdr); border-radius:8px; overflow:hidden; }
+            .sv-evcard.is-current { border:2px solid var(--accent-gold); box-shadow:0 0 0 3px rgba(232,183,74,.15); }
+            .sv-evcard-head { padding:10px 14px; background:#F7F4EE; border-bottom:1px solid var(--bdr); display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+            .sv-evcard.is-current .sv-evcard-head { background:#FCF6E5; }
+            .sv-evcard-week { font-weight:800; font-size:18px; color:var(--t1); letter-spacing:-0.01em; }
+            .sv-evcard-meta { font-size:11px; color:var(--t3); flex:1; }
+            .sv-evcard-body { padding:14px; background:#FAFAF8; max-height:none; overflow:visible; }
+          </style>
+          <div id="svEvScrollWrap" style="max-height:70vh;overflow-y:auto;">
+            ${events.map((ev) => {
+              const isHtml = (ev.body_content_type || '').toLowerCase() === 'html';
+              const bodyContent = ev.body_html || ev.body_preview || '';
+              const renderedBody = isHtml
+                ? bodyContent
+                : `<pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;margin:0;">${bodyContent.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</pre>`;
+              const weekLabel = ev.week_anchor ? `Week of ${fmtDt(ev.week_anchor)}` : (ev.start ? `Week of ${fmtDt(ev.start)}` : 'Week');
+              const metaLine = [
+                ev.mailbox ? ev.mailbox : null,
+                ev.start ? `${fmtDt(ev.start)} → ${fmtDt(ev.end)}` : null,
+                ev.organizer_name ? `Organizer: ${ev.organizer_name}` : null,
+              ].filter(Boolean).join(' · ');
+              const isCurrent = _isoToMondayISO(ev.week_anchor) === currentWeekMon;
+              const currentBadge = isCurrent
+                ? '<span style="display:inline-block;background:var(--accent-gold);color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:8px;">CURRENT WEEK</span>'
+                : '';
+              const idAttr = isCurrent ? ' id="svEvCurrentWeek"' : '';
+              const klass = isCurrent ? 'sv-evcard is-current' : 'sv-evcard';
+              return `<div class="${klass}"${idAttr}>
+                <div class="sv-evcard-head">
+                  <span class="sv-evcard-week">${weekLabel}</span>
+                  ${currentBadge}
+                  <span class="sv-evcard-meta">${metaLine}</span>
+                </div>
+                <div class="sv-evcard-body">
+                  <div style="font-size:13px;color:var(--t1);font-weight:600;margin-bottom:8px;">${(ev.subject || '(no subject)')}</div>
+                  ${renderedBody}
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`;
+
+        // Scroll the current-week card into view. If no current-week event exists
+        // (RM didn't write a plan this week), stay at the top of the list.
+        setTimeout(() => {
+          const cur = document.getElementById('svEvCurrentWeek');
+          if (cur) {
+            cur.scrollIntoView({block: 'start', behavior: 'auto'});
+          }
+        }, 30);
+      })
+      .catch(e => {
+        bodyEl.innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">Network error: ${e}</div>`;
+        metaEl.textContent = '';
+      });
+  };
+
+  window.unmatchedIgnore = function(unmatchedId) {
+    fetch(`/api/site-visit/unmatched/${unmatchedId}/ignore/`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: '{}',
+    }).then(r => r.json()).then(d => {
+      if (d.success) {
+        loadUnmatched();
+      } else alert('Ignore failed: ' + (d.error || 'unknown'));
+    }).catch(e => alert('Ignore failed: ' + e));
+  };
+
+  window.unmatchedBulkHideWeeklyRows = function() {
+    if (!confirm('Hide all "Weekly plan row" synthetic entries (Pack 2 Interviews, DD Support, etc.)? They will stay hidden after future Outlook pulls.')) return;
+    fetch('/api/site-visit/unmatched/bulk-ignore/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({subject_contains: 'Weekly plan row'}),
+    }).then(r => r.json()).then(d => {
+      if (d.success) {
+        alert(`Flagged ${d.flagged} row${d.flagged === 1 ? '' : 's'} as ignored.`);
+        loadUnmatched();
+      } else alert('Bulk hide failed: ' + (d.error || 'unknown'));
+    }).catch(e => alert('Bulk hide failed: ' + e));
+  };
+
+  // ── Person-scoped event history (by-person matrix card-header click) ──
+  // Opens the existing event-history modal with email-only scope. The backend
+  // endpoint accepts email without a property_code and returns that mailbox's
+  // events across all properties in the past 3 months.
+  window.openPersonHistory = function(email, personName, role) {
+    const modal = document.getElementById('unmatchedEventModal');
+    const _card = document.getElementById('uevCard');
+    if (_card) { _card.style.position=''; _card.style.left=''; _card.style.top=''; _card.style.margin=''; }
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
+    const titleEl = document.getElementById('uevTitle');
+    const metaEl  = document.getElementById('uevMeta');
+    const bodyEl  = document.getElementById('uevBody');
+    const subline = `${personName || email}${role ? ' ('+role+')' : ''} — all properties`;
+    titleEl.innerHTML = `<div style="font-size:11px;color:var(--t3);margin-bottom:2px;">Site Visit history</div>${subline}`;
+    metaEl.textContent = 'Loading last 3 months of Weekly Site Visit Plan events…';
+    bodyEl.innerHTML = '<div class="sv-no-data" style="padding:20px;">Loading…</div>';
+    modal.style.display = 'flex';
+
+    const qs = new URLSearchParams({email: email, days: 90});
+    fetch(`/api/site-visit/event-history/?${qs.toString()}`, {credentials: 'same-origin'})
+      .then(r => r.json().then(d => ({ok: r.ok, status: r.status, d})))
+      .then(({ok, status, d}) => {
+        if (!ok) {
+          bodyEl.innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">${status}: ${d.error || 'Unknown error'}</div>`;
+          metaEl.textContent = '';
+          return;
+        }
+        const events = d.events || [];
+        metaEl.innerHTML = `${events.length} weekly plan event${events.length === 1 ? '' : 's'} in the last ${d.days} days` +
+          (d.note ? ` &nbsp;·&nbsp; <span style="color:#C16464;">${d.note}</span>` : '');
+        if (!events.length) {
+          bodyEl.innerHTML = '<div class="sv-no-data" style="padding:20px;text-align:center;color:var(--t3);">No Weekly Site Visit Plan events found in the last 3 months.</div>';
+          return;
+        }
+        function fmtDt(s) {
+          // MM/DD/YYYY — used in week labels where the time component isn't
+          // meaningful (the week_anchor is date-only).
+          if (!s) return '';
+          const p = s.slice(0, 16).split('T');
+          if (p.length !== 2) return s;
+          const [y, m, dd] = p[0].split('-');
+          return `${String(parseInt(m,10)).padStart(2,'0')}/${String(parseInt(dd,10)).padStart(2,'0')}/${y}`;
+        }
+        function _mondayISO(d) {
+          const day = (d.getDay() + 6) % 7;
+          const m = new Date(d);
+          m.setDate(d.getDate() - day);
+          const yy = m.getFullYear();
+          const mm = String(m.getMonth() + 1).padStart(2, '0');
+          const dd = String(m.getDate()).padStart(2, '0');
+          return `${yy}-${mm}-${dd}`;
+        }
+        function _isoToMondayISO(iso) {
+          if (!iso) return '';
+          const parts = iso.split('-');
+          if (parts.length !== 3) return '';
+          return _mondayISO(new Date(parseInt(parts[0],10), parseInt(parts[1],10)-1, parseInt(parts[2],10)));
+        }
+        const currentWeekMon = _mondayISO(new Date());
+
+        bodyEl.innerHTML = `
+          <style scoped>
+            .sv-evcard table { border-collapse:collapse; margin:8px 0; max-width:100%; }
+            .sv-evcard table td, .sv-evcard table th { border:1px solid #DDD; padding:6px 10px; font-size:13px; vertical-align:top; }
+            .sv-evcard table th { background:#F1EDE5; font-weight:600; }
+            .sv-evcard img { max-width:100%; height:auto; }
+            .sv-evcard { margin-bottom:14px; border:1px solid var(--bdr); border-radius:8px; overflow:hidden; }
+            .sv-evcard.is-current { border:2px solid var(--accent-gold); box-shadow:0 0 0 3px rgba(232,183,74,.15); }
+            .sv-evcard-head { padding:10px 14px; background:#F7F4EE; border-bottom:1px solid var(--bdr); display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+            .sv-evcard.is-current .sv-evcard-head { background:#FCF6E5; }
+            .sv-evcard-week { font-weight:800; font-size:18px; color:var(--t1); letter-spacing:-0.01em; }
+            .sv-evcard-meta { font-size:11px; color:var(--t3); flex:1; }
+            .sv-evcard-body { padding:14px; background:#FAFAF8; max-height:none; overflow:visible; }
+          </style>
+          <div id="svEvScrollWrap" style="max-height:70vh;overflow-y:auto;">
+            ${events.map((ev) => {
+              const isHtml = (ev.body_content_type || '').toLowerCase() === 'html';
+              const bodyContent = ev.body_html || ev.body_preview || '';
+              const renderedBody = isHtml
+                ? bodyContent
+                : `<pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;margin:0;">${bodyContent.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</pre>`;
+              const weekLabel = ev.week_anchor ? `Week of ${fmtDt(ev.week_anchor)}` : (ev.start ? `Week of ${fmtDt(ev.start)}` : 'Week');
+              const metaLine = [
+                ev.mailbox ? ev.mailbox : null,
+                ev.start ? `${fmtDt(ev.start)} → ${fmtDt(ev.end)}` : null,
+                ev.organizer_name ? `Organizer: ${ev.organizer_name}` : null,
+              ].filter(Boolean).join(' · ');
+              const isCurrent = _isoToMondayISO(ev.week_anchor) === currentWeekMon;
+              const currentBadge = isCurrent
+                ? '<span style="display:inline-block;background:var(--accent-gold);color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:8px;">CURRENT WEEK</span>'
+                : '';
+              const idAttr = isCurrent ? ' id="svEvCurrentWeek"' : '';
+              const klass = isCurrent ? 'sv-evcard is-current' : 'sv-evcard';
+              return `<div class="${klass}"${idAttr}>
+                <div class="sv-evcard-head">
+                  <span class="sv-evcard-week">${weekLabel}</span>
+                  ${currentBadge}
+                  <span class="sv-evcard-meta">${metaLine}</span>
+                </div>
+                <div class="sv-evcard-body">
+                  <div style="font-size:13px;color:var(--t1);font-weight:600;margin-bottom:8px;">${(ev.subject || '(no subject)')}</div>
+                  ${renderedBody}
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`;
+        setTimeout(() => {
+          const cur = document.getElementById('svEvCurrentWeek');
+          if (cur) cur.scrollIntoView({block: 'start', behavior: 'auto'});
+        }, 30);
+      })
+      .catch(e => {
+        bodyEl.innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">Network error: ${e}</div>`;
+        metaEl.textContent = '';
+      });
+  };
+
+  // ── Property visit cadence synopsis modal (property-name click) ──
+  // Renders a written, per-role compliance summary: cadence expectation,
+  // bucketed expected vs actual+scheduled with dates, status dots per bucket.
+  window.openPropertyChart = function(propertyCode, propertyName) {
+    const modal = document.getElementById('propChartModal');
+    const card  = document.getElementById('pchCard');
+    if (card) { card.style.position=''; card.style.left=''; card.style.top=''; card.style.margin=''; }
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
+    document.getElementById('pchTitle').textContent = propertyName || `Property ${propertyCode}`;
+    document.getElementById('pchMeta').textContent = 'Loading cadence synopsis…';
+    document.getElementById('pchBody').innerHTML = '<div class="sv-no-data" style="padding:30px;text-align:center;color:var(--t3);">Loading…</div>';
+    modal.style.display = 'flex';
+
+    fetch(`/api/site-visit/property-synopsis/?property_code=${propertyCode}`, {credentials:'same-origin'})
+      .then(r => r.json().then(d => ({ok: r.ok, status: r.status, d})))
+      .then(({ok, status, d}) => {
+        const body = document.getElementById('pchBody');
+        const meta = document.getElementById('pchMeta');
+        if (!ok) {
+          body.innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">${status}: ${d.error || 'Unknown error'}</div>`;
+          meta.textContent = '';
+          return;
+        }
+
+        // Format an ISO date or date-time → 'MM/DD/YYYY' or 'MM/DD/YYYY HH:MM'
+        // (timezone-safe; parses the string parts directly so we don't get
+        // shifted by the browser locale). Theresa's standard date format on
+        // every UI surface — keep this consistent everywhere visits are shown.
+        function fmt(iso) {
+          if (!iso) return '';
+          // Split into 'YYYY-MM-DD' and optional 'HH:MM[:SS]'
+          const hasTime = iso.indexOf('T') > 0;
+          const datePart = hasTime ? iso.split('T')[0] : iso;
+          const p = datePart.split('-');
+          if (p.length !== 3) return iso;
+          const mm = String(parseInt(p[1],10)).padStart(2, '0');
+          const dd = String(parseInt(p[2],10)).padStart(2, '0');
+          const yyyy = p[0];
+          let out = `${mm}/${dd}/${yyyy}`;
+          if (hasTime) {
+            const t = iso.split('T')[1].slice(0, 5); // 'HH:MM'
+            if (/^\d{2}:\d{2}$/.test(t)) out += ` ${t}`;
+          }
+          return out;
+        }
+        const STATUS_BG    = { green:'#E8F5EE', yellow:'#FCF1DA', red:'#FEE2E2', grey:'#F1EDE5' };
+        const STATUS_DOT   = { green:'#4F9D69', yellow:'#D4A24C', red:'#C16464', grey:'#D9D5CC' };
+        const STATUS_LABEL = { green:'on track', yellow:'partial', red:'behind', grey:'no rule' };
+
+        // Header chips: red badge + status word
+        const redBadge = d.red_now
+          ? '<span style="margin-left:8px;background:#FEE2E2;color:#B91C1C;border-radius:10px;padding:2px 9px;font-size:10px;font-weight:700;letter-spacing:.04em;">RED PROPERTY</span>'
+          : '';
+        meta.innerHTML = `Cadence set: <strong>${d.status_word}</strong>${redBadge}
+          <div style="margin-top:4px;color:var(--t3);font-size:11px;">Evaluation starts ${fmt(d.floor)}. Current date ${fmt(d.today)}. Buckets cover the next 12 months.</div>`;
+
+        // Build one section per role
+        const ROLE_LABELS = { RM:'Regional Manager', RVP:'Regional VP', SVP:'Senior VP' };
+        const roles = d.roles || {};
+        const sections = ['RM','RVP','SVP'].map(roleKey => {
+          const r = roles[roleKey] || {};
+          const cad = r.cadence || null;
+          const buckets = r.buckets || [];
+          const totals  = r.totals  || {expected:0, actual:0, scheduled:0};
+          if (!r.name) {
+            return `<div style="padding:14px;margin-bottom:14px;border:1px dashed var(--bdr);border-radius:10px;background:#FAFAF8;color:var(--t3);font-size:13px;">
+              <strong>${ROLE_LABELS[roleKey]}:</strong> No one assigned for this role.
+            </div>`;
+          }
+          if (!cad) {
+            return `<div style="padding:14px;margin-bottom:14px;border:1px dashed var(--bdr);border-radius:10px;background:#FAFAF8;color:var(--t3);font-size:13px;">
+              <strong>${ROLE_LABELS[roleKey]}:</strong> ${r.name} — ${r.note || 'No cadence rule on file.'}
+            </div>`;
+          }
+
+          // Headline sentence — "Aiya is a RED property and requires…"
+          // Synthesized client-side per role.
+          const verbByGrain = { month: 'each month', quarter: 'each quarter', year: 'each year' };
+          const grain = (totals.grain) || 'month';
+          const headline = `<strong>${r.name}</strong> as ${ROLE_LABELS[roleKey]} is expected to visit <strong>${cad.expectation}</strong> (${totals.expected} visits across the window, ${totals.actual} completed + ${totals.scheduled} scheduled).`;
+
+          // Build bucket rows
+          const bucketHtml = buckets.map(b => {
+            const dot = STATUS_DOT[b.status]  || STATUS_DOT.grey;
+            const bg  = STATUS_BG[b.status]   || STATUS_BG.grey;
+            const sLab = STATUS_LABEL[b.status] || '';
+            const aDates = (b.actual_dates || []).map(fmt).join(', ') || '—';
+            const sDates = (b.scheduled_dates || []).map(fmt).join(', ') || '—';
+            const total = (b.actual_count||0) + (b.scheduled_count||0);
+            const cur = b.is_current ? ' <span style="background:var(--accent-gold);color:#fff;font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;vertical-align:middle;">CURRENT</span>' : '';
+            // Sentence per bucket — mirrors Theresa's example phrasing.
+            //   "{label}: {actual_count} of expected {expected} completed{ dates}; {scheduled_count} scheduled{ dates}."
+            let sentence;
+            if (b.is_past) {
+              sentence = `<strong>${b.label}:</strong> ${b.actual_count} of ${b.expected} expected visit${b.expected===1?'':'s'} completed`;
+              if (b.actual_count) sentence += ` on ${aDates}`;
+              sentence += '.';
+            } else if (b.is_current) {
+              sentence = `<strong>${b.label}:</strong> ${b.actual_count} of ${b.expected} expected visit${b.expected===1?'':'s'} completed so far`;
+              if (b.actual_count) sentence += ` (${aDates})`;
+              if (b.scheduled_count) sentence += `; ${b.scheduled_count} more scheduled for ${sDates}`;
+              sentence += '.';
+            } else {
+              sentence = `<strong>${b.label}:</strong> ${b.expected} expected`;
+              if (b.scheduled_count) sentence += `, ${b.scheduled_count} scheduled for ${sDates}`;
+              else sentence += `, nothing scheduled yet`;
+              sentence += '.';
+            }
+            return `<li style="padding:8px 10px;background:${bg};border-radius:6px;margin-bottom:5px;display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--t1);">
+              <span title="${sLab}" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${dot};flex-shrink:0;margin-top:4px;border:1px solid rgba(0,0,0,.06);"></span>
+              <span style="flex:1;">${sentence}${cur}</span>
+            </li>`;
+          }).join('');
+
+          return `<div style="margin-bottom:18px;border:1px solid var(--bdr);border-radius:12px;overflow:hidden;background:#fff;">
+            <div style="padding:12px 16px;background:#F7F4EE;border-bottom:1px solid var(--bdr);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
+              <span style="background:#1C2C4A;color:#fff;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:700;letter-spacing:.04em;">${roleKey}</span>
+              <span style="font-weight:700;color:var(--t1);font-size:14px;">${ROLE_LABELS[roleKey]}</span>
+              <span style="color:var(--t2);font-size:13px;">${r.name}</span>
+              <span style="background:rgba(198,146,20,.12);color:#8a6610;border-radius:10px;padding:2px 9px;font-size:11px;font-weight:700;margin-left:auto;">${cad.expectation}</span>
+            </div>
+            <div style="padding:12px 16px;">
+              <div style="margin-bottom:10px;font-size:13px;color:var(--t1);">${headline}</div>
+              <ul style="list-style:none;padding:0;margin:0;">${bucketHtml}</ul>
+            </div>
+          </div>`;
+        }).join('');
+
+        // ── KPI strip + analysis paragraph at top of modal ──
+        // Pulls operational KPIs (occupancy, exposure, delinquency, turn time)
+        // and ties them to visit-cadence status so the reader can immediately
+        // see "is the property healthy and is leadership showing up?"
+        const k = d.kpis || {};
+        const a = d.analysis || {};
+        function _kpiChip(label, value, sub, tone) {
+          if (value === null || value === undefined || value === '') return '';
+          const toneColors = {
+            good: { bg:'#E8F5EE', border:'#C9E5D3', accent:'#2F6B45' },
+            bad:  { bg:'#FEE2E2', border:'#F4C0C0', accent:'#B91C1C' },
+            warn: { bg:'#FCF1DA', border:'#EFDFB3', accent:'#8A6610' },
+            mute: { bg:'#F7F4EE', border:'#E6E1D5', accent:'#5D584D' },
+          }[tone || 'mute'];
+          return `<div style="display:flex;flex-direction:column;gap:2px;padding:8px 12px;background:${toneColors.bg};border:1px solid ${toneColors.border};border-radius:8px;min-width:110px;">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--t3);font-weight:600;">${label}</div>
+            <div style="font-size:16px;font-weight:700;color:${toneColors.accent};line-height:1;">${value}</div>
+            ${sub ? `<div style="font-size:10px;color:var(--t3);">${sub}</div>` : ''}
+          </div>`;
+        }
+        function _tone(value, avg, lowerIsBetter, hardThreshold) {
+          if (value === null || value === undefined) return 'mute';
+          if (avg !== null && avg !== undefined) {
+            const diff = lowerIsBetter ? value - avg : avg - value;
+            if (diff >= 2) return 'bad';
+            if (diff <= -2) return 'good';
+          }
+          if (hardThreshold !== undefined) {
+            if (lowerIsBetter && value >= hardThreshold) return 'bad';
+            if (!lowerIsBetter && value <= hardThreshold) return 'bad';
+          }
+          return 'mute';
+        }
+        const kpiChips = [
+          _kpiChip('Occupancy', k.occupancy_pct != null ? k.occupancy_pct + '%' : null,
+            (k.total_units && k.occupied_units != null) ? `${k.occupied_units}/${k.total_units} units` : (k.portfolio_avg_occupancy_pct != null ? `portfolio ${k.portfolio_avg_occupancy_pct}%` : ''),
+            _tone(k.occupancy_pct, k.portfolio_avg_occupancy_pct, false, 90)),
+          _kpiChip('Exposure', k.exposure_pct != null ? k.exposure_pct + '%' : null,
+            k.portfolio_avg_exposure_pct != null ? `portfolio ${k.portfolio_avg_exposure_pct}%` : '',
+            _tone(k.exposure_pct, k.portfolio_avg_exposure_pct, true, 10)),
+          _kpiChip('Delinquency', k.delinquency_pct != null ? k.delinquency_pct + '%' : null,
+            k.portfolio_avg_delinquency_pct != null ? `portfolio ${k.portfolio_avg_delinquency_pct}%` : '',
+            _tone(k.delinquency_pct, k.portfolio_avg_delinquency_pct, true, 5)),
+          _kpiChip('Avg Turn', k.avg_turn_time_days != null ? k.avg_turn_time_days + 'd' : null,
+            k.portfolio_avg_turn_time_days != null ? `portfolio ${k.portfolio_avg_turn_time_days}d` : '',
+            _tone(k.avg_turn_time_days, k.portfolio_avg_turn_time_days, true)),
+          _kpiChip('Service Reqs', k.service_requests != null ? k.service_requests.toLocaleString() : null,
+            k.kpi_month ? `month of ${fmt(k.kpi_month)}` : '', 'mute'),
+          _kpiChip('Monthly Rev', k.monthly_revenue != null ? '$' + (k.monthly_revenue/1000).toFixed(0) + 'K' : null,
+            k.kpi_month ? `month of ${fmt(k.kpi_month)}` : '', 'mute'),
+        ].filter(Boolean).join('');
+
+        const kpiBlock = kpiChips ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">${kpiChips}</div>` : '';
+
+        body.innerHTML = kpiBlock + sections;
+      })
+      .catch(e => {
+        document.getElementById('pchBody').innerHTML = `<div style="padding:14px;background:#FEE2E2;border-radius:8px;color:#B91C1C;font-size:13px;">Network error: ${e}</div>`;
+        document.getElementById('pchMeta').textContent = '';
+      });
+  };
+
+  // Drag handler for the property chart modal — same pattern as uevHeader.
+  (function() {
+    const header = document.getElementById('pchHeader');
+    const card = document.getElementById('pchCard');
+    if (!header || !card) return;
+    const modal = document.getElementById('propChartModal');
+    let dragging = false, startX = 0, startY = 0, originLeft = 0, originTop = 0;
+    header.addEventListener('mousedown', function(ev) {
+      if (ev.target.tagName === 'BUTTON') return;
+      const rect = card.getBoundingClientRect();
+      modal.style.alignItems = 'flex-start';
+      modal.style.justifyContent = 'flex-start';
+      card.style.position = 'absolute';
+      card.style.margin = '0';
+      card.style.left = rect.left + 'px';
+      card.style.top  = rect.top  + 'px';
+      originLeft = rect.left; originTop = rect.top;
+      startX = ev.clientX; startY = ev.clientY;
+      dragging = true;
+      document.body.style.userSelect = 'none';
+      ev.preventDefault();
+    });
+    document.addEventListener('mousemove', function(ev) {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const newLeft = Math.max(8, Math.min(window.innerWidth  - 60, originLeft + dx));
+      const newTop  = Math.max(8, Math.min(window.innerHeight - 60, originTop  + dy));
+      card.style.left = newLeft + 'px';
+      card.style.top  = newTop  + 'px';
+    });
+    document.addEventListener('mouseup', function() {
+      if (dragging) { dragging = false; document.body.style.userSelect = ''; }
+    });
+  })();
+
+  // ── Sync Status ──
+  function loadSyncStatus() {
+    fetch('/api/site-visit/sync-status/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const tbody = document.getElementById('syncTableBody');
+        const rows = data.sync_states || [];
+        if (!rows.length) { tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">No sync activity yet — first run pending</td></tr>'; return; }
+        // MM/DD/YYYY HH:MM for sync timestamps so they match the rest of the page.
+        function _fmtSyncTs(iso) {
+          if (!iso) return 'never';
+          const p = iso.slice(0, 10).split('-');
+          const t = iso.slice(11, 16);
+          if (p.length !== 3) return iso;
+          return `${p[1]}/${p[2]}/${p[0]} ${t}`;
+        }
+        tbody.innerHTML = rows.map(r => {
+          const errCell = r.last_error
+            ? `<td style="color:#C16464;font-size:11px;">${r.last_error.slice(0, 200)}</td>`
+            : '<td style="color:var(--t3);">—</td>';
+          return `<tr>
+            <td>${r.regional_manager_email}</td>
+            <td>${_fmtSyncTs(r.last_sync_at)}</td>
+            <td style="text-align:right;">${r.events_ingested}</td>
+            ${errCell}
+          </tr>`;
+        }).join('');
+      })
+      .catch(e => { document.getElementById('syncTableBody').innerHTML = `<tr><td colspan="4" class="sv-no-data">Failed: ${e}</td></tr>`; });
+  }
+
+  // Background-load the unmatched count so the badge appears even on the dashboard tab
+  fetch('/api/site-visit/unmatched/', {credentials: 'same-origin'})
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      if (!d) return;
+      const badge = document.getElementById('unmatchedBadge');
+      const n = (d.unmatched || []).length;
+      if (badge && n) { badge.textContent = n; badge.style.display = 'inline-block'; }
+    })
+    .catch(() => {});
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Compliance Matrix + Drill Modal
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+  // ── Compliance Matrix ──────────────────────────────────────────────────
+
+  // Tracks how many silent retries we've done on the current load attempt.
+  // "TypeError: Failed to fetch" from the browser is usually a transient
+  // network/runserver hiccup — retry once before showing the user an error.
+  let _matrixRetries = 0;
+
+  function loadComplianceMatrix() {
+    const params = new URLSearchParams();
+    const rm = document.getElementById('filterRM').value;
+    if (rm) params.set('rm', rm);
+    if (selectedPropCodes.size) {
+      // Backend accepts repeated 'property' params (?property=1&property=2&...)
+      // OR a single comma-joined value. Use the latter — fewer URL chars.
+      params.set('property', [...selectedPropCodes].join(','));
+    }
+    const url = '/api/site-visit/compliance-matrix/?' + params.toString();
+    const tbody = document.getElementById('matrixTableBody');
+    tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">Loading…</td></tr>';
+
+    fetch(url, {credentials: 'same-origin', cache: 'no-store'})
+      .then(async (r) => {
+        if (r.ok) return r.json();
+        // Surface the actual server-side error body rather than just the code,
+        // so we can see what went wrong (was 'HTTP 500' before — useless).
+        let body = '';
+        try { body = await r.text(); } catch (_) {}
+        // If it's a JSON error payload, extract `error`.
+        try {
+          const j = JSON.parse(body);
+          if (j && j.error) body = j.error;
+        } catch (_) {}
+        const snippet = (body || '').slice(0, 200).replace(/\s+/g, ' ').trim();
+        return Promise.reject(`HTTP ${r.status}${snippet ? ' — ' + snippet : ''}`);
+      })
+      .then(data => {
+        _matrixRetries = 0;
+        matrixRows = data.rows || [];
+        renderMatrix();
+        renderPeopleMatrix();
+      })
+      .catch(e => {
+        const msg = (e && e.message) || String(e);
+        const isNetwork = msg.indexOf('Failed to fetch') >= 0 || msg.indexOf('NetworkError') >= 0;
+        if (isNetwork && _matrixRetries < 2) {
+          _matrixRetries++;
+          // Brief backoff, then retry. This recovers from runserver-autoreload
+          // hiccups + dropped keepalive connections.
+          tbody.innerHTML = `<tr><td colspan="4" class="sv-no-data">Connection dropped — retrying… (${_matrixRetries}/2)</td></tr>`;
+          setTimeout(loadComplianceMatrix, 800 * _matrixRetries);
+          return;
+        }
+        _matrixRetries = 0;
+        tbody.innerHTML = `<tr><td colspan="4" class="sv-no-data" style="color:#C16464;">
+          Failed to load matrix: ${msg}
+          <div style="margin-top:8px;"><button onclick="loadComplianceMatrix()" style="padding:5px 12px;background:var(--accent-gold);color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">Try again</button></div>
+        </td></tr>`;
+      });
+  }
+
+  // ── By-Person matrix (RM / RVP / SVP columns, each with their properties) ──
+  function renderPeopleMatrix() {
+    // Group matrixRows by (role, person name).
+    // Each person row carries: properties[], worstStatus (red>yellow>green).
+    const cols = { rm: {}, rvp: {}, svp: {} };
+    const STATUS_RANK = { red: 3, yellow: 2, green: 1, null: 0, undefined: 0 };
+    matrixRows.forEach(r => {
+      ['rm', 'rvp', 'svp'].forEach(rk => {
+        const cell = r[rk] || {};
+        const name = cell.name;
+        if (!name) return;
+        if (!cols[rk][name]) {
+          cols[rk][name] = { name: name, email: cell.email, properties: [], worst: null };
+        }
+        cols[rk][name].properties.push({
+          code: r.property_code,
+          property_name: r.property_name,
+          red_now: r.red_now,
+          status: cell.status,
+          last_visit: cell.last_visit,
+          next_visit: cell.next_visit,
+        });
+        const cur = cols[rk][name].worst;
+        if ((STATUS_RANK[cell.status] || 0) > (STATUS_RANK[cur] || 0)) {
+          cols[rk][name].worst = cell.status;
+        }
+      });
+    });
+
+    function fmtDate(iso) {
+      // MM/DD/YYYY (date-only) — by-person matrix Last/Next captions.
+      if (!iso) return '';
+      const p = iso.split('-');
+      if (p.length !== 3) return '';
+      const mm = String(parseInt(p[1],10)).padStart(2,'0');
+      const dd = String(parseInt(p[2],10)).padStart(2,'0');
+      return `${mm}/${dd}/${p[0]}`;
+    }
+
+    function renderCol(colKey, targetId, roleUpper) {
+      const people = Object.values(cols[colKey]);
+      // Sort: worst status first (red → yellow → green → none), then name.
+      people.sort((a, b) => {
+        const da = STATUS_RANK[a.worst] || 0;
+        const db = STATUS_RANK[b.worst] || 0;
+        if (da !== db) return db - da;
+        return a.name.localeCompare(b.name);
+      });
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      if (!people.length) {
+        target.innerHTML = '<div class="sv-no-data" style="padding:20px;text-align:center;color:var(--t3);font-size:12px;">No one assigned</div>';
+        return;
+      }
+      target.innerHTML = people.map(p => {
+        const sortedProps = [...p.properties].sort((x, y) => {
+          const dx = STATUS_RANK[x.status] || 0;
+          const dy = STATUS_RANK[y.status] || 0;
+          if (dx !== dy) return dy - dx;
+          return (x.property_name || '').localeCompare(y.property_name || '');
+        });
+        const personEmailEsc = (p.email || '').replace(/'/g, "\\'");
+        const personNameEsc = (p.name || '').replace(/'/g, "\\'");
+        const personHdrOnclick = personEmailEsc
+          ? `onclick="event.stopPropagation(); openPersonHistory('${personEmailEsc}', '${personNameEsc}', '${roleUpper}')"`
+          : '';
+        const liHtml = sortedProps.map(pr => {
+          const dot = pr.status || 'grey';
+          const lastFmt = fmtDate(pr.last_visit);
+          const nextFmt = fmtDate(pr.next_visit);
+          const dateBits = [];
+          if (lastFmt) {
+            dateBits.push(`<span><strong style="color:var(--t1);">Last:</strong> ${lastFmt}</span>`);
+          } else {
+            dateBits.push(`<span style="color:#C16464;font-weight:600;">Never visited</span>`);
+          }
+          if (nextFmt) {
+            dateBits.push(`<span style="color:var(--accent-gold);font-weight:600;"><strong>Next:</strong> ${nextFmt}</span>`);
+          }
+          const redTag = pr.red_now ? ' <span style="background:#FEE2E2;color:#B91C1C;border-radius:8px;padding:0 5px;font-size:9px;font-weight:700;">R</span>' : '';
+          const propEsc = (pr.property_name || '').replace(/'/g,"\\'");
+          // Row click → event history for THIS (person, property) pair.
+          // Property NAME click → open the property visit chart instead.
+          const rowClick = `onclick="openEventHistory(${pr.code}, '${personEmailEsc}', '${propEsc}', '${personNameEsc}', '${roleUpper}')"`;
+          const nameClick = `onclick="event.stopPropagation(); openPropertyChart(${pr.code}, '${propEsc}')"`;
+          return `<li ${rowClick} title="Row: 3-month event history for this person + property">
+            <span class="sv-dot ${dot}"></span>
+            <span class="sv-prop-name" ${nameClick} title="Open property visit chart">${pr.property_name}${redTag}</span>
+            <span class="sv-prop-dates">${dateBits.join(' &nbsp;·&nbsp; ')}</span>
+          </li>`;
+        }).join('');
+        const personDot = p.worst || 'grey';
+        return `<div class="sv-person-card">
+          <div class="sv-person-header" ${personHdrOnclick} title="${personEmailEsc ? 'Open full event history for ' + p.name : ''}">
+            <span class="sv-dot ${personDot}"></span>
+            <span class="sv-person-name-link">${p.name}</span>
+            <span class="sv-person-count">${p.properties.length} propert${p.properties.length === 1 ? 'y' : 'ies'}</span>
+          </div>
+          <ul class="sv-person-properties">${liHtml}</ul>
+        </div>`;
+      }).join('');
+    }
+
+    renderCol('rm',  'peopleColRM',  'RM');
+    renderCol('rvp', 'peopleColRVP', 'RVP');
+    renderCol('svp', 'peopleColSVP', 'SVP');
+  }
+
+  function dotSpan(status, label) {
+    const colors = { green: '#4F9D69', yellow: '#D4A24C', red: '#C16464' };
+    if (!status) return '<span style="color:var(--t3);">—</span>';
+    const c = colors[status] || '#D9D5CC';
+    return `<span style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" title="${label||status}">
+      <span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${c};border:1px solid rgba(0,0,0,0.06);"></span>
+      <span style="font-size:13px;">${label||''}</span>
+    </span>`;
+  }
+
+  function renderMatrix() {
+    const tbody = document.getElementById('matrixTableBody');
+
+    // Filter to Red List properties only, when the toolbar checkbox is checked.
+    const redOnlyEl = document.getElementById('matrixRedOnly');
+    const redOnly = !!(redOnlyEl && redOnlyEl.checked);
+    const visibleRows = redOnly ? matrixRows.filter(r => r.red_now) : matrixRows;
+
+    document.getElementById('matrixCount').textContent =
+      `${visibleRows.length} propert${visibleRows.length === 1 ? 'y' : 'ies'}` +
+      (redOnly ? ' (Red List only)' : '');
+
+    // Reflect active sort in the toolbar buttons
+    const nameBtn = document.getElementById('matrixSortNameBtn');
+    const statBtn = document.getElementById('matrixSortStatusBtn');
+    function _styleBtn(btn, active) {
+      if (!btn) return;
+      btn.style.background = active ? 'var(--accent-gold)' : '#fff';
+      btn.style.color = active ? '#fff' : 'var(--t1)';
+      btn.style.borderColor = active ? 'var(--accent-gold)' : 'var(--bdr2)';
+    }
+    _styleBtn(nameBtn, matrixSortKey === 'property');
+    _styleBtn(statBtn, matrixSortKey === 'overall');
+
+    if (!visibleRows.length) {
+      tbody.innerHTML = `<tr><td colspan="4" class="sv-no-data">${
+        redOnly ? 'No Red List properties match the current filters' : 'No properties match the current filters'
+      }</td></tr>`;
+      return;
+    }
+
+    const rowsCopy = [...visibleRows];
+    rowsCopy.sort((a, b) => {
+      let av, bv;
+      if (matrixSortKey === 'property') {
+        av = (a.property_name || '').toLowerCase();
+        bv = (b.property_name || '').toLowerCase();
+      } else if (matrixSortKey === 'overall') {
+        // Property-level any-visitor color: red is most urgent, surface first.
+        const orderRank = { red: 0, yellow: 1, green: 2, null: 3, undefined: 3 };
+        av = orderRank[a.overall_status];
+        bv = orderRank[b.overall_status];
+        // Tie-break on property name so it's deterministic
+        if (av === bv) {
+          const an = (a.property_name || '').toLowerCase();
+          const bn = (b.property_name || '').toLowerCase();
+          if (an !== bn) return matrixSortDir === 'asc' ? (an < bn ? -1 : 1) : (an < bn ? 1 : -1);
+        }
+      } else {
+        // Role columns (rm/rvp/svp) — sort by the person's NAME alphabetically.
+        // Unassigned cells sort to the end. Per Theresa 2026-05-19: name-based
+        // sort lets her group properties by person so she can scan whose
+        // portfolio looks behind, rather than just status color.
+        const k = matrixSortKey;
+        const an = ((a[k] || {}).name || '').toLowerCase();
+        const bn = ((b[k] || {}).name || '').toLowerCase();
+        // Empty names sort to the end regardless of direction
+        if (!an && bn) return 1;
+        if (an && !bn) return -1;
+        av = an;
+        bv = bn;
+      }
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return matrixSortDir === 'asc' ? cmp : -cmp;
+    });
+
+    // Format an ISO date 'YYYY-MM-DD' as 'MM/DD/YYYY'. Parsed manually to
+    // avoid timezone shifting (new Date('2026-04-22') is UTC-midnight → may
+    // render as 4/21 in PST).
+    function fmtLastVisit(iso) {
+      if (!iso) return '';
+      const parts = iso.split('-');
+      if (parts.length !== 3) return '';
+      const m = parseInt(parts[1], 10);
+      const d = parseInt(parts[2], 10);
+      if (!m || !d) return '';
+      return `${String(m).padStart(2,'0')}/${String(d).padStart(2,'0')}/${parts[0]}`;
+    }
+
+    tbody.innerHTML = rowsCopy.map(r => {
+      const redBadge = r.red_now
+        ? '<span title="Red Property" style="margin-left:6px;background:#FEE2E2;color:#B91C1C;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;vertical-align:middle;">RED</span>'
+        : '';
+      function cell(roleKey) {
+        const cellData = r[roleKey] || {};
+        const status = cellData.status;
+        const personName = cellData.name || '';
+        if (!personName) return '<td><span style="color:var(--t3);">—</span></td>';
+        const lastFmt = fmtLastVisit(cellData.last_visit);
+        const nextFmt = fmtLastVisit(cellData.next_visit);
+        const nameEsc = personName.replace(/"/g, '&quot;');
+        // Date captions sit on their own line under the name. Slightly larger
+        // + darker so they're scannable without zooming in (per Theresa
+        // 2026-05-19). Each label is bold to separate "Last" from "Next".
+        const dateLineStyle = 'display:block;margin-top:3px;font-size:12px;color:var(--t2);line-height:1.4;';
+        const captions = [];
+        if (lastFmt) {
+          captions.push(`<span style="${dateLineStyle}" title="Last completed visit by ${nameEsc} to this property"><strong style="color:var(--t1);">Last:</strong> ${lastFmt}</span>`);
+        } else {
+          captions.push(`<span style="display:block;margin-top:3px;font-size:12px;color:#C16464;font-weight:600;line-height:1.4;" title="No completed visit by ${nameEsc} on record">Never visited</span>`);
+        }
+        if (nextFmt) {
+          captions.push(`<span style="display:block;font-size:12px;color:var(--accent-gold);line-height:1.4;font-weight:600;" title="Next scheduled visit by ${nameEsc} to this property"><strong>Next:</strong> ${nextFmt}</span>`);
+        }
+        // Role cell click → 3-month history for THIS (person, property) pair.
+        const personEmailEsc = (cellData.email || '').replace(/'/g, "\\'");
+        const propEsc = (r.property_name || '').replace(/'/g, "\\'");
+        const nameClickEsc = (personName || '').replace(/'/g, "\\'");
+        const onclick = `onclick="openEventHistory(${r.property_code}, '${personEmailEsc}', '${propEsc}', '${nameClickEsc}', '${roleKey.toUpperCase()}')"`;
+        return `<td style="cursor:pointer;" ${onclick}>${dotSpan(status, personName)}${captions.join('')}</td>`;
+      }
+      const propEscMatrix = (r.property_name||'').replace(/'/g, "\\'");
+      // Property-level dot: any-visitor compliance across RM/RVP/SVP cadences
+      // since Q2 2026 floor. Worst-of-three. Lets Theresa scan the column for
+      // properties that are behind regardless of who is currently assigned.
+      const overallStatus = r.overall_status || 'grey';
+      const overallTitle = {
+        green:  'On track — visited at the expected cadence (any visitor) since Q2 2026',
+        yellow: 'Partially met — some but not all expected visits since Q2 2026',
+        red:    'Behind — short on visits since Q2 2026',
+        grey:   'No cadence rule on file',
+      }[overallStatus] || '';
+      return `<tr>
+        <td style="cursor:pointer;font-weight:600;color:var(--t1);" onclick="openPropertyChart(${r.property_code}, '${propEscMatrix}')" title="Open cadence synopsis for ${propEscMatrix}">
+          <span class="sv-dot ${overallStatus}" title="${overallTitle}" style="margin-right:8px;vertical-align:middle;"></span>${r.property_name}${redBadge}
+        </td>
+        ${cell('rm')}
+        ${cell('rvp')}
+        ${cell('svp')}
+      </tr>`;
+    }).join('');
+
+    // Update sort arrows
+    document.querySelectorAll('#svComplianceMatrix th.sv-sort').forEach(th => {
+      const arrow = th.querySelector('.sv-sort-arrow');
+      if (!arrow) return;
+      if (th.dataset.key === matrixSortKey) {
+        arrow.textContent = matrixSortDir === 'asc' ? ' ▲' : ' ▼';
+      } else {
+        arrow.textContent = '';
+      }
+    });
+  }
+
+  window.matrixSort = function(key) {
+    if (matrixSortKey === key) {
+      matrixSortDir = matrixSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      matrixSortKey = key;
+      matrixSortDir = 'asc';
+    }
+    renderMatrix();
+  };
+
+  // ── Compliance Drill Modal ─────────────────────────────────────────────
+
+  window.openComplianceDrill = function(propertyCode, role, label) {
+    const params = new URLSearchParams();
+    params.set('property_code', propertyCode);
+    params.set('role', role);
+    document.getElementById('cdrillTitle').textContent = `Loading ${label}…`;
+    document.getElementById('cdrillBody').innerHTML = '<div class="sv-no-data">Loading…</div>';
+    const modal = document.getElementById('complianceDrillModal');
+    modal.style.display = 'flex';
+    // Reset card position each time the modal opens (in case dragged from prior open)
+    const card = document.getElementById('cdrillCard');
+    if (card) { card.style.position = ''; card.style.left = ''; card.style.top = ''; card.style.transform = ''; }
+
+    fetch('/api/site-visit/drilldown/?' + params.toString(), {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => renderDrillModal(data))
+      .catch(e => {
+        document.getElementById('cdrillBody').innerHTML =
+          `<div class="sv-no-data">Failed to load: ${e}</div>`;
+      });
+  };
+
+  // Drag-to-move on the modal header
+  (function() {
+    const header = document.getElementById('cdrillHeader');
+    const card = document.getElementById('cdrillCard');
+    if (!header || !card) return;
+    const modal = document.getElementById('complianceDrillModal');
+    let dragging = false, startX = 0, startY = 0, originLeft = 0, originTop = 0;
+
+    header.addEventListener('mousedown', function(ev) {
+      // Don't start a drag from the close button
+      if (ev.target.tagName === 'BUTTON') return;
+      const rect = card.getBoundingClientRect();
+      // Switch to absolute positioning at the current visual location, then drag
+      modal.style.alignItems = 'flex-start';
+      modal.style.justifyContent = 'flex-start';
+      card.style.position = 'absolute';
+      card.style.margin = '0';
+      card.style.left = rect.left + 'px';
+      card.style.top = rect.top + 'px';
+      originLeft = rect.left;
+      originTop = rect.top;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      dragging = true;
+      document.body.style.userSelect = 'none';
+      ev.preventDefault();
+    });
+
+    document.addEventListener('mousemove', function(ev) {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      // Keep the card on screen
+      const newLeft = Math.max(8, Math.min(window.innerWidth  - 60, originLeft + dx));
+      const newTop  = Math.max(8, Math.min(window.innerHeight - 60, originTop  + dy));
+      card.style.left = newLeft + 'px';
+      card.style.top  = newTop + 'px';
+    });
+
+    document.addEventListener('mouseup', function() {
+      if (dragging) {
+        dragging = false;
+        document.body.style.userSelect = '';
+      }
+    });
+  })();
+
+  // ── Drag-to-move on the unmatched/event-history modal (same pattern) ──
+  (function() {
+    const header = document.getElementById('uevHeader');
+    const card = document.getElementById('uevCard');
+    if (!header || !card) return;
+    const modal = document.getElementById('unmatchedEventModal');
+    let dragging = false, startX = 0, startY = 0, originLeft = 0, originTop = 0;
+
+    header.addEventListener('mousedown', function(ev) {
+      if (ev.target.tagName === 'BUTTON') return;
+      const rect = card.getBoundingClientRect();
+      modal.style.alignItems = 'flex-start';
+      modal.style.justifyContent = 'flex-start';
+      card.style.position = 'absolute';
+      card.style.margin = '0';
+      card.style.left = rect.left + 'px';
+      card.style.top = rect.top + 'px';
+      originLeft = rect.left;
+      originTop = rect.top;
+      startX = ev.clientX;
+      startY = ev.clientY;
+      dragging = true;
+      document.body.style.userSelect = 'none';
+      ev.preventDefault();
+    });
+
+    document.addEventListener('mousemove', function(ev) {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const newLeft = Math.max(8, Math.min(window.innerWidth  - 60, originLeft + dx));
+      const newTop  = Math.max(8, Math.min(window.innerHeight - 60, originTop  + dy));
+      card.style.left = newLeft + 'px';
+      card.style.top  = newTop + 'px';
+    });
+
+    document.addEventListener('mouseup', function() {
+      if (dragging) {
+        dragging = false;
+        document.body.style.userSelect = '';
+      }
+    });
+  })();
+
+  function renderDrillModal(data) {
+    document.getElementById('cdrillTitle').textContent = data.property_name || '';
+    if (!data.sections || !data.sections.length) {
+      document.getElementById('cdrillBody').innerHTML =
+        '<div class="sv-no-data">No assigned roles for this property in the selected period.</div>';
+      return;
+    }
+
+    const colors = { green: '#4F9D69', yellow: '#D4A24C', red: '#C16464' };
+    const ROLE_LABELS = { RM: 'Regional Manager', RVP: 'Regional VP', SVP: 'Senior VP', President: 'President' };
+    const sectionsHtml = data.sections.map(s => {
+      const color = colors[s.status_color] || '#888';
+      const counts = s.counts || {};
+      const rule = s.rule || {};
+      const roleKey = (s.person && s.person.role) || '';
+      const roleFull = ROLE_LABELS[roleKey] || roleKey;
+      // Cadence line — prominent, separate from the summary paragraph
+      let cadenceLine = '';
+      if (rule.expectation) {
+        const bucketCaption = rule.bucket_label
+          ? ` &nbsp;·&nbsp; <span style="color:var(--t3);font-weight:400;">${rule.expected_count} visit${rule.expected_count===1?'':'s'} in ${rule.bucket_label}</span>`
+          : '';
+        cadenceLine = `<div style="margin:6px 0 10px;font-size:13px;color:var(--t2);">
+          <span style="font-weight:600;color:var(--t1);">Cadence:</span>
+          <span style="display:inline-block;background:rgba(198,146,20,.10);color:#8a6610;padding:2px 10px;border-radius:12px;font-weight:700;font-size:12px;margin-left:6px;">${rule.expectation}</span>${bucketCaption}
+        </div>`;
+      }
+      const summaryParagraph = rule.expectation
+        ? `Expects ${rule.expected_count} visit${rule.expected_count===1?'':'s'} in ${rule.bucket_label || s.month_label}. ${counts.actual} completed, ${counts.scheduled} scheduled.${counts.missing > 0 ? ' Missing: ' + counts.missing + ' visit' + (counts.missing===1?'':'s') + '.' : ''}`
+        : 'No cadence rule defined for this role.';
+      const bullets = (s.missing_slots || []).map(b => `<li>${b}</li>`).join('');
+      const visits = (s.visit_dates || []).map(d => {
+        const parts = d.split('-');
+        return `<tr><td>${parts[1]}/${parts[2]}/${parts[0]}</td></tr>`;
+      }).join('') || '<tr><td class="sv-no-data" style="text-align:left;padding:10px 16px;">No visits this period</td></tr>';
+
+      return `
+        <div style="margin-bottom:24px;padding-bottom:18px;border-bottom:1px solid var(--bdr);">
+          <div style="display:flex;align-items:baseline;gap:12px;margin-bottom:2px;">
+            <strong style="font-size:16px;color:var(--t1);">${(s.person && s.person.name) || ''}</strong>
+            <span style="font-size:12px;color:var(--t3);">${roleFull}</span>
+            <span style="font-weight:700;font-size:12px;color:${color};margin-left:auto;">${s.status_word || ''}</span>
+            <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${color};"></span>
+          </div>
+          ${cadenceLine}
+          <div style="font-size:14px;color:var(--t1);margin-bottom:10px;line-height:1.4;">${summaryParagraph}</div>
+          ${bullets ? `<ul style="margin:0 0 12px 20px;padding:0;font-size:12px;color:var(--t2);">${bullets}</ul>` : ''}
+          <table class="sv-tbl" style="margin-top:8px;">
+            <thead><tr><th>Visit Date</th></tr></thead>
+            <tbody>${visits}</tbody>
+          </table>
+        </div>
+      `;
+    }).join('');
+
+    document.getElementById('cdrillBody').innerHTML = sectionsHtml;
+  }
+
+  // ── Outlook sync: last-sync caption + auto-trigger if stale + manual button ──
+  const IS_ADMIN = {{ is_site_visit_admin|yesno:"true,false" }};
+  const SYNC_STALE_MINUTES = 60;
+  let lastSyncPoll = null;
+
+  function fmtRelativeTimeSince(iso) {
+    if (!iso) return 'never';
+    const then = new Date(iso);
+    const mins = Math.floor((Date.now() - then.getTime()) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins === 1) return '1 min ago';
+    if (mins < 60) return mins + ' min ago';
+    const hrs = Math.floor(mins / 60);
+    if (hrs === 1) return '1 hour ago';
+    if (hrs < 24) return hrs + ' hours ago';
+    const days = Math.floor(hrs / 24);
+    if (days === 1) return '1 day ago';
+    return days + ' days ago';
+  }
+
+  function refreshLastSyncCaption() {
+    fetch('/api/site-visit/last-sync/', {credentials: 'same-origin'})
+      .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+      .then(data => {
+        const lbl = document.getElementById('svLastSyncLabel');
+        if (!lbl) return;
+        if (data.in_progress) {
+          lbl.innerHTML = '<span style="color:var(--accent-gold);">⟳ Syncing from Outlook…</span>';
+          // poll faster while running
+          if (!lastSyncPoll || lastSyncPoll === 'slow') {
+            clearInterval(window._svSyncInterval);
+            window._svSyncInterval = setInterval(refreshLastSyncCaption, 5000);
+            lastSyncPoll = 'fast';
+          }
+          return;
+        }
+        // Not running — slow poll
+        if (lastSyncPoll === 'fast') {
+          clearInterval(window._svSyncInterval);
+          window._svSyncInterval = setInterval(refreshLastSyncCaption, 60000);
+          lastSyncPoll = 'slow';
+          // a sync just completed — refresh the matrix, but debounce so we
+          // don't reload repeatedly if multiple sync cycles happen close
+          // together (auto-sync + manual click + scheduled run can stack up
+          // and cause the matrix to flicker between Loading/data states).
+          if (!window._svPostSyncReloadPending) {
+            window._svPostSyncReloadPending = true;
+            setTimeout(() => {
+              window._svPostSyncReloadPending = false;
+              loadComplianceMatrix();
+            }, 4000);
+          }
+        }
+        const rel = fmtRelativeTimeSince(data.last_sync_at);
+        const stale = data.last_sync_at && ((Date.now() - new Date(data.last_sync_at).getTime()) / 60000) > SYNC_STALE_MINUTES;
+        const color = !data.last_sync_at || stale ? '#C16464' : 'var(--t3)';
+        lbl.innerHTML = `<span style="color:${color};">Last synced ${rel}</span>`;
+        // Auto-trigger if stale + admin + we haven't tried this page-view yet
+        if (IS_ADMIN && stale && !window._svAutoSyncFired) {
+          window._svAutoSyncFired = true;
+          triggerSiteVisitSync(true);
+        }
+      })
+      .catch(e => {
+        const lbl = document.getElementById('svLastSyncLabel');
+        if (lbl) lbl.textContent = 'Sync status unavailable';
+      });
+  }
+
+  window.triggerSiteVisitSync = function(silent) {
+    const btn = document.getElementById('svSyncNowBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Starting…'; }
+    fetch('/api/site-visit/run-sync/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'X-CSRFToken': csrf()},
+    }).then(r => r.json()).then(d => {
+      if (!d.started && !silent) {
+        alert(d.reason || 'Sync did not start');
+      }
+      if (btn) { btn.disabled = false; btn.textContent = 'Sync Now'; }
+      refreshLastSyncCaption();
+    }).catch(e => {
+      if (!silent) alert('Sync failed to start: ' + e);
+      if (btn) { btn.disabled = false; btn.textContent = 'Sync Now'; }
+    });
+  };
+
+  // ── Site Visit Olly (scoped AI) ──
+  let svOllyHistory = [];
+
+  window.svOllyToggle = function() {
+    const panel = document.getElementById('svOllyPanel');
+    const open = panel.style.display === 'flex';
+    panel.style.display = open ? 'none' : 'flex';
+    if (!open) {
+      setTimeout(() => document.getElementById('svOllyInput').focus(), 50);
+    }
+  };
+
+  // Strip + render ```chart {...}``` blocks. Returns {textParts: [...], charts: [...]}.
+  function _svOllyExtractCharts(text) {
+    const charts = [];
+    const re = /```chart\s*\n?([\s\S]*?)```/g;
+    let m, cleaned = '';
+    let lastIndex = 0;
+    while ((m = re.exec(text)) !== null) {
+      cleaned += text.slice(lastIndex, m.index);
+      try {
+        const spec = JSON.parse(m[1]);
+        charts.push({placeholder: `CHART${charts.length}`, spec: spec});
+        cleaned += charts[charts.length - 1].placeholder;
+      } catch (e) {
+        // Bad JSON — keep the original text so the user sees the error context
+        cleaned += '\n[chart spec failed to parse: ' + e.message + ']\n';
+      }
+      lastIndex = re.lastIndex;
+    }
+    cleaned += text.slice(lastIndex);
+    return {cleaned: cleaned, charts: charts};
+  }
+
+  function _svOllyRenderChart(container, spec) {
+    if (typeof Chart === 'undefined') {
+      container.innerHTML = '<div style="font-size:11px;color:#C16464;">Chart.js not loaded — refresh the page.</div>';
+      return;
+    }
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'background:#FAFAF8;border:1px solid var(--bdr);border-radius:8px;padding:12px;margin:8px 0;';
+    if (spec.title) {
+      const t = document.createElement('div');
+      t.style.cssText = 'font-size:12px;font-weight:700;color:var(--t1);margin-bottom:8px;text-align:center;';
+      t.textContent = spec.title;
+      wrap.appendChild(t);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.style.maxHeight = '260px';
+    wrap.appendChild(canvas);
+    container.appendChild(wrap);
+    try {
+      const cfg = {
+        type: spec.type || 'bar',
+        data: spec.data || {},
+        options: Object.assign({
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { font: { size: 11 } } } },
+        }, spec.options || {}),
+      };
+      new Chart(canvas.getContext('2d'), cfg);
+    } catch (e) {
+      wrap.innerHTML += `<div style="font-size:11px;color:#C16464;">Chart render error: ${e.message}</div>`;
+    }
+  }
+
+  function svOllyAppend(role, text) {
+    const msgs = document.getElementById('svOllyMessages');
+    const div = document.createElement('div');
+    div.className = 'sv-olly-msg sv-olly-msg-' + (role === 'user' ? 'user' : 'bot');
+    if (role === 'user') {
+      div.style.cssText = 'background:var(--accent-gold);color:#fff;border-radius:10px;padding:9px 12px;margin-bottom:10px;margin-left:32px;font-size:13px;';
+    } else {
+      div.style.cssText = 'background:#fff;border:1px solid var(--bdr);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13px;line-height:1.55;';
+    }
+    // Pull chart blocks out first (only for assistant messages — user input
+    // shouldn't be parsed for chart specs).
+    const extract = role === 'assistant'
+      ? _svOllyExtractCharts(text)
+      : {cleaned: text, charts: []};
+
+    // Light markdown on the remaining text
+    const safe = extract.cleaned
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,.06);padding:1px 5px;border-radius:3px;font-size:12px;">$1</code>')
+      .replace(/^\s*[-*]\s+(.+)$/gm, '• $1')
+      .replace(/\n/g,'<br>');
+
+    // Walk the chart placeholders and split text around them so each chart
+    // sits at its actual position in the answer.
+    if (extract.charts.length) {
+      let remaining = safe;
+      extract.charts.forEach((c, idx) => {
+        // Placeholders survived the HTML-escape because they're -bracketed
+        const phEsc = `CHART${idx}`;
+        const split = remaining.split(phEsc);
+        if (split[0]) {
+          const t = document.createElement('div');
+          t.innerHTML = split[0];
+          div.appendChild(t);
+        }
+        _svOllyRenderChart(div, c.spec);
+        remaining = split.slice(1).join(phEsc);
+      });
+      if (remaining) {
+        const tail = document.createElement('div');
+        tail.innerHTML = remaining;
+        div.appendChild(tail);
+      }
+    } else {
+      div.innerHTML = safe;
+    }
+
+    msgs.appendChild(div);
+    msgs.scrollTop = msgs.scrollHeight;
+    return div;
+  }
+
+  window.svOllyAsk = function(ev) {
+    ev.preventDefault();
+    const input = document.getElementById('svOllyInput');
+    const btn = document.getElementById('svOllySendBtn');
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = '';
+    btn.disabled = true; btn.textContent = '…';
+    svOllyAppend('user', q);
+    // Placeholder built as a real DOM element so the markdown-escaper in
+    // svOllyAppend doesn't render the styling tags as literal text.
+    const msgs = document.getElementById('svOllyMessages');
+    const thinking = document.createElement('div');
+    thinking.style.cssText = 'background:#fff;border:1px solid var(--bdr);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13px;line-height:1.55;color:var(--t3);font-style:italic;';
+    thinking.textContent = 'Thinking';
+    msgs.appendChild(thinking);
+    msgs.scrollTop = msgs.scrollHeight;
+    fetch('/api/site-visit/ask-olly/', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+      body: JSON.stringify({question: q, history: svOllyHistory}),
+    }).then(r => r.json()).then(d => {
+      thinking.remove();
+      const reply = d.reply || '(no response)';
+      svOllyAppend('assistant', reply);
+      svOllyHistory.push({role: 'user', content: q});
+      svOllyHistory.push({role: 'assistant', content: reply});
+      // Keep history compact — last 16 messages
+      if (svOllyHistory.length > 16) svOllyHistory = svOllyHistory.slice(-16);
+    }).catch(e => {
+      thinking.remove();
+      svOllyAppend('assistant', 'Sorry — couldn\'t reach Site Visit Olly: ' + e);
+    }).finally(() => {
+      btn.disabled = false; btn.textContent = 'Ask';
+      input.focus();
+    });
+  };
+
+  // ── Voice input (browser Web Speech API) ─────────────────────────────
+  let svOllyRecognition = null;
+  let svOllyRecognizing = false;
+
+  function _svOllyEnsureRecognition() {
+    if (svOllyRecognition) return svOllyRecognition;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return null;
+    const r = new SR();
+    r.continuous = false;        // stop on natural pause
+    r.interimResults = true;     // show partial words as user speaks
+    r.lang = 'en-US';
+    r.onstart = () => {
+      svOllyRecognizing = true;
+      const btn = document.getElementById('svOllyMicBtn');
+      const ic  = document.getElementById('svOllyMicIcon');
+      if (btn) btn.classList.add('recording');
+      if (ic) ic.textContent = '⏺';
+    };
+    r.onresult = (ev) => {
+      let interim = '', final = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) final += t; else interim += t;
+      }
+      const input = document.getElementById('svOllyInput');
+      if (final) input.value = (input.value ? input.value + ' ' : '') + final.trim();
+      else if (interim) input.value = interim;
+    };
+    r.onerror = (ev) => {
+      console.warn('Site Visit Olly voice error:', ev.error);
+    };
+    r.onend = () => {
+      svOllyRecognizing = false;
+      const btn = document.getElementById('svOllyMicBtn');
+      const ic  = document.getElementById('svOllyMicIcon');
+      if (btn) btn.classList.remove('recording');
+      if (ic) ic.textContent = '🎤';
+      // Auto-send if there's a transcript and user said something
+      const input = document.getElementById('svOllyInput');
+      if (input && input.value.trim()) {
+        document.getElementById('svOllyForm').requestSubmit();
+      }
+    };
+    svOllyRecognition = r;
+    return r;
+  }
+
+  window.svOllyToggleMic = function() {
+    const r = _svOllyEnsureRecognition();
+    if (!r) {
+      alert('Voice input not supported in this browser. Try Chrome, Edge, or Safari.');
+      return;
+    }
+    if (svOllyRecognizing) {
+      try { r.stop(); } catch (e) {}
+      return;
+    }
+    document.getElementById('svOllyInput').value = '';
+    try { r.start(); }
+    catch (e) { console.warn('mic start failed:', e); }
+  };
+
+  // ── Init ──
+  loadExpectationsTable();
+  loadComplianceMatrix();
+  refreshLastSyncCaption();
+  window._svSyncInterval = setInterval(refreshLastSyncCaption, 60000);
+  lastSyncPoll = 'slow';
 
 })();
 </script>
