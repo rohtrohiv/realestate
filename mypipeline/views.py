@@ -1202,7 +1202,7 @@ def _fire_workflow_subprocess(script_name: str, *args: str) -> None:
     import subprocess
     from pathlib import Path as _P
     script = _P(r"Z:\app\workflow") / script_name
-    cmd = [sys.executable, str(script), *args]
+    cmd = [_sys.executable, str(script), *args]
     try:
         subprocess.Popen(
             cmd,
