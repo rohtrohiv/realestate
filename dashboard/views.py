@@ -56815,6 +56815,83 @@ def hr_jobs_email_outlook(request):
 ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
 PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
 
+# Token-signed unauth access for the email-linked manage page (no SSO bounce).
+# Possession of a valid token authorizes view+add+remove. Domain allowlist for
+# adds remains enforced. TTL = 7 days; fresh token every send.
+PORTFOLIO_DIGEST_TOKEN_SALT = 'portfolio-digest-subscriber-manage-v1'
+PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
+
+
+def make_portfolio_digest_token() -> str:
+	from django.core.signing import TimestampSigner
+	signer = TimestampSigner(salt=PORTFOLIO_DIGEST_TOKEN_SALT)
+	return signer.sign('manage')
+
+
+def _verify_portfolio_digest_token(token: str) -> bool:
+	from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+	if not token:
+		return False
+	signer = TimestampSigner(salt=PORTFOLIO_DIGEST_TOKEN_SALT)
+	try:
+		signer.unsign(token, max_age=PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC)
+		return True
+	except (BadSignature, SignatureExpired):
+		return False
+
+
+def _build_subscriber_context(active_subs):
+	"""Shared context builder for both the SSO and token-keyed manage pages."""
+	subscribed_emails = {s.email for s in active_subs}
+	directory = [u for u in _olympus_directory() if u['email'] not in subscribed_emails]
+	return {
+		'subscribers': active_subs,
+		'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS,
+		'outlook_directory': directory,
+		'outlook_directory_json': directory,
+	}
+
+
+def _add_subscriber_or_message(request, email_raw: str, actor: str):
+	"""Validate + add/reactivate. Sets a django.contrib.messages entry.
+
+	Returns the created/updated PortfolioDigestSubscriber or None on validation failure.
+	"""
+	from django.contrib import messages
+	from django.core.validators import validate_email
+	from django.core.exceptions import ValidationError
+	from dashboard.models import PortfolioDigestSubscriber
+
+	email = (email_raw or '').strip().lower()
+	try:
+		validate_email(email)
+	except ValidationError:
+		messages.error(request, f'Invalid email: {email!r}')
+		return None
+	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
+	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
+		messages.error(
+			request,
+			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} '
+			f'addresses can subscribe to the daily Portfolio Overview email. Rejected: {email}.',
+		)
+		return None
+	sub, created = PortfolioDigestSubscriber.objects.get_or_create(
+		email=email,
+		defaults={'added_by': actor, 'is_active': True},
+	)
+	if not created and not sub.is_active:
+		sub.is_active = True
+		sub.removed_ts = None
+		sub.added_by = actor
+		sub.save()
+		messages.success(request, f'Re-activated {email}.')
+	elif created:
+		messages.success(request, f'Added {email}.')
+	else:
+		messages.info(request, f'{email} is already a subscriber.')
+	return sub
+
 
 def _olympus_directory():
 	"""Fetch enabled @olympusproperty.com users from Graph for typeahead autocomplete.
@@ -56880,59 +56957,16 @@ def _olympus_directory():
 def portfolio_digest_subscribers(request):
 	from dashboard.models import PortfolioDigestSubscriber
 	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
-	subscribed_emails = {s.email for s in subs}
-	directory = [u for u in _olympus_directory() if u['email'] not in subscribed_emails]
-	ctx = _apply_sso_context({
-		'subscribers': subs,
-		'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS,
-		'outlook_directory': directory,
-		# Same data, serialized for the JS typeahead via {% json_script %}
-		'outlook_directory_json': directory,
-	}, request)
+	ctx = _apply_sso_context(_build_subscriber_context(subs), request)
 	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
 
 
 @login_required
 def portfolio_digest_add_subscriber(request):
-	from django.contrib import messages
-	from django.core.validators import validate_email
-	from django.core.exceptions import ValidationError
-	from dashboard.models import PortfolioDigestSubscriber
-
 	if request.method != 'POST':
 		return redirect('portfolio_digest_subscribers')
-
-	email = (request.POST.get('email') or '').strip().lower()
-	try:
-		validate_email(email)
-	except ValidationError:
-		messages.error(request, f'Invalid email: {email!r}')
-		return redirect('portfolio_digest_subscribers')
-
-	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
-	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
-		messages.error(
-			request,
-			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} addresses '
-			f'can subscribe to the daily Portfolio Overview email. Rejected: {email}.',
-		)
-		return redirect('portfolio_digest_subscribers')
-
 	actor = getattr(request.user, 'email', '') or getattr(request.user, 'username', 'unknown')
-	sub, created = PortfolioDigestSubscriber.objects.get_or_create(
-		email=email,
-		defaults={'added_by': actor, 'is_active': True},
-	)
-	if not created and not sub.is_active:
-		sub.is_active = True
-		sub.removed_ts = None
-		sub.added_by = actor
-		sub.save()
-		messages.success(request, f'Re-activated {email}.')
-	elif created:
-		messages.success(request, f'Added {email}.')
-	else:
-		messages.info(request, f'{email} is already a subscriber.')
+	_add_subscriber_or_message(request, request.POST.get('email'), actor)
 	return redirect('portfolio_digest_subscribers')
 
 
@@ -56952,4 +56986,50 @@ def portfolio_digest_remove_subscriber(request, pk):
 	sub.save()
 	messages.success(request, f'Removed {sub.email}.')
 	return redirect('portfolio_digest_subscribers')
+
+
+# ── Token-keyed unauth manage page (email-link entry point) ───────────────
+# Standalone page (no base.html, no SSO). Possession of a valid signed token
+# is the auth. Mirrors the privacy/sms-opt-in pattern.
+
+
+def portfolio_digest_manage_public(request, token):
+	"""Render the subscriber-manage page via signed token (no login required)."""
+	if not _verify_portfolio_digest_token(token):
+		return render(
+			request,
+			'dashboard/portfolio_digest_manage_invalid.html',
+			{}, status=403,
+		)
+	from dashboard.models import PortfolioDigestSubscriber
+	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	ctx = _build_subscriber_context(subs)
+	ctx['token'] = token
+	return render(request, 'dashboard/portfolio_digest_manage_public.html', ctx)
+
+
+def portfolio_digest_manage_public_add(request, token):
+	if not _verify_portfolio_digest_token(token):
+		return HttpResponse('Invalid or expired link.', status=403)
+	if request.method != 'POST':
+		return redirect('portfolio_digest_manage_public', token=token)
+	_add_subscriber_or_message(request, request.POST.get('email'), 'via email link')
+	return redirect('portfolio_digest_manage_public', token=token)
+
+
+def portfolio_digest_manage_public_remove(request, token, pk):
+	if not _verify_portfolio_digest_token(token):
+		return HttpResponse('Invalid or expired link.', status=403)
+	if request.method != 'POST':
+		return redirect('portfolio_digest_manage_public', token=token)
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import PortfolioDigestSubscriber
+	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('portfolio_digest_manage_public', token=token)
 

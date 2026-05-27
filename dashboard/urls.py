@@ -263,4 +263,7 @@ urlpatterns = [
     path('portfolio-digest/subscribers/', views.portfolio_digest_subscribers, name='portfolio_digest_subscribers'),
     path('portfolio-digest/subscribers/add/', views.portfolio_digest_add_subscriber, name='portfolio_digest_add_subscriber'),
     path('portfolio-digest/subscribers/remove/<int:pk>/', views.portfolio_digest_remove_subscriber, name='portfolio_digest_remove_subscriber'),
+    path('portfolio-digest/manage/<str:token>/', views.portfolio_digest_manage_public, name='portfolio_digest_manage_public'),
+    path('portfolio-digest/manage/<str:token>/add/', views.portfolio_digest_manage_public_add, name='portfolio_digest_manage_public_add'),
+    path('portfolio-digest/manage/<str:token>/remove/<int:pk>/', views.portfolio_digest_manage_public_remove, name='portfolio_digest_manage_public_remove'),
 ]

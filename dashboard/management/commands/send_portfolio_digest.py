@@ -281,6 +281,12 @@ class Command(BaseCommand):
         as_of_display = overview_ctx.get('snapshot_date_display') or overview_ctx.get('latest_kpi_date_display') or date.today().strftime('%B %Y')
 
         site_url = getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
+
+        # Fresh signed token for the "Manage subscribers" button — gives
+        # email recipients a 7-day unauth link to /portfolio-digest/manage/<token>/.
+        from dashboard.views import make_portfolio_digest_token
+        manage_token = make_portfolio_digest_token()
+
         base_ctx = {
             'as_of_display': as_of_display,
             'generated_at': datetime.now().strftime('%a %b %d, %Y · %-I:%M %p') if os.name != 'nt' else datetime.now().strftime('%a %b %d, %Y · %#I:%M %p'),
@@ -290,6 +296,7 @@ class Command(BaseCommand):
             'total_properties': overview_ctx.get('total_properties'),
             'site_url': site_url,
             'overview_url': f'{site_url}/overview/',
+            'manage_url': f'{site_url}/portfolio-digest/manage/{manage_token}/',
         }
         subject = f'Portfolio Overview — {as_of_display}'
 
