@@ -2,6 +2,9 @@
 {% load static %}
 {% block title %}Portfolio Overview Subscribers | Olympus{% endblock %}
 
+{# Suppress the floating Olly AI widget on this page per Theresa 2026-05-27 #}
+{% block ai_widget %}{% endblock %}
+
 {% block content %}
 <style>
 *,*::before,*::after{box-sizing:border-box}
@@ -54,12 +57,21 @@
     <h2>Add a subscriber</h2>
     <form class="pds-form" method="post" action="{% url 'portfolio_digest_add_subscriber' %}">
       {% csrf_token %}
-      <input type="email" name="email" placeholder="someone@{{ allowed_domains.0 }}" required autocomplete="off">
+      <input type="email" name="email" placeholder="someone@{{ allowed_domains.0 }}" required
+             list="outlook-directory" autocomplete="off">
+      {% if outlook_directory %}
+      <datalist id="outlook-directory">
+        {% for u in outlook_directory %}
+          <option value="{{ u.email }}"{% if u.display_name %} label="{{ u.display_name }}"{% endif %}>{{ u.display_name }}</option>
+        {% endfor %}
+      </datalist>
+      {% endif %}
       <button type="submit">Add</button>
     </form>
     <div class="pds-hint">
-      Must be a valid <strong>@{{ allowed_domains.0 }}</strong> email. Re-adding a previously
-      removed address reactivates the existing row (preserving its history).
+      Must be a valid <strong>@{{ allowed_domains.0 }}</strong> email. Type a name or email and pick from the
+      Outlook directory{% if outlook_directory %} ({{ outlook_directory|length }} {% if subscribers %}available{% else %}users{% endif %}){% endif %}.
+      Re-adding a previously removed address reactivates the existing row.
     </div>
   </div>
 

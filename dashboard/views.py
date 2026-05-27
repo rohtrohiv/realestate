@@ -56779,13 +56779,46 @@ def hr_jobs_email_outlook(request):
 # ─────────────────────────────────────────────────────────────────────────
 
 ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
+PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
+
+
+def _olympus_directory():
+	"""Fetch enabled @olympusproperty.com users from Graph for datalist autocomplete.
+
+	Cached 1 hour. Returns list of {'email', 'display_name'} sorted by email.
+	Failure is silent — empty list just means the datalist has no entries,
+	which degrades gracefully (the email input is still usable, just no autocomplete).
+	"""
+	from django.core.cache import cache
+	cached = cache.get(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY)
+	if cached is not None:
+		return cached
+	users = []
+	try:
+		from dashboard.graph_api import _graph
+		result = _graph('/users', {'$select': 'displayName,mail', '$top': 999})
+		for u in result.get('value', []):
+			mail = (u.get('mail') or '').strip().lower()
+			if mail.endswith('@olympusproperty.com'):
+				users.append({'email': mail, 'display_name': u.get('displayName') or ''})
+		users.sort(key=lambda u: u['email'])
+	except Exception:
+		users = []
+	cache.set(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY, users, 3600)
+	return users
 
 
 @login_required
 def portfolio_digest_subscribers(request):
 	from dashboard.models import PortfolioDigestSubscriber
 	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
-	ctx = _apply_sso_context({'subscribers': subs, 'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS}, request)
+	subscribed_emails = {s.email for s in subs}
+	directory = [u for u in _olympus_directory() if u['email'] not in subscribed_emails]
+	ctx = _apply_sso_context({
+		'subscribers': subs,
+		'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS,
+		'outlook_directory': directory,
+	}, request)
 	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
 
 
