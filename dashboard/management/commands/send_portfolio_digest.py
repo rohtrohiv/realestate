@@ -265,6 +265,15 @@ class Command(BaseCommand):
                 ],
             })
 
+        # Reconcile service_requests count with what /overview/ displays. The bulk
+        # health_kpi aggregate (overview_ctx['total_service']) sums across the
+        # KPI table without the active-universe filter, while the page shows
+        # sum(row.opened) from property_snapshots_api (which IS filtered). Use
+        # the snapshot sum so the email matches the page exactly.
+        _sr_rows = (snapshot.get('service_requests') or {}).get('rows') or []
+        if _sr_rows:
+            overview_ctx['total_service'] = sum(int(r.get('opened') or 0) for r in _sr_rows)
+
         # Headline KPI cards — same context variables the overview page template uses
         kpis = self._build_kpi_cards(overview_ctx)
 
