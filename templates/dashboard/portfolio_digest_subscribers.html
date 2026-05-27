@@ -1,0 +1,101 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Portfolio Overview Subscribers | Olympus{% endblock %}
+
+{% block content %}
+<style>
+*,*::before,*::after{box-sizing:border-box}
+.pds-page{padding:24px 32px 64px;max-width:880px;margin:0 auto;font-family:'DM Sans',system-ui,sans-serif;color:#1D1B18}
+.pds-hdr{background:linear-gradient(135deg,#1C2C4A 0%,#2A4470 50%,#1C2C4A 100%);padding:20px 28px;border-radius:8px;color:#FDFCFA;margin-bottom:24px}
+.pds-hdr-title{font-size:18px;font-weight:700;letter-spacing:0.5px}
+.pds-hdr-eyebrow{color:#59E6F6;font-size:11px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:4px}
+.pds-hdr-sub{font-size:13px;color:rgba(255,255,255,.7);margin-top:6px;line-height:1.5}
+.pds-card{background:#fff;border:1px solid #ECEAE5;border-radius:8px;padding:20px 24px;margin-bottom:20px;box-shadow:0 1px 4px rgba(0,0,0,.04)}
+.pds-card h2{font-size:14px;font-weight:700;color:#1C2C4A;letter-spacing:0.5px;text-transform:uppercase;margin:0 0 14px}
+.pds-form{display:flex;gap:10px;align-items:stretch}
+.pds-form input[type="email"]{flex:1;padding:9px 12px;font-size:14px;font-family:inherit;border:1px solid #D8D5CC;border-radius:6px;background:#FDFCFA;color:#1D1B18}
+.pds-form input[type="email"]:focus{outline:none;border-color:#1C2C4A;box-shadow:0 0 0 2px rgba(28,44,74,.12)}
+.pds-form button{padding:9px 22px;font-size:14px;font-weight:600;font-family:inherit;background:#1C2C4A;color:#fff;border:none;border-radius:6px;cursor:pointer;letter-spacing:0.3px}
+.pds-form button:hover{background:#2A4470}
+.pds-hint{font-size:12px;color:#6D6A63;margin-top:8px}
+.pds-table{width:100%;border-collapse:collapse;font-size:14px}
+.pds-table th{background:#F6F5F2;color:#1C2C4A;font-weight:700;font-size:11px;letter-spacing:0.8px;text-transform:uppercase;text-align:left;padding:10px 14px;border-bottom:1px solid #ECEAE5}
+.pds-table td{padding:11px 14px;border-bottom:1px solid #F2F0EA;color:#1D1B18}
+.pds-table tbody tr:hover td{background:#FAF9F5}
+.pds-remove-btn{padding:6px 12px;font-size:12px;font-weight:600;background:#fff;color:#A83232;border:1px solid #E1B0B0;border-radius:5px;cursor:pointer;font-family:inherit}
+.pds-remove-btn:hover{background:#FBEAEA;border-color:#A83232}
+.pds-empty{padding:24px;text-align:center;color:#6D6A63;font-style:italic}
+.pds-meta{font-size:12px;color:#6D6A63}
+.pds-msg{padding:10px 14px;border-radius:6px;margin-bottom:14px;font-size:13px}
+.pds-msg.success{background:#E8F5EA;color:#1E5631;border:1px solid #A8D4B0}
+.pds-msg.error{background:#FDECEC;color:#7E1F1F;border:1px solid #E5A7A7}
+.pds-msg.info{background:#E8F0FB;color:#1C2C4A;border:1px solid #A8C2EA}
+</style>
+
+<div class="pds-page">
+
+  <div class="pds-hdr">
+    <div class="pds-hdr-eyebrow">Portfolio Overview Email</div>
+    <div class="pds-hdr-title">Subscriber Management</div>
+    <div class="pds-hdr-sub">
+      Manage who receives the Daily Portfolio Overview email (sent every day at 9:30 CT).
+      Only <strong>@{{ allowed_domains.0 }}</strong> addresses can be added.
+      Removals are soft-deletes — the audit row stays in the database.
+    </div>
+  </div>
+
+  {% if messages %}
+    {% for message in messages %}
+      <div class="pds-msg {{ message.tags }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="pds-card">
+    <h2>Add a subscriber</h2>
+    <form class="pds-form" method="post" action="{% url 'portfolio_digest_add_subscriber' %}">
+      {% csrf_token %}
+      <input type="email" name="email" placeholder="someone@{{ allowed_domains.0 }}" required autocomplete="off">
+      <button type="submit">Add</button>
+    </form>
+    <div class="pds-hint">
+      Must be a valid <strong>@{{ allowed_domains.0 }}</strong> email. Re-adding a previously
+      removed address reactivates the existing row (preserving its history).
+    </div>
+  </div>
+
+  <div class="pds-card">
+    <h2>Active subscribers ({{ subscribers|length }})</h2>
+    {% if subscribers %}
+      <table class="pds-table">
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Added by</th>
+            <th>Added on</th>
+            <th style="text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sub in subscribers %}
+            <tr>
+              <td>{{ sub.email }}</td>
+              <td class="pds-meta">{{ sub.added_by|default:"—" }}</td>
+              <td class="pds-meta">{{ sub.added_ts|date:"M j, Y" }}</td>
+              <td style="text-align:right;">
+                <form method="post" action="{% url 'portfolio_digest_remove_subscriber' sub.pk %}"
+                      style="display:inline" onsubmit="return confirm('Remove {{ sub.email }} from the daily email list?');">
+                  {% csrf_token %}
+                  <button type="submit" class="pds-remove-btn">Remove</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div class="pds-empty">No active subscribers yet — add one above.</div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

@@ -56772,3 +56772,81 @@ def hr_jobs_email_outlook(request):
 	response['Content-Disposition'] = f'attachment; filename="Open_Roles_{safe_date}.eml"'
 	return response
 
+
+# ─────────────────────────────────────────────────────────────────────────
+# Portfolio Overview email — subscriber management
+# (see Z:\app\Approved\nehal-daily-portfolio-overview-9-30am\README.md §5)
+# ─────────────────────────────────────────────────────────────────────────
+
+ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
+
+
+@login_required
+def portfolio_digest_subscribers(request):
+	from dashboard.models import PortfolioDigestSubscriber
+	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	ctx = _apply_sso_context({'subscribers': subs, 'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS}, request)
+	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
+
+
+@login_required
+def portfolio_digest_add_subscriber(request):
+	from django.contrib import messages
+	from django.core.validators import validate_email
+	from django.core.exceptions import ValidationError
+	from dashboard.models import PortfolioDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('portfolio_digest_subscribers')
+
+	email = (request.POST.get('email') or '').strip().lower()
+	try:
+		validate_email(email)
+	except ValidationError:
+		messages.error(request, f'Invalid email: {email!r}')
+		return redirect('portfolio_digest_subscribers')
+
+	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
+	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
+		messages.error(
+			request,
+			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} addresses '
+			f'can subscribe to the daily Portfolio Overview email. Rejected: {email}.',
+		)
+		return redirect('portfolio_digest_subscribers')
+
+	actor = getattr(request.user, 'email', '') or getattr(request.user, 'username', 'unknown')
+	sub, created = PortfolioDigestSubscriber.objects.get_or_create(
+		email=email,
+		defaults={'added_by': actor, 'is_active': True},
+	)
+	if not created and not sub.is_active:
+		sub.is_active = True
+		sub.removed_ts = None
+		sub.added_by = actor
+		sub.save()
+		messages.success(request, f'Re-activated {email}.')
+	elif created:
+		messages.success(request, f'Added {email}.')
+	else:
+		messages.info(request, f'{email} is already a subscriber.')
+	return redirect('portfolio_digest_subscribers')
+
+
+@login_required
+def portfolio_digest_remove_subscriber(request, pk):
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import PortfolioDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('portfolio_digest_subscribers')
+
+	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('portfolio_digest_subscribers')
+

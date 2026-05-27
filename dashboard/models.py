@@ -2786,3 +2786,21 @@ class ImpersonationLog(models.Model):
 
     def __str__(self):
         return f'#{self.pk} {self.impersonator_id} -> {self.target_id} @ {self.started_ts}'
+
+
+class PortfolioDigestSubscriber(models.Model):
+    """Self-service subscriber list for the daily Portfolio Overview email.
+    Managed via /portfolio-digest/subscribers/. Soft-delete (is_active=False)
+    preserves the audit trail; never hard-delete rows."""
+    email = models.EmailField(unique=True, db_index=True)
+    added_by = models.CharField(max_length=254, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+    removed_ts = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"web_ai"."portfolio_digest_subscriber"'
+        ordering = ['email']
+
+    def __str__(self):
+        return self.email

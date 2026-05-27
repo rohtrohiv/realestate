@@ -12,7 +12,8 @@ Usage:
     # Send to a single recipient for testing:
     python manage.py send_portfolio_digest --to nehal.patel@olympusproperty.com
 
-    # Production (recipients hardcoded below; scheduled via Prefect Mon–Fri at 8am CT):
+    # Production (recipients resolved from PortfolioDigestSubscriber table; scheduled via
+    # Z:/app/scheduler/tasks.json — "Daily Portfolio Overview email (Nehal)" task, daily 09:30 CT):
     python manage.py send_portfolio_digest
 
 Data path:
@@ -71,8 +72,23 @@ RANKING_METRICS = [
 ]
 
 
-# Production recipient list (loop is for forward-compat — currently just Nehal).
-DEFAULT_RECIPIENTS = ['Nehal.Patel@olympusproperty.com']
+# Bootstrap fallback if the PortfolioDigestSubscriber table is empty (or unreachable
+# during a Phase-2 rollback). Theresa gets the email so the empty-list signal is loud.
+DIGEST_FALLBACK_RECIPIENT = 'theresa.morgan@olympusproperty.com'
+
+
+def _active_recipients():
+    """Resolve current active subscribers from the DB.
+
+    Falls back to DIGEST_FALLBACK_RECIPIENT if the table is empty so the send never
+    silently no-ops — Theresa sees the email and knows to investigate.
+    """
+    from dashboard.models import PortfolioDigestSubscriber
+    emails = list(
+        PortfolioDigestSubscriber.objects.filter(is_active=True)
+        .values_list('email', flat=True)
+    )
+    return emails or [DIGEST_FALLBACK_RECIPIENT]
 
 
 def _build_admin_request(path: str, params: dict | None = None):
@@ -196,7 +212,7 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--to', nargs='*', default=None,
-            help='Override the recipient list (space-separated emails). Sends instead of using DEFAULT_RECIPIENTS.',
+            help='Override the recipient list (space-separated emails). Sends instead of resolving from the PortfolioDigestSubscriber table.',
         )
         parser.add_argument(
             '--dry-run', action='store_true',
@@ -206,7 +222,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         preview = options['preview']
         dry_run = options['dry_run']
-        recipients = options['to'] or DEFAULT_RECIPIENTS
+        recipients = options['to'] or _active_recipients()
 
         self.stdout.write('Fetching portfolio overview context …')
         overview_ctx = _capture_overview_context()
@@ -276,7 +292,7 @@ class Command(BaseCommand):
         # The mailbox the message is sent FROM. Needs Mail.Send permission on
         # the Azure AD app reg for this user (or Mail.Send + admin-consent for
         # any mailbox in the tenant if granted as application permission).
-        from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'Nehal.Patel@olympusproperty.com'
+        from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'theresa.morgan@olympusproperty.com'
         self.stdout.write(f'Sending from: {from_email}')
         self.stdout.write(f'Sending to:   {", ".join(recipients)}')
         ok = graph_send_mail(
