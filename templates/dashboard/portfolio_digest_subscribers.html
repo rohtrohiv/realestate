@@ -2,8 +2,10 @@
 {% load static %}
 {% block title %}Portfolio Overview Subscribers | Olympus{% endblock %}
 
-{# Suppress the floating Olly AI widget on this page per Theresa 2026-05-27 #}
+{# Suppress all Olly UI on this admin page per Theresa 2026-05-27 — #}
+{# floating button AND the voice-tier setup popup dialog. #}
 {% block ai_widget %}{% endblock %}
+{% block olly_setup_dialog %}{% endblock %}
 
 {% block content %}
 <style>
