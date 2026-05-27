@@ -2054,6 +2054,8 @@ a.card.kpi:hover, div.card.kpi:hover {
                 renderChips(select, 'monthChips');
                 menu.classList.remove('open');
                 toggle.classList.remove('open');
+                // Live-refresh the Community dropdown to the staged month's active set
+                if (window._dashRefreshCommunitiesForMonth) window._dashRefreshCommunitiesForMonth(this.value);
             });
             const label = radio.nextElementSibling;
             if (label) {
@@ -2253,8 +2255,11 @@ a.card.kpi:hover, div.card.kpi:hover {
             });
         });
 
-        // Build origCommunityOptions from communityMap (not DOM) to get ALL communities
-        const origCommunityOptions = Object.keys(communityMap).sort().map(c => ({value:c, text:c}));
+        // Build origCommunityOptions from communityMap (not DOM) to get ALL communities.
+        // `let` (not const): the live month-change refresh re-points this at the
+        // selected month's active set so the investor/manager cascade stays bounded
+        // to active properties.
+        let origCommunityOptions = Object.keys(communityMap).sort().map(c => ({value:c, text:c}));
 
         function getSelectedValues(sel){ if(!sel) return []; return Array.from(sel.selectedOptions).map(o=>o.value).filter(Boolean); }
 
@@ -2296,6 +2301,24 @@ a.card.kpi:hover, div.card.kpi:hover {
                 renderChips(sel, sel.id==='filterInvestor' ? 'investorChips' : sel.id==='filterRegional' ? 'regionalChips' : 'communityChips');
             }
         }
+
+        // Live month-change refresh (parity with filter_panel.js on other pages):
+        // when the user stages a different month, re-scope the Community dropdown to
+        // that month's active properties via /api/active-communities/. Re-pointing
+        // origCommunityOptions keeps the investor/manager cascade bounded to the
+        // active-month set, so sold/inactive communities can't leak back in.
+        window._dashRefreshCommunitiesForMonth = function(monthVal){
+            if(!monthVal || !selCommunity) return;
+            fetch('/api/active-communities/?period_month=' + encodeURIComponent(monthVal))
+                .then(r => r.json())
+                .then(data => {
+                    const comms = data.communities || [];
+                    origCommunityOptions = comms.map(c => ({value:c, text:c}));
+                    const keep = getSelectedValues(selCommunity).filter(v => comms.indexOf(v) !== -1);
+                    rebuildSelectMulti(selCommunity, new Set(), origCommunityOptions, keep);
+                })
+                .catch(err => console.warn('Community refresh failed:', err));
+        };
 
         // When investor selection changes -> update regionals and communities (union of mappings)
         if(selInv){

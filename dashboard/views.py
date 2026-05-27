@@ -753,6 +753,31 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	return context
 
 
+def _user_initials(request) -> str:
+	"""Best-effort initials for the logged-in user, used to auto-fill renewal
+	contact logs. Tries Django first/last name, then SSO claims, then email."""
+	if request is None or not getattr(request, 'user', None):
+		return ''
+	u = request.user
+	fn = (getattr(u, 'first_name', '') or '').strip()
+	ln = (getattr(u, 'last_name', '') or '').strip()
+	if fn or ln:
+		return (fn[:1] + ln[:1]).upper()
+	claims = getattr(request, 'sso_claims', None) or {}
+	gn = str(claims.get('given_name', '') or '').strip()
+	sn = str(claims.get('family_name', '') or '').strip()
+	if gn or sn:
+		return (gn[:1] + sn[:1]).upper()
+	name = str(claims.get('name', '') or '').strip()
+	if name:
+		return ''.join(p[:1] for p in name.split()[:2]).upper()
+	email = (getattr(u, 'email', '') or '').strip()
+	if '@' in email:
+		segs = [s for s in re.split(r'[._-]+', email.split('@')[0]) if s]
+		return ''.join(s[:1] for s in segs[:2]).upper()
+	return ''
+
+
 def _split_community_label(label: str) -> Tuple[str, str]:
 	"""Split a community label like '1234 - Example' into numeric and name parts."""
 	if not label:
@@ -1572,65 +1597,27 @@ def advanced_analytics(request):
 	rls_active = not (allowed_property_numbers is None and allowed_property_names is None)
 	allowed_name_set = set(allowed_property_names or []) if allowed_property_names is not None else None
 
-	# Load real filter options from the database
+	# Filter-panel dropdown data, scoped to the active properties for the selected
+	# period (defaults to the current month when no period params are present).
+	# This ensures the Community / Investor / Regional dropdowns only offer
+	# properties active in the period — not every property that ever appeared in
+	# lease-trend history (~118). RLS is applied inside _scoped_filter_options via
+	# DashboardPageService, and the live month-change refresh is served by
+	# /api/active-communities/ (filter_panel.js → _refreshCommunitiesForMonth).
 	try:
-		# Try to reuse cached filter options/maps (single source of truth)
-		cache_ttl = 60 * 60  # 1 hour
-		use_cached = allowed_name_set is None
-		cached_filters = cache.get('analytics_filter_options') if use_cached else None
-		if cached_filters:
-			properties = cached_filters.get('properties', [])
-			investors = cached_filters.get('investors', [])
-			managers = cached_filters.get('managers', [])
-			investor_properties = cached_filters.get('investor_properties', {})
-			investor_managers = cached_filters.get('investor_managers', {})
-			property_managers = cached_filters.get('property_managers', {})
-		else:
-			# Fetch all distinct (investor, regional_area_manager, property_name) tuples once
-			distinct_rows = list(OlympusLeaseTrendAnalysis.objects.values('investor','regional_area_manager','property_name').distinct())
-			# Build unique sets
-			prop_set = set()
-			inv_set = set()
-			mgr_set = set()
-			investor_properties = {}
-			investor_managers = {}
-			property_managers = {}
-			for row in distinct_rows:
-				inv = (row.get('investor') or '').strip()
-				rm = (row.get('regional_area_manager') or '').strip()
-				prop = (row.get('property_name') or '').strip()
-				if prop:
-					prop_set.add(prop)
-				if inv:
-					inv_set.add(inv)
-				if rm:
-					mgr_set.add(rm)
-				# populate mappings
-				if inv:
-					investor_properties.setdefault(inv, set()).add(prop)
-					investor_managers.setdefault(inv, set()).add(rm)
-				if prop:
-					property_managers.setdefault(prop, set()).add(rm)
-			# Convert sets to sorted lists and remove empties
-			properties = sorted([p for p in prop_set if p])
-			investors = sorted([i for i in inv_set if i])
-			managers = sorted([m for m in mgr_set if m])
-			investor_properties = {k: sorted([p for p in v if p]) for k, v in investor_properties.items()}
-			investor_managers = {k: sorted([m for m in v if m]) for k, v in investor_managers.items()}
-			property_managers = {k: sorted([m for m in v if m]) for k, v in property_managers.items()}
-			# Cache for faster subsequent page loads (only when unrestricted)
-			if use_cached:
-				cache.set('analytics_filter_options', {
-					'properties': properties,
-					'investors': investors,
-					'managers': managers,
-					'investor_properties': investor_properties,
-					'investor_managers': investor_managers,
-					'property_managers': property_managers
-				}, timeout=cache_ttl)
-		
+		_fo = _scoped_filter_options(
+			_resolve_filter_panel_params(request),
+			allowed_property_numbers,
+			allowed_property_names,
+		)
+		properties = _fo.get('properties', [])
+		investors = _fo.get('investors', [])
+		managers = _fo.get('managers', [])
+		investor_properties = _fo.get('investor_properties', {})
+		investor_managers = _fo.get('investor_managers', {})
+		property_managers = _fo.get('property_managers', {})
 	except Exception:
-		# Fallback to empty lists if database query fails
+		# Fallback to empty lists if the query fails
 		properties = []
 		investors = []
 		managers = []
@@ -1638,35 +1625,6 @@ def advanced_analytics(request):
 		investor_managers = {}
 		property_managers = {}
 
-	# Apply RLS filtering to cached/computed options
-	if allowed_name_set is not None:
-		if not allowed_name_set:
-			properties = []
-			investors = []
-			managers = []
-			investor_properties = {}
-			investor_managers = {}
-			property_managers = {}
-		else:
-			property_managers = {
-				prop: sorted({rm for rm in (rms or []) if rm})
-				for prop, rms in property_managers.items()
-				if prop in allowed_name_set
-			}
-			properties = sorted(property_managers.keys())
-			investor_properties = {
-				inv: sorted([prop for prop in (props or []) if prop in allowed_name_set])
-				for inv, props in investor_properties.items()
-			}
-			investor_properties = {inv: props for inv, props in investor_properties.items() if props}
-			investor_managers = {
-				inv: sorted({rm for prop in props for rm in property_managers.get(prop, [])})
-				for inv, props in investor_properties.items()
-			}
-			investor_managers = {inv: rms for inv, rms in investor_managers.items() if rms}
-			investors = sorted(investor_properties.keys())
-			managers = sorted({rm for rms in property_managers.values() for rm in rms})
-	
 	# Get period options for filter panel (years with quarters and months)
 	# Use DashboardPageService to get properly formatted period options
 	# Pass empty params to get all available periods
@@ -6959,6 +6917,8 @@ def move_out_reasons_drillthrough(request):
 			"""
 			cursor.execute(_comm_sql, _raw_comm_params)
 			communities = [row[0] for row in cursor.fetchall() if row[0]]
+			# Scope to properties active this month (drops sold/inactive, ~118 -> ~78)
+			communities = _scope_community_options(communities, request)
 		except Exception as _ce:
 			print('Move-out community list failed:', _ce)
 			communities = []
@@ -9772,6 +9732,10 @@ def _prepare_delinquency_drill_query(request):
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
 	)
+	# Scope the Community/Property filter to properties active this month
+	# (drops sold/inactive, ~111 -> ~78). See _scope_community_options.
+	if filter_options.get('community'):
+		filter_options['community'] = _scope_community_options(filter_options['community'], request)
 
 	if not select_parts:
 		return {
@@ -13370,6 +13334,10 @@ def _prepare_avg_turn_time_drill_query(request):
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
 	)
+	# Scope the Community/Property filter to properties active this month
+	# (drops sold/inactive, ~117 -> ~78). See _scope_community_options.
+	if filter_options.get('community'):
+		filter_options['community'] = _scope_community_options(filter_options['community'], request)
 
 	if not select_parts:
 		return {
@@ -14289,6 +14257,10 @@ def _build_vacancy_cost_drill_context(request):
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
 	)
+	# Scope the Community/Property filter to properties active this month
+	# (drops sold/inactive, ~117 -> ~78). See _scope_community_options.
+	if filter_options.get('community'):
+		filter_options['community'] = _scope_community_options(filter_options['community'], request)
 
 	# Build filter clauses
 	filter_clauses = []
@@ -15371,7 +15343,9 @@ def trade_out_drillthrough_view(request):
 		community_sql += ' ORDER BY community_name'
 		cursor.execute(community_sql, community_params)
 		communities = [row[0] for row in cursor.fetchall()]
-		
+		# Scope to properties active this month (drops sold/inactive, ~111 -> ~78)
+		communities = _scope_community_options(communities, request)
+
 		vp_conditions = ['"Regional VP  | Sr. VP" IS NOT NULL']
 		vp_params = []
 		if rls_active:
@@ -16290,6 +16264,176 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 	return None
 
 
+def _resolve_filter_panel_params(request):
+	"""Return a params dict describing the period selected in the filter panel.
+
+	Falls back to the CURRENT month when the request carries no period params, so
+	a freshly-loaded filter panel scopes its dropdowns to the currently-active
+	portfolio (matching the dashboard's default).
+	"""
+	g = request.GET
+	if any(g.get(k) for k in ('period_mode', 'period_month', 'period_quarter', 'period_year', 'period')):
+		return g
+	return {'period_mode': 'month', 'period_month': datetime.now().strftime('%b-%Y')}
+
+
+def _scoped_filter_options(params, allowed_property_numbers=None, allowed_property_names=None):
+	"""DashboardPageService.get_filter_options() scoped to the active properties
+	for the period described by *params*.
+
+	Centralises the rule that every filter-panel dropdown (community / investor /
+	regional manager and the cascade maps built from them) must only list
+	properties active in the selected period — i.e. exclude sold, disposed and
+	pre-recap properties. Shared by the dashboard, the advanced-analytics page,
+	and active_communities_api so all filter panels stay consistent.
+	"""
+	from .property_utils import get_active_properties_for_periods, parse_period_dates
+	try:
+		period_dates, _mode = parse_period_dates(params)
+	except Exception:
+		period_dates = []
+	active_codes = None
+	if period_dates:
+		aps = get_active_properties_for_periods(
+			period_dates,
+			allowed_property_numbers=allowed_property_numbers,
+			allowed_property_names=allowed_property_names,
+			exclude_livcor=True,
+		)
+		active_codes = list(aps.codes) if aps else []
+	svc = DashboardPageService(
+		params,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		active_property_codes=active_codes,
+	)
+	return svc.get_filter_options()
+
+
+def _scope_community_options(options, request, period_date=None):
+	"""Return the filter's community / property options as the FULL set of
+	properties active in the CURRENT month (the canonical active set), not the
+	(often sparser) distinct values a given drill-through view happens to have.
+	This guarantees every page shows the complete active portfolio (e.g. all 78)
+	instead of dropping the handful of recapped properties a view lacks rows for.
+
+	The options intentionally do NOT change with the page's date filter: keeping
+	them pinned to the current active portfolio means a community selection made
+	while viewing one period never gets stranded when the user switches periods
+	(a smaller historic option set would otherwise leave the extra current
+	properties unselected on return). Pass *period_date* explicitly to override.
+
+	Behaviour:
+	  • Existing options that are active are KEPT verbatim (their exact strings
+	    match that page's data, so filtering keeps working).
+	  • Active properties NOT represented in the page's options are APPENDED, in
+	    the page's detected format — plain names ("1818 Church") or code-prefixed
+	    labels ("119-Olympus Waterford").
+	  • Sold / disposed / pre-recap properties are never included.
+	RLS-applied and recap-aware. FAILS OPEN — on any error returns options as-is.
+	"""
+	if not options:
+		return options
+	from .property_utils import get_active_properties_for_period
+	import calendar as _cal
+	from datetime import date as _date
+	try:
+		allowed_nums, allowed_names = _get_user_property_access(request)
+		if period_date is None:
+			# Always the current month-end: filter options stay stable across the
+			# page's date filter so historic selections don't get stranded.
+			_t = _date.today()
+			period_date = _date(_t.year, _t.month, _cal.monthrange(_t.year, _t.month)[1])
+		aps = get_active_properties_for_period(
+			period_date,
+			allowed_property_numbers=allowed_nums,
+			allowed_property_names=allowed_names,
+			exclude_livcor=True,
+		)
+		# Canonical active properties: one (code, name) per code active as of the date.
+		canon = [(str(c), (aps.names.get(c) or '').strip()) for c in aps.codes]
+		canon = [(c, n) for c, n in canon if n]
+		if not canon:
+			return options  # fail open
+
+		# Map any code (including recap alias/old codes) to its canonical active
+		# code, so options stored under an old code still resolve to one property.
+		code_to_canon = {c: c for c, _ in canon}
+		try:
+			from .property_utils import _load_recap_map
+			_rmap, _, _ = _load_recap_map()  # alias(old) -> current(new)
+			for _o, _n in _rmap.items():
+				if str(_n) in code_to_canon:
+					code_to_canon[str(_o)] = str(_n)
+		except Exception:
+			pass
+		active_name_lc = {n.lower() for _, n in canon}
+
+		# Detect the page's option format from a sample value.
+		sample = next((str(o) for o in options if o), '')
+		code_prefixed = bool(re.match(r'^\s*\d+\s*-\s*.+$', sample))
+
+		kept = []
+		covered_codes = set()   # canonical codes already represented
+		covered_names = set()   # lowercased names already represented
+		for o in options:
+			s = str(o).strip()
+			m = re.match(r'^\s*(\d+)\s*-\s*(.+)$', s)
+			if m:
+				code, nm = m.group(1), m.group(2).strip().lower()
+				canon_code = code_to_canon.get(code)
+				if canon_code:
+					kept.append(o); covered_codes.add(canon_code)
+				elif nm in active_name_lc:
+					kept.append(o); covered_names.add(nm)
+			elif s.lower() in active_name_lc:
+				kept.append(o); covered_names.add(s.lower())
+
+		# Append active properties not yet represented, in the page's format.
+		for code, name in canon:
+			if code in covered_codes or name.lower() in covered_names:
+				continue
+			kept.append(f"{code}-{name}" if code_prefixed else name)
+			covered_codes.add(code); covered_names.add(name.lower())
+
+		return sorted(dict.fromkeys(kept), key=lambda x: str(x).lower())
+	except Exception as _exc:
+		logger.warning('[_scope_community_options] scoping failed, returning unscoped: %s', _exc)
+		return options
+
+
+@login_required
+def active_communities_api(request):
+	"""Return the community (property) names active in a given month.
+
+	Used by the dashboard filter panel (filter_panel.js → _refreshCommunitiesForMonth)
+	to repopulate the Community dropdown when the user stages a different month, so
+	the list only ever offers properties active in the selected month (~78) rather
+	than every property in lease-trend history (~118).
+
+	Query params:
+	    period_month : month label, e.g. "May-2026" or "May 2026".
+
+	The active set is the canonical get_active_properties_for_period result
+	(RLS-applied, LivCor-excluded), surfaced through the same month-scoped
+	get_filter_options() used to render the page, so this API and the
+	server-rendered Community list stay in agreement.
+	"""
+	from .property_utils import parse_period_dates
+
+	month_label = (request.GET.get('period_month') or '').strip()
+	if not month_label:
+		return JsonResponse({'communities': [], 'error': 'period_month required'}, status=400)
+
+	params = {'period_mode': 'month', 'period_month': month_label}
+	if not parse_period_dates(params)[0]:
+		return JsonResponse({'communities': [], 'error': 'unrecognized period_month'}, status=400)
+
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	fo = _scoped_filter_options(params, allowed_property_numbers, allowed_property_names)
+	return JsonResponse({'communities': fo.get('properties') or []})
+
+
 @login_required
 def dashboard(request):
 	user = request.user
@@ -16493,6 +16637,12 @@ def dashboard(request):
 	else:
 		_db_active_codes = None
 		_db_active_props = None
+
+	# Period-active codes BEFORE investor/manager/community narrowing. Used to
+	# scope the (otherwise unfiltered) filter-panel dropdowns so they list only
+	# properties active in the selected month, while still showing every
+	# investor / manager / community option available for that month.
+	_dropdown_active_codes = list(_db_active_codes) if _db_active_codes is not None else None
 
 	# Narrow active codes by user-selected filters so investor/regional/community
 	# cascade through EVERY query in both DashboardService and DashboardPageService
@@ -17463,6 +17613,11 @@ def dashboard(request):
 		unfiltered_params,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		# Scope the dropdowns (and the investor/manager→community cascade map
+		# derived from them) to properties active in the selected month, so the
+		# Community filter lists only active properties (~78) instead of every
+		# property in lease-trend history (~118).
+		active_property_codes=_dropdown_active_codes,
 	)
 	svc_unfiltered_ctx = svc_unfiltered.get_filter_options()
 
@@ -19050,14 +19205,16 @@ def dashboard(request):
 		'investors': None,
 		'regional_managers': svc_unfiltered_ctx.get('managers'),
 		# Deduplicate communities list by property_name (when multi-period, same property appears multiple times)
-		'communities': list({
-			(p.get('property_name') or p.get('name') or p.get('community') or str(p)): p
-			for p in (svc_ctx.get('properties_list') or [])
-			# Exclude LivCor properties from the Community filter dropdown.
-			# Covers Livcor, BLACKSTONE/LIVCOR, and Blackstone-only ('BX') partners.
-			if 'livcor' not in (p.get('investor') or '').lower()
-			and 'blackstone' not in (p.get('investor') or '').lower()
-		}.values()),
+		# Community filter options come from the month-scoped active-property set
+		# (svc_unfiltered_ctx is scoped by the selected month's active codes and
+		# already excludes LivCor). Using the same source as the
+		# investor/manager→community cascade map below keeps the base list and the
+		# cascade in agreement (~78 active for the current month, not ~118
+		# all-time). properties_list previously dropped recapped communities
+		# (78 → 72); the scoped get_filter_options recovers them via recap fan-out.
+		'communities': [
+			{'property_name': p} for p in (svc_unfiltered_ctx.get('properties') or [])
+		],
 		'inv_to_regional': svc_unfiltered_ctx.get('investor_managers'),
 		'inv_reg_to_communities': inv_reg_to_communities,
 		'inv_to_regional_json': json.dumps(svc_unfiltered_ctx.get('investor_managers', {})),
@@ -30090,12 +30247,43 @@ def renewal_tracking_drillthrough(request):
 			_rt_logger.warning('[RenewalTracking] data_sql fetchall() done — %s rows returned in %.2fs total', len(data_rows), _time.time() - _t0)
 
 		# ── 5. Filter Options ──
-		cur.execute("SELECT DISTINCT community_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE community_name IS NOT NULL AND community_name <> '' ORDER BY community_name")
-		community_options = [r[0] for r in cur.fetchall()]
-		cur.execute("SELECT DISTINCT equity_partner FROM web_ai.olympus_lease_kpis_trend_monthly WHERE equity_partner IS NOT NULL AND equity_partner <> '' ORDER BY equity_partner")
-		investor_options = [r[0] for r in cur.fetchall()]
-		cur.execute("SELECT DISTINCT regional_area_manager FROM web_ai.olympus_lease_kpis_trend_monthly WHERE regional_area_manager IS NOT NULL AND regional_area_manager <> '' ORDER BY regional_area_manager")
-		regional_options = [r[0] for r in cur.fetchall()]
+		# Scope the Property/Community (+ Investor / Regional Manager) dropdowns to
+		# the CURRENT active portfolio (~78), NOT the selected expiry window. Keeping
+		# the options pinned to current means the filter is stable across date
+		# changes, so a community selection made for a historic month doesn't get
+		# stranded (a smaller historic set would leave the extra current properties
+		# unselected on return). Mirrors _scope_community_options on other pages.
+		from dashboard.models import OlympusLeaseKpisTrendMonthly as _RTMonthly
+		from .property_utils import get_active_properties_for_period as _rt_active, _load_recap_map as _rt_recap
+		import calendar as _rt_cal
+		from datetime import date as _rt_date
+		_rt_allowed_nums, _rt_allowed_names = _get_user_property_access(request)
+		_rt_today = _rt_date.today()
+		_rt_pe = _rt_date(_rt_today.year, _rt_today.month, _rt_cal.monthrange(_rt_today.year, _rt_today.month)[1])
+		try:
+			_rt_aps = _rt_active(_rt_pe, allowed_property_numbers=_rt_allowed_nums,
+								 allowed_property_names=_rt_allowed_names, exclude_livcor=True)
+			_rt_codes = set(_rt_aps.codes)
+			# Recap fan-out: monthly rows for recapped properties can sit under the
+			# historical (old) code while active codes only carry the new code.
+			_rt_map, _, _ = _rt_recap()
+			for _rt_o, _rt_n in _rt_map.items():
+				if _rt_n in _rt_codes:
+					_rt_codes.add(_rt_o)
+		except Exception as _rt_exc:
+			logger.warning('[RenewalTracking] active-property scoping failed: %s', _rt_exc)
+			_rt_codes = set()
+
+		if _rt_codes:
+			_rt_scoped = _RTMonthly.objects.filter(property_number__in=list(_rt_codes))
+			# Community list = canonical active set (every active property for the
+			# period), so it matches the other drill-throughs (~78 for current)
+			# rather than only the properties that happen to have monthly KPI rows.
+			community_options = sorted(n for n in _rt_aps.name_set() if n)
+			investor_options = sorted(i for i in _rt_scoped.values_list('investor', flat=True).distinct() if i)
+			regional_options = sorted(r for r in _rt_scoped.values_list('regional_area_manager', flat=True).distinct() if r)
+		else:
+			community_options, investor_options, regional_options = [], [], []
 
 		fp_opts_sql = ROAR_CTE + """
 		SELECT DISTINCT rp."Floor_Plan" FROM roar_pivoted rp
@@ -30919,6 +31107,7 @@ def renewal_tracking_drillthrough(request):
 		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'drill_reset_url': reverse('renewal_tracking_drillthrough'),
 		'overrides_json': json.dumps(overrides_map),
+		'current_user_initials': _user_initials(request),
 		'property_display': property_display,
 		'expiry_start_display': expiry_start_display,
 		'expiry_end_display': expiry_end_display,
@@ -31525,6 +31714,39 @@ def renewal_tracking_save(request):
 		defaults=updates,
 	)
 	return JsonResponse({'status': 'ok', 'created': created})
+
+
+@login_required
+def renewal_tracking_delete(request):
+	"""AJAX endpoint to delete a renewal tracking override row entirely
+	(resets every override/contact column for that unit back to empty)."""
+	import json as _json
+	from datetime import date as _date
+	from dashboard.models import RenewalTrackingOverride
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		body = _json.loads(request.body)
+	except (ValueError, TypeError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	site_unit = body.get('site_unit', '').strip()
+	lease_exp = body.get('lease_exp', '').strip()
+	if not site_unit or not lease_exp:
+		return JsonResponse({'error': 'Missing site_unit or lease_exp'}, status=400)
+
+	try:
+		lease_date = _date.fromisoformat(lease_exp)
+	except ValueError:
+		return JsonResponse({'error': 'Invalid lease_exp'}, status=400)
+
+	deleted, _ = RenewalTrackingOverride.objects.filter(
+		site_id_property_unit_number=site_unit,
+		lease_expiration=lease_date,
+	).delete()
+	return JsonResponse({'status': 'ok', 'deleted': deleted})
 
 
 @login_required
