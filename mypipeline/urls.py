@@ -20,6 +20,10 @@ urlpatterns = [
     path("delete/<str:stage>/<str:slug>/", views.delete_item, name="delete_item"),
     path("hold/<str:slug>/", views.toggle_hold, name="toggle_hold"),
     path("launch/<str:slug>/", views.session_launcher, name="session_launcher"),
+    # Fan-out launcher — Phase 1.5 parallel agent spawn (feature-flagged).
+    path("launch-agent/<str:slug>/", views.launch_agent, name="launch_agent"),
+    path("running-agents/", views.running_agents, name="running_agents"),
+    path("agent-log/<str:slug>/", views.agent_log, name="agent_log"),
     path("backlog/<str:slug>/", views.toggle_backlog, name="toggle_backlog"),
     # QA gate endpoints (Components 5 + 7) — see plan
     # C:\Users\Administrator\.claude\plans\i-am-confused-again-foamy-squid.md

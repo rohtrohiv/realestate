@@ -88,16 +88,34 @@
   </div>
   {% comment %}Launch button — only on plain Approved rows (NOT on items
   in any post-execution QA state, where the work is already done).
-  Posts back a seeded prompt the operator pastes into a fresh Claude window.{% endcomment %}
-  {% if stage_url == "approved" and it.status == "approved" %}
+  Posts back a seeded prompt the operator pastes into a fresh Claude window.
+  When fanout is on, the JS hijacks the click and POSTs to /launch-agent/.{% endcomment %}
+  {% if stage_url == "approved" and it.status == "approved" and not it.agent_pid_alive %}
     <div class="mp-actions-row">
       <button type="button" class="mp-launch-btn"
               data-slug="{{ it.slug }}" data-title="{{ it.title }}"
               data-work-type="{{ it.work_type|default:'django' }}"
               data-launch-url="{% url 'mypipeline:session_launcher' it.slug %}"
+              data-launch-agent-url="{% url 'mypipeline:launch_agent' it.slug %}"
               title="Get a seeded prompt to paste into a fresh Claude window">
         🚀 Launch session
       </button>
+    </div>
+  {% endif %}
+  {% comment %}Fan-out agent chips — replace the Launch button while an
+  agent is running, and surface a failure chip if the last run crashed.{% endcomment %}
+  {% if it.agent_pid_alive %}
+    <div class="mp-agent-chip mp-agent-chip-running"
+         data-slug="{{ it.slug }}"
+         style="margin-top:6px;padding:4px 8px;background:#DCFCE7;border-left:3px solid #166534;color:#166534;font-size:11px;line-height:1.4;border-radius:0 3px 3px 0;">
+      🟢 Agent running
+      <span class="mp-agent-elapsed" data-started="{{ it.agent_started_ts }}">…</span>
+      · <a href="{% url 'mypipeline:agent_log' it.slug %}" target="_blank" rel="noopener">view log</a>
+    </div>
+  {% elif stage_url == "approved" and it.execution_error %}
+    <div class="mp-agent-chip mp-agent-chip-failed"
+         style="margin-top:6px;padding:4px 8px;background:#FEE2E2;border-left:3px solid #DC2626;color:#991B1B;font-size:11px;line-height:1.4;border-radius:0 3px 3px 0;word-wrap:break-word;">
+      ❌ Last agent run failed — <a href="{% url 'mypipeline:agent_log' it.slug %}" target="_blank" rel="noopener">view log</a>
     </div>
   {% endif %}
 

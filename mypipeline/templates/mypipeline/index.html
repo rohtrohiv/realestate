@@ -1292,17 +1292,67 @@
     if (e.key === 'Escape' && launchOverlay.classList.contains('open')) closeLaunchModal();
   });
 
+  // Fan-out flag is server-rendered into the page so the click handler knows
+  // whether to spawn a background agent or fall back to the paste-modal flow.
+  const PIPELINE_FANOUT_ENABLED = {{ pipeline_fanout_enabled|yesno:"true,false" }};
+
   document.querySelectorAll('.mp-launch-btn').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const slug      = btn.dataset.slug;
-      const title     = btn.dataset.title;
-      const workType  = btn.dataset.workType;
-      const url       = btn.dataset.launchUrl;
+      const slug         = btn.dataset.slug;
+      const title        = btn.dataset.title;
+      const workType     = btn.dataset.workType;
+      const promptUrl    = btn.dataset.launchUrl;
+      const agentUrl     = btn.dataset.launchAgentUrl;
 
       btn.disabled = true;
       try {
-        const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (PIPELINE_FANOUT_ENABLED && agentUrl) {
+          // Phase 1.5: spawn a background agent. No paste modal.
+          const r = await fetch(agentUrl, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', ...CSRF_HEAD() },
+          });
+          const d = await r.json().catch(() => ({}));
+          if (r.status === 202 && d.ok) {
+            // Swap the row's button for a running chip immediately; the
+            // poller will keep the elapsed time accurate.
+            const li = btn.closest('li[data-slug]');
+            if (li) {
+              const row = btn.closest('.mp-actions-row');
+              if (row) row.remove();
+              const chip = document.createElement('div');
+              chip.className = 'mp-agent-chip mp-agent-chip-running';
+              chip.dataset.slug = slug;
+              chip.setAttribute('style',
+                'margin-top:6px;padding:4px 8px;background:#DCFCE7;' +
+                'border-left:3px solid #166534;color:#166534;' +
+                'font-size:11px;line-height:1.4;border-radius:0 3px 3px 0;');
+              chip.innerHTML =
+                '🟢 Agent running ' +
+                '<span class="mp-agent-elapsed" data-started="' +
+                escapeHtml(d.started_ts || '') + '">00:00:00</span>' +
+                ' · <a href="' + escapeHtml(d.log_url || '#') + '" target="_blank" rel="noopener">view log</a>';
+              li.appendChild(chip);
+            }
+            return;
+          }
+          // Map non-202 to friendly messages.
+          if (r.status === 429) {
+            alert('Parallel agent cap reached — wait for one to finish and try again.');
+          } else if (r.status === 409) {
+            alert('Conflict: a self-modifying agent is already running (' +
+                  (d.conflicting_slug || 'unknown slug') + '). Wait for it to finish.');
+          } else if (r.status === 503) {
+            alert('Fan-out is disabled (PIPELINE_FANOUT_ENABLED=0).');
+          } else {
+            alert(d.error || ('Launch failed (HTTP ' + r.status + ')'));
+          }
+          return;
+        }
+
+        // Legacy paste-modal path (fanout disabled or no agent endpoint wired).
+        const r = await fetch(promptUrl, { headers: { 'Accept': 'application/json' } });
         const d = await r.json();
         if (!r.ok) {
           alert(d.error || 'Launch failed (HTTP ' + r.status + ')');
@@ -1327,6 +1377,56 @@
       }
     });
   });
+
+  // ═══════════════════════════════════════════════════════════════════
+  // Fan-out poller — keep elapsed-time chips fresh, reflect crashes/completes
+  // ═══════════════════════════════════════════════════════════════════
+  function formatElapsed(sec) {
+    if (sec == null || sec < 0) return '…';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = Math.floor(sec % 60);
+    const pad = (n) => String(n).padStart(2, '0');
+    return pad(h) + ':' + pad(m) + ':' + pad(s);
+  }
+
+  function tickLocalElapsed() {
+    document.querySelectorAll('.mp-agent-elapsed[data-started]').forEach(el => {
+      const startedIso = el.dataset.started;
+      if (!startedIso) return;
+      const startedMs = Date.parse(startedIso);
+      if (!startedMs || isNaN(startedMs)) return;
+      const sec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+      el.textContent = formatElapsed(sec);
+    });
+  }
+  setInterval(tickLocalElapsed, 1000);
+  tickLocalElapsed();
+
+  async function refreshRunningAgents() {
+    if (!PIPELINE_FANOUT_ENABLED) return;
+    try {
+      const r = await fetch('/my-pipeline/running-agents/', {
+        headers: { 'Accept': 'application/json' },
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (!d || !d.ok) return;
+      const liveSlugs = new Set((d.agents || []).map(a => a.slug));
+      // Any chip whose slug is NOT in the live set has either completed or
+      // crashed — reload so the server re-renders the row in the right state.
+      const visibleSlugs = Array.from(
+        document.querySelectorAll('.mp-agent-chip-running[data-slug]')
+      ).map(n => n.dataset.slug);
+      const dropped = visibleSlugs.filter(s => !liveSlugs.has(s));
+      if (dropped.length > 0) {
+        // Full reload — the server template logic for status flips is the
+        // source of truth (awaiting QA / failed / approved).
+        window.location.reload();
+      }
+    } catch (_) { /* network blip — try again on the next tick */ }
+  }
+  setInterval(refreshRunningAgents, 10000);
 
   launchCopyBtn.addEventListener('click', async () => {
     const text = launchPrompt.value;
