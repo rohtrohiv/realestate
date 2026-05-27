@@ -56878,6 +56878,8 @@ def portfolio_digest_subscribers(request):
 		'subscribers': subs,
 		'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS,
 		'outlook_directory': directory,
+		# Same data, serialized for the JS typeahead via {% json_script %}
+		'outlook_directory_json': directory,
 	}, request)
 	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
 
