@@ -56949,7 +56949,13 @@ def _olympus_directory():
 		users.sort(key=lambda u: u['email'])
 	except Exception:
 		users = []
-	cache.set(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY, users, 3600)
+	# Cache successful pulls for an hour. NEVER cache empty results — gunicorn
+	# runs multiple LocMemCache workers; if one worker hits a transient Graph
+	# failure and caches [], that worker serves "No matches in the Outlook
+	# directory" until the entry expires, while neighbouring workers happily
+	# return 1200+ entries. Better to retry on every request until success.
+	if users:
+		cache.set(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY, users, 3600)
 	return users
 
 

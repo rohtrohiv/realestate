@@ -49,10 +49,13 @@
     .pdm-msg.info{background:#E8F0FB;color:#1C2C4A;border:1px solid #A8C2EA}
     .pdm-done{display:flex;justify-content:center;margin-top:18px}
     .pdm-done .pdm-btn{padding:11px 36px}
-    .pdm-closing{display:none;text-align:center;padding:60px 24px}
+    .pdm-closing{display:none;text-align:center;padding:60px 24px;max-width:520px;margin:0 auto}
     .pdm-closing.show{display:block}
+    .pdm-closing-icon{width:72px;height:72px;border-radius:50%;background:#E8F5EA;display:flex;align-items:center;justify-content:center;margin:0 auto 22px;color:#22915A}
     .pdm-closing h2{font-size:22px;font-weight:700;color:#1C2C4A;margin-bottom:10px}
-    .pdm-closing p{font-size:14px;color:#6D6A63}
+    .pdm-closing p{font-size:14px;color:#6D6A63;line-height:1.55}
+    .pdm-closing .pdm-hint{margin-top:22px;font-size:12px;color:#94928C}
+    .pdm-kbd{display:inline-block;padding:2px 7px;background:#F4F2EC;border:1px solid #D8D5CC;border-radius:4px;font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:11px;color:#1D1B18;margin:0 2px}
     .pdm-logo{font-size:11px;font-weight:700;letter-spacing:1.5px;color:#6D6A63;text-transform:uppercase;text-align:center;margin-bottom:20px}
   </style>
 </head>
@@ -139,9 +142,14 @@
 
 <div class="pdm-closing" id="pdm-closing">
   <div class="pdm-logo">Olympus Property</div>
+  <div class="pdm-closing-icon">
+    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"/>
+    </svg>
+  </div>
   <h2>All changes saved.</h2>
-  <p style="margin-top:8px;">You can close this tab now.</p>
-  <p style="margin-top:18px;"><button class="pdm-btn secondary" id="pdm-close-btn" type="button">Close this tab</button></p>
+  <p>You can close this tab now. Browsers don't allow this page to close itself.</p>
+  <p class="pdm-hint">Keyboard shortcut: <span class="pdm-kbd">Ctrl</span>+<span class="pdm-kbd">W</span> on Windows or <span class="pdm-kbd">⌘</span>+<span class="pdm-kbd">W</span> on Mac.</p>
 </div>
 
 {{ outlook_directory_json|json_script:"pdm-directory-data" }}
@@ -206,20 +214,19 @@
     });
   }
 
-  // ── Done / Close ──────────────────────────────────────────────────────
+  // ── Done ──────────────────────────────────────────────────────────────
+  // Browsers won't let JS close tabs the user opened (security feature), so
+  // we don't even pretend. The "Done" button just swaps to a confirmation
+  // screen with a Ctrl+W hint.
   var app = document.getElementById('pdm-app');
   var closing = document.getElementById('pdm-closing');
-  function showClosing(){
+  var doneBtn = document.getElementById('pdm-done-btn');
+  if (doneBtn) doneBtn.addEventListener('click', function () {
     app.style.display = 'none';
     closing.classList.add('show');
-    // Try to close the tab — most browsers block this for user-opened tabs,
-    // so the fallback "Close this tab" button + message is what most users see.
+    // Best-effort attempt; expected to no-op for email-opened tabs.
     try { window.close(); } catch (_) {}
-  }
-  var doneBtn = document.getElementById('pdm-done-btn');
-  var closeBtn = document.getElementById('pdm-close-btn');
-  if (doneBtn) doneBtn.addEventListener('click', showClosing);
-  if (closeBtn) closeBtn.addEventListener('click', function(){ try{ window.close(); } catch(_){} });
+  });
 })();
 </script>
 
