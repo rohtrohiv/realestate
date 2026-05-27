@@ -56843,24 +56843,58 @@ PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
 
 
 def _olympus_directory():
-	"""Fetch enabled @olympusproperty.com users from Graph for datalist autocomplete.
+	"""Fetch enabled @olympusproperty.com users from Graph for typeahead autocomplete.
 
 	Cached 1 hour. Returns list of {'email', 'display_name'} sorted by email.
-	Failure is silent — empty list just means the datalist has no entries,
-	which degrades gracefully (the email input is still usable, just no autocomplete).
+
+	Field resolution: prefer the `mail` attribute, fall back to `userPrincipalName`
+	when `mail` is null. Some Azure AD accounts (service accounts, recently-created
+	users, certain license types) only have UPN populated; without the fallback
+	they'd be invisible to the typeahead.
+
+	Pagination: follows @odata.nextLink until exhausted so we don't silently cap at
+	a single page. Hard cap at 4 pages (~4000 users) as a defensive ceiling.
+
+	Failure is silent — empty list just means the typeahead has no entries,
+	which degrades gracefully (the email input is still usable).
 	"""
 	from django.core.cache import cache
 	cached = cache.get(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY)
 	if cached is not None:
 		return cached
 	users = []
+	seen = set()
 	try:
-		from dashboard.graph_api import _graph
-		result = _graph('/users', {'$select': 'displayName,mail', '$top': 999})
-		for u in result.get('value', []):
-			mail = (u.get('mail') or '').strip().lower()
-			if mail.endswith('@olympusproperty.com'):
-				users.append({'email': mail, 'display_name': u.get('displayName') or ''})
+		from dashboard.graph_api import _graph, GRAPH_BASE
+		# accountEnabled filter removes deactivated/disabled accounts.
+		path = '/users'
+		params = {
+			'$select': 'displayName,mail,userPrincipalName,accountEnabled',
+			'$top': 999,
+			'$filter': 'accountEnabled eq true',
+		}
+		for _page in range(4):
+			result = _graph(path, params)
+			for u in result.get('value', []):
+				email_raw = (u.get('mail') or u.get('userPrincipalName') or '').strip().lower()
+				if not email_raw or not email_raw.endswith('@olympusproperty.com'):
+					continue
+				if email_raw in seen:
+					continue
+				seen.add(email_raw)
+				users.append({
+					'email': email_raw,
+					'display_name': (u.get('displayName') or '').strip(),
+				})
+			next_link = result.get('@odata.nextLink')
+			if not next_link:
+				break
+			# Convert absolute nextLink back to a relative path the _graph helper accepts.
+			if next_link.startswith(GRAPH_BASE):
+				path = next_link[len(GRAPH_BASE):]
+				params = None  # query params are already in the next_link path
+			else:
+				break
 		users.sort(key=lambda u: u['email'])
 	except Exception:
 		users = []
