@@ -125,6 +125,12 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     <select id="filterRM" onchange="applyFilters()">
       <option value="">All Regional Managers</option>
     </select>
+    <select id="filterRVP" onchange="applyFilters()">
+      <option value="">All Regional VPs</option>
+    </select>
+    <select id="filterSVP" onchange="applyFilters()">
+      <option value="">All Senior VPs</option>
+    </select>
 
     <!-- Multi-select property picker (replaces <select id="filterProp">). -->
     <div id="propMultiWrap" style="position:relative;min-width:260px;">
@@ -470,7 +476,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       .then(data => {
         visits = data.visits || [];
         console.log('Loaded ' + visits.length + ' site visits');
-        populateRMFilter();
+        populateRoleFilters();
         populatePropertyFilter();
         applyFilters();
       })
@@ -491,11 +497,44 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     .catch(e => console.error('Failed to load properties:', e));
 
   // ── Populate filters ──
-  function populateRMFilter() {
-    const rms = [...new Set(visits.map(v => v.regional_manager).filter(Boolean))].sort();
-    const sel = document.getElementById('filterRM');
-    sel.innerHTML = '<option value="">All Regional Managers</option>' +
-      rms.map(r => `<option value="${r}">${r}</option>`).join('');
+  // Pulls RM / RVP / SVP rosters from /api/site-visit/roster/ which sources
+  // from web_ai.vw_property_source_of_truth (is_current_flag='Y') — so the
+  // dropdowns list every active person regardless of whether they have
+  // visits in the loaded window. Falls back to deriving RM-only from
+  // visits[] if the roster endpoint fails, so the page never regresses
+  // below the previous (visit-derived) behavior.
+  function populateRoleFilters() {
+    return fetch('/api/site-visit/roster/', {credentials: 'same-origin'})
+      .then(r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(data => {
+        const fill = (selId, arr, allLabel) => {
+          const sel = document.getElementById(selId);
+          if (!sel) return;
+          const prev = sel.value;
+          sel.innerHTML = `<option value="">${allLabel}</option>` +
+            (arr || []).map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+          // Preserve current selection if still valid
+          if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+        };
+        fill('filterRM',  data.rms  || [], 'All Regional Managers');
+        fill('filterRVP', data.rvps || [], 'All Regional VPs');
+        fill('filterSVP', data.svps || [], 'All Senior VPs');
+      })
+      .catch(e => {
+        console.error('Failed to load roster, falling back to visits-derived RM list:', e);
+        // Fallback: derive RM-only from currently loaded visits, matching
+        // the pre-refactor behavior. RVP/SVP dropdowns stay empty (which
+        // is acceptable for the fallback — only RM filtering still works).
+        const rms = [...new Set(visits.map(v => v.regional_manager).filter(Boolean))].sort();
+        const sel = document.getElementById('filterRM');
+        if (sel) {
+          sel.innerHTML = '<option value="">All Regional Managers</option>' +
+            rms.map(r => `<option value="${r}">${r}</option>`).join('');
+        }
+      });
   }
   // ── Multi-select property filter ──
   // selectedPropCodes is the source of truth for which properties are filtered.
@@ -576,11 +615,15 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   // ── Filter ──
   window.applyFilters = function() {
-    const rm = document.getElementById('filterRM').value;
+    const rm  = document.getElementById('filterRM').value;
+    const rvp = (document.getElementById('filterRVP') || {}).value || '';
+    const svp = (document.getElementById('filterSVP') || {}).value || '';
     const propSet = selectedPropCodes;
 
     filteredVisits = visits.filter(v => {
-      if (rm && v.regional_manager !== rm) return false;
+      if (rm  && v.regional_manager !== rm)  return false;
+      if (rvp && (v.rvp_name || '') !== rvp) return false;
+      if (svp && (v.svp_name || '') !== svp) return false;
       if (propSet.size && !propSet.has(String(v.property_number))) return false;
       return true;
     });
@@ -636,6 +679,8 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   window.clearFilters = function() {
     document.getElementById('filterRM').value = '';
+    const rvpSel = document.getElementById('filterRVP'); if (rvpSel) rvpSel.value = '';
+    const svpSel = document.getElementById('filterSVP'); if (svpSel) svpSel.value = '';
     selectedPropCodes.clear();
     document.querySelectorAll('#propMultiList input[type=checkbox]').forEach(c => { c.checked = false; });
     propMultiUpdateButtonLabel();
@@ -1799,6 +1844,10 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const params = new URLSearchParams();
     const rm = document.getElementById('filterRM').value;
     if (rm) params.set('rm', rm);
+    const rvp = (document.getElementById('filterRVP') || {}).value || '';
+    if (rvp) params.set('rvp', rvp);
+    const svp = (document.getElementById('filterSVP') || {}).value || '';
+    if (svp) params.set('svp', svp);
     if (selectedPropCodes.size) {
       // Backend accepts repeated 'property' params (?property=1&property=2&...)
       // OR a single comma-joined value. Use the latter — fewer URL chars.

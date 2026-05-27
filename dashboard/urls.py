@@ -227,6 +227,7 @@ urlpatterns = [
     path('api/site-visit/sync-status/', views.site_visit_sync_status_api, name='site_visit_sync_status_api'),
     path('api/site-visit/last-sync/', views.site_visit_last_sync_api, name='site_visit_last_sync_api'),
     path('api/site-visit/run-sync/', views.site_visit_run_sync_api, name='site_visit_run_sync_api'),
+    path('api/site-visit/roster/', views.site_visit_roster_api, name='site_visit_roster_api'),
     path('api/keepalive/', views.session_keepalive, name='session_keepalive'),
     path('health/', views.health_check, name='health_check'),
     path('api/beacon-logout/', views.beacon_logout, name='beacon_logout'),

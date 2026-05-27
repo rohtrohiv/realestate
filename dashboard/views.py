@@ -48141,10 +48141,36 @@ def site_visit_list_api(request):
 			visits = visits.filter(q)
 
 	limit = min(int(request.GET.get('limit', 500)), 2000)
-	visits = visits[:limit]
+	visits = list(visits[:limit])
+
+	# Build a property_code → (rvp_name, svp_name) map from SOT for the
+	# property_numbers present in this result set. Use a LEFT-JOIN-style
+	# .get() in Python so historical visits on disposed properties (not in
+	# is_current_flag='Y') simply get empty role names rather than dropped.
+	# Filtering by is_current_flag='Y' guarantees uniqueness on property_code
+	# (current row only); reviewer-flagged duplicate-row risk addressed.
+	rvp_svp_by_code = {}
+	prop_codes = sorted({int(v.property_number) for v in visits if v.property_number is not None})
+	if prop_codes:
+		ph = ','.join(['%s'] * len(prop_codes))
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f'''SELECT property_code, "Regional VP", "Senior VP"
+				    FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code IN ({ph}) AND is_current_flag = 'Y' ''',
+				prop_codes,
+			)
+			for _pc, _rvp, _svp in _cur.fetchall():
+				if _pc is None:
+					continue
+				rvp_svp_by_code[int(_pc)] = ((_rvp or ''), (_svp or ''))
 
 	results = []
 	for v in visits:
+		_rvp, _svp = rvp_svp_by_code.get(
+			int(v.property_number) if v.property_number is not None else -1,
+			('', ''),
+		)
 		results.append({
 			'id': v.id,
 			'property_number': v.property_number,
@@ -48156,12 +48182,88 @@ def site_visit_list_api(request):
 			'notes': v.notes,
 			'regional_manager': v.regional_manager,
 			'regional_manager_email': v.regional_manager_email,
+			'rvp_name': _rvp,
+			'svp_name': _svp,
 			'outlook_event_id': v.outlook_event_id,
 			'source': v.source,
 			'created_at': v.created_at.isoformat() if v.created_at else None,
 		})
 
 	return JsonResponse({'visits': results})
+
+
+@login_required
+def site_visit_roster_api(request):
+	"""GET: full RM / RVP / SVP roster for the filter dropdowns.
+
+	Pulls from web_ai.vw_property_source_of_truth (is_current_flag='Y'),
+	deduplicates, resolves emails via dashboard.site_visit_cadence
+	._find_email_by_full_name, drops the President per get_president_email().
+
+	Returns:
+	    {"rms":  [{"name": ..., "email": ...}, ...],
+	     "rvps": [...],
+	     "svps": [...]}
+
+	Names are sorted case-insensitively by display name. If the cadence module
+	can't be imported (e.g. circular-import edge case), email resolution is
+	skipped silently and only names are returned — the dropdowns still work.
+	"""
+	try:
+		from .site_visit_cadence import _find_email_by_full_name, get_president_email
+		pres = (get_president_email() or '').lower()
+	except Exception:
+		logger.exception('site_visit_roster_api: cadence helpers unavailable')
+		_find_email_by_full_name = lambda _n: None  # noqa: E731
+		pres = ''
+
+	rms, rvps, svps = {}, {}, {}
+	try:
+		with connection.cursor() as c:
+			c.execute(
+				'''SELECT DISTINCT regional_area_manager, "Regional VP", "Senior VP"
+				   FROM web_ai.vw_property_source_of_truth
+				   WHERE is_current_flag = 'Y' '''
+			)
+			rows = c.fetchall()
+	except Exception as exc:
+		logger.exception('site_visit_roster_api: SOT query failed')
+		return JsonResponse({'rms': [], 'rvps': [], 'svps': [], 'error': str(exc)[:300]}, status=500)
+
+	# Cache name → email lookups so we don't re-query for the same person
+	# across multiple SOT rows (one person typically holds the same role
+	# on many properties).
+	email_cache = {}
+	def _email_for(nm):
+		if not nm:
+			return ''
+		if nm in email_cache:
+			return email_cache[nm]
+		try:
+			em = (_find_email_by_full_name(nm) or '').lower()
+		except Exception:
+			em = ''
+		email_cache[nm] = em
+		return em
+
+	for rm_nm, rvp_nm, svp_nm in rows:
+		for nm, bucket in ((rm_nm, rms), (rvp_nm, rvps), (svp_nm, svps)):
+			if not nm:
+				continue
+			em = _email_for(nm)
+			if em and pres and em == pres:
+				continue
+			if nm not in bucket:
+				bucket[nm] = em
+
+	def _ser(d):
+		return [{'name': k, 'email': v} for k, v in sorted(d.items(), key=lambda kv: kv[0].lower())]
+
+	return JsonResponse({
+		'rms':  _ser(rms),
+		'rvps': _ser(rvps),
+		'svps': _ser(svps),
+	})
 
 
 @login_required
@@ -48276,6 +48378,8 @@ def site_visit_compliance_matrix_api(request):
 				except ValueError:
 					pass
 		rm_filter = (request.GET.get('rm') or '').strip().lower()
+		rvp_filter = (request.GET.get('rvp') or '').strip().lower()
+		svp_filter = (request.GET.get('svp') or '').strip().lower()
 		olympus_only = (request.GET.get('olympus_only') or '').strip().lower() in ('1', 'true', 'yes')
 
 		aps = get_active_properties_for_period(
@@ -48289,13 +48393,19 @@ def site_visit_compliance_matrix_api(request):
 			ph = ','.join(['%s'] * len(aps.codes))
 			with connection.cursor() as cur:
 				cur.execute(
-					f"""SELECT property_code, regional_area_manager, type
+					f"""SELECT property_code, regional_area_manager, type,
+					           "Regional VP", "Senior VP"
 					    FROM web_ai.vw_property_source_of_truth
 					    WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
 					list(aps.codes),
 				)
 				rm_by_code = {
-					int(r[0]): {'rm': (r[1] or ''), 'type': (r[2] or '')}
+					int(r[0]): {
+						'rm':  (r[1] or ''),
+						'type': (r[2] or ''),
+						'rvp': (r[3] or ''),
+						'svp': (r[4] or ''),
+					}
 					for r in cur.fetchall() if r[0] is not None
 				}
 
@@ -48307,6 +48417,8 @@ def site_visit_compliance_matrix_api(request):
 			name = get_property_name_override(code) or d['name']
 			meta = rm_by_code.get(code) or {}
 			rm_name = meta.get('rm', '')
+			rvp_name = meta.get('rvp', '')
+			svp_name = meta.get('svp', '')
 			ptype = meta.get('type', '')
 			# Skip property types Olympus RMs don't site-visit:
 			#   - 'Owned/Not Managed': Olympus owns the building but a 3rd-party PMS
@@ -48316,6 +48428,10 @@ def site_visit_compliance_matrix_api(request):
 			if prop_filter_set and code not in prop_filter_set:
 				continue
 			if rm_filter and rm_filter not in (rm_name or '').lower():
+				continue
+			if rvp_filter and rvp_filter not in (rvp_name or '').lower():
+				continue
+			if svp_filter and svp_filter not in (svp_name or '').lower():
 				continue
 			try:
 				m = compute_property_current_status(code, today)
