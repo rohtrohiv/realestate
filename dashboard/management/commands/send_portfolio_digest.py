@@ -12,7 +12,8 @@ Usage:
     # Send to a single recipient for testing:
     python manage.py send_portfolio_digest --to nehal.patel@olympusproperty.com
 
-    # Production (recipients hardcoded below; scheduled via Prefect Mon–Fri at 8am CT):
+    # Production (recipients resolved from PortfolioDigestSubscriber table; scheduled via
+    # Z:/app/scheduler/tasks.json — "Daily Portfolio Overview email (Nehal)" task, daily 09:30 CT):
     python manage.py send_portfolio_digest
 
 Data path:
@@ -71,8 +72,35 @@ RANKING_METRICS = [
 ]
 
 
-# Production recipient list (loop is for forward-compat — currently just Nehal).
-DEFAULT_RECIPIENTS = ['Nehal.Patel@olympusproperty.com']
+# Bootstrap fallback if the PortfolioDigestSubscriber table is empty (or unreachable
+# during a Phase-2 rollback). Theresa gets the email so the empty-list signal is loud.
+DIGEST_FALLBACK_RECIPIENT = 'theresa.morgan@olympusproperty.com'
+
+
+def _first_name_from_email(email: str) -> str:
+    """Derive a display first name from an email like 'theresa.morgan@…' -> 'Theresa'.
+
+    Falls back to 'there' for unparseable / empty inputs so the greeting still reads.
+    """
+    if not email or '@' not in email:
+        return 'there'
+    local = email.split('@', 1)[0]
+    first = local.split('.', 1)[0].split('+', 1)[0].split('_', 1)[0]
+    return first.capitalize() if first else 'there'
+
+
+def _active_recipients():
+    """Resolve current active subscribers from the DB.
+
+    Falls back to DIGEST_FALLBACK_RECIPIENT if the table is empty so the send never
+    silently no-ops — Theresa sees the email and knows to investigate.
+    """
+    from dashboard.models import PortfolioDigestSubscriber
+    emails = list(
+        PortfolioDigestSubscriber.objects.filter(is_active=True)
+        .values_list('email', flat=True)
+    )
+    return emails or [DIGEST_FALLBACK_RECIPIENT]
 
 
 def _build_admin_request(path: str, params: dict | None = None):
@@ -125,7 +153,9 @@ def _capture_overview_context() -> dict:
             captured.update(context)
         return HttpResponse(b'')
 
-    request = _build_admin_request('/overview/')
+    # _real=1 bypasses overview_page's loading-shell short-circuit; without it the
+    # view returns an empty skeleton response and the captured ctx stays empty.
+    request = _build_admin_request('/overview/', {'_real': '1'})
     try:
         _views.render = _capture_render
         _views.overview_page(request)
@@ -196,7 +226,7 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--to', nargs='*', default=None,
-            help='Override the recipient list (space-separated emails). Sends instead of using DEFAULT_RECIPIENTS.',
+            help='Override the recipient list (space-separated emails). Sends instead of resolving from the PortfolioDigestSubscriber table.',
         )
         parser.add_argument(
             '--dry-run', action='store_true',
@@ -206,7 +236,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         preview = options['preview']
         dry_run = options['dry_run']
-        recipients = options['to'] or DEFAULT_RECIPIENTS
+        recipients = options['to'] or _active_recipients()
 
         self.stdout.write('Fetching portfolio overview context …')
         overview_ctx = _capture_overview_context()
@@ -235,6 +265,15 @@ class Command(BaseCommand):
                 ],
             })
 
+        # Reconcile service_requests count with what /overview/ displays. The bulk
+        # health_kpi aggregate (overview_ctx['total_service']) sums across the
+        # KPI table without the active-universe filter, while the page shows
+        # sum(row.opened) from property_snapshots_api (which IS filtered). Use
+        # the snapshot sum so the email matches the page exactly.
+        _sr_rows = (snapshot.get('service_requests') or {}).get('rows') or []
+        if _sr_rows:
+            overview_ctx['total_service'] = sum(int(r.get('opened') or 0) for r in _sr_rows)
+
         # Headline KPI cards — same context variables the overview page template uses
         kpis = self._build_kpi_cards(overview_ctx)
 
@@ -242,7 +281,7 @@ class Command(BaseCommand):
         as_of_display = overview_ctx.get('snapshot_date_display') or overview_ctx.get('latest_kpi_date_display') or date.today().strftime('%B %Y')
 
         site_url = getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
-        ctx = {
+        base_ctx = {
             'as_of_display': as_of_display,
             'generated_at': datetime.now().strftime('%a %b %d, %Y · %-I:%M %p') if os.name != 'nt' else datetime.now().strftime('%a %b %d, %Y · %#I:%M %p'),
             'kpis': kpis,
@@ -252,11 +291,11 @@ class Command(BaseCommand):
             'site_url': site_url,
             'overview_url': f'{site_url}/overview/',
         }
-
-        html = render_to_string('email/portfolio_digest.html', ctx)
         subject = f'Portfolio Overview — {as_of_display}'
 
         if preview:
+            ctx = dict(base_ctx, recipient_first_name=_first_name_from_email(recipients[0]) if recipients else 'there')
+            html = render_to_string('email/portfolio_digest.html', ctx)
             path = os.path.join(tempfile.gettempdir(), 'portfolio_digest_preview.html')
             with open(path, 'w', encoding='utf-8') as fh:
                 fh.write(html)
@@ -271,22 +310,34 @@ class Command(BaseCommand):
             self.stdout.write(f'  Rankings:   {len(rankings)} metrics × (5 best + 5 worst)')
             return
 
-        # Real send via Microsoft Graph
+        # Real send via Microsoft Graph — one email per recipient so the greeting
+        # can address each person by their first name.
         from dashboard.graph_api import send_mail as graph_send_mail
         # The mailbox the message is sent FROM. Needs Mail.Send permission on
         # the Azure AD app reg for this user (or Mail.Send + admin-consent for
         # any mailbox in the tenant if granted as application permission).
-        from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'Nehal.Patel@olympusproperty.com'
+        from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'theresa.morgan@olympusproperty.com'
         self.stdout.write(f'Sending from: {from_email}')
-        self.stdout.write(f'Sending to:   {", ".join(recipients)}')
-        ok = graph_send_mail(
-            from_email=from_email,
-            to_emails=recipients,
-            subject=subject,
-            body_html=html,
-        )
+        sent, failed = 0, 0
+        for recipient in recipients:
+            first_name = _first_name_from_email(recipient)
+            ctx = dict(base_ctx, recipient_first_name=first_name)
+            html = render_to_string('email/portfolio_digest.html', ctx)
+            self.stdout.write(f'Sending to:   {recipient}  (greeting: "Good morning, {first_name}.")')
+            ok = graph_send_mail(
+                from_email=from_email,
+                to_emails=[recipient],
+                subject=subject,
+                body_html=html,
+            )
+            if ok:
+                sent += 1
+            else:
+                failed += 1
+                self.stderr.write(self.style.ERROR(f'  Failed: {recipient}'))
+        ok = (failed == 0) and (sent > 0)
         if ok:
-            self.stdout.write(self.style.SUCCESS('Send succeeded.'))
+            self.stdout.write(self.style.SUCCESS(f'Send succeeded — {sent} email(s) delivered.'))
         else:
             self.stderr.write(self.style.ERROR(
                 'Send failed. Check stdout above for [Graph] send_mail error — '

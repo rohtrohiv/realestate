@@ -1,0 +1,226 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Portfolio Overview Subscribers | Olympus{% endblock %}
+
+{# Suppress all Olly UI on this admin page per Theresa 2026-05-27 — #}
+{# floating button AND the voice-tier setup popup dialog. #}
+{% block ai_widget %}{% endblock %}
+{% block olly_setup_dialog %}{% endblock %}
+
+{% block content %}
+<style>
+*,*::before,*::after{box-sizing:border-box}
+.pds-page{padding:24px 32px 64px;max-width:880px;margin:0 auto;font-family:'DM Sans',system-ui,sans-serif;color:#1D1B18}
+.pds-hdr{background:linear-gradient(135deg,#1C2C4A 0%,#2A4470 50%,#1C2C4A 100%);padding:20px 28px;border-radius:8px;color:#FDFCFA;margin-bottom:24px}
+.pds-hdr-title{font-size:18px;font-weight:700;letter-spacing:0.5px}
+.pds-hdr-eyebrow{color:#59E6F6;font-size:11px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:4px}
+.pds-hdr-sub{font-size:13px;color:rgba(255,255,255,.7);margin-top:6px;line-height:1.5}
+.pds-card{background:#fff;border:1px solid #ECEAE5;border-radius:8px;padding:20px 24px;margin-bottom:20px;box-shadow:0 1px 4px rgba(0,0,0,.04)}
+.pds-card h2{font-size:14px;font-weight:700;color:#1C2C4A;letter-spacing:0.5px;text-transform:uppercase;margin:0 0 14px}
+.pds-form{display:flex;gap:10px;align-items:stretch;position:relative}
+.pds-form .pds-input-wrap{flex:1;position:relative}
+.pds-form input.pds-email-input{width:100%;padding:9px 12px;font-size:14px;font-family:inherit;border:1px solid #D8D5CC;border-radius:6px;background:#FDFCFA;color:#1D1B18}
+.pds-form input.pds-email-input:focus{outline:none;border-color:#1C2C4A;box-shadow:0 0 0 2px rgba(28,44,74,.12)}
+.pds-form button{padding:9px 22px;font-size:14px;font-weight:600;font-family:inherit;background:#1C2C4A;color:#fff;border:none;border-radius:6px;cursor:pointer;letter-spacing:0.3px}
+.pds-form button:hover{background:#2A4470}
+.pds-typeahead{position:absolute;top:100%;left:0;right:0;margin-top:4px;background:#fff;border:1px solid #D8D5CC;border-radius:6px;max-height:280px;overflow-y:auto;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.10);display:none}
+.pds-typeahead.open{display:block}
+.pds-ta-item{padding:8px 12px;cursor:pointer;border-bottom:1px solid #F2F0EA;font-size:13px}
+.pds-ta-item:last-child{border-bottom:none}
+.pds-ta-item:hover,.pds-ta-item.active{background:#F4F8FF}
+.pds-ta-name{color:#1C2C4A;font-weight:600}
+.pds-ta-email{color:#6D6A63;font-size:12px;margin-top:1px}
+.pds-ta-empty{padding:14px;text-align:center;color:#6D6A63;font-style:italic;font-size:13px}
+.pds-ta-mark{background:#FFF3A0;padding:0 1px;border-radius:2px}
+.pds-hint{font-size:12px;color:#6D6A63;margin-top:8px}
+.pds-table{width:100%;border-collapse:collapse;font-size:14px}
+.pds-table th{background:#F6F5F2;color:#1C2C4A;font-weight:700;font-size:11px;letter-spacing:0.8px;text-transform:uppercase;text-align:left;padding:10px 14px;border-bottom:1px solid #ECEAE5}
+.pds-table td{padding:11px 14px;border-bottom:1px solid #F2F0EA;color:#1D1B18}
+.pds-table tbody tr:hover td{background:#FAF9F5}
+.pds-remove-btn{padding:6px 12px;font-size:12px;font-weight:600;background:#fff;color:#A83232;border:1px solid #E1B0B0;border-radius:5px;cursor:pointer;font-family:inherit}
+.pds-remove-btn:hover{background:#FBEAEA;border-color:#A83232}
+.pds-empty{padding:24px;text-align:center;color:#6D6A63;font-style:italic}
+.pds-meta{font-size:12px;color:#6D6A63}
+.pds-msg{padding:10px 14px;border-radius:6px;margin-bottom:14px;font-size:13px}
+.pds-msg.success{background:#E8F5EA;color:#1E5631;border:1px solid #A8D4B0}
+.pds-msg.error{background:#FDECEC;color:#7E1F1F;border:1px solid #E5A7A7}
+.pds-msg.info{background:#E8F0FB;color:#1C2C4A;border:1px solid #A8C2EA}
+</style>
+
+<div class="pds-page">
+
+  <div class="pds-hdr">
+    <div class="pds-hdr-eyebrow">Portfolio Overview Email</div>
+    <div class="pds-hdr-title">Subscriber Management</div>
+    <div class="pds-hdr-sub">
+      Manage who receives the Daily Portfolio Overview email (sent every day at 9:30 CT).
+      Only <strong>@{{ allowed_domains.0 }}</strong> addresses can be added.
+      Removals are soft-deletes — the audit row stays in the database.
+    </div>
+  </div>
+
+  {% if messages %}
+    {% for message in messages %}
+      <div class="pds-msg {{ message.tags }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="pds-card">
+    <h2>Add a subscriber</h2>
+    <form class="pds-form" method="post" action="{% url 'portfolio_digest_add_subscriber' %}" autocomplete="off">
+      {% csrf_token %}
+      <div class="pds-input-wrap">
+        <input type="text" name="email" id="pds-email-input" class="pds-email-input"
+               placeholder="Type a name or email…" required autocomplete="off" autocapitalize="off"
+               spellcheck="false" aria-haspopup="listbox" aria-autocomplete="list">
+        <div id="pds-typeahead" class="pds-typeahead" role="listbox"></div>
+      </div>
+      <button type="submit">Add</button>
+    </form>
+    <div class="pds-hint">
+      Must be a valid <strong>@{{ allowed_domains.0 }}</strong> email. Start typing a name (or email) — the
+      Outlook directory{% if outlook_directory %} ({{ outlook_directory|length }} available users){% endif %}
+      will filter as you type. Click a result or hit Enter to fill the field, then click Add.
+      Re-adding a previously removed address reactivates the existing row.
+    </div>
+  </div>
+
+  {{ outlook_directory_json|json_script:"pds-directory-data" }}
+  <script>
+  (function () {
+    var data = [];
+    try {
+      data = JSON.parse(document.getElementById('pds-directory-data').textContent || '[]');
+    } catch (e) { data = []; }
+    var input = document.getElementById('pds-email-input');
+    var pop = document.getElementById('pds-typeahead');
+    if (!input || !pop) return;
+
+    var activeIdx = -1;
+    var visible = [];
+
+    function escapeHtml(s) {
+      return (s || '').replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+    }
+
+    function highlight(text, q) {
+      if (!q) return escapeHtml(text);
+      var safeText = escapeHtml(text);
+      var safeQ = escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return safeText.replace(new RegExp(safeQ, 'gi'), function (m) {
+        return '<span class="pds-ta-mark">' + m + '</span>';
+      });
+    }
+
+    function render(q) {
+      activeIdx = -1;
+      var ql = (q || '').toLowerCase().trim();
+      if (!ql) {
+        // Show top 30 alphabetically when the field is focused but empty
+        visible = data.slice(0, 30);
+      } else {
+        visible = data.filter(function (u) {
+          return (u.display_name || '').toLowerCase().indexOf(ql) !== -1
+              || (u.email || '').toLowerCase().indexOf(ql) !== -1;
+        }).slice(0, 50);
+      }
+      if (visible.length === 0) {
+        pop.innerHTML = '<div class="pds-ta-empty">No matches in the Outlook directory.</div>';
+      } else {
+        pop.innerHTML = visible.map(function (u, i) {
+          return '<div class="pds-ta-item" data-idx="' + i + '" role="option">'
+            + '<div class="pds-ta-name">' + highlight(u.display_name || u.email, q) + '</div>'
+            + '<div class="pds-ta-email">' + highlight(u.email, q) + '</div>'
+            + '</div>';
+        }).join('');
+      }
+      pop.classList.add('open');
+    }
+
+    function close() { pop.classList.remove('open'); }
+
+    function setActive(idx) {
+      var items = pop.querySelectorAll('.pds-ta-item');
+      items.forEach(function (el, i) {
+        el.classList.toggle('active', i === idx);
+        if (i === idx) el.scrollIntoView({ block: 'nearest' });
+      });
+      activeIdx = idx;
+    }
+
+    function commit(u) {
+      input.value = u.email;
+      close();
+      input.focus();
+    }
+
+    input.addEventListener('focus', function () { render(input.value); });
+    input.addEventListener('input', function () { render(input.value); });
+    input.addEventListener('keydown', function (e) {
+      if (!pop.classList.contains('open')) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setActive(Math.min(activeIdx + 1, visible.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActive(Math.max(activeIdx - 1, 0));
+      } else if (e.key === 'Enter') {
+        if (activeIdx >= 0 && visible[activeIdx]) {
+          e.preventDefault();
+          commit(visible[activeIdx]);
+        }
+      } else if (e.key === 'Escape') {
+        close();
+      }
+    });
+    pop.addEventListener('mousedown', function (e) {
+      var el = e.target.closest('.pds-ta-item');
+      if (!el) return;
+      e.preventDefault();
+      var idx = parseInt(el.getAttribute('data-idx'), 10);
+      if (!isNaN(idx) && visible[idx]) commit(visible[idx]);
+    });
+    document.addEventListener('click', function (e) {
+      if (!input.contains(e.target) && !pop.contains(e.target)) close();
+    });
+  })();
+  </script>
+
+  <div class="pds-card">
+    <h2>Active subscribers ({{ subscribers|length }})</h2>
+    {% if subscribers %}
+      <table class="pds-table">
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Added by</th>
+            <th>Added on</th>
+            <th style="text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sub in subscribers %}
+            <tr>
+              <td>{{ sub.email }}</td>
+              <td class="pds-meta">{{ sub.added_by|default:"—" }}</td>
+              <td class="pds-meta">{{ sub.added_ts|date:"M j, Y" }}</td>
+              <td style="text-align:right;">
+                <form method="post" action="{% url 'portfolio_digest_remove_subscriber' sub.pk %}"
+                      style="display:inline" onsubmit="return confirm('Remove {{ sub.email }} from the daily email list?');">
+                  {% csrf_token %}
+                  <button type="submit" class="pds-remove-btn">Remove</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div class="pds-empty">No active subscribers yet — add one above.</div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

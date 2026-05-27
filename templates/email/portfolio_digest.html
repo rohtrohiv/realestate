@@ -37,8 +37,14 @@
                 <td style="color:#FDFCFA; font-size:18px; font-weight:700; letter-spacing:0.5px;">
                   OLYMPUS PROPERTY
                 </td>
-                <td align="right" style="color:#59E6F6; font-size:11px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase;">
-                  Portfolio Overview
+                <td align="right" style="vertical-align:middle;">
+                  <div style="color:#59E6F6; font-size:11px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; margin-bottom:8px;">
+                    Portfolio Overview
+                  </div>
+                  <a href="{{ site_url }}/r/?to=/portfolio-digest/subscribers/"
+                     style="display:inline-block;padding:6px 14px;background:#59E6F6;color:#1C2C4A;font-size:11px;font-weight:600;text-decoration:none;border-radius:4px;letter-spacing:0.5px;font-family:'DM Sans','Segoe UI',Arial,sans-serif;">
+                    Manage subscribers
+                  </a>
                 </td>
               </tr>
             </table>
@@ -49,7 +55,7 @@
         <tr>
           <td style="background:#FFFFFF; padding:28px 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
             <div style="font-size:22px; font-weight:700; color:#1C2C4A; line-height:1.2;">
-              Good morning, Nehal.
+              Good morning, {{ recipient_first_name|default:"there" }}.
             </div>
             <div style="font-size:13px; color:#6D6A63; margin-top:6px;">
               Here's your portfolio snapshot as of <strong style="color:#1D1B18;">{{ as_of_display }}</strong>

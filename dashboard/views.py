@@ -32404,13 +32404,73 @@ def home_redirect(request):
 
 	spbusinessmanagers → /dashboard/
 	everyone else      → overview page (default landing)
+
+	If session has _next_after_login (set by /r/ trampoline before SSO),
+	honor it once and clear the stash. This rescues deep-link emails from
+	django-auth-adfs dropping the ?next= param through the OAuth callback.
 	"""
+	from django.shortcuts import redirect
+	if request.user.is_authenticated:
+		stashed = request.session.pop('_next_after_login', None)
+		if stashed and _is_safe_redirect_target(stashed):
+			return redirect(stashed)
 	group_slugs = _get_user_group_slugs(request)
 	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	if 'spbusinessmanagers' in group_slugs and not (group_slugs & full_access_groups):
-		from django.shortcuts import redirect
 		return redirect('/dashboard/')
 	return overview_page(request)
+
+
+# Path-prefix allowlist for the /r/ trampoline. Add new entries when emails
+# start deep-linking to other pages. Keep deliberately narrow — any path here
+# can be reached via /r/?to=… without authentication-time validation beyond
+# Django's @login_required on the target view.
+DEEP_LINK_ALLOWED_PREFIXES = (
+	'/portfolio-digest/',
+	'/overview/',
+	'/dashboard/',
+	'/my-pipeline/',
+	'/expenses/',
+)
+
+
+def _is_safe_redirect_target(path: str) -> bool:
+	"""Same-origin relative-path check + allowlist. Rejects open redirects."""
+	if not path or not isinstance(path, str):
+		return False
+	if not path.startswith('/') or path.startswith('//') or '://' in path:
+		return False
+	return any(path.startswith(p) for p in DEEP_LINK_ALLOWED_PREFIXES)
+
+
+def redirect_with_session_next(request):
+	"""Trampoline that stashes the post-auth destination in session.
+
+	The django-auth-adfs OAuth callback drops the ?next= query param on the
+	round trip, so deep-links from emails (e.g. the "Manage subscribers"
+	button in the Portfolio Overview email) land users at the home page
+	instead of where they wanted to go. This view stashes the path in the
+	session and redirects to it; if @login_required on the target kicks in,
+	SSO completes, home_redirect picks up the stash and forwards to the
+	intended destination.
+
+	URL: /r/?to=/portfolio-digest/subscribers/
+
+	The target path must match DEEP_LINK_ALLOWED_PREFIXES to prevent
+	open-redirect abuse. Failures return HTTP 400, NOT a redirect to a
+	default page — that way the attempt is visible in logs and not silently
+	rerouted.
+	"""
+	from django.http import HttpResponseBadRequest
+	from django.shortcuts import redirect
+	to = (request.GET.get('to') or '').strip()
+	if not _is_safe_redirect_target(to):
+		return HttpResponseBadRequest(
+			'Invalid redirect target. The /r/ trampoline only allows '
+			'relative paths under: ' + ', '.join(DEEP_LINK_ALLOWED_PREFIXES)
+		)
+	request.session['_next_after_login'] = to
+	return redirect(to)
 
 
 @login_required
@@ -56745,4 +56805,151 @@ def hr_jobs_email_outlook(request):
 	response = HttpResponse(eml, content_type='message/rfc822')
 	response['Content-Disposition'] = f'attachment; filename="Open_Roles_{safe_date}.eml"'
 	return response
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Portfolio Overview email — subscriber management
+# (see Z:\app\Approved\nehal-daily-portfolio-overview-9-30am\README.md §5)
+# ─────────────────────────────────────────────────────────────────────────
+
+ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
+PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
+
+
+def _olympus_directory():
+	"""Fetch enabled @olympusproperty.com users from Graph for typeahead autocomplete.
+
+	Cached 1 hour. Returns list of {'email', 'display_name'} sorted by email.
+
+	Field resolution: prefer the `mail` attribute, fall back to `userPrincipalName`
+	when `mail` is null. Some Azure AD accounts (service accounts, recently-created
+	users, certain license types) only have UPN populated; without the fallback
+	they'd be invisible to the typeahead.
+
+	Pagination: follows @odata.nextLink until exhausted so we don't silently cap at
+	a single page. Hard cap at 4 pages (~4000 users) as a defensive ceiling.
+
+	Failure is silent — empty list just means the typeahead has no entries,
+	which degrades gracefully (the email input is still usable).
+	"""
+	from django.core.cache import cache
+	cached = cache.get(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY)
+	if cached is not None:
+		return cached
+	users = []
+	seen = set()
+	try:
+		from dashboard.graph_api import _graph, GRAPH_BASE
+		# accountEnabled filter removes deactivated/disabled accounts.
+		path = '/users'
+		params = {
+			'$select': 'displayName,mail,userPrincipalName,accountEnabled',
+			'$top': 999,
+			'$filter': 'accountEnabled eq true',
+		}
+		for _page in range(4):
+			result = _graph(path, params)
+			for u in result.get('value', []):
+				email_raw = (u.get('mail') or u.get('userPrincipalName') or '').strip().lower()
+				if not email_raw or not email_raw.endswith('@olympusproperty.com'):
+					continue
+				if email_raw in seen:
+					continue
+				seen.add(email_raw)
+				users.append({
+					'email': email_raw,
+					'display_name': (u.get('displayName') or '').strip(),
+				})
+			next_link = result.get('@odata.nextLink')
+			if not next_link:
+				break
+			# Convert absolute nextLink back to a relative path the _graph helper accepts.
+			if next_link.startswith(GRAPH_BASE):
+				path = next_link[len(GRAPH_BASE):]
+				params = None  # query params are already in the next_link path
+			else:
+				break
+		users.sort(key=lambda u: u['email'])
+	except Exception:
+		users = []
+	cache.set(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY, users, 3600)
+	return users
+
+
+@login_required
+def portfolio_digest_subscribers(request):
+	from dashboard.models import PortfolioDigestSubscriber
+	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	subscribed_emails = {s.email for s in subs}
+	directory = [u for u in _olympus_directory() if u['email'] not in subscribed_emails]
+	ctx = _apply_sso_context({
+		'subscribers': subs,
+		'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS,
+		'outlook_directory': directory,
+		# Same data, serialized for the JS typeahead via {% json_script %}
+		'outlook_directory_json': directory,
+	}, request)
+	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
+
+
+@login_required
+def portfolio_digest_add_subscriber(request):
+	from django.contrib import messages
+	from django.core.validators import validate_email
+	from django.core.exceptions import ValidationError
+	from dashboard.models import PortfolioDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('portfolio_digest_subscribers')
+
+	email = (request.POST.get('email') or '').strip().lower()
+	try:
+		validate_email(email)
+	except ValidationError:
+		messages.error(request, f'Invalid email: {email!r}')
+		return redirect('portfolio_digest_subscribers')
+
+	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
+	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
+		messages.error(
+			request,
+			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} addresses '
+			f'can subscribe to the daily Portfolio Overview email. Rejected: {email}.',
+		)
+		return redirect('portfolio_digest_subscribers')
+
+	actor = getattr(request.user, 'email', '') or getattr(request.user, 'username', 'unknown')
+	sub, created = PortfolioDigestSubscriber.objects.get_or_create(
+		email=email,
+		defaults={'added_by': actor, 'is_active': True},
+	)
+	if not created and not sub.is_active:
+		sub.is_active = True
+		sub.removed_ts = None
+		sub.added_by = actor
+		sub.save()
+		messages.success(request, f'Re-activated {email}.')
+	elif created:
+		messages.success(request, f'Added {email}.')
+	else:
+		messages.info(request, f'{email} is already a subscriber.')
+	return redirect('portfolio_digest_subscribers')
+
+
+@login_required
+def portfolio_digest_remove_subscriber(request, pk):
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import PortfolioDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('portfolio_digest_subscribers')
+
+	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('portfolio_digest_subscribers')
 

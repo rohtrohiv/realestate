@@ -880,6 +880,7 @@
   {% endblock %}
   {% block extra_scripts %}{% endblock %}
 
+  {% block olly_setup_dialog %}
   {% if user.is_authenticated and olly_tier == 'voice' %}
   <script>
   // ── Olly intro dialog with self-diagnosis (voice tier only) ──
@@ -1092,6 +1093,7 @@
   })();
   </script>
   {% endif %}
+  {% endblock %}
 
   <!-- ── Session Timeout Modal ──────────────────────────────────────────── -->
   {% if user.is_authenticated %}
