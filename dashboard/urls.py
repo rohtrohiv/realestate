@@ -285,4 +285,13 @@ urlpatterns = [
     path('portfolio-digest/manage/<str:token>/', views.portfolio_digest_manage_public, name='portfolio_digest_manage_public'),
     path('portfolio-digest/manage/<str:token>/add/', views.portfolio_digest_manage_public_add, name='portfolio_digest_manage_public_add'),
     path('portfolio-digest/manage/<str:token>/remove/<int:pk>/', views.portfolio_digest_manage_public_remove, name='portfolio_digest_manage_public_remove'),
+    # ETL Monitor (developer-only)
+    path('etl-monitor/', views.etl_monitor_page, name='etl_monitor'),
+    path('etl-monitor/api/summary/', views.etl_monitor_summary_api, name='etl_monitor_summary_api'),
+    path('etl-monitor/api/pipeline-runs/', views.etl_monitor_pipeline_runs_api, name='etl_monitor_pipeline_runs_api'),
+    path('etl-monitor/api/pipeline-runs/<str:run_id>/tables/', views.etl_monitor_pipeline_tables_api, name='etl_monitor_pipeline_tables_api'),
+    path('etl-monitor/api/table-status/', views.etl_monitor_table_status_api, name='etl_monitor_table_status_api'),
+    path('etl-monitor/api/view-health/', views.etl_monitor_view_health_api, name='etl_monitor_view_health_api'),
+    path('etl-monitor/api/stale-alerts/', views.etl_monitor_stale_alerts_api, name='etl_monitor_stale_alerts_api'),
+    path('etl-monitor/api/source-file-audit/', views.etl_monitor_source_file_api, name='etl_monitor_source_file_api'),
 ]
