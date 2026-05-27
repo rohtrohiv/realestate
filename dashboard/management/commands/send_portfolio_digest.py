@@ -77,6 +77,18 @@ RANKING_METRICS = [
 DIGEST_FALLBACK_RECIPIENT = 'theresa.morgan@olympusproperty.com'
 
 
+def _first_name_from_email(email: str) -> str:
+    """Derive a display first name from an email like 'theresa.morgan@…' -> 'Theresa'.
+
+    Falls back to 'there' for unparseable / empty inputs so the greeting still reads.
+    """
+    if not email or '@' not in email:
+        return 'there'
+    local = email.split('@', 1)[0]
+    first = local.split('.', 1)[0].split('+', 1)[0].split('_', 1)[0]
+    return first.capitalize() if first else 'there'
+
+
 def _active_recipients():
     """Resolve current active subscribers from the DB.
 
@@ -141,7 +153,9 @@ def _capture_overview_context() -> dict:
             captured.update(context)
         return HttpResponse(b'')
 
-    request = _build_admin_request('/overview/')
+    # _real=1 bypasses overview_page's loading-shell short-circuit; without it the
+    # view returns an empty skeleton response and the captured ctx stays empty.
+    request = _build_admin_request('/overview/', {'_real': '1'})
     try:
         _views.render = _capture_render
         _views.overview_page(request)
@@ -258,7 +272,7 @@ class Command(BaseCommand):
         as_of_display = overview_ctx.get('snapshot_date_display') or overview_ctx.get('latest_kpi_date_display') or date.today().strftime('%B %Y')
 
         site_url = getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
-        ctx = {
+        base_ctx = {
             'as_of_display': as_of_display,
             'generated_at': datetime.now().strftime('%a %b %d, %Y · %-I:%M %p') if os.name != 'nt' else datetime.now().strftime('%a %b %d, %Y · %#I:%M %p'),
             'kpis': kpis,
@@ -268,11 +282,11 @@ class Command(BaseCommand):
             'site_url': site_url,
             'overview_url': f'{site_url}/overview/',
         }
-
-        html = render_to_string('email/portfolio_digest.html', ctx)
         subject = f'Portfolio Overview — {as_of_display}'
 
         if preview:
+            ctx = dict(base_ctx, recipient_first_name=_first_name_from_email(recipients[0]) if recipients else 'there')
+            html = render_to_string('email/portfolio_digest.html', ctx)
             path = os.path.join(tempfile.gettempdir(), 'portfolio_digest_preview.html')
             with open(path, 'w', encoding='utf-8') as fh:
                 fh.write(html)
@@ -287,22 +301,34 @@ class Command(BaseCommand):
             self.stdout.write(f'  Rankings:   {len(rankings)} metrics × (5 best + 5 worst)')
             return
 
-        # Real send via Microsoft Graph
+        # Real send via Microsoft Graph — one email per recipient so the greeting
+        # can address each person by their first name.
         from dashboard.graph_api import send_mail as graph_send_mail
         # The mailbox the message is sent FROM. Needs Mail.Send permission on
         # the Azure AD app reg for this user (or Mail.Send + admin-consent for
         # any mailbox in the tenant if granted as application permission).
         from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'theresa.morgan@olympusproperty.com'
         self.stdout.write(f'Sending from: {from_email}')
-        self.stdout.write(f'Sending to:   {", ".join(recipients)}')
-        ok = graph_send_mail(
-            from_email=from_email,
-            to_emails=recipients,
-            subject=subject,
-            body_html=html,
-        )
+        sent, failed = 0, 0
+        for recipient in recipients:
+            first_name = _first_name_from_email(recipient)
+            ctx = dict(base_ctx, recipient_first_name=first_name)
+            html = render_to_string('email/portfolio_digest.html', ctx)
+            self.stdout.write(f'Sending to:   {recipient}  (greeting: "Good morning, {first_name}.")')
+            ok = graph_send_mail(
+                from_email=from_email,
+                to_emails=[recipient],
+                subject=subject,
+                body_html=html,
+            )
+            if ok:
+                sent += 1
+            else:
+                failed += 1
+                self.stderr.write(self.style.ERROR(f'  Failed: {recipient}'))
+        ok = (failed == 0) and (sent > 0)
         if ok:
-            self.stdout.write(self.style.SUCCESS('Send succeeded.'))
+            self.stdout.write(self.style.SUCCESS(f'Send succeeded — {sent} email(s) delivered.'))
         else:
             self.stderr.write(self.style.ERROR(
                 'Send failed. Check stdout above for [Graph] send_mail error — '
