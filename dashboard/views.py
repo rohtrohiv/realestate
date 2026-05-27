@@ -32384,13 +32384,73 @@ def home_redirect(request):
 
 	spbusinessmanagers → /dashboard/
 	everyone else      → overview page (default landing)
+
+	If session has _next_after_login (set by /r/ trampoline before SSO),
+	honor it once and clear the stash. This rescues deep-link emails from
+	django-auth-adfs dropping the ?next= param through the OAuth callback.
 	"""
+	from django.shortcuts import redirect
+	if request.user.is_authenticated:
+		stashed = request.session.pop('_next_after_login', None)
+		if stashed and _is_safe_redirect_target(stashed):
+			return redirect(stashed)
 	group_slugs = _get_user_group_slugs(request)
 	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	if 'spbusinessmanagers' in group_slugs and not (group_slugs & full_access_groups):
-		from django.shortcuts import redirect
 		return redirect('/dashboard/')
 	return overview_page(request)
+
+
+# Path-prefix allowlist for the /r/ trampoline. Add new entries when emails
+# start deep-linking to other pages. Keep deliberately narrow — any path here
+# can be reached via /r/?to=… without authentication-time validation beyond
+# Django's @login_required on the target view.
+DEEP_LINK_ALLOWED_PREFIXES = (
+	'/portfolio-digest/',
+	'/overview/',
+	'/dashboard/',
+	'/my-pipeline/',
+	'/expenses/',
+)
+
+
+def _is_safe_redirect_target(path: str) -> bool:
+	"""Same-origin relative-path check + allowlist. Rejects open redirects."""
+	if not path or not isinstance(path, str):
+		return False
+	if not path.startswith('/') or path.startswith('//') or '://' in path:
+		return False
+	return any(path.startswith(p) for p in DEEP_LINK_ALLOWED_PREFIXES)
+
+
+def redirect_with_session_next(request):
+	"""Trampoline that stashes the post-auth destination in session.
+
+	The django-auth-adfs OAuth callback drops the ?next= query param on the
+	round trip, so deep-links from emails (e.g. the "Manage subscribers"
+	button in the Portfolio Overview email) land users at the home page
+	instead of where they wanted to go. This view stashes the path in the
+	session and redirects to it; if @login_required on the target kicks in,
+	SSO completes, home_redirect picks up the stash and forwards to the
+	intended destination.
+
+	URL: /r/?to=/portfolio-digest/subscribers/
+
+	The target path must match DEEP_LINK_ALLOWED_PREFIXES to prevent
+	open-redirect abuse. Failures return HTTP 400, NOT a redirect to a
+	default page — that way the attempt is visible in logs and not silently
+	rerouted.
+	"""
+	from django.http import HttpResponseBadRequest
+	from django.shortcuts import redirect
+	to = (request.GET.get('to') or '').strip()
+	if not _is_safe_redirect_target(to):
+		return HttpResponseBadRequest(
+			'Invalid redirect target. The /r/ trampoline only allows '
+			'relative paths under: ' + ', '.join(DEEP_LINK_ALLOWED_PREFIXES)
+		)
+	request.session['_next_after_login'] = to
+	return redirect(to)
 
 
 @login_required

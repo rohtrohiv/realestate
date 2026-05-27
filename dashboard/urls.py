@@ -257,6 +257,7 @@ urlpatterns = [
     path('revenue-management/rental-income/concession-gl/', views.concession_gl_drillthrough, name='concession_gl_drillthrough'),
     path('revenue-management/investor-kpis/', views.investor_kpis_page, name='investor_kpis_page'),
     path('revenue-management/investor-kpis/export/', views.investor_kpis_export, name='investor_kpis_export'),
+    path('r/', views.redirect_with_session_next, name='deep_link_trampoline'),
     path('portfolio-digest/subscribers/', views.portfolio_digest_subscribers, name='portfolio_digest_subscribers'),
     path('portfolio-digest/subscribers/add/', views.portfolio_digest_add_subscriber, name='portfolio_digest_add_subscriber'),
     path('portfolio-digest/subscribers/remove/<int:pk>/', views.portfolio_digest_remove_subscriber, name='portfolio_digest_remove_subscriber'),
