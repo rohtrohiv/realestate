@@ -71,9 +71,9 @@
               {% for kpi in kpis %}
               {% if forloop.counter0|divisibleby:2 %}<tr>{% endif %}
                 <td valign="top" width="50%" style="padding:6px;">
-                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FBFAF6; border:1px solid #ECEAE5; border-radius:6px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" height="110" style="background:#FBFAF6; border:1px solid #ECEAE5; border-radius:6px; height:110px;">
                     <tr>
-                      <td style="padding:12px 14px;">
+                      <td valign="top" style="padding:12px 14px;">
                         <div style="font-size:10px; color:#6D6A63; font-weight:700; letter-spacing:1.2px; text-transform:uppercase;">
                           {{ kpi.label }}
                         </div>
