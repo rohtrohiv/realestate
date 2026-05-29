@@ -1966,6 +1966,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     </span>`;
   }
 
+  // Expose on window so the inline onchange/onclick handlers on the toolbar
+  // (rendered in the static HTML, outside this IIFE) can actually find this
+  // function. Without this, onchange="renderMatrix()" was a silent no-op —
+  // the function existed only inside the IIFE scope, so clicking "Red List
+  // only" did nothing for users. Sibling functions like matrixSort already
+  // do `window.matrixSort = …` for the same reason.
+  window.renderMatrix = renderMatrix;
   function renderMatrix() {
     const tbody = document.getElementById('matrixTableBody');
 
