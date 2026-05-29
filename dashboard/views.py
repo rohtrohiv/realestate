@@ -43072,22 +43072,11 @@ def critical_incident_email_report(request):
         # Resolution details
         resolution = (inc.resolution_details or '').strip()
 
-        # Build "still needed" text. When both next_steps_raw and resolution
-        # are empty (the common case for pending incidents whose RM hasn't
-        # typed anything in the field yet), fall back to the incident_status
-        # itself — that at least tells the reader what stage the incident is
-        # at (e.g. "Pending Repairs – Trying to find vendor"). The AI prompt
-        # downstream will paraphrase that into a real next-step sentence.
-        if next_steps:
-            still_needed = next_steps
-        elif resolution:
-            still_needed = resolution
-        elif inc.incident_status and not (inc.is_resolved or
-              (inc.incident_status or '').strip().lower().startswith(('complet', 'resolv', 'closed'))):
-            still_needed = f'Status: {inc.incident_status.strip()}'
-        else:
-            # Truly nothing to report (resolved with no resolution details)
-            still_needed = ''
+        # Raw fields go to the AI prompt downstream so it can REASON about
+        # what's still needed from the full incident context (description +
+        # status + actions_taken + any explicit next-step note). Don't pre-
+        # build "still_needed" here — let the model derive it.
+        still_needed = next_steps or resolution or ''
 
         properties[name]['incidents'].append({
             'days': inc.days_since_incident or 0,
@@ -43095,6 +43084,8 @@ def critical_incident_email_report(request):
             'status': inc.incident_status or '',
             'description': desc,
             'still_needed': still_needed,
+            'actions_taken': (inc.actions_taken or '').strip(),
+            'is_resolved': bool(inc.is_resolved),
             'date': inc.incident_datetime.strftime('%m-%d-%Y') if inc.incident_datetime else '',
             'regional_manager': inc.portfolio or '',
             'is_critical': inc.is_critical_final,
@@ -43134,40 +43125,53 @@ def critical_incident_email_report(request):
             from django.conf import settings as _settings
             _api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
             if _api_key and prop_list:
-                # Build a numbered list of all incidents for the AI
+                # Build a numbered list of all incidents for the AI. Pass the
+                # full context (description + status + actions_taken +
+                # resolved-flag + any explicit next-steps note) so the model
+                # can REASON about what's still needed instead of just
+                # paraphrasing one field.
                 lines = []
                 idx = 0
                 for prop in prop_list:
                     for inc in prop['incidents']:
                         desc = (inc['description'] or '').strip()
                         still = (inc['still_needed'] or '').strip()
+                        status_txt = (inc.get('status') or '').strip()
+                        actions = (inc.get('actions_taken') or '').strip()
+                        resolved = inc.get('is_resolved')
                         lines.append(
                             f'[{idx}] Property: {prop["name"]}\n'
                             f'  Description: {desc}\n'
-                            f'  Still needed: {still}'
+                            f'  Status: {status_txt or "(none)"}\n'
+                            f'  Actions taken: {actions or "(none recorded)"}\n'
+                            f'  Resolved: {"yes" if resolved else "no"}\n'
+                            f'  Next-step note from RM: {still or "(none)"}'
                         )
                         idx += 1
 
                 prompt = (
-                    'Summarize each incident below into exactly 2 parts:\n'
+                    'You are summarizing pending critical property incidents for an executive '
+                    'email digest. For each numbered incident below, produce exactly 2 fields:\n'
                     '- "description": 1-2 sentence summary of what happened\n'
-                    '- "still_needed": 1 sentence summary of what is still needed.\n'
-                    '  Rules for still_needed:\n'
-                    '    * If the source "Still needed" line starts with "Status:" '
-                    '(meaning no one typed next steps yet, only the workflow stage), '
-                    'paraphrase that stage into a real next-step sentence. E.g.\n'
-                    '        "Status: Pending Repairs - Trying to find vendor"\n'
-                    '          -> "Locate a vendor and complete the repairs."\n'
-                    '        "Status: Pending Part(s) - Ordered"\n'
-                    '          -> "Receive ordered parts and complete installation."\n'
-                    '    * If the source already has real next-step text, summarize '
-                    'it into one sentence.\n'
-                    '    * Only return an EMPTY STRING when the source is empty AND '
-                    'the incident is clearly resolved/closed. Do NOT invent filler '
-                    'like "No further action required".\n\n'
-                    'Return ONLY a JSON array in order, like:\n'
+                    '- "still_needed": 1 sentence describing what is still needed before the '
+                    'incident can be considered complete.\n\n'
+                    'How to derive still_needed:\n'
+                    '  1. If the RM typed an explicit "Next-step note", treat that as the source '
+                    'of truth and summarize it.\n'
+                    '  2. Otherwise REASON from the description + status + actions-taken to infer '
+                    'the logical next concrete action. Be specific to the situation — do not just '
+                    'paraphrase the status. Examples:\n'
+                    '       desc: "Resident drove U-Haul into garage gate, damaging it";\n'
+                    '       status: "Pending Part(s) – Ordered"; actions: "Ordered parts, gate left open"\n'
+                    '         -> "Install the replacement gate parts when they arrive and verify the gate operates correctly."\n\n'
+                    '       desc: "Resident reported water stain on bedroom ceiling; inspection '
+                    'revealed TPO roof damage above"; status: "Pending Repairs – Trying to find vendor";\n'
+                    '         -> "Engage a roofing vendor to repair the TPO damage above the affected unit."\n\n'
+                    '  3. If Resolved=yes AND no next-step note AND no obvious lingering action, '
+                    'return an EMPTY STRING for still_needed. Do NOT invent filler like "No further action required".\n\n'
+                    'Return ONLY a JSON array in the same order as the input, like:\n'
                     '[{"description":"...","still_needed":"..."}]\n\n'
-                    'Keep it professional and concise. Do not add any text outside the JSON array.\n\n'
+                    'Keep it professional, specific, and one sentence. Do not add any text outside the JSON array.\n\n'
                     + '\n\n'.join(lines)
                 )
                 client = _anthropic.Anthropic(api_key=_api_key)
