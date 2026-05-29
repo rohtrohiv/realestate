@@ -31124,6 +31124,15 @@ def renewal_tracking_drillthrough(request):
 		'prop_detail_json': _prop_detail_json,
 		'is_developer': 'spdeveloper' in _get_user_group_slugs(request),
 		'missing_properties_json': _build_renewal_missing_properties_json(prop_nums if prop_nums else []),
+		# Monthly Renewal Workbook UI — list of all selectable properties + the
+		# current filter selections, so the popover can pre-fill from the page
+		# context. The JS in the template reads `renewal_workbook_config_json`.
+		'renewal_workbook_config_json': json.dumps({
+			'properties': list(community_options),
+			'selected_community': [c for c in (filters.get('community') or []) if c],
+			'expiry_start': filters.get('expiry_start') or '',
+			'expiry_end': filters.get('expiry_end') or '',
+		}),
 	}
 	context['table_gear_card_fn'] = 'openDrillServiceCard' if context['is_developer'] else ''
 	if context['is_developer']:
@@ -31657,6 +31666,313 @@ def renewal_tracking_drillthrough_export(request):
 	for row in rows:
 		writer.writerow(_build_row(row))
 	return response
+
+
+# ── Monthly Renewal Workbook (SharePoint) ────────────────────────────────────
+# Header columns used when creating a NEW blank monthly workbook. Matches the
+# .xlsx export columns from renewal_tracking_drillthrough_export so an employee
+# filling this in by hand uses the same shape as the auto-exported file.
+RENEWAL_WORKBOOK_HEADERS = [
+	'Property Name', 'Unit', 'Floor Plan', 'Unit Type', 'Resident',
+	'Move-In', 'Move-Out Date', 'Tenure', 'Lease End',
+	'Current Eff. Rent', 'Actual Rent', 'Current Term',
+	'12-Mo Offer', 'New Rent', 'New Lease Term',
+	'$ Increase', '% Increase', 'Best Rate', 'Best Rate Term', 'MTM Offer',
+	'Last Inc/Dec Date', 'Last Inc/Dec Amt', 'Decision',
+	'Override Offer', 'Override % Increase',
+	'1st Contact', '2nd Contact', '3rd Contact', '4th Contact',
+	'Actual Offer', 'Term Chosen', 'Concession', 'Notes',
+	'Renewal Decision', 'Agent Assigned',
+]
+
+
+def _sanitize_renewal_segment(s: str) -> str:
+	"""Strip characters SharePoint/Windows reject from a folder/file segment."""
+	import re as _re
+	clean = _re.sub(r'[\\/:*?"<>|#%]', '', (s or '').strip())
+	return _re.sub(r'\s+', ' ', clean).strip()
+
+
+def _renewal_workbook_site_path(property_name: str) -> str:
+	"""Server-relative SharePoint site path for a property's subsite.
+
+	Default slug rule: sanitize, then strip spaces (Olympus convention —
+	"Odyssey Lake" → "OdysseyLake"). RENEWAL_WORKBOOK_SLUG_OVERRIDES wins
+	for exceptions ("1818 Church" → "1818").
+	"""
+	overrides = getattr(settings, 'RENEWAL_WORKBOOK_SLUG_OVERRIDES', {}) or {}
+	slug = overrides.get((property_name or '').strip())
+	if not slug:
+		slug = _sanitize_renewal_segment(property_name).replace(' ', '') or 'Unknown'
+	template = getattr(settings, 'RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE', '/MyProperties/{slug}')
+	return template.format(slug=slug)
+
+
+def _renewal_workbook_path(property_name: str, year: int, month: int) -> str:
+	"""Render RENEWAL_WORKBOOK_PATH_TEMPLATE for the given property + month.
+
+	Returns the path WITHIN the property's SharePoint library (the property
+	itself lives in the site path, not as a top-level folder in the library).
+	"""
+	import calendar as _cal
+	clean = _sanitize_renewal_segment(property_name) or 'Unknown'
+	template = getattr(settings, 'RENEWAL_WORKBOOK_PATH_TEMPLATE',
+	                   'Reports/Renewals/{year}/{month}_{property} {month_name} {year} Renewals.xlsx')
+	return template.format(
+		property=clean,
+		year=year,
+		month=f'{month:02d}',
+		month_name=_cal.month_name[month],
+		month_short=_cal.month_abbr[month],
+	)
+
+
+def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month: int) -> dict | None:
+	"""Fuzzy-search a property's Reports library for an existing monthly renewal workbook.
+
+	Naming conventions differ per property (e.g. "05_Odyssey Lake May 2026 Renewals.xlsx"
+	in a year folder vs "...05.2026 May/<file>.xlsx" in nested year+month folders).
+	Strategy: find any folder under the library root whose name contains "renewal",
+	walk inside it, score every .xlsx by how strongly it matches the requested
+	year + month + property. Return the highest-scoring file (or None if nothing
+	clears a minimum-confidence threshold).
+	"""
+	import calendar as _cal
+	import re as _re
+	from . import graph_api as _gx
+
+	root_items = _gx.list_library(drive_id, '')
+	renewal_roots = [
+		it['name'] for it in root_items
+		if 'folder' in it and 'renewal' in (it.get('name') or '').lower()
+	]
+	# If no Renewals folder at library root, walk from root (capped) — covers
+	# properties that put files at the library root directly.
+	if not renewal_roots:
+		renewal_roots = ['']
+
+	year_str = str(year)
+	month_padded = f'{month:02d}'
+	month_unpadded = str(month)
+	month_name = _cal.month_name[month].lower()
+	month_abbr = _cal.month_abbr[month].lower()
+	prop_lower = (property_name or '').lower().strip()
+	# Tokenize property name so "Odyssey Lake" matches "Odyssey" or "Lake" too
+	prop_tokens = [t for t in _re.split(r'\s+', prop_lower) if len(t) >= 4]
+
+	candidates: list[tuple[int, dict]] = []
+	for root in renewal_roots:
+		files = _gx.list_drive_folder_recursive(drive_id, root, max_depth=4, max_items=300)
+		for item in files:
+			name = (item.get('name') or '')
+			if not name.lower().endswith('.xlsx'):
+				continue
+			# Skip Excel lock/temp files (~$file.xlsx)
+			if name.startswith('~$'):
+				continue
+			full = (root + '/' + item['path']) if root else item['path']
+			full_lower = full.lower()
+			name_lower = name.lower()
+			score = 0
+			# Year must appear somewhere in the path — required signal.
+			if year_str in full_lower:
+				score += 10
+			else:
+				continue
+			# Month — padded number with digit-boundary guard (so "05" doesn't match "2050").
+			if _re.search(rf'(?<!\d){month_padded}(?!\d)', full_lower):
+				score += 10
+			elif _re.search(rf'(?<!\d){month_unpadded}(?!\d)', full_lower):
+				score += 6
+			if month_name in full_lower:
+				score += 10
+			elif month_abbr in full_lower and month_abbr != month_name[:3]:
+				score += 5
+			# Property name in filename — strong signal.
+			if prop_lower and prop_lower in name_lower:
+				score += 8
+			else:
+				# Partial token match (Odyssey OR Lake)
+				if any(t in name_lower for t in prop_tokens):
+					score += 4
+			# "Renewal" in filename = right kind of file, not e.g. a budget sheet.
+			if 'renewal' in name_lower:
+				score += 5
+			# Attach full library-relative path so the caller can display it.
+			item['path'] = full
+			candidates.append((score, item))
+
+	if not candidates:
+		return None
+	candidates.sort(key=lambda x: (-x[0], -len(x[1].get('lastModified') or '')))
+	best_score, best_item = candidates[0]
+	# Require a meaningful match — year + (month OR property) at minimum.
+	if best_score < 18:
+		return None
+	best_item['_score'] = best_score
+	return best_item
+
+
+def _build_blank_renewal_workbook() -> bytes:
+	"""Return the bytes of a blank .xlsx with the standard renewal-tracking header row."""
+	import openpyxl
+	from openpyxl.styles import Font
+	from openpyxl.utils import get_column_letter
+	from io import BytesIO
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = 'Renewal Tracking'
+	bold = Font(bold=True)
+	for col_idx, header in enumerate(RENEWAL_WORKBOOK_HEADERS, 1):
+		cell = ws.cell(row=1, column=col_idx, value=header)
+		cell.font = bold
+		ws.column_dimensions[get_column_letter(col_idx)].width = max(12, min(len(header) + 3, 30))
+	ws.freeze_panes = 'A2'
+	buf = BytesIO()
+	wb.save(buf)
+	return buf.getvalue()
+
+
+@login_required
+def renewal_workbook_api(request):
+	"""Open or create a monthly renewal-tracking workbook on SharePoint.
+
+	GET  ?property=<name>&year=<YYYY>&month=<1-12> → look up existing file.
+	     Returns {exists, webUrl, path} (exists=false when the file doesn't
+	     exist yet — the UI then offers to create one).
+	POST {property, year, month} → create a blank workbook at that path and
+	     return {created: true, webUrl, path}. Refuses to overwrite an
+	     existing file (conflict_behavior='fail').
+
+	Both responses include `path` so the UI can show the user where the file
+	lives on SharePoint regardless of whether it was found or just created.
+	"""
+	import json as _json
+	from . import graph_api as _gx
+
+	# ── Resolve params ──
+	if request.method == 'GET':
+		raw_property = request.GET.get('property', '').strip()
+		raw_year = request.GET.get('year', '').strip()
+		raw_month = request.GET.get('month', '').strip()
+	elif request.method == 'POST':
+		try:
+			body = _json.loads(request.body or b'{}')
+		except (ValueError, TypeError):
+			return JsonResponse({'error': 'Invalid JSON'}, status=400)
+		raw_property = str(body.get('property', '')).strip()
+		raw_year = str(body.get('year', '')).strip()
+		raw_month = str(body.get('month', '')).strip()
+	else:
+		return JsonResponse({'error': 'GET or POST required'}, status=405)
+
+	if not raw_property:
+		return JsonResponse({'error': 'Missing property'}, status=400)
+	try:
+		year = int(raw_year)
+		month = int(raw_month)
+		if not (1 <= month <= 12) or not (2000 <= year <= 2100):
+			raise ValueError
+	except (TypeError, ValueError):
+		return JsonResponse({'error': 'Invalid year/month'}, status=400)
+
+	# ── Resolve drive for THIS property ──
+	site_host = getattr(settings, 'RENEWAL_WORKBOOK_SITE_HOST', '')
+	library = getattr(settings, 'RENEWAL_WORKBOOK_LIBRARY', '')
+	if not site_host:
+		return JsonResponse({
+			'error': 'Renewal workbook location not configured. Set '
+			         'RENEWAL_WORKBOOK_SITE_HOST in .env.',
+		}, status=503)
+	site_path = _renewal_workbook_site_path(raw_property)
+	display_url = f'https://{site_host}{site_path}'
+
+	# Fast preview mode — return the computed path without touching Graph at
+	# all. Used by the modal to show "Will create at: <path>" before the user
+	# clicks Create, so they can verify the target folder.
+	if request.method == 'GET' and request.GET.get('path_only') == '1':
+		path_preview = _renewal_workbook_path(raw_property, year, month)
+		return JsonResponse({
+			'path': path_preview,
+			'full_path': f'{display_url}/{library or "Documents"}/{path_preview}',
+			'site_url': display_url,
+		})
+
+	drive_id = _gx.resolve_drive_id(site_host, site_path, library)
+	if not drive_id:
+		return JsonResponse({
+			'error': (f"Couldn't reach the SharePoint site for this property "
+			          f"({display_url}). Either the subsite name is different "
+			          f"from the property name (add an entry to "
+			          f"RENEWAL_WORKBOOK_SLUG_OVERRIDES) or the app's service "
+			          f"principal doesn't have access to this site yet."),
+			'site_url': display_url,
+		}, status=502)
+
+	path = _renewal_workbook_path(raw_property, year, month)
+	full_display = f'{display_url}/{library or "Documents"}/{path}'
+
+	if request.method == 'GET':
+		item = _gx.get_drive_item_by_path(drive_id, path)
+		if item:
+			return JsonResponse({
+				'exists': True,
+				'webUrl': item.get('webUrl', ''),
+				'path': path,
+				'full_path': full_display,
+				'lastModified': item.get('lastModifiedDateTime', ''),
+				'matched_by': 'template',
+			})
+		# Template miss → try smart search to handle inconsistent property
+		# naming (some use "MM_<Property> <Month> <Year> Renewals.xlsx" in a
+		# year folder, others use "MM.YYYY <Month>/<file>.xlsx" nested deeper).
+		smart = _find_renewal_file_smart(drive_id, raw_property, year, month)
+		if smart:
+			smart_full = f'{display_url}/{library or "Documents"}/{smart["path"]}'
+			return JsonResponse({
+				'exists': True,
+				'webUrl': smart.get('webUrl', ''),
+				'path': smart.get('path', ''),
+				'full_path': smart_full,
+				'lastModified': smart.get('lastModified', ''),
+				'matched_by': 'smart_search',
+				'matched_filename': smart.get('name', ''),
+				'match_score': smart.get('_score', 0),
+			})
+		return JsonResponse({'exists': False, 'path': path, 'full_path': full_display})
+
+	# POST → create. Refuse to overwrite — the user explicitly chose 'Create new'.
+	# If the file already exists, return its webUrl with created=false so the UI
+	# can switch to 'Open' without forcing the user back through the dialog.
+	existing = _gx.get_drive_item_by_path(drive_id, path)
+	if existing:
+		return JsonResponse({
+			'created': False,
+			'exists': True,
+			'webUrl': existing.get('webUrl', ''),
+			'path': path,
+			'full_path': full_display,
+			'message': 'Workbook already exists at this path — opening the existing file.',
+		})
+	content = _build_blank_renewal_workbook()
+	item = _gx.upload_drive_item_by_path(
+		drive_id, path, content,
+		content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		conflict_behavior='fail',
+	)
+	if not item:
+		return JsonResponse({
+			'error': f'Failed to create workbook at {full_display}. Check server logs for the Graph API error.',
+			'full_path': full_display,
+		}, status=502)
+	return JsonResponse({
+		'created': True,
+		'exists': True,
+		'webUrl': item.get('webUrl', ''),
+		'path': path,
+		'full_path': full_display,
+	})
 
 
 @login_required

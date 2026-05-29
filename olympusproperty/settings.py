@@ -32,6 +32,39 @@ SHAREPOINT_SITE_HOST  = os.getenv("SHAREPOINT_SITE_HOST", "")
 SHAREPOINT_SITE_PATH  = os.getenv("SHAREPOINT_SITE_PATH", "")
 SHAREPOINT_LIBRARY    = os.getenv("SHAREPOINT_LIBRARY", "")
 SHAREPOINT_FILE_PATH  = os.getenv("SHAREPOINT_FILE_PATH", "")
+
+# SharePoint – Renewal Tracker monthly workbooks.
+# Each property is its own SharePoint subsite under /MyProperties/<slug>/, so
+# we resolve a different drive per property at request time.
+#
+# RENEWAL_WORKBOOK_SITE_HOST       host (e.g. "olympusproperty.sharepoint.com")
+# RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE  server-relative site path; supports {slug}
+#                                  (e.g. "/MyProperties/{slug}")
+# RENEWAL_WORKBOOK_LIBRARY         document-library name within each subsite
+#                                  (blank = first library found, usually "Documents")
+# RENEWAL_WORKBOOK_PATH_TEMPLATE   path WITHIN the library; supports {property},
+#                                  {year}, {month}, {month_name}, {month_short}
+# RENEWAL_WORKBOOK_SLUG_OVERRIDES  JSON dict for property-name → slug exceptions,
+#                                  e.g. {"1818 Church": "1818"}
+RENEWAL_WORKBOOK_SITE_HOST          = os.getenv("RENEWAL_WORKBOOK_SITE_HOST", "olympusproperty.sharepoint.com")
+RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE = os.getenv("RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE", "/MyProperties/{slug}")
+RENEWAL_WORKBOOK_LIBRARY            = os.getenv("RENEWAL_WORKBOOK_LIBRARY", "Reports")
+RENEWAL_WORKBOOK_PATH_TEMPLATE      = os.getenv(
+    "RENEWAL_WORKBOOK_PATH_TEMPLATE",
+    # Path WITHIN the "Reports" document library on each property subsite:
+    # /MyProperties/<Slug>/Reports/Renewals/<YYYY>/<MM>_<Property> <MonthName> <YYYY> Renewals.xlsx
+    "Renewals/{year}/{month}_{property} {month_name} {year} Renewals.xlsx",
+)
+try:
+    import json as _json_overrides
+    RENEWAL_WORKBOOK_SLUG_OVERRIDES = _json_overrides.loads(
+        os.getenv("RENEWAL_WORKBOOK_SLUG_OVERRIDES", "{}")
+    )
+except Exception:
+    RENEWAL_WORKBOOK_SLUG_OVERRIDES = {}
+# Add exceptions inline here too (survives env-var typos). Keys are the property
+# name as it appears in the dashboard dropdown.
+RENEWAL_WORKBOOK_SLUG_OVERRIDES.setdefault("1818 Church", "1818")
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY is not set")
 

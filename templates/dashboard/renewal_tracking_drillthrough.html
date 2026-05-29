@@ -6,6 +6,22 @@
 {% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
+/* Renewal Tracker table-tools — Monthly Workbook is the primary action,
+   so subdue the Download dropdown to a quieter secondary style.
+   The shared partial sets `border:none` inline, so we need !important. */
+.table-card header .export-link.js-export-toggle {
+  background: #fff;
+  color: #475569;
+  border: 1px solid #CBD5E1 !important;
+  padding: 7px 14px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.table-card header .export-link.js-export-toggle:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8 !important;
+  color: #1C2C4A;
+}
 {% if is_developer %}
 .kpi-gear-btn {
   background:none; border:none; outline:none; cursor:pointer; padding:3px;
@@ -1797,6 +1813,299 @@ document.addEventListener('click', function(e){
     menu.style.display='none';
   }
 });
+</script>
+
+<!-- ── Monthly Renewal Workbook (SharePoint) — modal + injected button ── -->
+<div id="renWorkbookModal" onclick="if(event.target===this)closeRenWorkbookModal()" style="display:none;position:fixed;inset:0;z-index:1300;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;font-family:'DM Sans',system-ui,sans-serif;">
+  <div style="background:#fff;border-radius:14px;width:480px;max-width:94vw;box-shadow:0 12px 40px rgba(0,0,0,0.2);overflow:hidden;">
+    <div style="padding:16px 20px;background:#F8FAFC;border-bottom:1px solid #E5E9F0;display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <div style="font-weight:700;font-size:16px;color:#1C2C4A;">Monthly Renewal Workbook</div>
+        <div style="font-size:12px;color:#6D6A63;margin-top:2px;">Open or create the shared-drive tracking file</div>
+      </div>
+      <button type="button" onclick="closeRenWorkbookModal()" aria-label="Close" style="background:none;border:none;font-size:24px;color:#6D6A63;cursor:pointer;line-height:1;">&times;</button>
+    </div>
+    <div style="padding:18px 20px;">
+      <div style="margin-bottom:14px;">
+        <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;font-weight:600;margin-bottom:6px;">Property</label>
+        <select id="renWbProperty" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;"></select>
+      </div>
+      <div style="display:flex;gap:10px;margin-bottom:14px;">
+        <div style="flex:1;">
+          <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;font-weight:600;margin-bottom:6px;">Month</label>
+          <select id="renWbMonth" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;"></select>
+        </div>
+        <div style="flex:1;">
+          <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;font-weight:600;margin-bottom:6px;">Year</label>
+          <select id="renWbYear" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;"></select>
+        </div>
+      </div>
+      <div id="renWbStatus" style="min-height:36px;font-size:12px;color:#6D6A63;padding:8px 10px;background:#F8FAFC;border-radius:6px;border:1px solid #E5E9F0;"></div>
+    </div>
+    <div style="padding:14px 20px;border-top:1px solid #E5E9F0;display:flex;justify-content:flex-end;gap:8px;background:#F8FAFC;">
+      <button type="button" onclick="closeRenWorkbookModal()" style="padding:8px 16px;border:1px solid #CBD5E1;background:#fff;color:#1C2C4A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
+      <button type="button" id="renWbCreateBtn" onclick="renWbCreate()" style="padding:8px 16px;border:1px solid #22915A;background:#fff;color:#22915A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Create new</button>
+      <button type="button" id="renWbOpenBtn" onclick="renWbOpen()" style="padding:8px 16px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var cfg;
+  try {
+    cfg = JSON.parse('{{ renewal_workbook_config_json|escapejs }}');
+  } catch (e) {
+    cfg = {properties: [], selected_community: [], expiry_start: '', expiry_end: ''};
+  }
+  var properties = cfg.properties || [];
+  var preselectProp = (cfg.selected_community && cfg.selected_community[0]) || '';
+  // Derive month/year from expiry_start (YYYY-MM-DD) when the page is filtered.
+  var today = new Date();
+  var preselectYear = today.getFullYear();
+  var preselectMonth = today.getMonth() + 1;
+  if (cfg.expiry_start && /^\d{4}-\d{2}/.test(cfg.expiry_start)) {
+    preselectYear = parseInt(cfg.expiry_start.slice(0, 4), 10);
+    preselectMonth = parseInt(cfg.expiry_start.slice(5, 7), 10);
+  }
+
+  var MONTH_NAMES = ['January','February','March','April','May','June',
+                     'July','August','September','October','November','December'];
+
+  function populateDropdowns(){
+    var propSel = document.getElementById('renWbProperty');
+    propSel.innerHTML = '';
+    if (properties.length === 0) {
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '(no properties available)';
+      propSel.appendChild(opt);
+    } else {
+      properties.forEach(function(name){
+        var opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        if (name === preselectProp) opt.selected = true;
+        propSel.appendChild(opt);
+      });
+    }
+
+    var monthSel = document.getElementById('renWbMonth');
+    monthSel.innerHTML = '';
+    for (var m = 1; m <= 12; m++) {
+      var opt = document.createElement('option');
+      opt.value = String(m);
+      opt.textContent = MONTH_NAMES[m - 1];
+      if (m === preselectMonth) opt.selected = true;
+      monthSel.appendChild(opt);
+    }
+
+    var yearSel = document.getElementById('renWbYear');
+    yearSel.innerHTML = '';
+    var curYr = today.getFullYear();
+    for (var y = curYr - 2; y <= curYr + 1; y++) {
+      var opt = document.createElement('option');
+      opt.value = String(y);
+      opt.textContent = String(y);
+      if (y === preselectYear) opt.selected = true;
+      yearSel.appendChild(opt);
+    }
+  }
+
+  window.openRenWorkbookModal = function(){
+    populateDropdowns();
+    document.getElementById('renWorkbookModal').style.display = 'flex';
+    refreshPathPreview();
+  };
+  window.closeRenWorkbookModal = function(){
+    document.getElementById('renWorkbookModal').style.display = 'none';
+  };
+
+  function setStatus(msg, kind){
+    var el = document.getElementById('renWbStatus');
+    // Use innerHTML to allow line breaks in path display
+    el.innerHTML = msg;
+    el.style.color = kind === 'error' ? '#991B1B' : (kind === 'ok' ? '#065F46' : '#6D6A63');
+  }
+  function setBusy(busy){
+    document.getElementById('renWbOpenBtn').disabled = busy;
+    document.getElementById('renWbCreateBtn').disabled = busy;
+  }
+  function getParams(){
+    return {
+      property: document.getElementById('renWbProperty').value,
+      year: document.getElementById('renWbYear').value,
+      month: document.getElementById('renWbMonth').value,
+    };
+  }
+  function escapeHtml(s){
+    return String(s == null ? '' : s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // Show the target SharePoint path as the user changes property/month/year.
+  // Uses the path_only=1 fast mode so we don't hit Graph just for the preview.
+  function refreshPathPreview(){
+    var p = getParams();
+    if (!p.property) {
+      setStatus('Pick a property to see the target path.', '');
+      return;
+    }
+    setStatus('Computing target path…', '');
+    var qs = 'property=' + encodeURIComponent(p.property)
+           + '&year=' + encodeURIComponent(p.year)
+           + '&month=' + encodeURIComponent(p.month)
+           + '&path_only=1';
+    fetch('/api/renewal-workbook/?' + qs, {credentials: 'same-origin'})
+      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
+      .then(function(res){
+        if (!res.ok) { setStatus(res.data.error || 'Preview failed.', 'error'); return; }
+        setStatus(
+          '<div style="font-size:11px;color:#6D6A63;margin-bottom:4px;">Target path on SharePoint:</div>' +
+          '<div style="font-family:Consolas,Monaco,monospace;font-size:11px;color:#1C2C4A;word-break:break-all;">' +
+            escapeHtml(res.data.full_path) +
+          '</div>' +
+          '<div style="font-size:11px;color:#6D6A63;margin-top:6px;">' +
+            '<b>Open existing</b> looks for any matching file (handles different naming conventions). ' +
+            '<b>Create new</b> writes a blank workbook at exactly this path.' +
+          '</div>',
+          ''
+        );
+      })
+      .catch(function(){ setStatus('Could not compute path.', 'error'); });
+  }
+
+  // Refresh preview when any field changes.
+  ['renWbProperty', 'renWbMonth', 'renWbYear'].forEach(function(id){
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', refreshPathPreview);
+  });
+
+  window.renWbOpen = function(){
+    var p = getParams();
+    if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    setBusy(true);
+    setStatus('Looking up workbook on SharePoint…');
+    var qs = 'property=' + encodeURIComponent(p.property)
+           + '&year=' + encodeURIComponent(p.year)
+           + '&month=' + encodeURIComponent(p.month);
+    fetch('/api/renewal-workbook/?' + qs, {credentials: 'same-origin'})
+      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
+      .then(function(res){
+        setBusy(false);
+        if (!res.ok) { setStatus(res.data.error || 'Lookup failed.', 'error'); return; }
+        if (res.data.exists && res.data.webUrl) {
+          if (res.data.matched_by === 'smart_search') {
+            setStatus('Found via fuzzy match: ' + (res.data.matched_filename || res.data.path) +
+                      ' (score ' + (res.data.match_score || '?') + '). Opening…', 'ok');
+          } else {
+            setStatus('Opening in Excel Online…', 'ok');
+          }
+          window.open(res.data.webUrl, '_blank', 'noopener');
+          setTimeout(closeRenWorkbookModal, 900);
+        } else {
+          var where = res.data.full_path || res.data.path || 'that path';
+          setStatus('No workbook found at ' + where +
+                    '. Click "Create new" to make a blank one, or check that the property name matches the SharePoint subsite.', 'error');
+        }
+      })
+      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+  };
+
+  window.renWbCreate = function(){
+    var p = getParams();
+    if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    setBusy(true);
+    setStatus('Creating blank workbook on SharePoint…');
+    fetch('/api/renewal-workbook/', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+      body: JSON.stringify(p),
+    })
+      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
+      .then(function(res){
+        setBusy(false);
+        if (!res.ok) { setStatus(res.data.error || 'Create failed.', 'error'); return; }
+        var msg = res.data.created
+          ? 'Created at ' + (res.data.full_path || res.data.path) + '. Opening in Excel Online…'
+          : (res.data.message || 'Workbook exists — opening it.');
+        setStatus(msg, 'ok');
+        if (res.data.webUrl) window.open(res.data.webUrl, '_blank', 'noopener');
+        setTimeout(closeRenWorkbookModal, 800);
+      })
+      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+  };
+
+  // Inject a "Monthly Workbook" button into the table-tools row, next to the
+  // existing Download dropdown. Done from this page (not the shared partial)
+  // so the button only appears on the Renewal Tracker.
+  function injectWorkbookButton(){
+    var tools = document.querySelector('[data-drill-table] .table-tools');
+    if (!tools || document.getElementById('renWbOpenButton')) return;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'renWbOpenButton';
+    // Primary-action styling — filled green gradient (matches the Excel/spreadsheet
+    // visual idiom and stands out as the recommended action on this page).
+    btn.style.cssText = [
+      'cursor:pointer',
+      'border:none',
+      'background:linear-gradient(135deg,#22915A,#0E555A)',
+      'padding:9px 18px',
+      'border-radius:8px',
+      'font-size:13px',
+      'font-weight:700',
+      'color:#fff',
+      'margin-left:4px',
+      'display:inline-flex',
+      'align-items:center',
+      'gap:8px',
+      'box-shadow:0 4px 12px rgba(34,145,90,.28)',
+      'transition:box-shadow .15s ease, transform .05s ease',
+      'font-family:inherit',
+    ].join(';');
+    btn.title = 'Open or create the monthly tracking workbook on the shared drive';
+    btn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" style="vertical-align:-2px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>Monthly Workbook';
+    btn.addEventListener('mouseenter', function(){ btn.style.boxShadow = '0 6px 18px rgba(34,145,90,.42)'; });
+    btn.addEventListener('mouseleave', function(){ btn.style.boxShadow = '0 4px 12px rgba(34,145,90,.28)'; });
+    btn.addEventListener('mousedown', function(){ btn.style.transform = 'translateY(1px)'; });
+    btn.addEventListener('mouseup',   function(){ btn.style.transform = 'translateY(0)'; });
+    btn.addEventListener('click', function(e){ e.stopPropagation(); openRenWorkbookModal(); });
+    // Insert right after the export dropdown if present, otherwise before columns toggle.
+    var exportWrap = tools.querySelector('.export-dropdown-wrap');
+    var colToggle = tools.querySelector('.column-toggle-wrap');
+    if (exportWrap && exportWrap.nextSibling) {
+      tools.insertBefore(btn, exportWrap.nextSibling);
+    } else if (colToggle) {
+      tools.insertBefore(btn, colToggle);
+    } else {
+      tools.appendChild(btn);
+    }
+  }
+
+  // Inject on DOMContentLoaded; also re-try briefly in case the table loads async.
+  function tryInject(){
+    injectWorkbookButton();
+    if (!document.getElementById('renWbOpenButton')) {
+      // Table not loaded (user hasn't clicked "Load Data Details") — observe DOM
+      // and inject once the partial appears.
+      var obs = new MutationObserver(function(){
+        if (document.querySelector('[data-drill-table] .table-tools')) {
+          injectWorkbookButton();
+          if (document.getElementById('renWbOpenButton')) obs.disconnect();
+        }
+      });
+      obs.observe(document.body, {childList: true, subtree: true});
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', tryInject);
+  } else {
+    tryInject();
+  }
+})();
 </script>
 
 {% if is_developer %}

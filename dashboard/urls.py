@@ -76,6 +76,7 @@ urlpatterns = [
     path('drillthrough/renewal-tracking/save/', views.renewal_tracking_save, name='renewal_tracking_save'),
     path('drillthrough/renewal-tracking/delete/', views.renewal_tracking_delete, name='renewal_tracking_delete'),
     path('drillthrough/renewal-tracking/agents/', views.renewal_tracking_agents, name='renewal_tracking_agents'),
+    path('api/renewal-workbook/', views.renewal_workbook_api, name='renewal_workbook_api'),
     path('card-transactions/', views.card_transactions_analytics, name='card_transactions_analytics'),
     path('sso/login/', views.sso_login, name='sso_login'),
     path('ai-greeting/', views.ai_greeting, name='ai_greeting'),
