@@ -43144,9 +43144,13 @@ def critical_incident_email_report(request):
                 prompt = (
                     'Summarize each incident below into exactly 2 parts:\n'
                     '- "description": 1-2 sentence summary of what happened\n'
-                    '- "still_needed": 1 sentence summary of what is still needed\n\n'
+                    '- "still_needed": 1 sentence summary of what is still needed.\n'
+                    '  IMPORTANT: if the source "Still needed" line is empty, missing, or\n'
+                    '  indicates the incident is resolved / no further action / closed,\n'
+                    '  return an EMPTY STRING for still_needed. Do NOT invent filler\n'
+                    '  like "No further action required" — just leave it blank.\n\n'
                     'Return ONLY a JSON array in order, like:\n'
-                    '[{"description":"...","still_needed":"..."},{"description":"...","still_needed":"..."}]\n\n'
+                    '[{"description":"...","still_needed":"..."},{"description":"...","still_needed":""}]\n\n'
                     'Keep it professional and concise. Do not add any text outside the JSON array.\n\n'
                     + '\n\n'.join(lines)
                 )
@@ -43231,7 +43235,29 @@ def critical_incident_email_report(request):
                     if len(still) > 250:
                         still = still[:250] + '...'
                 h += f'<li>{desc}</li>'
-                h += f'<li>Still needed: {still}</li>'
+                # Suppress "Still needed:" line when there is nothing actually
+                # still needed (resolved incidents). Catches blank source rows
+                # AND any AI filler that slipped past the prompt guard.
+                _still_lc = (still or '').strip().lower()
+                _trivial_phrases = (
+                    'no further action',
+                    'no action required',
+                    'no action needed',
+                    'incident is resolved',
+                    'incident resolved',
+                    'nothing required',
+                    'nothing needed',
+                    'no next steps',
+                    'none',
+                    'n/a',
+                )
+                _is_trivial = (
+                    not _still_lc
+                    or _still_lc in ('na', 'n/a', 'none', '-', '—')
+                    or any(p in _still_lc for p in _trivial_phrases)
+                )
+                if not _is_trivial:
+                    h += f'<li>Still needed: {still}</li>'
                 h += '</ul>'
             h += '</li>'
         h += '</ul></div>'
