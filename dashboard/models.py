@@ -1124,6 +1124,49 @@ class RenewalTrackingOverride(models.Model):
 		unique_together = ('site_id_property_unit_number', 'lease_expiration')
 
 
+class RealpageActivityReport(models.Model):
+	"""Raw RealPage Activity Report rows, one row per CSV line, all properties.
+	property_id + property_name are parsed from the source filename
+	(`{property_id}_{property_name}_Activity Report.csv`).
+	Idempotent on (source_file, source_row_hash)."""
+	property_id = models.IntegerField()
+	property_name = models.CharField(max_length=255)
+	section = models.CharField(max_length=20, blank=True, default='')
+	gcard_id = models.BigIntegerField(null=True, blank=True)
+	occ_status = models.CharField(max_length=50, blank=True, default='')
+	unit = models.CharField(max_length=50, blank=True, default='')
+	occupant_name = models.CharField(max_length=200, blank=True, default='')
+	occ_address = models.TextField(blank=True, default='')
+	letter_description = models.TextField(blank=True, default='')
+	activity_type = models.CharField(max_length=100, blank=True, default='')
+	priority = models.CharField(max_length=50, blank=True, default='')
+	activity_date = models.DateField(null=True, blank=True)
+	created_by = models.CharField(max_length=150, blank=True, default='')
+	notes = models.TextField(blank=True, default='')
+	sort_section = models.IntegerField(null=True, blank=True)
+	column1 = models.IntegerField(null=True, blank=True)
+	source_file = models.CharField(max_length=255)
+	source_row_hash = models.CharField(max_length=64)
+	loaded_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."realpage_activity_report"'
+
+
+class RealpageActivityReportSyncState(models.Model):
+	"""Per-file sync bookkeeping for the activity-report loader."""
+	source_file = models.CharField(max_length=255, primary_key=True)
+	last_sync_at = models.DateTimeField(null=True, blank=True)
+	rows_read = models.IntegerField(default=0)
+	rows_inserted = models.IntegerField(default=0)
+	last_error = models.TextField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."realpage_activity_report_sync_state"'
+
+
 class CriticalIncident(models.Model):
 	"""Stores incident reports from Leonardo (weekly Excel import).
 
