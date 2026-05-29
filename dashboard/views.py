@@ -56815,6 +56815,56 @@ def hr_jobs_email_outlook(request):
 ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
 PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
 
+# Who can remove anyone from the subscriber list. Everyone else can only
+# remove (a) themselves or (b) someone they personally added.
+PORTFOLIO_DIGEST_REMOVE_ADMINS = (
+	'theresa.morgan@olympusproperty.com',
+	'nehal.patel@olympusproperty.com',
+)
+
+
+def _norm_email(s: str) -> str:
+	return (s or '').strip().lower()
+
+
+def _can_remove_subscriber(viewer_email: str, sub) -> bool:
+	"""Permission gate for removing a PortfolioDigestSubscriber row.
+
+	Allowed when the viewer is:
+	  - One of PORTFOLIO_DIGEST_REMOVE_ADMINS (Theresa or Nehal)
+	  - The subscriber themselves (self-unsubscribe)
+	  - The person who added them (matched on the added_by email)
+	"""
+	v = _norm_email(viewer_email)
+	if not v:
+		return False
+	if v in (_norm_email(a) for a in PORTFOLIO_DIGEST_REMOVE_ADMINS):
+		return True
+	if v == _norm_email(getattr(sub, 'email', '')):
+		return True
+	if v == _norm_email(getattr(sub, 'added_by', '')):
+		return True
+	return False
+
+
+def _annotate_subscribers_for_viewer(subs, viewer_email: str) -> list:
+	"""Return a list of dicts the templates use to render rows + Remove button.
+
+	Each dict gets a ``can_remove`` flag so the Remove form is rendered only
+	when permitted. Keeping it in the view (not the template) keeps the
+	template free of permission logic.
+	"""
+	rows = []
+	for s in subs:
+		rows.append({
+			'pk': s.pk,
+			'email': s.email,
+			'added_by': s.added_by,
+			'added_ts': s.added_ts,
+			'can_remove': _can_remove_subscriber(viewer_email, s),
+		})
+	return rows
+
 # Token-signed access for the email-linked manage page.
 # v2: token embeds the recipient's email so forwarded emails don't grant access —
 # the manage view requires SSO and verifies SSO email == token email.
@@ -56975,7 +57025,11 @@ def _olympus_directory():
 def portfolio_digest_subscribers(request):
 	from dashboard.models import PortfolioDigestSubscriber
 	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
-	ctx = _apply_sso_context(_build_subscriber_context(subs), request)
+	viewer_email = getattr(request.user, 'email', '')
+	ctx = _build_subscriber_context(subs)
+	ctx['subscribers'] = _annotate_subscribers_for_viewer(subs, viewer_email)
+	ctx['viewer_email'] = viewer_email
+	ctx = _apply_sso_context(ctx, request)
 	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
 
 
@@ -56999,6 +57053,14 @@ def portfolio_digest_remove_subscriber(request, pk):
 		return redirect('portfolio_digest_subscribers')
 
 	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	viewer_email = getattr(request.user, 'email', '')
+	if not _can_remove_subscriber(viewer_email, sub):
+		messages.error(
+			request,
+			f'Only the subscriber themselves, the person who added them ({sub.added_by or "—"}), '
+			f'or {", ".join(PORTFOLIO_DIGEST_REMOVE_ADMINS)} can remove {sub.email}.',
+		)
+		return redirect('portfolio_digest_subscribers')
 	sub.is_active = False
 	sub.removed_ts = _tz.now()
 	sub.save()
@@ -57052,6 +57114,7 @@ def portfolio_digest_manage_public(request, token):
 	from dashboard.models import PortfolioDigestSubscriber
 	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
 	ctx = _build_subscriber_context(subs)
+	ctx['subscribers'] = _annotate_subscribers_for_viewer(subs, recipient_email)
 	ctx['token'] = token
 	ctx['recipient_email'] = recipient_email
 	return render(request, 'dashboard/portfolio_digest_manage_public.html', ctx)
@@ -57079,6 +57142,13 @@ def portfolio_digest_manage_public_remove(request, token, pk):
 	from django.utils import timezone as _tz
 	from dashboard.models import PortfolioDigestSubscriber
 	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	if not _can_remove_subscriber(recipient_email, sub):
+		messages.error(
+			request,
+			f'Only the subscriber themselves, the person who added them ({sub.added_by or "—"}), '
+			f'or {", ".join(PORTFOLIO_DIGEST_REMOVE_ADMINS)} can remove {sub.email}.',
+		)
+		return redirect('portfolio_digest_manage_public', token=token)
 	sub.is_active = False
 	sub.removed_ts = _tz.now()
 	sub.save()

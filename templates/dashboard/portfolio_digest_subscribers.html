@@ -207,11 +207,15 @@
               <td class="pds-meta">{{ sub.added_by|default:"—" }}</td>
               <td class="pds-meta">{{ sub.added_ts|date:"M j, Y" }}</td>
               <td style="text-align:right;">
+                {% if sub.can_remove %}
                 <form method="post" action="{% url 'portfolio_digest_remove_subscriber' sub.pk %}"
                       style="display:inline" onsubmit="return confirm('Remove {{ sub.email }} from the daily email list?');">
                   {% csrf_token %}
                   <button type="submit" class="pds-remove-btn">Remove</button>
                 </form>
+                {% else %}
+                <span class="pds-meta" style="font-style:italic;" title="Only the subscriber, the person who added them, Theresa, or Nehal can remove this row.">—</span>
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
