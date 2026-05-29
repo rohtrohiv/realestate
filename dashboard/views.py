@@ -43186,6 +43186,54 @@ def critical_incident_email_report(request):
                 if raw.startswith('```'):
                     raw = raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
                 parsed = _json.loads(raw)
+
+                # ── ChatGPT review pass ──────────────────────────────
+                # Per Theresa 2026-05-29: "have Olly send to Chatgpt to
+                # approve of what it puts in the notes." Send Claude's
+                # draft + the original incident context to GPT-5 for a
+                # final accuracy + clarity review. GPT-5 returns the
+                # same JSON shape with any improvements applied.
+                # Silent fall-through to Claude's output if review fails.
+                try:
+                    import openai as _openai
+                    _openai_key = getattr(_settings, 'OPENAI_API_KEY', '')
+                    if _openai_key:
+                        oa_review_prompt = (
+                            'You are reviewing AI-generated summaries of critical property '
+                            'incidents before they are sent to executives. For each incident '
+                            'you receive (1) the SOURCE context — what actually happened, '
+                            'the workflow status, actions already taken, and any next-step '
+                            'note from the RM — and (2) a DRAFT summary {description, '
+                            'still_needed} written by another AI.\n\n'
+                            'Your job: return a JSON array (same length, same order) where '
+                            'each item is the FINAL {description, still_needed} after your '
+                            'review. Improve specificity, accuracy, and clarity. Keep each '
+                            'field to 1-2 sentences. Drop filler. If the draft\'s '
+                            'still_needed is already accurate and well-phrased, keep it.\n\n'
+                            'Rules:\n'
+                            '  - Ground every "still_needed" in the source context.\n'
+                            '  - If the incident is Resolved=yes AND nothing is meaningfully '
+                            'pending, return an EMPTY STRING for still_needed.\n'
+                            '  - Do NOT invent details that aren\'t in the source.\n'
+                            '  - Return ONLY the JSON array, no markdown fences, no prose.\n\n'
+                            'SOURCE CONTEXT:\n' + '\n\n'.join(lines) + '\n\n'
+                            'DRAFT SUMMARIES (from the other AI):\n' + _json.dumps(parsed, ensure_ascii=False)
+                        )
+                        oa_client = _openai.OpenAI(api_key=_openai_key)
+                        oa_resp = oa_client.chat.completions.create(
+                            model='gpt-5',
+                            messages=[{'role': 'user', 'content': oa_review_prompt}],
+                        )
+                        oa_raw = (oa_resp.choices[0].message.content or '').strip()
+                        if oa_raw.startswith('```'):
+                            oa_raw = oa_raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+                        oa_parsed = _json.loads(oa_raw)
+                        # Only replace if GPT returned a list of correct length.
+                        if isinstance(oa_parsed, list) and len(oa_parsed) == len(parsed):
+                            parsed = oa_parsed
+                except Exception:
+                    pass  # Keep Claude's output if the GPT review fails.
+
                 idx = 0
                 for prop in prop_list:
                     for inc in prop['incidents']:
