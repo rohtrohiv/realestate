@@ -43072,15 +43072,22 @@ def critical_incident_email_report(request):
         # Resolution details
         resolution = (inc.resolution_details or '').strip()
 
-        # Build "still needed" text
-        if next_steps and resolution:
-            still_needed = next_steps
-        elif next_steps:
+        # Build "still needed" text. When both next_steps_raw and resolution
+        # are empty (the common case for pending incidents whose RM hasn't
+        # typed anything in the field yet), fall back to the incident_status
+        # itself — that at least tells the reader what stage the incident is
+        # at (e.g. "Pending Repairs – Trying to find vendor"). The AI prompt
+        # downstream will paraphrase that into a real next-step sentence.
+        if next_steps:
             still_needed = next_steps
         elif resolution:
             still_needed = resolution
+        elif inc.incident_status and not (inc.is_resolved or
+              (inc.incident_status or '').strip().lower().startswith(('complet', 'resolv', 'closed'))):
+            still_needed = f'Status: {inc.incident_status.strip()}'
         else:
-            still_needed = 'No Next Steps / No Resolution Details'
+            # Truly nothing to report (resolved with no resolution details)
+            still_needed = ''
 
         properties[name]['incidents'].append({
             'days': inc.days_since_incident or 0,
@@ -43145,12 +43152,21 @@ def critical_incident_email_report(request):
                     'Summarize each incident below into exactly 2 parts:\n'
                     '- "description": 1-2 sentence summary of what happened\n'
                     '- "still_needed": 1 sentence summary of what is still needed.\n'
-                    '  IMPORTANT: if the source "Still needed" line is empty, missing, or\n'
-                    '  indicates the incident is resolved / no further action / closed,\n'
-                    '  return an EMPTY STRING for still_needed. Do NOT invent filler\n'
-                    '  like "No further action required" — just leave it blank.\n\n'
+                    '  Rules for still_needed:\n'
+                    '    * If the source "Still needed" line starts with "Status:" '
+                    '(meaning no one typed next steps yet, only the workflow stage), '
+                    'paraphrase that stage into a real next-step sentence. E.g.\n'
+                    '        "Status: Pending Repairs - Trying to find vendor"\n'
+                    '          -> "Locate a vendor and complete the repairs."\n'
+                    '        "Status: Pending Part(s) - Ordered"\n'
+                    '          -> "Receive ordered parts and complete installation."\n'
+                    '    * If the source already has real next-step text, summarize '
+                    'it into one sentence.\n'
+                    '    * Only return an EMPTY STRING when the source is empty AND '
+                    'the incident is clearly resolved/closed. Do NOT invent filler '
+                    'like "No further action required".\n\n'
                     'Return ONLY a JSON array in order, like:\n'
-                    '[{"description":"...","still_needed":"..."},{"description":"...","still_needed":""}]\n\n'
+                    '[{"description":"...","still_needed":"..."}]\n\n'
                     'Keep it professional and concise. Do not add any text outside the JSON array.\n\n'
                     + '\n\n'.join(lines)
                 )
@@ -43235,28 +43251,14 @@ def critical_incident_email_report(request):
                     if len(still) > 250:
                         still = still[:250] + '...'
                 h += f'<li>{desc}</li>'
-                # Suppress "Still needed:" line when there is nothing actually
-                # still needed (resolved incidents). Catches blank source rows
-                # AND any AI filler that slipped past the prompt guard.
+                # Suppress only when the value is genuinely empty/blank or one of
+                # the obvious empty markers. Pending incidents whose RM hasn't
+                # typed next-steps yet now get a status-derived line built upstream
+                # (still_needed = 'Status: <X>' -> AI paraphrases), so we want
+                # to keep those visible — they're what tells the reader what
+                # the incident is waiting on.
                 _still_lc = (still or '').strip().lower()
-                _trivial_phrases = (
-                    'no further action',
-                    'no action required',
-                    'no action needed',
-                    'incident is resolved',
-                    'incident resolved',
-                    'nothing required',
-                    'nothing needed',
-                    'no next steps',
-                    'none',
-                    'n/a',
-                )
-                _is_trivial = (
-                    not _still_lc
-                    or _still_lc in ('na', 'n/a', 'none', '-', '—')
-                    or any(p in _still_lc for p in _trivial_phrases)
-                )
-                if not _is_trivial:
+                if _still_lc and _still_lc not in ('na', 'n/a', 'none', '-', '—'):
                     h += f'<li>Still needed: {still}</li>'
                 h += '</ul>'
             h += '</li>'

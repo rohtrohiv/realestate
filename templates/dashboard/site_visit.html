@@ -205,7 +205,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
                 style="padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;cursor:pointer;font-size:12px;color:var(--t1);">Status (color)</button>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--t1);margin-left:6px;cursor:pointer;user-select:none;padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;">
           <input type="checkbox" id="matrixRedOnly" onchange="renderMatrix()" style="margin:0;">
-          <span title="Show only properties whose current compliance status (the colored dot) is red.">Red only</span>
+          <span title="Show only properties currently on the Red List (priority list).">Red List only</span>
         </label>
         <span class="sv-table-count" id="matrixCount">…</span>
       </div>
@@ -1969,18 +1969,16 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   function renderMatrix() {
     const tbody = document.getElementById('matrixTableBody');
 
-    // Filter to properties whose current compliance status dot is red — what
-    // Theresa expects when she clicks "Red only". (Previously filtered on
-    // red_now = Red List membership; that surfaced properties whose dot was
-    // green/yellow but happened to be on the curated priority list, which
-    // contradicted the label.)
+    // Filter to properties currently on the Red List (the curated priority
+    // list — red_now=True). Per Theresa 2026-05-29: "currently red" means on
+    // the Red List, NOT compliance-dot color.
     const redOnlyEl = document.getElementById('matrixRedOnly');
     const redOnly = !!(redOnlyEl && redOnlyEl.checked);
-    const visibleRows = redOnly ? matrixRows.filter(r => r.overall_status === 'red') : matrixRows;
+    const visibleRows = redOnly ? matrixRows.filter(r => r.red_now) : matrixRows;
 
     document.getElementById('matrixCount').textContent =
       `${visibleRows.length} propert${visibleRows.length === 1 ? 'y' : 'ies'}` +
-      (redOnly ? ' (Red only)' : '');
+      (redOnly ? ' (Red List only)' : '');
 
     // Reflect active sort in the toolbar buttons
     const nameBtn = document.getElementById('matrixSortNameBtn');
@@ -1996,7 +1994,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
     if (!visibleRows.length) {
       tbody.innerHTML = `<tr><td colspan="4" class="sv-no-data">${
-        redOnly ? 'No Red-status properties match the current filters' : 'No properties match the current filters'
+        redOnly ? 'No Red List properties match the current filters' : 'No properties match the current filters'
       }</td></tr>`;
       return;
     }
