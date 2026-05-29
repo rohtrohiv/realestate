@@ -282,11 +282,6 @@ class Command(BaseCommand):
 
         site_url = getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
 
-        # Fresh signed token for the "Manage subscribers" button — gives
-        # email recipients a 7-day unauth link to /portfolio-digest/manage/<token>/.
-        from dashboard.views import make_portfolio_digest_token
-        manage_token = make_portfolio_digest_token()
-
         base_ctx = {
             'as_of_display': as_of_display,
             'generated_at': datetime.now().strftime('%a %b %d, %Y · %-I:%M %p') if os.name != 'nt' else datetime.now().strftime('%a %b %d, %Y · %#I:%M %p'),
@@ -296,12 +291,22 @@ class Command(BaseCommand):
             'total_properties': overview_ctx.get('total_properties'),
             'site_url': site_url,
             'overview_url': f'{site_url}/overview/',
-            'manage_url': f'{site_url}/portfolio-digest/manage/{manage_token}/',
+            # manage_url is generated per-recipient in the send loop below so
+            # the token is bound to that recipient's email.
         }
         subject = f'Portfolio Overview — {as_of_display}'
 
+        # Local import keeps the command importable even if views.py changes signatures.
+        from dashboard.views import make_portfolio_digest_token
+
         if preview:
-            ctx = dict(base_ctx, recipient_first_name=_first_name_from_email(recipients[0]) if recipients else 'there')
+            preview_recipient = recipients[0] if recipients else 'preview@olympusproperty.com'
+            preview_token = make_portfolio_digest_token(preview_recipient)
+            ctx = dict(
+                base_ctx,
+                recipient_first_name=_first_name_from_email(preview_recipient),
+                manage_url=f'{site_url}/portfolio-digest/manage/{preview_token}/',
+            )
             html = render_to_string('email/portfolio_digest.html', ctx)
             path = os.path.join(tempfile.gettempdir(), 'portfolio_digest_preview.html')
             with open(path, 'w', encoding='utf-8') as fh:
@@ -328,7 +333,14 @@ class Command(BaseCommand):
         sent, failed = 0, 0
         for recipient in recipients:
             first_name = _first_name_from_email(recipient)
-            ctx = dict(base_ctx, recipient_first_name=first_name)
+            # Sign a per-recipient manage token so forwarding the email
+            # doesn't grant access to whoever received the forward.
+            manage_token = make_portfolio_digest_token(recipient)
+            ctx = dict(
+                base_ctx,
+                recipient_first_name=first_name,
+                manage_url=f'{site_url}/portfolio-digest/manage/{manage_token}/',
+            )
             html = render_to_string('email/portfolio_digest.html', ctx)
             self.stdout.write(f'Sending to:   {recipient}  (greeting: "Good morning, {first_name}.")')
             ok = graph_send_mail(

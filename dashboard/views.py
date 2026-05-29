@@ -56815,29 +56815,41 @@ def hr_jobs_email_outlook(request):
 ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
 PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
 
-# Token-signed unauth access for the email-linked manage page (no SSO bounce).
-# Possession of a valid token authorizes view+add+remove. Domain allowlist for
-# adds remains enforced. TTL = 7 days; fresh token every send.
-PORTFOLIO_DIGEST_TOKEN_SALT = 'portfolio-digest-subscriber-manage-v1'
+# Token-signed access for the email-linked manage page.
+# v2: token embeds the recipient's email so forwarded emails don't grant access —
+# the manage view requires SSO and verifies SSO email == token email.
+# Domain allowlist for adds remains enforced. TTL = 7 days; fresh token every send.
+# Salt bumped from v1 → v2 to invalidate any in-flight v1 tokens after deploy.
+PORTFOLIO_DIGEST_TOKEN_SALT = 'portfolio-digest-subscriber-manage-v2'
 PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
 
 
-def make_portfolio_digest_token() -> str:
+def make_portfolio_digest_token(recipient_email: str) -> str:
+	"""Sign a token that grants the named recipient access to the manage page.
+
+	The recipient email is embedded in the payload so the manage view can
+	require SSO authentication and verify the logged-in user matches.
+	"""
 	from django.core.signing import TimestampSigner
 	signer = TimestampSigner(salt=PORTFOLIO_DIGEST_TOKEN_SALT)
-	return signer.sign('manage')
+	payload = f'manage:{(recipient_email or "").strip().lower()}'
+	return signer.sign(payload)
 
 
-def _verify_portfolio_digest_token(token: str) -> bool:
+def _verify_portfolio_digest_token(token: str) -> str | None:
+	"""Return the embedded recipient email if the token is valid+unexpired, else None."""
 	from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 	if not token:
-		return False
+		return None
 	signer = TimestampSigner(salt=PORTFOLIO_DIGEST_TOKEN_SALT)
 	try:
-		signer.unsign(token, max_age=PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC)
-		return True
+		payload = signer.unsign(token, max_age=PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC)
 	except (BadSignature, SignatureExpired):
-		return False
+		return None
+	# Expected payload: 'manage:<email>'
+	if not payload.startswith('manage:'):
+		return None
+	return payload[len('manage:'):] or None
 
 
 def _build_subscriber_context(active_subs):
@@ -56994,38 +57006,72 @@ def portfolio_digest_remove_subscriber(request, pk):
 	return redirect('portfolio_digest_subscribers')
 
 
-# ── Token-keyed unauth manage page (email-link entry point) ───────────────
-# Standalone page (no base.html, no SSO). Possession of a valid signed token
-# is the auth. Mirrors the privacy/sms-opt-in pattern.
+# ── Token-keyed manage page (email-link entry point) ─────────────────────
+# Standalone page (no base.html). Token is signed with the original recipient's
+# email; the view enforces SSO and verifies SSO-user email == token email so
+# forwarded emails don't grant access. Mirrors the privacy/sms-opt-in
+# standalone style.
 
 
-def portfolio_digest_manage_public(request, token):
-	"""Render the subscriber-manage page via signed token (no login required)."""
-	if not _verify_portfolio_digest_token(token):
-		return render(
+def _token_gate(request, token):
+	"""Common gate for the three manage_public endpoints.
+
+	Returns (recipient_email, deny_response). If deny_response is not None,
+	render/return it directly. Otherwise recipient_email is the verified
+	recipient and the caller may proceed.
+	"""
+	recipient_email = _verify_portfolio_digest_token(token)
+	if not recipient_email:
+		return None, render(
 			request,
 			'dashboard/portfolio_digest_manage_invalid.html',
 			{}, status=403,
 		)
+	# Require SSO. If not logged in, stash the URL in session and bounce
+	# through /login/ — home_redirect honors the stash after ADFS callback.
+	if not request.user.is_authenticated:
+		request.session['_next_after_login'] = request.path
+		return None, redirect('/login/?next=' + request.path)
+	# Verify SSO email matches token email.
+	sso_email = (getattr(request.user, 'email', '') or '').strip().lower()
+	if sso_email != recipient_email:
+		return None, render(
+			request,
+			'dashboard/portfolio_digest_manage_denied.html',
+			{'token_email': recipient_email, 'sso_email': sso_email},
+			status=403,
+		)
+	return recipient_email, None
+
+
+def portfolio_digest_manage_public(request, token):
+	"""Render the subscriber-manage page via signed token + SSO email match."""
+	recipient_email, deny = _token_gate(request, token)
+	if deny is not None:
+		return deny
 	from dashboard.models import PortfolioDigestSubscriber
 	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
 	ctx = _build_subscriber_context(subs)
 	ctx['token'] = token
+	ctx['recipient_email'] = recipient_email
 	return render(request, 'dashboard/portfolio_digest_manage_public.html', ctx)
 
 
 def portfolio_digest_manage_public_add(request, token):
-	if not _verify_portfolio_digest_token(token):
-		return HttpResponse('Invalid or expired link.', status=403)
+	recipient_email, deny = _token_gate(request, token)
+	if deny is not None:
+		return deny
 	if request.method != 'POST':
 		return redirect('portfolio_digest_manage_public', token=token)
-	_add_subscriber_or_message(request, request.POST.get('email'), 'via email link')
+	# Attribute the add to the actual SSO user (not the generic "via email link").
+	_add_subscriber_or_message(request, request.POST.get('email'), recipient_email)
 	return redirect('portfolio_digest_manage_public', token=token)
 
 
 def portfolio_digest_manage_public_remove(request, token, pk):
-	if not _verify_portfolio_digest_token(token):
-		return HttpResponse('Invalid or expired link.', status=403)
+	recipient_email, deny = _token_gate(request, token)
+	if deny is not None:
+		return deny
 	if request.method != 'POST':
 		return redirect('portfolio_digest_manage_public', token=token)
 	from django.contrib import messages
