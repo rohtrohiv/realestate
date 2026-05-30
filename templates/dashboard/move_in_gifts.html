@@ -88,7 +88,6 @@
         <thead>
           <tr style="background:#F8FAFC;border-bottom:2px solid #ECEAE5;">
             <th onclick="sortTable('property_name')" style="padding:10px 12px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;">Property <span class="sort-arrow" data-col="property_name">&#9650;&#9660;</span></th>
-            <th onclick="sortTable('unit')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Bldg <span class="sort-arrow" data-col="unit">&#9650;&#9660;</span></th>
             <th onclick="sortTable('unit')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Unit <span class="sort-arrow" data-col="unit">&#9650;&#9660;</span></th>
             <th onclick="sortTable('name')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Name <span class="sort-arrow" data-col="name">&#9650;&#9660;</span></th>
             <th onclick="sortTable('email')" style="padding:10px 8px;text-align:left;font-weight:600;color:#6D6A63;font-size:10px;text-transform:uppercase;cursor:pointer;">Email <span class="sort-arrow" data-col="email">&#9650;&#9660;</span></th>
@@ -271,18 +270,9 @@ function renderTable(data) {
 
   var body = document.getElementById('residentsBody');
   body.innerHTML = sorted.map(function(r) {
-    // Many properties bake the building into unit_number as "<bldg>-<unit>"
-    // (e.g. "2-102", "J-304"). Split on first dash; leave Bldg blank when
-    // there's no dash. Keep the CSV unchanged — Loop & Tie ships to the
-    // full unit string.
-    var u = r.unit || '';
-    var dash = u.indexOf('-');
-    var bldg = dash > 0 ? u.substring(0, dash) : '';
-    var unitOnly = dash > 0 ? u.substring(dash + 1) : u;
     return '<tr style="border-bottom:1px solid #F1F5F9;">' +
       '<td style="padding:8px 12px;font-weight:500;color:#1D1B18;">' + r.property_name + '</td>' +
-      '<td style="padding:8px;color:#6D6A63;">' + bldg + '</td>' +
-      '<td style="padding:8px;">' + unitOnly + '</td>' +
+      '<td style="padding:8px;">' + r.unit + '</td>' +
       '<td style="padding:8px;font-weight:500;">' + r.first_name + ' ' + r.last_name + '</td>' +
       '<td style="padding:8px;color:#2E86C1;">' + (r.email || '—') + '</td>' +
       '<td style="padding:8px;">' + (r.phone || '—') + '</td>' +
