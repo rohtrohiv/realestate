@@ -53584,6 +53584,21 @@ def move_in_gifts_page(request):
     yardi_residents, yardi_transfers, yardi_meta = _move_in_gifts_get_yardi_residents(last_batch_date)
     new_residents.extend(yardi_residents)
 
+    # Per Theresa 2026-05-30: properties with zero prior Loop & Tie history
+    # are excluded from catch-up batches. New-takeover properties (Riata,
+    # Brodie, Teravista, etc., picked up 2026-03-17) need explicit Loop & Tie
+    # onboarding before residents start receiving gifts — we don't backfill
+    # them automatically just because they appear in Yardi.
+    _props_with_history = set(
+        (p or '').strip().lower()
+        for p in LoopTieHistory.objects.values_list('property_name', flat=True).distinct()
+        if p
+    )
+    before_history_filter = len(new_residents)
+    new_residents = [r for r in new_residents if (r.get('property_name') or '').strip().lower() in _props_with_history]
+    _excluded_new_props = before_history_filter - len(new_residents)
+    print(f'[LOOP_TIE] new-property filter: dropped {_excluded_new_props} residents at properties w/o prior gift history')
+
     # Remove Yardi transfers from the combined list. Yardi residents have
     # 'yardi_property_code' (the numeric property code from the directory
     # section header) — aligns with the Activity Detail file's Property
