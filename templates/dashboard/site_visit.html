@@ -122,13 +122,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   <!-- Filter -->
   <div class="sv-filter">
-    <select id="filterRM" onchange="applyFilters()">
+    <select id="filterRM" onchange="filterPickedOne('rm')">
       <option value="">All Regional Managers</option>
     </select>
-    <select id="filterRVP" onchange="applyFilters()">
+    <select id="filterRVP" onchange="filterPickedOne('rvp')">
       <option value="">All Regional VPs</option>
     </select>
-    <select id="filterSVP" onchange="applyFilters()">
+    <select id="filterSVP" onchange="filterPickedOne('svp')">
       <option value="">All Senior VPs</option>
     </select>
 
@@ -579,10 +579,43 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     }
   }
 
+  // Single-select toolbar behavior: picking a value in one filter resets the
+  // others. Per Theresa 2026-05-30: "on change reset filter instead of clear."
+  // Filters are mutually exclusive in the toolbar — pick an RM and the RVP /
+  // SVP / Communities filters clear; pick a Community and the role filters
+  // clear; etc. Default ('All …') in any dropdown is treated as no-filter and
+  // does NOT trigger a reset on the others.
+  window.filterPickedOne = function(which) {
+    const pickEl = document.getElementById('filter' + which.toUpperCase());
+    const picked = pickEl ? (pickEl.value || '') : '';
+    if (picked) {
+      // Reset every other filter so only this one is active.
+      ['RM', 'RVP', 'SVP'].forEach(k => {
+        if (k.toLowerCase() === which) return;
+        const el = document.getElementById('filter' + k);
+        if (el) el.value = '';
+      });
+      if (selectedPropCodes && selectedPropCodes.size) {
+        selectedPropCodes.clear();
+        document.querySelectorAll('#propMultiList input[type=checkbox]').forEach(c => { c.checked = false; });
+        if (typeof propMultiUpdateButtonLabel === 'function') propMultiUpdateButtonLabel();
+      }
+    }
+    applyFilters();
+  };
+
   window.propMultiChange = function(cb) {
     if (cb.checked) selectedPropCodes.add(cb.value);
     else selectedPropCodes.delete(cb.value);
     propMultiUpdateButtonLabel();
+    // Mirror the single-select rule: as soon as the user picks any community,
+    // clear the role dropdowns.
+    if (selectedPropCodes.size) {
+      ['RM', 'RVP', 'SVP'].forEach(k => {
+        const el = document.getElementById('filter' + k);
+        if (el) el.value = '';
+      });
+    }
     applyFilters();
   };
 
