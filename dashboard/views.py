@@ -53732,6 +53732,7 @@ def move_in_gifts_page(request):
         'residents_json': _json.dumps(filtered),
         'total_count': len(filtered),
         'property_count': len(prop_counts),
+        'active_property_count': len(all_active_property_names),
         'prop_counts_json': _json.dumps(sorted(prop_counts.items(), key=lambda x: -x[1])),
         'last_batch_date': last_batch_date,
         'last_batch_send_date': last_batch_send_date_str,

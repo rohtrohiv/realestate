@@ -8,7 +8,7 @@
       <div style="font-size:11px;color:#94A3B8;">Operations · Move-In Gift Fulfillment</div>
       <div style="font-size:18px;font-weight:700;color:#B8860B;text-transform:uppercase;letter-spacing:1px;margin:2px 0 0;">MOVE-IN GIFT FULFILLMENT</div>
       <div style="font-size:12px;color:#6D6A63;margin-top:2px;">
-        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount">{{ property_count }} Properties</a>
+        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount">{{ property_count }} of {{ active_property_count }} Properties</a>
         · <span id="headerResCount">{{ total_count }}</span> New Residents
         · Since {{ since_date }}
       </div>
@@ -34,8 +34,8 @@
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #2E86C1;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Properties</div>
-      <div style="font-size:28px;font-weight:700;color:#2E86C1;margin-top:4px;" id="kpiProps">{{ property_count }}</div>
-      <div style="font-size:11px;color:#94A3B8;">With new move-ins</div>
+      <div style="font-size:28px;font-weight:700;color:#2E86C1;margin-top:4px;"><span id="kpiProps">{{ property_count }}</span> <span style="font-size:18px;color:#94A3B8;font-weight:500;">of {{ active_property_count }}</span></div>
+      <div style="font-size:11px;color:#94A3B8;">With new move-ins / Active</div>
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #E8B74A;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Last Batch Sent</div>

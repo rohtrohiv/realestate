@@ -28,8 +28,20 @@ def _move_in_gifts_get_new_residents(last_batch_date):
                 ORDER BY c.resident_since DESC, c.property_name
             """, [last_batch_date])
             cols = [d[0] for d in cur.description]
+            # Dedup on resident_member_id: RealPage replicates the same
+            # resident under multiple internal site-block codes
+            # (e.g., 4792391-354-2047 vs 4792391-357-2047 at Olympus
+            # Alameda Phase II) for building-level reporting, so a single
+            # head-of-household can land twice with identical name/email/
+            # move-in. Keep the first row per member_id.
+            seen_member_ids = set()
             for row in cur.fetchall():
                 d = dict(zip(cols, row))
+                member_id = d['resident_member_id']
+                if member_id is not None and member_id in seen_member_ids:
+                    continue
+                if member_id is not None:
+                    seen_member_ids.add(member_id)
                 site_parts = (d['site_id_property_unit_number'] or '').split('-')
                 onesite_id = site_parts[0] if site_parts else ''
                 new_residents.append({
