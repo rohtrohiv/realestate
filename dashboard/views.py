@@ -53638,22 +53638,23 @@ def move_in_gifts_page(request):
             return _re.sub(r'_\d+$', '', s).strip()
         with _conn.cursor() as _cur:
             # Active universe per Theresa 2026-05-30:
-            #   status='active' AND sold_date IS NULL AND type <> 'Owned/Not Managed'
-            # JOIN vw_property_source_of_truth (is_current_flag='Y') for the
-            # type column — Owned/Not Managed properties are owned by Olympus
-            # but run by a 3rd-party PMS so move-in gifts don't apply.
-            # LEFT JOIN so properties without an SOT row aren't dropped
-            # outright (they're included unless type explicitly says
-            # Owned/Not Managed).
+            #   SOT row with is_current_flag='Y' AND type <> 'Owned/Not Managed'
+            # INNER JOIN vw_property_source_of_truth — the SOT view is the
+            # canonical portfolio truth. A property carrying status='active'
+            # in dim_info_property but missing from SOT (e.g. Lux on Main,
+            # Eterno) is stale data and must not surface as gift-eligible.
+            # Owned/Not Managed = Olympus owns but a 3rd-party PMS runs the
+            # site, so move-in gifts don't apply.
             _cur.execute("""
                 SELECT dip.onsiteid, dip.yardi_id, dip.property_number,
                        dip.entity_name, dip.property_name, dip.status,
                        dip.investor, dip.sold_date, sot.type
                 FROM analytics.dim_info_property dip
-                LEFT JOIN web_ai.vw_property_source_of_truth sot
+                INNER JOIN web_ai.vw_property_source_of_truth sot
                   ON sot.property_code = dip.property_number
                   AND sot.is_current_flag = 'Y'
                 WHERE dip.property_number IS NOT NULL
+                  AND COALESCE(TRIM(sot.type), '') <> 'Owned/Not Managed'
             """)
             _onesite_to_pnum = {}
             _yardi_to_pnum = {}
@@ -53665,11 +53666,9 @@ def move_in_gifts_page(request):
                 p = int(pnum)
                 display = _clean_name(ename) or _clean_name(pname)
                 if display: _pnum_to_name[p] = display
-                is_active_status = (status or '').strip().lower() == 'active'
-                is_unsold = sold_date is None
-                is_owned_not_managed = (ptype or '').strip() == 'Owned/Not Managed'
-                if is_active_status and is_unsold and not is_owned_not_managed:
-                    _active_pnums.add(p)
+                # SOT membership IS the active rule now; the query already
+                # filtered to is_current_flag='Y' and excluded Owned/Not Managed.
+                _active_pnums.add(p)
                 if 'livcor' in (investor or '').lower() or 'bx' == (investor or '').strip().lower() or 'blackstone' in (investor or '').lower():
                     _yardi_source_pnums.add(p)
                 if onesite: _onesite_to_pnum[str(onesite).strip()] = p
