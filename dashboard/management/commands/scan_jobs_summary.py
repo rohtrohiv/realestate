@@ -43,14 +43,38 @@ MAPPED_SHEET_NAME = "Mapped Data"
 _DATE_RE_MDY = re.compile(r'(\d{1,2})[._-](\d{1,2})[._-](\d{4})')
 _DATE_RE_YMD = re.compile(r'(\d{4})[._-](\d{1,2})[._-](\d{1,2})')
 
-# Source columns (in order) from RAW_SHEET_NAME
-EXPECTED_HEADERS = [
-    'Job Name', 'Job ID', 'Open Date (Job)', 'Days Open (Job)',
-    'Close Date (Job)', 'Job Board Status', 'Candidates Added',
-    'Active Candidates', 'Candidates Rejected', 'Hiring Managers',
-    'Department', 'Offices', 'Offers Created', 'Offers Accepted',
-    'Offers Extended', 'Offers Rejected',
-]
+# --- Column mapping ----------------------------------------------------------
+# HR changed the export layout (columns added, reordered, renamed) on
+# 2026-05-29. Rather than hard-code positions, we map DB fields to a list of
+# acceptable source-header names and look them up by name. The first header in
+# each list that exists in the sheet wins. This tolerates reordering and is
+# easy to extend when HR tweaks the format again.
+#
+#   DB field         ->  acceptable source headers (priority order)
+HEADER_ALIASES = {
+    'job_name':            ['Job Name'],
+    # Old export's unique key was 'Job ID'. New export renamed the requisition
+    # key to 'Requisition ID' and added an unrelated 'Job ID' column — prefer
+    # the requisition key so the (report_date, job_id) PK stays stable.
+    'job_id':              ['Requisition ID', 'Job ID'],
+    'open_date':           ['Open Date (Job)'],
+    'days_open':           ['Days Open (Job)'],
+    'close_date':          ['Close Date (Job)'],
+    'job_board_status':    ['Job Board Status', 'Status (Job)'],
+    'candidates_added':    ['Candidates Added'],
+    'active_candidates':   ['Active Candidates'],
+    'candidates_rejected': ['Candidates Rejected'],          # absent in new export -> NULL
+    'hiring_managers':     ['Hiring Managers'],
+    'department':          ['Department'],
+    'offices':             ['Offices'],
+    'offers_created':      ['Offers Created'],                # absent in new export -> NULL
+    'offers_accepted':     ['Offers Accepted', 'Candidates Hired'],
+    'offers_extended':     ['Offers Extended'],
+    'offers_rejected':     ['Offers Rejected'],               # absent in new export -> NULL
+}
+
+# Minimum headers a sheet must contain to be considered the right tab.
+REQUIRED_HEADERS = ['Job Name', 'Open Date (Job)', 'Days Open (Job)']
 
 
 def _int(v):
@@ -226,22 +250,46 @@ def parse_file(path, report_date):
         raise CommandError(f"{path}: header row is empty")
 
     header_norm = [str(h).strip() if h else '' for h in header]
-    if header_norm[:len(EXPECTED_HEADERS)] != EXPECTED_HEADERS:
+    pos = {h: i for i, h in enumerate(header_norm) if h}
+
+    missing = [h for h in REQUIRED_HEADERS if h not in pos]
+    if missing:
         raise CommandError(
-            f"{path}: unexpected headers.\n  expected: {EXPECTED_HEADERS}\n  got:      {header_norm}"
+            f"{path}: missing required headers {missing}.\n  got: {header_norm}"
         )
+
+    # Resolve DB-field -> column-index using the first alias present.
+    col = {}
+    for field, aliases in HEADER_ALIASES.items():
+        for alias in aliases:
+            if alias in pos:
+                col[field] = pos[alias]
+                break  # first matching alias wins
+
+    if 'job_id' not in col:
+        raise CommandError(
+            f"{path}: no usable job-id column (looked for {HEADER_ALIASES['job_id']}).\n"
+            f"  got: {header_norm}"
+        )
+
+    def cell(row, field):
+        """Value for a DB field, or None if that column is absent in this export."""
+        idx = col.get(field)
+        if idx is None or idx >= len(row):
+            return None
+        return row[idx]
 
     records = []
     for row in rows_iter:
         if not row or all(c in (None, '', ' ') for c in row):
             continue
-        job_id = _int(row[1])
+        job_id = _int(cell(row, 'job_id'))
         if job_id is None:
             continue
-        job_name = _str(row[0])
-        offices  = _str(row[11])
-        days_open_val = _int(row[3])
-        close_date_val = _date(row[4])
+        job_name = _str(cell(row, 'job_name'))
+        offices  = _str(cell(row, 'offices'))
+        days_open_val = _int(cell(row, 'days_open'))
+        close_date_val = _date(cell(row, 'close_date'))
 
         community_val = parse_community_from_job_name(job_name, offices)
 
@@ -272,20 +320,20 @@ def parse_file(path, report_date):
             'community':           community_val,
             'is_official_open':    is_official,
             'job_id':              job_id,
-            'open_date':           _date(row[2]),
-            'days_open':           _int(row[3]),
-            'close_date':          _date(row[4]),
-            'job_board_status':    _str(row[5]),
-            'candidates_added':    _int(row[6]),
-            'active_candidates':   _int(row[7]),
-            'candidates_rejected': _int(row[8]),
-            'hiring_managers':     _str(row[9]),
-            'department':          _str(row[10]),
-            'offices':             _str(row[11]),
-            'offers_created':      _int(row[12]),
-            'offers_accepted':     _int(row[13]),
-            'offers_extended':     _int(row[14]),
-            'offers_rejected':     _int(row[15]),
+            'open_date':           _date(cell(row, 'open_date')),
+            'days_open':           days_open_val,
+            'close_date':          close_date_val,
+            'job_board_status':    _str(cell(row, 'job_board_status')),
+            'candidates_added':    _int(cell(row, 'candidates_added')),
+            'active_candidates':   _int(cell(row, 'active_candidates')),
+            'candidates_rejected': _int(cell(row, 'candidates_rejected')),
+            'hiring_managers':     _str(cell(row, 'hiring_managers')),
+            'department':          _str(cell(row, 'department')),
+            'offices':             offices,
+            'offers_created':      _int(cell(row, 'offers_created')),
+            'offers_accepted':     _int(cell(row, 'offers_accepted')),
+            'offers_extended':     _int(cell(row, 'offers_extended')),
+            'offers_rejected':     _int(cell(row, 'offers_rejected')),
         })
     return records
 
