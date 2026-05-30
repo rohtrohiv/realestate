@@ -53637,22 +53637,38 @@ def move_in_gifts_page(request):
             # Strip "_NN" suffix that marks alias rows
             return _re.sub(r'_\d+$', '', s).strip()
         with _conn.cursor() as _cur:
+            # Active universe per Theresa 2026-05-30:
+            #   status='active' AND sold_date IS NULL AND type <> 'Owned/Not Managed'
+            # JOIN vw_property_source_of_truth (is_current_flag='Y') for the
+            # type column — Owned/Not Managed properties are owned by Olympus
+            # but run by a 3rd-party PMS so move-in gifts don't apply.
+            # LEFT JOIN so properties without an SOT row aren't dropped
+            # outright (they're included unless type explicitly says
+            # Owned/Not Managed).
             _cur.execute("""
-                SELECT onsiteid, yardi_id, property_number, entity_name, property_name, status, investor
-                FROM analytics.dim_info_property
-                WHERE property_number IS NOT NULL
+                SELECT dip.onsiteid, dip.yardi_id, dip.property_number,
+                       dip.entity_name, dip.property_name, dip.status,
+                       dip.investor, dip.sold_date, sot.type
+                FROM analytics.dim_info_property dip
+                LEFT JOIN web_ai.vw_property_source_of_truth sot
+                  ON sot.property_code = dip.property_number
+                  AND sot.is_current_flag = 'Y'
+                WHERE dip.property_number IS NOT NULL
             """)
             _onesite_to_pnum = {}
             _yardi_to_pnum = {}
             _pnum_to_name = {}
             _active_pnums = set()
             _yardi_source_pnums = set()  # BX/LivCor properties — these are Yardi regardless of which file returned them
-            for onesite, yardi, pnum, ename, pname, status, investor in _cur.fetchall():
+            for onesite, yardi, pnum, ename, pname, status, investor, sold_date, ptype in _cur.fetchall():
                 if pnum is None: continue
                 p = int(pnum)
                 display = _clean_name(ename) or _clean_name(pname)
                 if display: _pnum_to_name[p] = display
-                if (status or '').strip().lower() == 'active':
+                is_active_status = (status or '').strip().lower() == 'active'
+                is_unsold = sold_date is None
+                is_owned_not_managed = (ptype or '').strip() == 'Owned/Not Managed'
+                if is_active_status and is_unsold and not is_owned_not_managed:
                     _active_pnums.add(p)
                 if 'livcor' in (investor or '').lower() or 'bx' == (investor or '').strip().lower() or 'blackstone' in (investor or '').lower():
                     _yardi_source_pnums.add(p)
