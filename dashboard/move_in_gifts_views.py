@@ -63,136 +63,98 @@ def _move_in_gifts_get_new_residents(last_batch_date):
 
 
 def _move_in_gifts_get_yardi_residents(last_batch_date):
-    """Read Yardi/LivCor resident directory file and return new move-ins.
+    """Get Yardi/LivCor new move-ins from web_ai.yardi_resident_directory.
 
-    Returns (residents, transfers, meta) where meta describes the freshness
-    of the source files for display: {directory_path (basename),
-    directory_mtime (ISO 'YYYY-MM-DD HH:MM'), directory_is_stale (bool,
-    True if dir mtime is older than 7 days), activity_path, activity_mtime}.
-    Empty dict when no files are found.
+    The daily Selenium export overwrites ResidentDirectory.xlsx, but the
+    DB import UPSERTs into web_ai.yardi_resident_directory, so the DB has
+    the full historical roster — including residents whose move-in dates
+    have fallen outside the rolling Yardi report window. Reading the DB
+    means a resident who moved in 60 days ago but hasn't received a gift
+    yet still surfaces.
+
+    Returns (residents, transfers, meta) where meta describes the
+    freshness of the source for display: {directory_path (label),
+    directory_mtime (last-seen-ts of most recent row),
+    directory_is_stale (bool, True if last-seen >7 days ago),
+    activity_path, activity_mtime} when available.
     """
+    from django.db import connection as _conn
+
+    residents = []
+    try:
+        with _conn.cursor() as cur:
+            # Per Theresa 2026-05-30: any Current resident that hasn't been
+            # gifted yet stays on the page — no rolling move-in cutoff. The
+            # cutoff is intentionally just the seed-data boundary so we don't
+            # surface backfilled historical rows that pre-date Loop & Tie.
+            # Status check is on the latest upserted value — when a resident
+            # moves out, the next daily file flips their status to Notice/Past
+            # and they drop off automatically. LoopTieHistory dedup downstream
+            # handles already-sent residents.
+            cur.execute(
+                """
+                SELECT property_code, property_name, tenant_code, unit,
+                       first_name, last_name, email,
+                       COALESCE(NULLIF(phone_mobile, ''), phone_home) AS phone,
+                       move_in_date, status, last_seen_ts
+                FROM web_ai.yardi_resident_directory
+                WHERE LOWER(status) = 'current'
+                  AND move_in_date >= %s
+                ORDER BY move_in_date DESC, property_name
+                """,
+                ['2026-03-01'],  # DB seed boundary; pre-Loop&Tie era
+            )
+            rows = cur.fetchall()
+            latest_seen = None
+            for prop_code, prop_name, tcode, unit, first, last, email, phone, mi, status, last_seen in rows:
+                # Skip non-residential units that occasionally leak through.
+                unit_letters_only = re.sub(r'[^A-Za-z]', '', unit or '').upper()
+                if 'NONRES' in unit_letters_only:
+                    continue
+                if last_seen and (latest_seen is None or last_seen > latest_seen):
+                    latest_seen = last_seen
+                residents.append({
+                    'property_name': (prop_name or '').strip(),
+                    'property_number': str(tcode or ''),       # tenant code (history dedup key)
+                    'yardi_property_code': str(prop_code or ''),  # numeric Yardi property code (matching key)
+                    'unit': (unit or '').strip(),
+                    'member_id': str(tcode or ''),
+                    'first_name': (first or '').strip(),
+                    'last_name': (last or '').strip(),
+                    'email': email or '',
+                    'phone': phone or '',
+                    'move_in': str(mi) if mi else '',
+                    'status': 'Head of household',
+                    'source': 'yardi',
+                })
+            print(f'[LOOP_TIE] Yardi residents from DB: {len(residents)} (cutoff={last_batch_date})')
+    except Exception as e:
+        print(f'[LOOP_TIE] DB query error: {e}')
+        import traceback; traceback.print_exc()
+        latest_seen = None
+
+    # Transfers still come from the Activity Detail xlsx — it's not in the
+    # DB yet and the daily Selenium upload is the only source.
+    transfers, activity_meta = _move_in_gifts_load_transfers()
+
+    now = datetime.now()
+    meta = {
+        'directory_path': 'web_ai.yardi_resident_directory (DB)',
+        'directory_mtime': latest_seen.strftime('%m/%d/%Y %H:%M') if latest_seen else '—',
+        'directory_is_stale': bool(latest_seen and (now - latest_seen.replace(tzinfo=None)).days > 7),
+    }
+    meta.update(activity_meta)
+    return residents, transfers, meta
+
+
+def _move_in_gifts_load_transfers():
+    """Load transfers from Activity Detail xlsx (still file-based)."""
     import openpyxl
 
     _YARDI_DIR = r'Z:\app\Loop & Tie\Yardi Uploads' if os.name == 'nt' else '/media/azure-report-storage/app/Loop & Tie/Yardi Uploads'
 
-    # Static filename: ResidentDirectory.xlsx (overwritten by the daily Selenium
-    # export). Falls back to legacy Resident_Directory_*.xlsx glob for backward
-    # compatibility during the transition.
-    static_dir = os.path.join(_YARDI_DIR, 'ResidentDirectory.xlsx')
-    if os.path.exists(static_dir):
-        dir_files = [static_dir]
-    else:
-        dir_files = sorted(glob.glob(os.path.join(_YARDI_DIR, 'Resident_Directory_*.xlsx')), key=os.path.getmtime, reverse=True)
-    if not dir_files:
-        print('[LOOP_TIE] No Yardi Resident Directory files found')
-        return [], set(), {}
-
-    yardi_file = dir_files[0]
-    print(f'[LOOP_TIE] Reading Yardi file: {yardi_file}')
-
-    residents = []
-    try:
-        wb = openpyxl.load_workbook(yardi_file, read_only=True, data_only=True)
-        ws = wb[wb.sheetnames[0]]
-
-        # Find the header row (contains "Unit", "Code", "Resident")
-        header_row = None
-        headers = {}
-        current_property = ''
-        current_property_code = ''
-        cutoff = last_batch_date
-
-        for i, row in enumerate(ws.iter_rows(values_only=True), start=1):
-            vals = [str(v).strip() if v else '' for v in row]
-
-            # Detect header row
-            if 'Unit' in vals and 'Code' in vals and 'Resident' in vals:
-                headers = {v: idx for idx, v in enumerate(vals) if v}
-                header_row = i
-                continue
-
-            if not header_row or i <= header_row:
-                continue
-
-            # Detect property section header (has property name in first cell, rest empty)
-            first_val = vals[0] if vals else ''
-            # Property headers look like "The Guild North Hollywood (120650)"
-            prop_match = re.match(r'^(.+?)\s*\((\d+)\)', first_val)
-            if prop_match and all(v == '' for v in vals[1:5]):
-                current_property = prop_match.group(1).strip()
-                current_property_code = prop_match.group(2).strip()
-                continue
-
-            # Skip "Total" rows
-            if first_val.lower().startswith('total'):
-                continue
-
-            # Skip empty rows
-            unit = vals[headers.get('Unit', 0)] if 'Unit' in headers else ''
-            if not unit or not unit.strip():
-                continue
-
-            # Extract data
-            code = vals[headers.get('Code', 1)] if 'Code' in headers else ''
-            resident = vals[headers.get('Resident', 2)] if 'Resident' in headers else ''
-            move_in_str = vals[headers.get('Move In', 9)] if 'Move In' in headers else ''
-            email = vals[headers.get('Email', 14)] if 'Email' in headers else ''
-            phone_mobile = vals[headers.get('Tel Num(Mobile)', 13)] if 'Tel Num(Mobile)' in headers else ''
-            phone_home = vals[headers.get('Tel Num(Home)', 12)] if 'Tel Num(Home)' in headers else ''
-            status = vals[headers.get('Status', 6)] if 'Status' in headers else ''
-
-            # Only current residents
-            if status.lower() != 'current':
-                continue
-
-            # Parse move-in date
-            move_in = None
-            try:
-                move_in = datetime.strptime(move_in_str[:10], '%Y-%m-%d').date()
-            except:
-                try:
-                    move_in = datetime.strptime(move_in_str[:10], '%m/%d/%Y').date()
-                except:
-                    pass
-
-            if not move_in or move_in <= cutoff:
-                continue
-
-            # Split resident name
-            name_parts = resident.strip().split()
-            first_name = name_parts[0] if name_parts else ''
-            last_name = name_parts[-1] if len(name_parts) > 1 else ''
-
-            # Clean unit (remove NONRES)
-            unit_clean = re.sub(r'[^A-Za-z]', '', unit).upper()
-            if 'NONRES' in unit_clean:
-                continue
-
-            prop_name_clean = re.sub(r'\s*\(\d+\)\s*$', '', current_property).strip()
-
-            residents.append({
-                'property_name': prop_name_clean or current_property,
-                'property_number': code,  # Yardi tenant code (used for history dedup)
-                'yardi_property_code': current_property_code,  # numeric property code (used for transfer + SOT filter)
-                'unit': unit.strip(),
-                'member_id': code,
-                'first_name': first_name,
-                'last_name': last_name,
-                'email': email,
-                'phone': phone_mobile or phone_home,
-                'move_in': str(move_in) if move_in else '',
-                'status': 'Head of household',  # Yardi directory is one row per unit
-                'source': 'yardi',
-            })
-
-        wb.close()
-    except Exception as e:
-        print(f'[LOOP_TIE] Yardi file error: {e}')
-        import traceback; traceback.print_exc()
-
-    # Load transfer filter from Activity Detail (static filename, falls back
-    # to legacy Resident_Activity_Detail_*.xlsx glob)
     transfers = set()
+    activity_meta = {}
     static_act = os.path.join(_YARDI_DIR, 'ResidentActivityDetail.xlsx')
     if os.path.exists(static_act):
         act_files = [static_act]
@@ -222,20 +184,9 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
             print(f'[LOOP_TIE] Loaded {len(transfers)} transfers from Activity Detail')
         except Exception as e:
             print(f'[LOOP_TIE] Activity Detail error: {e}')
-
-    print(f'[LOOP_TIE] Yardi residents found: {len(residents)}, transfers: {len(transfers)}')
-
-    # Build freshness metadata for the template caption
-    now = datetime.now()
-    dir_mtime_dt = datetime.fromtimestamp(os.path.getmtime(yardi_file))
-    meta = {
-        'directory_path': os.path.basename(yardi_file),
-        'directory_mtime': dir_mtime_dt.strftime('%m/%d/%Y %H:%M'),
-        'directory_is_stale': (now - dir_mtime_dt) > timedelta(days=7),
-    }
-    if act_files:
         act_mtime_dt = datetime.fromtimestamp(os.path.getmtime(act_files[0]))
-        meta['activity_path'] = os.path.basename(act_files[0])
-        meta['activity_mtime'] = act_mtime_dt.strftime('%m/%d/%Y %H:%M')
-
-    return residents, transfers, meta
+        activity_meta = {
+            'activity_path': os.path.basename(act_files[0]),
+            'activity_mtime': act_mtime_dt.strftime('%m/%d/%Y %H:%M'),
+        }
+    return transfers, activity_meta
