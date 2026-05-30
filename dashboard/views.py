@@ -53660,22 +53660,37 @@ def move_in_gifts_page(request):
             # Eterno) is stale data and must not surface as gift-eligible.
             # Owned/Not Managed = Olympus owns but a 3rd-party PMS runs the
             # site, so move-in gifts don't apply.
+            # LEFT JOIN + dual-eligibility: a property qualifies if it's
+            # either (a) currently in SOT (is_current_flag='Y' and not
+            # Owned/Not Managed) OR (b) very recently sold (has a sold_date)
+            # but still has residents who moved in before that sold_date who
+            # we owe a gift. Per Theresa 2026-05-30: the 7 LivCor properties
+            # recap'd on 5/19/2026 (Alleia at Presidio, Forena Revelstoke,
+            # Oceanside Lantana, Sire Wellington, Solay Fort Worth, The
+            # Avalyn) still get gifts for residents who moved in BEFORE
+            # their sold_date.
             _cur.execute("""
                 SELECT dip.onsiteid, dip.yardi_id, dip.property_number,
                        dip.entity_name, dip.property_name, dip.status,
                        dip.investor, dip.sold_date, sot.type,
                        sot.community_name
                 FROM analytics.dim_info_property dip
-                INNER JOIN web_ai.vw_property_source_of_truth sot
+                LEFT JOIN web_ai.vw_property_source_of_truth sot
                   ON sot.property_code = dip.property_number
                   AND sot.is_current_flag = 'Y'
                 WHERE dip.property_number IS NOT NULL
-                  AND COALESCE(TRIM(sot.type), '') <> 'Owned/Not Managed'
+                  AND LOWER(TRIM(COALESCE(dip.status, ''))) = 'active'
+                  AND (
+                       (sot.is_current_flag = 'Y'
+                        AND COALESCE(TRIM(sot.type), '') <> 'Owned/Not Managed')
+                       OR (sot.is_current_flag IS NULL AND dip.sold_date IS NOT NULL)
+                  )
             """)
             _onesite_to_pnum = {}
             _yardi_to_pnum = {}
             _pnum_to_name = {}
             _active_pnums = set()
+            _pnum_to_sold_date = {}     # property_number -> sold_date for recap'd props
             _yardi_source_pnums = set()  # BX/LivCor properties — these are Yardi regardless of which file returned them
             # Sister-property merges per Theresa 2026-05-30: two property
             # codes share a single physical site / leasing team and should
@@ -53698,9 +53713,9 @@ def move_in_gifts_page(request):
                 # for Lirio) which is NOT what users recognize.
                 display = _PNUM_MERGE.get(p) or _clean_name(sot_name) or _clean_name(pname) or _clean_name(ename)
                 if display: _pnum_to_name[p] = display
-                # SOT membership IS the active rule now; the query already
-                # filtered to is_current_flag='Y' and excluded Owned/Not Managed.
                 _active_pnums.add(p)
+                if sold_date is not None:
+                    _pnum_to_sold_date[p] = sold_date
                 if 'livcor' in (investor or '').lower() or 'bx' == (investor or '').strip().lower() or 'blackstone' in (investor or '').lower():
                     _yardi_source_pnums.add(p)
                 if onesite: _onesite_to_pnum[str(onesite).strip()] = p
@@ -53713,23 +53728,37 @@ def move_in_gifts_page(request):
 
         before_active = len(new_residents)
         kept = []
+        dropped_post_sold = 0
         for r in new_residents:
             pnum = _resident_property_number(r)
-            if pnum is not None and pnum in _active_pnums:
-                # Use dim_info_property.entity_name (cleaned) as the canonical
-                # display name; spelling matches between dropdown and rows.
-                canonical = _pnum_to_name.get(pnum)
-                if canonical:
-                    r['property_name'] = canonical
-                # Source is determined by the property's investor:
-                # BX/LivCor -> yardi, else realpage. This overrides whatever
-                # the source loader set, since residents at BX/LivCor
-                # properties are tracked through Yardi regardless of which
-                # data file initially surfaced them.
-                r['source'] = 'yardi' if pnum in _yardi_source_pnums else 'realpage'
-                kept.append(r)
+            if pnum is None or pnum not in _active_pnums:
+                continue
+            # At recap'd properties (sold_date populated), only gift residents
+            # whose move-in pre-dates the recap. After the sold date the
+            # property is no longer ours to gift.
+            sold_dt = _pnum_to_sold_date.get(pnum)
+            if sold_dt is not None:
+                try:
+                    mi_dt = datetime.strptime(str(r.get('move_in', ''))[:10], '%Y-%m-%d').date()
+                except Exception:
+                    mi_dt = None
+                if mi_dt is None or mi_dt >= sold_dt:
+                    dropped_post_sold += 1
+                    continue
+            # Use SOT community_name (cleaned) as the canonical display name;
+            # spelling matches between dropdown and rows.
+            canonical = _pnum_to_name.get(pnum)
+            if canonical:
+                r['property_name'] = canonical
+            # Source is determined by the property's investor:
+            # BX/LivCor -> yardi, else realpage. This overrides whatever
+            # the source loader set, since residents at BX/LivCor
+            # properties are tracked through Yardi regardless of which
+            # data file initially surfaced them.
+            r['source'] = 'yardi' if pnum in _yardi_source_pnums else 'realpage'
+            kept.append(r)
         new_residents = kept
-        print(f'[LOOP_TIE] active-property filter: kept {len(new_residents)}/{before_active} residents')
+        print(f'[LOOP_TIE] active-property filter: kept {len(new_residents)}/{before_active} residents (dropped {dropped_post_sold} post-sold-date at recap properties)')
 
         # Master alphabetical list of all active properties for the dropdown,
         # independent of whether they currently have new residents.
