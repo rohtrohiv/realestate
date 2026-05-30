@@ -53662,15 +53662,26 @@ def move_in_gifts_page(request):
             _pnum_to_name = {}
             _active_pnums = set()
             _yardi_source_pnums = set()  # BX/LivCor properties — these are Yardi regardless of which file returned them
+            # Sister-property merges per Theresa 2026-05-30: two property
+            # codes share a single physical site / leasing team and should
+            # roll up to one row in the gifts UI.
+            _PNUM_MERGE = {
+                354: 'Olympus Alameda',        # Phase I
+                357: 'Olympus Alameda',        # Phase II
+                306: 'Olympus Encantada',      # San Pedro
+                302: 'Olympus Encantada',      # Santa Monica
+                451: 'Cedar Park and Canyon Falls',  # Cedar Park
+                452: 'Cedar Park and Canyon Falls',  # Canyon Falls
+            }
             for onesite, yardi, pnum, ename, pname, status, investor, sold_date, ptype, sot_name in _cur.fetchall():
                 if pnum is None: continue
                 p = int(pnum)
-                # Display name priority: SOT community_name (canonical operating
-                # name) -> dim_info_property.property_name -> entity_name as
-                # last resort. dim_info_property.entity_name often holds the
-                # legal/LLC name (e.g. "SYNC at Arden Park" for Lirio) which
-                # is NOT what users recognize.
-                display = _clean_name(sot_name) or _clean_name(pname) or _clean_name(ename)
+                # Display name priority: merge override -> SOT community_name
+                # (canonical operating name) -> dim_info_property.property_name
+                # -> entity_name as last resort. dim_info_property.entity_name
+                # often holds the legal/LLC name (e.g. "SYNC at Arden Park"
+                # for Lirio) which is NOT what users recognize.
+                display = _PNUM_MERGE.get(p) or _clean_name(sot_name) or _clean_name(pname) or _clean_name(ename)
                 if display: _pnum_to_name[p] = display
                 # SOT membership IS the active rule now; the query already
                 # filtered to is_current_flag='Y' and excluded Owned/Not Managed.
