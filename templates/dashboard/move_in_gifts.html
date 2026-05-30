@@ -130,7 +130,7 @@
 
   <!-- Send-to-Vendor compose modal -->
   <div id="composeOverlay" style="display:none;position:fixed;inset:0;background:rgba(28,44,74,0.45);z-index:9000;align-items:center;justify-content:center;">
-    <div style="background:#fff;border-radius:12px;width:min(720px,92vw);max-height:92vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,0.25);padding:20px 24px;">
+    <div style="background:#fff;border-radius:12px;width:min(760px,94vw);max-height:94vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,0.25);padding:20px 24px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <div style="font-size:14px;font-weight:700;color:#1C2C4A;">Send to Vendor — Loop &amp; Tie</div>
         <button onclick="closeCompose()" type="button" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6D6A63;">&times;</button>
@@ -139,16 +139,27 @@
       <div style="font-size:11px;color:#94A3B8;margin-bottom:8px;" id="composeAudit"></div>
 
       <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:8px;">To</label>
-      <input type="email" id="composeTo" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;">
+      <div class="mig-ta-wrap" data-field="to" style="position:relative;">
+        <input type="text" id="composeTo" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="Type a name or email…"
+               style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:inherit;">
+        <div class="mig-ta-pop" id="composeToPop" role="listbox"
+             style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:2px;background:#fff;border:1px solid #D8D5CC;border-radius:6px;max-height:240px;overflow-y:auto;z-index:9100;box-shadow:0 4px 14px rgba(0,0,0,.10);"></div>
+      </div>
 
-      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">CC <span style="color:#94A3B8;font-weight:400;">(comma- or newline-separated)</span></label>
-      <textarea id="composeCc" rows="2" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:inherit;resize:vertical;"></textarea>
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">CC <span style="color:#94A3B8;font-weight:400;">(comma- or newline-separated; start typing a name to autocomplete)</span></label>
+      <div class="mig-ta-wrap" data-field="cc" style="position:relative;">
+        <textarea id="composeCc" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
+                  style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:inherit;resize:vertical;"></textarea>
+        <div class="mig-ta-pop" id="composeCcPop" role="listbox"
+             style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:2px;background:#fff;border:1px solid #D8D5CC;border-radius:6px;max-height:240px;overflow-y:auto;z-index:9100;box-shadow:0 4px 14px rgba(0,0,0,.10);"></div>
+      </div>
 
       <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Subject</label>
       <input type="text" id="composeSubject" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;">
 
-      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Body <span style="color:#94A3B8;font-weight:400;">(HTML)</span></label>
-      <textarea id="composeBody" rows="8" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:Consolas,Menlo,monospace;resize:vertical;"></textarea>
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Body <span style="color:#94A3B8;font-weight:400;">(line breaks are preserved)</span></label>
+      <textarea id="composeBody" rows="9" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:inherit;resize:vertical;line-height:1.45;"></textarea>
 
       <div style="margin-top:8px;font-size:11px;color:#6D6A63;">
         <strong>Attachment:</strong> <span id="composeAttachment">LoopAndTie_*.csv</span>
@@ -158,14 +169,45 @@
         Placeholders <code>{from}</code> <code>{to}</code> <code>{count}</code> <code>{sender}</code> render server-side at send time.
       </div>
 
-      <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
+      <!-- Inline preview panel — populated by Preview button -->
+      <div id="composePreview" style="display:none;margin-top:14px;border:1px solid #D8D5CC;border-radius:8px;background:#FAF9F5;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ECEAE5;">
+          <div style="font-size:11px;font-weight:600;color:#1C2C4A;letter-spacing:.5px;text-transform:uppercase;">Preview — what will be sent</div>
+          <button onclick="closePreview()" type="button" style="background:none;border:none;font-size:14px;cursor:pointer;color:#6D6A63;">&times;</button>
+        </div>
+        <div style="padding:12px;font-size:12px;color:#374151;">
+          <div style="margin-bottom:4px;"><strong>From:</strong> <span id="previewFrom"></span></div>
+          <div style="margin-bottom:4px;"><strong>To:</strong> <span id="previewTo"></span></div>
+          <div style="margin-bottom:4px;"><strong>CC:</strong> <span id="previewCc"></span></div>
+          <div style="margin-bottom:4px;"><strong>Subject:</strong> <span id="previewSubject"></span></div>
+          <div style="margin-bottom:8px;"><strong>Attachment:</strong> <span id="previewAttachment"></span></div>
+          <div style="border:1px solid #ECEAE5;background:#fff;border-radius:6px;padding:12px;max-height:320px;overflow:auto;" id="previewBody"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;flex-wrap:wrap;">
         <button onclick="closeCompose()" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #D1D5DB;border-radius:8px;cursor:pointer;color:#374151;">Cancel</button>
+        <button onclick="previewEmail()" id="previewBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #1C2C4A;border-radius:8px;cursor:pointer;color:#1C2C4A;">Preview</button>
         <button onclick="saveTemplateDefaults()" id="saveTemplateBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #2E86C1;border-radius:8px;cursor:pointer;color:#2E86C1;">Save as default</button>
         <button onclick="submitSendFromModal()" id="composeSendBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#E8B74A;border:none;border-radius:8px;cursor:pointer;color:#1D1B18;">Send</button>
       </div>
     </div>
   </div>
 </div>
+
+{# Outlook directory JSON for compose-modal To/CC typeahead — same data feed as the Portfolio Digest subscriber typeahead. #}
+{{ outlook_directory_json|json_script:"mig-directory-data" }}
+
+<style>
+.mig-ta-pop.open { display:block !important; }
+.mig-ta-item { padding:7px 10px; cursor:pointer; border-bottom:1px solid #F2F0EA; font-size:12px; }
+.mig-ta-item:last-child { border-bottom:none; }
+.mig-ta-item:hover, .mig-ta-item.active { background:#F4F8FF; }
+.mig-ta-name { color:#1C2C4A; font-weight:600; }
+.mig-ta-email { color:#6D6A63; font-size:11px; margin-top:1px; }
+.mig-ta-empty { padding:14px; text-align:center; color:#6D6A63; font-style:italic; font-size:12px; }
+.mig-ta-mark { background:#FFF3A0; padding:0 1px; border-radius:2px; }
+</style>
 
 <style>
 .sort-arrow { font-size:8px;opacity:.3;margin-left:2px; }
@@ -373,6 +415,232 @@ function _composeRenderTemplate(tpl, ctx) {
   return String(tpl || '').replace(/\{(from|to|count|sender)\}/g, function(_, k) {
     return ctx[k] != null ? ctx[k] : '{' + k + '}';
   });
+}
+
+// ---------------------------------------------------------------------------
+// To / CC typeahead — clones the Portfolio Digest subscriber pattern, which
+// works in every browser that supports vanilla ES5 (including the embedded
+// Outlook webviews where <datalist> silently fails per the 05.27.2026
+// portfolio_digest fix).
+//
+// To field: single-recipient (commit replaces the whole field).
+// CC field: multi-recipient (commit replaces the active token, leaving the
+//   rest of the user's typed list intact). Tokens are delimited by `,` or
+//   newline — same separators move_in_gifts_send_api accepts.
+// ---------------------------------------------------------------------------
+var MIG_DIRECTORY = [];
+try {
+  MIG_DIRECTORY = JSON.parse(document.getElementById('mig-directory-data').textContent || '[]');
+} catch (e) { MIG_DIRECTORY = []; }
+
+function _migEscape(s) {
+  return (s || '').replace(/[&<>"']/g, function (c) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+  });
+}
+
+function _migHighlight(text, q) {
+  if (!q) return _migEscape(text);
+  var safeText = _migEscape(text);
+  var safeQ = _migEscape(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return safeText.replace(new RegExp(safeQ, 'gi'), function (m) {
+    return '<span class="mig-ta-mark">' + m + '</span>';
+  });
+}
+
+// For a CC textarea, return [start, end] of the token under the cursor — the
+// commit logic replaces just that token instead of clobbering the whole list.
+function _migCcActiveTokenRange(el) {
+  var v = el.value;
+  var pos = el.selectionStart || 0;
+  // Find the nearest [,\n] before the cursor (exclusive) and after the cursor.
+  var before = v.lastIndexOf(',', pos - 1);
+  var beforeNl = v.lastIndexOf('\n', pos - 1);
+  var start = Math.max(before, beforeNl) + 1;
+  var afterComma = v.indexOf(',', pos);
+  var afterNl = v.indexOf('\n', pos);
+  var ends = [afterComma, afterNl].filter(function (x) { return x !== -1; });
+  var end = ends.length ? Math.min.apply(null, ends) : v.length;
+  return [start, end];
+}
+
+function _migCcCurrentToken(el) {
+  var r = _migCcActiveTokenRange(el);
+  return el.value.substring(r[0], r[1]).trim();
+}
+
+function _migInitTypeahead(inputId, popId, fieldType) {
+  var input = document.getElementById(inputId);
+  var pop = document.getElementById(popId);
+  if (!input || !pop) return;
+  var activeIdx = -1;
+  var visible = [];
+
+  function currentQuery() {
+    if (fieldType === 'to') return input.value.trim();
+    return _migCcCurrentToken(input);
+  }
+
+  function render() {
+    activeIdx = -1;
+    var q = currentQuery();
+    var ql = q.toLowerCase();
+    if (!ql) {
+      visible = MIG_DIRECTORY.slice(0, 30);
+    } else {
+      visible = MIG_DIRECTORY.filter(function (u) {
+        return (u.display_name || '').toLowerCase().indexOf(ql) !== -1
+            || (u.email || '').toLowerCase().indexOf(ql) !== -1;
+      }).slice(0, 50);
+    }
+    if (visible.length === 0) {
+      pop.innerHTML = '<div class="mig-ta-empty">No matches in the Outlook directory.</div>';
+    } else {
+      pop.innerHTML = visible.map(function (u, i) {
+        return '<div class="mig-ta-item" data-idx="' + i + '" role="option">'
+          + '<div class="mig-ta-name">' + _migHighlight(u.display_name || u.email, q) + '</div>'
+          + '<div class="mig-ta-email">' + _migHighlight(u.email, q) + '</div>'
+          + '</div>';
+      }).join('');
+    }
+    pop.classList.add('open');
+    pop.style.display = 'block';
+  }
+
+  function close() { pop.classList.remove('open'); pop.style.display = 'none'; }
+
+  function setActive(idx) {
+    var items = pop.querySelectorAll('.mig-ta-item');
+    items.forEach(function (el, i) {
+      el.classList.toggle('active', i === idx);
+      if (i === idx) el.scrollIntoView({ block: 'nearest' });
+    });
+    activeIdx = idx;
+  }
+
+  function commit(u) {
+    if (fieldType === 'to') {
+      input.value = u.email;
+    } else {
+      // Replace just the active token; preserve everything before/after.
+      var r = _migCcActiveTokenRange(input);
+      var v = input.value;
+      var before = v.substring(0, r[0]);
+      var after  = v.substring(r[1]);
+      // Trim incidental leading whitespace on the active token so we don't
+      // produce "a, b,  c@x.com" with double-spaces.
+      while (before.length && (before.charAt(before.length-1) === ' ')) {
+        before = before.substring(0, before.length-1);
+      }
+      // Need a separator before our new token unless the cursor is at the
+      // very start of the textarea or right after a `,` / `\n`.
+      var sep = '';
+      if (before.length > 0) {
+        var last = before.charAt(before.length-1);
+        if (last !== ',' && last !== '\n') sep = '';  // we're in the same token, just replace
+      }
+      // Append `, ` separator after our token if the next char isn't already
+      // a separator (and there's content after).
+      var trailSep = '';
+      if (after.length && after.charAt(0) !== ',' && after.charAt(0) !== '\n') {
+        trailSep = ', ';
+      }
+      var newVal = before + sep + u.email + trailSep + after;
+      input.value = newVal;
+      // Place cursor after the commit + trailing separator.
+      var newPos = (before + sep + u.email + trailSep).length;
+      try { input.setSelectionRange(newPos, newPos); } catch (e) {}
+    }
+    close();
+    input.focus();
+  }
+
+  input.addEventListener('focus', render);
+  input.addEventListener('input', render);
+  input.addEventListener('click', render);
+  input.addEventListener('keydown', function (e) {
+    if (!pop.classList.contains('open')) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActive(Math.min(activeIdx + 1, visible.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive(Math.max(activeIdx - 1, 0));
+    } else if (e.key === 'Enter') {
+      if (activeIdx >= 0 && visible[activeIdx]) {
+        e.preventDefault();
+        commit(visible[activeIdx]);
+      }
+    } else if (e.key === 'Escape') {
+      close();
+    }
+  });
+  pop.addEventListener('mousedown', function (e) {
+    var el = e.target.closest('.mig-ta-item');
+    if (!el) return;
+    e.preventDefault();
+    var idx = parseInt(el.getAttribute('data-idx'), 10);
+    if (!isNaN(idx) && visible[idx]) commit(visible[idx]);
+  });
+  document.addEventListener('click', function (e) {
+    if (!input.contains(e.target) && !pop.contains(e.target)) close();
+  });
+}
+_migInitTypeahead('composeTo', 'composeToPop', 'to');
+_migInitTypeahead('composeCc', 'composeCcPop', 'cc');
+
+// ---------------------------------------------------------------------------
+// Preview button — POSTs the current modal state to /email-preview/, then
+// renders the server-rendered envelope + body-HTML inline so the user can
+// confirm what's about to be sent. Server applies the same coerce_body_to_html
+// fix so the preview matches the actual send.
+// ---------------------------------------------------------------------------
+function closePreview() {
+  document.getElementById('composePreview').style.display = 'none';
+}
+
+function previewEmail() {
+  _composeClearError();
+  var btn = document.getElementById('previewBtn');
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+  var payload = {
+    residents: _composeData,
+    date_from: _composeDateFrom,
+    date_to: _composeDateTo,
+    to: document.getElementById('composeTo').value.trim(),
+    cc: document.getElementById('composeCc').value.trim(),
+    subject: document.getElementById('composeSubject').value,
+    body_html: document.getElementById('composeBody').value,
+  };
+  fetch('/api/move-in-gifts/email-preview/', {
+    method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+    body: JSON.stringify(payload),
+  }).then(function(r) { return r.json().then(function(j){ return {ok: r.ok, body: j}; }); })
+    .then(function(res) {
+      btn.disabled = false;
+      btn.textContent = 'Preview';
+      if (!res.ok) { _composeShowError(res.body.error || 'Preview failed.'); return; }
+      var p = res.body;
+      document.getElementById('previewFrom').textContent = p.from_email || '';
+      document.getElementById('previewTo').textContent   = p.to || '';
+      document.getElementById('previewCc').textContent   = (p.cc || []).join(', ') || '(none)';
+      document.getElementById('previewSubject').textContent  = p.subject || '';
+      document.getElementById('previewAttachment').textContent = p.attachment_name + ' (' + (p.resident_count || 0) + ' residents)';
+      // body_html is server-rendered HTML — inject as innerHTML so the user sees
+      // exactly what Outlook will render. Safe because the user-controlled body
+      // is the same user's input being shown back to them in their own session,
+      // not arbitrary attacker-supplied HTML.
+      document.getElementById('previewBody').innerHTML = p.body_html || '';
+      var panel = document.getElementById('composePreview');
+      panel.style.display = 'block';
+      panel.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }).catch(function(e) {
+      btn.disabled = false;
+      btn.textContent = 'Preview';
+      _composeShowError('Preview error: ' + e.message);
+    });
 }
 
 function _composeShowError(msg) {

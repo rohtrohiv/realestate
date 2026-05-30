@@ -61,3 +61,59 @@ def safe_subject(s):
     s = (s or '')
     s = s.replace('\r', '').replace('\n', '')
     return s[:255]
+
+
+# Tags that, when present, signal the body is already HTML and should be
+# passed through unmodified. Anything else is treated as plain text typed
+# in the textarea and converted to HTML so newlines survive Outlook render.
+_HTML_TAG_PATTERN = re.compile(
+    r'<\s*(p|br|div|span|table|tr|td|th|ul|ol|li|h[1-6]|b|i|u|strong|em|a|img|hr)\b',
+    re.IGNORECASE,
+)
+
+
+def looks_like_html(s):
+    """True if `s` contains at least one common block/inline HTML tag.
+
+    Conservative — pure text with stray angle brackets (e.g. "<3") won't
+    match because we require a tag *name* after the `<`.
+    """
+    if not s:
+        return False
+    return bool(_HTML_TAG_PATTERN.search(s))
+
+
+def coerce_body_to_html(s):
+    """Convert a user-edited body into safe HTML that preserves line breaks.
+
+    Why: the compose modal's body textarea collapses to a single line in the
+    sent email because graph_api.send_mail passes body_html straight to
+    Outlook, which treats newlines as whitespace. If the user typed plain
+    text we need `<br>` / `<p>` tags; if they typed HTML (or kept the
+    template default) we leave it alone.
+
+    Rules:
+      - If `looks_like_html(s)` returns True -> pass through unchanged.
+      - Otherwise: escape any stray `<` `>` `&`, split on blank lines into
+        paragraphs, then convert single newlines inside each paragraph to
+        `<br>`. Empty input returns empty string.
+    """
+    if not s:
+        return ''
+    if looks_like_html(s):
+        return s
+    # Plain-text path: HTML-escape, then promote blank-line-separated chunks
+    # to <p>...</p> blocks with <br> for in-paragraph linebreaks. Preserves
+    # what the user sees in the textarea.
+    text = (s or '').replace('\r\n', '\n').replace('\r', '\n')
+    escaped = (text
+        .replace('&', '&amp;')
+        .replace('<', '&lt;')
+        .replace('>', '&gt;'))
+    paragraphs = re.split(r'\n\s*\n', escaped.strip())
+    rendered = []
+    for para in paragraphs:
+        if not para.strip():
+            continue
+        rendered.append('<p>' + para.replace('\n', '<br>') + '</p>')
+    return ''.join(rendered) or '<p></p>'
