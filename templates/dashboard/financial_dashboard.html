@@ -2205,11 +2205,11 @@ function PropStatement({prop,pc}){
     {/* Consolidated table */}
     <Card noPad style={{overflow:"hidden",maxWidth:expanded?"none":820}}>
       <div style={{overflowX:"auto"}}>
-        <table style={{width:"100%",borderCollapse:"collapse",fontSize:11.5,minWidth:expanded?1000:400}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,minWidth:expanded?1000:400}}>
           <thead><tr>
-            <TH style={{minWidth:200,position:expanded?"sticky":"static",left:0,background:C.alt,zIndex:2}}>Account</TH>
-            {expanded&&prop.months.map((m,i)=>(<TH key={i} align="right" style={{minWidth:70,whiteSpace:"nowrap"}}>{m}</TH>))}
-            <TH align="right" style={{minWidth:90,background:"rgba(198,146,20,0.04)"}}>12-Month</TH>
+            <TH style={{minWidth:200,position:expanded?"sticky":"static",left:0,background:C.alt,zIndex:2,fontSize:11,padding:"8px 14px"}}>Account</TH>
+            {expanded&&prop.months.map((m,i)=>(<TH key={i} align="right" style={{minWidth:78,whiteSpace:"nowrap",fontSize:10.5,padding:"8px 10px"}}>{m}</TH>))}
+            <TH align="right" style={{minWidth:100,background:"rgba(198,146,20,0.04)",fontSize:11,padding:"8px 14px"}}>12-Month</TH>
           </tr></thead>
           <tbody>
             {sections.map((sec,si)=>{
@@ -2219,8 +2219,8 @@ function PropStatement({prop,pc}){
               return(<React.Fragment key={si}>
                 {/* Section header row (skip for standalone grand lines) */}
                 {sec.name&&<tr onClick={()=>hasLines&&toggleSec(sec.name)} style={{cursor:hasLines?"pointer":"default",transition:"background .1s"}} onMouseEnter={e=>{if(hasLines)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                  <td colSpan={expanded?prop.months.length+2:2} style={{padding:"10px 12px 6px",fontSize:12,fontWeight:700,color:accent,borderBottom:`2px solid ${accent}`,letterSpacing:".03em",textTransform:"uppercase",position:expanded?"sticky":"static",left:0,background:C.card,zIndex:expanded?2:0}}>
-                    {hasLines&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
+                  <td colSpan={expanded?prop.months.length+2:2} style={{padding:"12px 12px 7px",fontSize:13.5,fontWeight:700,color:accent,borderBottom:`2px solid ${accent}`,letterSpacing:".03em",textTransform:"uppercase",position:expanded?"sticky":"static",left:0,background:C.card,zIndex:expanded?2:0}}>
+                    {hasLines&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:10,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
                     {sec.name}
                   </td>
                 </tr>}
@@ -2235,37 +2235,37 @@ function PropStatement({prop,pc}){
                       const isGrand=line.t==='total';
                       const isSub=line.t==='sub';
                       const fw=isGrand?700:isSub?600:450;
-                      const fs=isGrand?12:isSub?11.5:11.5;
+                      const fs=isGrand?13.5:isSub?13:12.5;
                       const clr=isGrand?C.navy:isSub?C.navy:C.tx;
                       const bb=isGrand?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
                       const bg=isGrand?C.card:"transparent";
                       const pl=line.l*14+12;
                       return(<tr key={li} style={{background:bg}} onMouseEnter={e=>{if(!isGrand)e.currentTarget.style.background=C.alt;}} onMouseLeave={e=>e.currentTarget.style.background=bg}>
-                        <td style={{padding:`4px 12px 4px ${pl}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:bg||C.card,zIndex:expanded?1:0}}>{line.n}</td>
-                        {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"4px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:fw,color:v<0?C.red:clr,borderBottom:bb}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
-                        {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"4px 8px",borderBottom:bb}}>{"\u2013"}</td>))}
-                        <td style={{padding:"4px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:500,color:line.a!=null?(line.a<0?C.red:clr):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:bb}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
+                        <td style={{padding:`5px 12px 5px ${pl}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:bg||C.card,zIndex:expanded?1:0}}>{line.n}</td>
+                        {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"5px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:fw,color:v<0?C.red:clr,borderBottom:bb}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
+                        {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"5px 8px",borderBottom:bb}}>{"\u2013"}</td>))}
+                        <td style={{padding:"5px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:500,color:line.a!=null?(line.a<0?C.red:clr):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:bb}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
                       </tr>);
                     })}
                     {sub.totalLine&&(()=>{const line=sub.totalLine;
                       return(<tr onClick={()=>canToggle&&toggleSubSec(subKey)} style={{cursor:canToggle?"pointer":"default",background:C.alt}}>
-                        <td style={{padding:"4px 12px",fontSize:11,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:C.alt,zIndex:expanded?1:0}}>
-                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
+                        <td style={{padding:"5px 12px",fontSize:12.5,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap",position:expanded?"sticky":"static",left:0,background:C.alt,zIndex:expanded?1:0}}>
+                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:10,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
                           {line.n}
                         </td>
-                        {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"4px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:650,color:v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
-                        {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"4px 8px",borderBottom:`2px solid ${C.border}`}}>{"\u2013"}</td>))}
-                        <td style={{padding:"4px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11,fontWeight:650,color:line.a!=null?(line.a<0?C.red:C.navy):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:`2px solid ${C.border}`}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
+                        {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"5px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:650,color:v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
+                        {expanded&&!line.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"5px 8px",borderBottom:`2px solid ${C.border}`}}>{"\u2013"}</td>))}
+                        <td style={{padding:"5px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:650,color:line.a!=null?(line.a<0?C.red:C.navy):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:`2px solid ${C.border}`}}>{line.a!=null&&line.a!==0?line.a.toLocaleString():"\u2013"}</td>
                       </tr>);
                     })()}
                   </React.Fragment>);
                 })}
                 {/* Grand total row for section */}
                 {sec.grandLine&&(()=>{const g=sec.grandLine;return(<tr>
-                  <td style={{padding:"7px 12px",fontSize:11.5,fontWeight:700,color:accent,borderBottom:`2px solid ${C.border}`,position:expanded?"sticky":"static",left:0,background:C.card,zIndex:expanded?1:0}}>{g.n}</td>
-                  {expanded&&g.m?.map((v,i)=>(<td key={i} style={{padding:"7px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:11.5,fontWeight:700,color:v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
-                  {expanded&&!g.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"7px 8px",borderBottom:`2px solid ${C.border}`}}>{"\u2013"}</td>))}
-                  <td style={{padding:"7px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12,fontWeight:750,color:g.a!=null?(g.a<0?C.red:C.navy):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:`2px solid ${C.border}`}}>{g.a!=null&&g.a!==0?g.a.toLocaleString():"\u2013"}</td>
+                  <td style={{padding:"8px 12px",fontSize:13,fontWeight:700,color:accent,borderBottom:`2px solid ${C.border}`,position:expanded?"sticky":"static",left:0,background:C.card,zIndex:expanded?1:0}}>{g.n}</td>
+                  {expanded&&g.m?.map((v,i)=>(<td key={i} style={{padding:"8px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:700,color:v<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`}}>{v!==0?v.toLocaleString():"\u2013"}</td>))}
+                  {expanded&&!g.m&&prop.months.map((_,i)=>(<td key={i} style={{padding:"8px 8px",borderBottom:`2px solid ${C.border}`}}>{"\u2013"}</td>))}
+                  <td style={{padding:"8px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:14,fontWeight:750,color:g.a!=null?(g.a<0?C.red:C.navy):C.txL,background:"rgba(198,146,20,0.04)",borderBottom:`2px solid ${C.border}`}}>{g.a!=null&&g.a!==0?g.a.toLocaleString():"\u2013"}</td>
                 </tr>);})()}
               </React.Fragment>);
             })}
@@ -2666,16 +2666,16 @@ function PropBudgetVariance({prop,pc}){
       const bb=isSummary?`2px solid ${C.border}`:`1px solid ${C.borderL}`;
       const dash="\u2013";
       return(
-        <tr><td style={{padding:`4px 10px 4px ${indent}px`,fontSize:fs,fontWeight:fw,color:C.txM,borderBottom:bb}}>{line.n}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:actMo<0?C.red:C.txM,borderBottom:bb,...mono}}>{actMo!==0?fF(actMo):dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:actMo<0?C.red:actMo>0?C.green:C.txL,borderBottom:bb,...mono}}>{actMo!==0?(actMo>=0?"+":"")+fF(actMo):dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:actYtd<0?C.red:C.txM,borderBottom:bb,...mono,borderLeft:`2px solid ${C.border}`}}>{actYtd!==0?fF(actYtd):dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:actYtd<0?C.red:actYtd>0?C.green:C.txL,borderBottom:bb,...mono}}>{actYtd!==0?(actYtd>=0?"+":"")+fF(actYtd):dash}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
-        <td style={{padding:"4px 8px",borderBottom:bb}}></td>
+        <tr><td style={{padding:`5px 10px 5px ${indent}px`,fontSize:fs,fontWeight:fw,color:C.txM,borderBottom:bb}}>{line.n}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:actMo<0?C.red:C.txM,borderBottom:bb,...mono}}>{actMo!==0?fF(actMo):dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:actMo<0?C.red:actMo>0?C.green:C.txL,borderBottom:bb,...mono}}>{actMo!==0?(actMo>=0?"+":"")+fF(actMo):dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:actYtd<0?C.red:C.txM,borderBottom:bb,...mono,borderLeft:`2px solid ${C.border}`}}>{actYtd!==0?fF(actYtd):dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:actYtd<0?C.red:actYtd>0?C.green:C.txL,borderBottom:bb,...mono}}>{actYtd!==0?(actYtd>=0?"+":"")+fF(actYtd):dash}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb}}>{dash}</td>
+        <td style={{padding:"5px 8px",borderBottom:bb}}></td>
         </tr>);
     }
     const activeDiff=viewMode==='month'?v.diffMo:v.diffYtd;
@@ -2687,16 +2687,16 @@ function PropBudgetVariance({prop,pc}){
     const clr=isNoi?C.gold:isSummary?C.navy:C.tx;
     return(
       <tr style={{background:bg}} onMouseEnter={e=>e.currentTarget.style.background=C.alt} onMouseLeave={e=>e.currentTarget.style.background=bg}>
-        <td style={{padding:`4px 10px 4px ${indent}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:v.actMo<0?C.red:clr,borderBottom:bb,...mono}}>{fF(v.actMo)}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb,...mono}}>{fF(v.budMo)}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:moVC,borderBottom:bb,...mono}}>{v.diffMo>=0?"+":""}{fF(v.diffMo)}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:moVC,borderBottom:bb,...mono}}>{v.pctMo>=0?"+":""}{v.pctMo.toFixed(1)}%</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:v.actYtd<0?C.red:clr,borderBottom:bb,...mono,borderLeft:`2px solid ${C.border}`}}>{fF(v.actYtd)}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb,...mono}}>{fF(v.budYtd)}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:ytdVC,borderBottom:bb,...mono}}>{v.diffYtd>=0?"+":""}{fF(v.diffYtd)}</td>
-        <td style={{padding:"4px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:ytdVC,borderBottom:bb,...mono}}>{v.pctYtd>=0?"+":""}{v.pctYtd.toFixed(1)}%</td>
-        <td style={{padding:"4px 8px",textAlign:"center",borderBottom:bb}}>{v.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:v.isExpense&&activeDiff>0||!v.isExpense&&activeDiff<0?C.red:C.green}}/>:""}</td>
+        <td style={{padding:`5px 10px 5px ${indent}px`,fontSize:fs,fontWeight:fw,color:clr,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:v.actMo<0?C.red:clr,borderBottom:bb,...mono}}>{fF(v.actMo)}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb,...mono}}>{fF(v.budMo)}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:moVC,borderBottom:bb,...mono}}>{v.diffMo>=0?"+":""}{fF(v.diffMo)}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:moVC,borderBottom:bb,...mono}}>{v.pctMo>=0?"+":""}{v.pctMo.toFixed(1)}%</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:fw,color:v.actYtd<0?C.red:clr,borderBottom:bb,...mono,borderLeft:`2px solid ${C.border}`}}>{fF(v.actYtd)}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,color:C.txL,borderBottom:bb,...mono}}>{fF(v.budYtd)}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:ytdVC,borderBottom:bb,...mono}}>{v.diffYtd>=0?"+":""}{fF(v.diffYtd)}</td>
+        <td style={{padding:"5px 8px",textAlign:"right",fontSize:fs,fontWeight:600,color:ytdVC,borderBottom:bb,...mono}}>{v.pctYtd>=0?"+":""}{v.pctYtd.toFixed(1)}%</td>
+        <td style={{padding:"5px 8px",textAlign:"center",borderBottom:bb}}>{v.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:v.isExpense&&activeDiff>0||!v.isExpense&&activeDiff<0?C.red:C.green}}/>:""}</td>
       </tr>
     );
   };
@@ -2759,8 +2759,8 @@ function PropBudgetVariance({prop,pc}){
               const hasLines=sec.subsections.some(s=>s.items.length>0);
               return(<React.Fragment key={si}>
                 {sec.name&&<tr onClick={()=>hasLines&&toggleSec(sec.name)} style={{cursor:hasLines?"pointer":"default"}} onMouseEnter={e=>{if(hasLines)e.currentTarget.style.background=C.alt}} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                  <td colSpan={COLS} style={{padding:"10px 10px 4px",fontSize:11.5,fontWeight:700,color:accent,borderBottom:`2px solid ${accent}`,letterSpacing:".03em",textTransform:"uppercase"}}>
-                    {hasLines&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
+                  <td colSpan={COLS} style={{padding:"12px 10px 5px",fontSize:13.5,fontWeight:700,color:accent,borderBottom:`2px solid ${accent}`,letterSpacing:".03em",textTransform:"uppercase"}}>
+                    {hasLines&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:10,color:C.txL,marginRight:4}}>{isOpen?"\u25BC":"\u25B6"}</span>}
                     {sec.name}
                   </td>
                 </tr>}
@@ -2772,7 +2772,7 @@ function PropBudgetVariance({prop,pc}){
                   return(<React.Fragment key={subIdx}>
                     {isSubOpen&&sub.items.map((line,li)=>{
                       const isG=line.t==='total';const isS=line.t==='sub';
-                      return <VarRow key={li} line={line} indent={line.l?line.l*14+12:isG?12:isS?22:26} fw={isG?700:isS?600:450} fs={isG?12:isS?11.5:11.5} isSummary={isG||isS}/>;
+                      return <VarRow key={li} line={line} indent={line.l?line.l*14+12:isG?12:isS?22:26} fw={isG?700:isS?600:450} fs={isG?13.5:isS?13:12.5} isSummary={isG||isS}/>;
                     })}
                     {sub.totalLine&&(()=>{
                       const line=sub.totalLine;
@@ -2781,24 +2781,24 @@ function PropBudgetVariance({prop,pc}){
                       const moVC=v?(v.isExpense?(v.diffMo>0?C.red:v.diffMo<0?C.green:C.txM):(v.diffMo>=0?C.green:C.red)):C.txM;
                       const ytdVC=v?(v.isExpense?(v.diffYtd>0?C.red:v.diffYtd<0?C.green:C.txM):(v.diffYtd>=0?C.green:C.red)):C.txM;
                       return(<tr onClick={()=>canToggle&&toggleSubSec(subKey)} style={{cursor:canToggle?"pointer":"default",background:C.alt}}>
-                        <td style={{padding:"4px 12px",fontSize:11,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap"}}>
-                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:9,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
+                        <td style={{padding:"5px 12px",fontSize:12.5,fontWeight:650,color:C.navy,borderBottom:`2px solid ${C.border}`,whiteSpace:"nowrap"}}>
+                          {canToggle&&<span style={{display:"inline-block",width:12,textAlign:"center",fontSize:10,color:C.txL,marginRight:4}}>{isSubOpen?"\u25BC":"\u25B6"}</span>}
                           {line.n}
                         </td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:650,color:v&&v.actMo<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.actMo):"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,color:C.txL,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.budMo):"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:moVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.diffMo>=0?"+":"")+fF(v.diffMo):"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:moVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.pctMo>=0?"+":"")+v.pctMo.toFixed(1)+"%":"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:650,color:v&&v.actYtd<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,...mono,borderLeft:`2px solid ${C.border}`}}>{v?fF(v.actYtd):"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,color:C.txL,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.budYtd):"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:ytdVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.diffYtd>=0?"+":"")+fF(v.diffYtd):"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"right",fontSize:11,fontWeight:600,color:ytdVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.pctYtd>=0?"+":"")+v.pctYtd.toFixed(1)+"%":"\u2013"}</td>
-                        <td style={{padding:"4px 8px",textAlign:"center",borderBottom:`2px solid ${C.border}`}}>{v&&v.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:v.isExpense&&(viewMode==='month'?v.diffMo:v.diffYtd)>0||!v.isExpense&&(viewMode==='month'?v.diffMo:v.diffYtd)<0?C.red:C.green}}/>:""}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,fontWeight:650,color:v&&v.actMo<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.actMo):"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,color:C.txL,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.budMo):"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,fontWeight:600,color:moVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.diffMo>=0?"+":"")+fF(v.diffMo):"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,fontWeight:600,color:moVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.pctMo>=0?"+":"")+v.pctMo.toFixed(1)+"%":"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,fontWeight:650,color:v&&v.actYtd<0?C.red:C.navy,borderBottom:`2px solid ${C.border}`,...mono,borderLeft:`2px solid ${C.border}`}}>{v?fF(v.actYtd):"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,color:C.txL,borderBottom:`2px solid ${C.border}`,...mono}}>{v?fF(v.budYtd):"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,fontWeight:600,color:ytdVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.diffYtd>=0?"+":"")+fF(v.diffYtd):"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"right",fontSize:12.5,fontWeight:600,color:ytdVC,borderBottom:`2px solid ${C.border}`,...mono}}>{v?(v.pctYtd>=0?"+":"")+v.pctYtd.toFixed(1)+"%":"\u2013"}</td>
+                        <td style={{padding:"5px 8px",textAlign:"center",borderBottom:`2px solid ${C.border}`}}>{v&&v.isFlagged?<span style={{display:"inline-block",width:8,height:8,borderRadius:"50%",background:v.isExpense&&(viewMode==='month'?v.diffMo:v.diffYtd)>0||!v.isExpense&&(viewMode==='month'?v.diffMo:v.diffYtd)<0?C.red:C.green}}/>:""}</td>
                       </tr>);
                     })()}
                   </React.Fragment>);
                 })}
-                {sec.grandLine&&<VarRow line={sec.grandLine} indent={10} fw={700} fs={12} isSummary/>}
+                {sec.grandLine&&<VarRow line={sec.grandLine} indent={10} fw={700} fs={13.5} isSummary/>}
               </React.Fragment>);
             })}
           </tbody>
@@ -3423,8 +3423,8 @@ function PropBudget({prop,pc}){
                 </td>
                 {expanded&&line.m?.map((v,i)=>(<td key={i} style={{padding:"6px 8px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:fs,fontWeight:isGrand?700:fw,color:v<0&&!isGrand?C.red:clr,borderTop:bt,borderBottom:bb}}>{v!==0?v.toLocaleString():"–"}</td>))}
                 {expanded&&!line.m&&b.months.map((_,i)=>(<td key={i} style={{padding:"6px 8px",borderTop:bt,borderBottom:bb}}>–</td>))}
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:isDetail?450:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:isDetail?C.tx:C.gold):C.txL,background:isDetail?"transparent":C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
-                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?12.5:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:isDetail?C.tx:C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?14:fs,fontWeight:isGrand?750:isTotal?650:isDetail?450:500,color:budVal!=null?(budVal<0&&!isGrand?C.red:isDetail?C.tx:C.gold):C.txL,background:isDetail?"transparent":C.goldBg,borderTop:bt,borderBottom:bb}}>{budVal!=null&&budVal!==0?budVal.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isGrand?14:fs,fontWeight:isGrand?700:fw,color:actVal!=null?(actVal<0&&!isGrand?C.red:isDetail?C.tx:C.navy):C.txL,borderTop:bt,borderBottom:bb}}>{actVal!=null&&actVal!==0?actVal.toLocaleString():"–"}</td>
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?11:11.5,fontWeight:isGrand?650:500,color:diff!=null?(diff>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diff!=null&&diff!==0?`${diff>=0?"+":""}${diff.toLocaleString()}`:"–"}</td>
                 <td style={{padding:"6px 12px",textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:isDetail?11:11.5,fontWeight:isGrand?650:500,color:diffPct!=null?(diffPct>=0?C.green:C.red):C.txL,borderTop:bt,borderBottom:bb}}>{diffPct!=null&&diffPct!==0?`${diffPct>=0?"+":""}${diffPct}%`:"–"}</td>
               </tr>);
@@ -3446,9 +3446,10 @@ function PropBudgetBuilder({prop,pc}){
   const actCount=aMonths.length;
   const budCount=12-actCount;
 
-  // Next year months ["Jan 27",...,"Dec 27"]
-  const nextYr=(parseInt((bMonths[0]||'Jan 26').slice(-2))+1).toString().padStart(2,'0');
-  const nextYrInt=2000+parseInt(nextYr);
+  // Next year months ["Jan 27",...,"Dec 27"] — handles 99→00 rollover
+  const cyYr2=parseInt((bMonths[0]||'Jan 26').slice(-2));
+  const nextYrInt=2000+cyYr2+1;
+  const nextYr=(nextYrInt%100).toString().padStart(2,'0');
   const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const nyMonths=MON.map(m=>`${m} ${nextYr}`);
 
@@ -3460,6 +3461,8 @@ function PropBudgetBuilder({prop,pc}){
   const[nyExpanded,setNyExpanded]=useState(true);
   const[growth,setGrowth]=useState(3);
   const[budget27,setBudget27]=useState({});
+  const budget27Ref=useRef(budget27);
+  budget27Ref.current=budget27;
   const[saveState,setSaveState]=useState('idle'); // idle | saving | saved | error
 
   // Load saved entries on mount
@@ -3482,52 +3485,122 @@ function PropBudgetBuilder({prop,pc}){
   });
   const blendedByName={};blended.forEach(r=>{blendedByName[r.n]=r;});
 
-  // Leaf rows = editable; Total sub / grand / total rows = computed
-  const isLeaf=row=>row.t!=='hdr'&&row.t!=='grand'&&row.t!=='total'&&!(row.t==='sub'&&row.n.startsWith('Total '));
+  // Leaf rows = editable item lines. sub/total/grand rows are computed.
+  const isLeaf=row=>row.t!=='hdr'&&row.t!=='grand'&&row.t!=='total'&&row.t!=='sub';
 
-  // Map each computed row to the leaf rows that sum into it
-  const contributors={};
-  let pendingLeaves=[],secLeaves=[];
+  // For each computed row, build a list of leaves whose overrides should propagate
+  // into it. Walk follows the row sequence:
+  //   - Leaves accumulate into a "pending" bucket waiting for the next subtotal.
+  //   - A sub right after leaves = peer sub: it claims those leaves; itself becomes
+  //     a closed peer for any higher-level sub that may follow.
+  //   - A sub right after another sub (no leaves between) = parent sub: it claims
+  //     all recently-closed peer subs in this section.
+  //   - A `total` claims all open peers + leaves in its section.
+  //   - A `grand` (NOI / Net Income / Adj NCF) aggregates across sections, so it
+  //     also claims recently-closed totals + grand lines.
+  // Subtotals reference earlier subtotals by name; we flatten to leaves at the end.
+  const directContrib={};
+  let pendingLeaves=[],pendingPeers=[],pendingTotals=[],lastWasSub=false;
   blended.forEach(row=>{
-    if(row.t==='hdr'){pendingLeaves=[];secLeaves=[];}
-    else if(row.t==='sub'&&row.n.startsWith('Total ')){contributors[row.n]=[...pendingLeaves];secLeaves.push(...pendingLeaves);pendingLeaves=[];}
-    else if(row.t==='grand'||row.t==='total'){contributors[row.n]=[...secLeaves,...pendingLeaves];secLeaves=[];pendingLeaves=[];}
-    else if(isLeaf(row)){pendingLeaves.push(row.n);}
+    if(row.t==='hdr'){
+      if(pendingPeers.length>0)pendingTotals.push(...pendingPeers);
+      pendingLeaves=[];pendingPeers=[];lastWasSub=false;return;
+    }
+    if(isLeaf(row)){pendingLeaves.push(row.n);lastWasSub=false;return;}
+    if(row.t==='sub'){
+      if(lastWasSub&&pendingLeaves.length===0){
+        directContrib[row.n]=[...pendingPeers];
+        pendingPeers=[row.n];
+      }else{
+        directContrib[row.n]=[...pendingLeaves];
+        pendingPeers.push(row.n);pendingLeaves=[];
+      }
+      lastWasSub=true;return;
+    }
+    if(row.t==='total'){
+      directContrib[row.n]=[...pendingPeers,...pendingLeaves];
+      pendingTotals.push(row.n);
+      pendingPeers=[];pendingLeaves=[];lastWasSub=false;return;
+    }
+    if(row.t==='grand'){
+      directContrib[row.n]=[...pendingTotals,...pendingPeers,...pendingLeaves];
+      pendingTotals=[row.n];pendingPeers=[];pendingLeaves=[];lastWasSub=false;
+    }
+  });
+  // Flatten direct contributors (which may be other subtotals) down to leaves.
+  const leafContrib={};
+  const expandToLeaves=(name,seen)=>{
+    if(seen.has(name))return[];
+    seen.add(name);
+    const c=directContrib[name];
+    if(!c)return[name]; // it's a leaf
+    return c.flatMap(n=>expandToLeaves(n,seen));
+  };
+  Object.keys(directContrib).forEach(k=>{
+    leafContrib[k]=Array.from(new Set(expandToLeaves(k,new Set())));
   });
 
-  // Get 2027 value for a leaf row at month mi (manual override → growth-scaled CY)
-  const get27=(rowName,mi)=>{
-    const key=`${rowName}__${mi}`;
-    if(budget27[key]!==undefined)return budget27[key];
+  // Default 2027 value for a leaf at month mi = (CY annual / 12) * (1+growth%).
+  const defaultLeaf=(rowName)=>{
     const row=blendedByName[rowName];
     return Math.round(((row?row.cy:0)/12)*(1+growth/100));
   };
-  // Get 2027 monthly value for any row
-  const get27Any=(row,mi)=>contributors[row.n]?(contributors[row.n]||[]).reduce((s,n)=>s+get27(n,mi),0):get27(row.n,mi);
-  // Get 2027 annual total for any row
+  // Get 2027 value for a leaf at month mi (override → default).
+  const get27=(rowName,mi)=>{
+    const key=`${rowName}__${mi}`;
+    if(budget27[key]!==undefined)return budget27[key];
+    return defaultLeaf(rowName);
+  };
+  // For computed rows: use cy/12 × growth (same per-month basis as leaves), then
+  // add the sum of (override − default) over contributing leaves. This keeps the
+  // computed cell consistent with the visible leaf cells summed across months.
+  const get27Any=(row,mi)=>{
+    if(isLeaf(row))return get27(row.n,mi);
+    const base=Math.round((row.cy/12)*(1+growth/100));
+    const leaves=leafContrib[row.n]||[];
+    let delta=0;
+    leaves.forEach(n=>{
+      const key=`${n}__${mi}`;
+      if(budget27[key]!==undefined)delta+=(budget27[key]-defaultLeaf(n));
+    });
+    return base+delta;
+  };
   const getTotal27=row=>Array.from({length:12},(_,i)=>get27Any(row,i)).reduce((s,v)=>s+v,0);
 
   const updateCell=(rowName,mi,raw)=>setBudget27(prev=>({...prev,[`${rowName}__${mi}`]:parseInt(raw.replace(/[^-\d]/g,''))||0}));
-  const resetEdits=newGrowth=>{setGrowth(newGrowth);setBudget27({});};
+  const resetEdits=newGrowth=>{
+    const n=Object.keys(budget27).length;
+    if(n>0&&!window.confirm(`Discard ${n} manual edit${n>1?'s':''} and apply ${newGrowth}% growth to all cells?`))return;
+    setGrowth(newGrowth);setBudget27({});
+  };
+  const clearAllEdits=()=>{
+    const n=Object.keys(budget27).length;
+    if(n>0&&!window.confirm(`Discard ${n} manual edit${n>1?'s':''}?`))return;
+    setBudget27({});
+  };
 
   const saveEntries=()=>{
-    const allEntries={};
-    blended.forEach(row=>{
-      if(!isLeaf(row)||row.t==='hdr') return;
-      Array.from({length:12},(_,mi)=>{
-        const v=get27(row.n,mi);
-        if(v!==0) allEntries[`${row.n}__${mi}`]=v;
-      });
-    });
+    // Flush any in-progress cell edit: blur the active input so its onBlur writes to state.
+    // budget27Ref is updated synchronously on every render, so by the time the timeout
+    // callback runs, it reflects the post-blur state regardless of React's batching.
+    if(document.activeElement&&document.activeElement.tagName==='INPUT'){
+      document.activeElement.blur();
+    }
     setSaveState('saving');
-    fetch('/api/budget-builder/save/',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','X-CSRFToken':document.cookie.match(/csrftoken=([^;]+)/)?.[1]||''},
-      body:JSON.stringify({property_code:prop.id,year:nextYrInt,entries:allEntries}),
-    }).then(r=>r.ok?r.json():Promise.reject(r))
-      .then(()=>setSaveState('saved'))
-      .catch(()=>setSaveState('error'))
-      .finally(()=>setTimeout(()=>setSaveState('idle'),3000));
+    // Wait for the next animation frame so React flushes any blur-triggered state
+    // update; then a second frame so the ref reflects the post-render value.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      // Send only true manual overrides; backend replaces this property/year's rows.
+      // Cells matching the computed default are omitted, so clearing an override deletes the row.
+      fetch('/api/budget-builder/save/',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-CSRFToken':document.cookie.match(/csrftoken=([^;]+)/)?.[1]||''},
+        body:JSON.stringify({property_code:prop.id,year:nextYrInt,entries:budget27Ref.current,replace:true}),
+      }).then(r=>r.ok?r.json():Promise.reject(r))
+        .then(()=>setSaveState('saved'))
+        .catch(()=>setSaveState('error'))
+        .finally(()=>setTimeout(()=>setSaveState('idle'),3000));
+    }));
   };
 
   const exportCSV=()=>{
@@ -3550,15 +3623,15 @@ function PropBudgetBuilder({prop,pc}){
   const findNY=(...names)=>{const ns=names.map(n=>n.toLowerCase());const r=blended.find(x=>ns.includes(x.n.trim().toLowerCase()));return r?getTotal27(r):null;};
   const cyRev=findCY('total operating revenue','gross income','operating revenue');
   const cyNoi=findCY('net operating income','noi');
-  const cyOpex=findCY('total operating expenses','total expenses');
+  const cyOpex=findCY('total operating expense','total operating expenses','total expenses');
   const cyNi=findCY('net income');
   const nyRev=findNY('total operating revenue','gross income','operating revenue');
   const nyNoi=findNY('net operating income','noi');
-  const nyOpex=findNY('total operating expenses','total expenses');
+  const nyOpex=findNY('total operating expense','total operating expenses','total expenses');
   const nyNi=findNY('net income');
   const nyMargin=nyRev&&nyNoi?Math.round(nyNoi/nyRev*1000)/10:null;
 
-  const thB={padding:"10px 8px",textAlign:"right",fontSize:9,fontWeight:600,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:72,whiteSpace:"nowrap"};
+  const thB={padding:"10px 8px",textAlign:"right",fontSize:10.5,fontWeight:600,letterSpacing:"0.5px",borderBottom:`2px solid ${C.border}`,minWidth:78,whiteSpace:"nowrap",position:"sticky",top:0,zIndex:3};
   const tdM={fontFamily:"'JetBrains Mono',monospace"};
   const editCount=Object.keys(budget27).length;
 
@@ -3585,7 +3658,7 @@ function PropBudgetBuilder({prop,pc}){
             style={{width:58,padding:"4px 7px",fontSize:11.5,border:`1px solid ${C.border}`,borderRadius:6,fontFamily:"inherit",textAlign:"right",color:C.navy,fontWeight:600}}/>
           <button onClick={()=>resetEdits(growth)} style={{padding:"4px 10px",fontSize:10.5,background:C.navy,border:"none",borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:"#fff",fontWeight:500}}>Apply to All</button>
         </div>
-        {editCount>0&&<button onClick={()=>setBudget27({})} style={{padding:"4px 10px",fontSize:10.5,background:"transparent",border:`1px solid ${C.border}`,borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>{editCount} manual edit{editCount>1?"s":""} · Reset</button>}
+        {editCount>0&&<button onClick={clearAllEdits} style={{padding:"4px 10px",fontSize:10.5,background:"transparent",border:`1px solid ${C.border}`,borderRadius:6,cursor:"pointer",fontFamily:"inherit",color:C.txM}}>{editCount} manual edit{editCount>1?"s":""} · Reset</button>}
         <div style={{display:"flex",gap:10}}>
           <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:C.navy,display:"inline-block"}}/> Actual</span>
           <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:8,height:8,borderRadius:2,background:C.gold,opacity:.7,display:"inline-block"}}/> Budget</span>
@@ -3607,14 +3680,14 @@ function PropBudgetBuilder({prop,pc}){
 
     {/* P&L table */}
     <Card style={{padding:0}} noPad>
-      <div style={{overflowX:"auto"}}>
-        <table style={{width:"100%",borderCollapse:"collapse",fontSize:11}}>
+      <div style={{overflow:"auto",maxHeight:"75vh"}}>
+        <table style={{width:"100%",borderCollapse:"separate",borderSpacing:0,fontSize:12.5}}>
           <thead><tr style={{background:C.alt}}>
-            <th style={{padding:"10px 12px",textAlign:"left",fontSize:9.5,fontWeight:600,color:C.txL,textTransform:"uppercase",letterSpacing:"1.2px",position:"sticky",left:0,background:C.alt,zIndex:2,minWidth:200,borderBottom:`2px solid ${C.border}`}}>Account</th>
-            {cyExpanded&&bMonths.map((m,i)=>{const isAct=aSet.has(m);return(<th key={`ch${i}`} style={{...thB,background:isAct?C.navy:"rgba(198,146,20,0.09)",color:isAct?"#fff":C.gold}}>{m}</th>);})}
-            <th style={{...thB,color:C.navy,background:"rgba(26,45,93,0.07)",borderLeft:`1px solid ${C.border}`,minWidth:112,fontSize:9.5,fontWeight:700,padding:"10px 12px"}}>CY Total</th>
-            {nyExpanded&&nyMonths.map((m,i)=>(<th key={`nh${i}`} style={{...thB,background:"rgba(198,146,20,0.13)",color:C.gold,borderLeft:i===0?`2px solid ${C.gold}44`:"none"}}>{m}</th>))}
-            <th style={{...thB,color:"#fff",background:C.gold,borderLeft:`2px solid ${C.gold}`,minWidth:112,fontSize:9.5,fontWeight:700,padding:"10px 12px"}}>20{nextYr} Total</th>
+            <th style={{padding:"10px 12px",textAlign:"left",fontSize:11,fontWeight:600,color:C.txL,textTransform:"uppercase",letterSpacing:"1.2px",position:"sticky",left:0,top:0,background:C.alt,zIndex:4,minWidth:200,borderBottom:`2px solid ${C.border}`}}>Account</th>
+            {cyExpanded&&bMonths.map((m,i)=>{const isAct=aSet.has(m);return(<th key={`ch${i}`} style={{...thB,background:isAct?C.navy:"#F7F0DD",color:isAct?"#fff":C.gold}}>{m}</th>);})}
+            <th style={{...thB,color:C.navy,background:"#EDF0F4",borderLeft:`1px solid ${C.border}`,minWidth:118,fontSize:11,fontWeight:700,padding:"10px 12px"}}>CY Total</th>
+            {nyExpanded&&nyMonths.map((m,i)=>(<th key={`nh${i}`} style={{...thB,background:"#F5EBD0",color:C.gold,borderLeft:i===0?`2px solid ${C.gold}44`:"none"}}>{m}</th>))}
+            <th style={{...thB,color:"#fff",background:C.gold,borderLeft:`2px solid ${C.gold}`,minWidth:118,fontSize:11,fontWeight:700,padding:"10px 12px"}}>20{nextYr} Total</th>
           </tr></thead>
           <tbody>
             {blended.map((line,idx)=>{
@@ -3622,20 +3695,20 @@ function PropBudgetBuilder({prop,pc}){
               const isComp=!isLeaf(line)&&!isHdr;
               const bg=isHdr?C.alt:isGrand?"rgba(198,146,20,0.03)":"transparent";
               const fw=isGrand?700:isTotal?650:isSub?600:400;
-              const fs=isGrand?12:isSub?11.5:11;
+              const fs=isGrand?13.5:isSub?13:12.5;
               const clr=isGrand||isTotal?C.navy:C.txM;
               const bt=isGrand?`2px solid ${C.gold}33`:"none";
               const bb=isGrand?`2px solid ${C.gold}33`:`1px solid ${C.borderL}`;
               const alwaysOpenHdr=line.n==='INTEREST EXPENSE'||line.n==='PARTNERSHIP & OTHER EXPENSES'||line.n==='CAPITAL EXPENDITURES';
               if(isHdr&&alwaysOpenHdr)return null;
-              if(isHdr)return(<tr key={idx}><td colSpan={999} style={{padding:"12px 12px 5px",fontWeight:700,fontSize:12,color:C.navy,background:C.alt}}>{line.n}</td></tr>);
+              if(isHdr)return(<tr key={idx}><td colSpan={999} style={{padding:"12px 12px 5px",fontWeight:700,fontSize:13.5,color:C.navy,background:C.alt}}>{line.n}</td></tr>);
               const pl=line.l*16+8;
               const nyTot=getTotal27(line);
               return(<tr key={idx} style={{background:bg}}>
                 <td style={{padding:"6px 12px",paddingLeft:pl,position:"sticky",left:0,zIndex:1,background:bg||C.card,fontWeight:fw,fontSize:fs,color:clr,borderTop:bt,borderBottom:bb,whiteSpace:"nowrap"}}>{line.n}</td>
                 {cyExpanded&&(line.bv||[]).map((v,i)=>{const isAct=aSet.has(bMonths[i]);return(<td key={`cv${i}`} style={{padding:"6px 8px",textAlign:"right",...tdM,fontSize:fs,fontWeight:fw,color:v<0&&!isGrand?C.red:isAct?C.navy:C.txM,borderTop:bt,borderBottom:bb,background:isAct?"rgba(26,45,93,0.02)":"transparent"}}>{v!==0?v.toLocaleString():"–"}</td>);})}
                 {cyExpanded&&!line.bv&&bMonths.map((_,i)=>(<td key={`ce${i}`} style={{padding:"6px 8px",borderTop:bt,borderBottom:bb}}>–</td>))}
-                <td style={{padding:"6px 12px",textAlign:"right",...tdM,fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:500,color:line.cy!=null?(line.cy<0&&!isGrand?C.red:C.navy):C.txL,background:"rgba(26,45,93,0.04)",borderTop:bt,borderBottom:bb,borderLeft:`1px solid ${C.border}`}}>{line.cy!=null&&line.cy!==0?line.cy.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",...tdM,fontSize:isGrand?14:fs,fontWeight:isGrand?750:isTotal?650:500,color:line.cy!=null?(line.cy<0&&!isGrand?C.red:C.navy):C.txL,background:"rgba(26,45,93,0.04)",borderTop:bt,borderBottom:bb,borderLeft:`1px solid ${C.border}`}}>{line.cy!=null&&line.cy!==0?line.cy.toLocaleString():"–"}</td>
                 {nyExpanded&&nyMonths.map((_,mi)=>{
                   const v=get27Any(line,mi);
                   if(isComp)return(<td key={`nv${mi}`} style={{padding:"6px 8px",textAlign:"right",...tdM,fontSize:fs,fontWeight:fw,color:v<0&&!isGrand?C.red:C.gold,borderTop:bt,borderBottom:bb,background:"rgba(198,146,20,0.05)",borderLeft:mi===0?`2px solid ${C.gold}44`:"none"}}>{v!==0?v.toLocaleString():"–"}</td>);
@@ -3650,7 +3723,7 @@ function PropBudgetBuilder({prop,pc}){
                     />
                   </td>);
                 })}
-                <td style={{padding:"6px 12px",textAlign:"right",...tdM,fontSize:isGrand?12.5:fs,fontWeight:isGrand?750:isTotal?650:600,color:nyTot<0&&!isGrand?C.red:"#fff",background:isGrand?C.gold:"rgba(198,146,20,0.75)",borderTop:bt,borderBottom:bb,borderLeft:`2px solid ${C.gold}`}}>{nyTot!==0?nyTot.toLocaleString():"–"}</td>
+                <td style={{padding:"6px 12px",textAlign:"right",...tdM,fontSize:isGrand?14:fs,fontWeight:isGrand?750:isTotal?650:600,color:nyTot<0&&!isGrand?C.red:"#fff",background:isGrand?C.gold:"rgba(198,146,20,0.75)",borderTop:bt,borderBottom:bb,borderLeft:`2px solid ${C.gold}`}}>{nyTot!==0?nyTot.toLocaleString():"–"}</td>
               </tr>);
             })}
           </tbody>
@@ -3719,20 +3792,20 @@ function PropBalanceSheet({prop,pc}){
     <div style={{display:"grid",gridTemplateColumns:"3fr 2fr",gap:16,alignItems:"start"}}>
     <Card noPad style={{overflow:"hidden"}}>
       <div style={{overflowX:"auto"}}>
-        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5}}>
           <thead>
             <tr>
-              <TH style={{minWidth:240,padding:"6px 16px"}}>Account</TH>
-              <TH align="right" style={{minWidth:110,padding:"6px 14px"}}>Current</TH>
-              <TH align="right" style={{minWidth:110,padding:"6px 14px"}}>Prior Month</TH>
-              <TH align="right" style={{minWidth:110,padding:"6px 14px"}}>Change</TH>
+              <TH style={{minWidth:240,padding:"8px 16px",fontSize:11}}>Account</TH>
+              <TH align="right" style={{minWidth:118,padding:"8px 14px",fontSize:11}}>Current</TH>
+              <TH align="right" style={{minWidth:118,padding:"8px 14px",fontSize:11}}>Prior Month</TH>
+              <TH align="right" style={{minWidth:118,padding:"8px 14px",fontSize:11}}>Change</TH>
             </tr>
           </thead>
           <tbody>
             {groups.map(g=>(<React.Fragment key={g.key}>
               {/* Group header row (Assets / Liabilities / Equity) */}
               <tr>
-                <td colSpan={4} style={{padding:"8px 16px 4px",fontSize:12.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${g.accent}`,letterSpacing:".04em",textTransform:"uppercase"}}>{g.label}</td>
+                <td colSpan={4} style={{padding:"10px 16px 5px",fontSize:13.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${g.accent}`,letterSpacing:".04em",textTransform:"uppercase"}}>{g.label}</td>
               </tr>
               {g.sections.map((sec,si)=>{
                 const isOpen=expandedSections[sec.name]===true;
@@ -3740,29 +3813,29 @@ function PropBalanceSheet({prop,pc}){
                 return(<React.Fragment key={si}>
                   {/* Sub-section header (Current Assets, Fixed Assets, etc.) */}
                   <tr onClick={()=>hasItems&&toggle(sec.name)} style={{cursor:hasItems?"pointer":"default",background:C.alt,transition:"background .15s"}} onMouseEnter={e=>{if(hasItems)e.currentTarget.style.background="#F0EEE9"}} onMouseLeave={e=>e.currentTarget.style.background=C.alt}>
-                    <td style={{padding:"4px 16px",fontSize:11.5,fontWeight:600,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
-                      {hasItems&&<span style={{display:"inline-block",width:16,textAlign:"center",fontSize:8,color:C.txL,marginRight:6,transition:"transform .15s",transform:isOpen?"rotate(0deg)":"rotate(-90deg)"}}>{"\u25BC"}</span>}
+                    <td style={{padding:"5px 16px",fontSize:13,fontWeight:600,color:C.navy,borderBottom:`1px solid ${C.borderL}`}}>
+                      {hasItems&&<span style={{display:"inline-block",width:16,textAlign:"center",fontSize:9,color:C.txL,marginRight:6,transition:"transform .15s",transform:isOpen?"rotate(0deg)":"rotate(-90deg)"}}>{"\u25BC"}</span>}
                       {sec.name}
                     </td>
-                    <td style={{padding:"4px 14px",textAlign:"right",fontSize:11.5,fontWeight:600,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.current):""}</td>
-                    <td style={{padding:"4px 14px",textAlign:"right",fontSize:11.5,fontWeight:400,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.prior):""}</td>
-                    <td style={{padding:"4px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}>{sec.total?<ChangeBadge value={sec.total.change}/>:""}</td>
+                    <td style={{padding:"5px 14px",textAlign:"right",fontSize:13,fontWeight:600,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.current):""}</td>
+                    <td style={{padding:"5px 14px",textAlign:"right",fontSize:13,fontWeight:400,color:C.txL,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{sec.total?fF(sec.total.prior):""}</td>
+                    <td style={{padding:"5px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}>{sec.total?<ChangeBadge value={sec.total.change}/>:""}</td>
                   </tr>
                   {/* Expanded line items */}
                   {isOpen&&sec.items.map((item,ii)=>(<tr key={ii} style={{background:ii%2===0?"transparent":"#FDFCFA"}} onMouseEnter={e=>e.currentTarget.style.background="#F6F5F2"} onMouseLeave={e=>e.currentTarget.style.background=ii%2===0?"transparent":"#FDFCFA"}>
-                    <td style={{padding:"3px 16px 3px 44px",fontSize:11.5,fontWeight:450,color:C.tx,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"normal",maxWidth:300}}>{item.label}</td>
-                    <td style={{padding:"3px 14px",textAlign:"right",fontSize:11.5,fontWeight:450,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.current)}</td>
-                    <td style={{padding:"3px 14px",textAlign:"right",fontSize:11.5,fontWeight:450,color:C.txM,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.prior)}</td>
-                    <td style={{padding:"3px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}><ChangeBadge value={item.change}/></td>
+                    <td style={{padding:"4px 16px 4px 44px",fontSize:12.5,fontWeight:450,color:C.tx,borderBottom:`1px solid ${C.borderL}`,whiteSpace:"normal",maxWidth:320}}>{item.label}</td>
+                    <td style={{padding:"4px 14px",textAlign:"right",fontSize:12.5,fontWeight:450,color:C.tx,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.current)}</td>
+                    <td style={{padding:"4px 14px",textAlign:"right",fontSize:12.5,fontWeight:450,color:C.txM,borderBottom:`1px solid ${C.borderL}`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(item.prior)}</td>
+                    <td style={{padding:"4px 14px",textAlign:"right",borderBottom:`1px solid ${C.borderL}`}}><ChangeBadge value={item.change}/></td>
                   </tr>))}
                 </React.Fragment>);
               })}
               {/* Group total row */}
               <tr style={{background:g.accent+"08"}}>
-                <td style={{padding:"6px 16px",fontSize:12,fontWeight:700,color:g.accent,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}>Total {g.label}</td>
-                <td style={{padding:"6px 14px",textAlign:"right",fontSize:12,fontWeight:700,color:C.tx,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.current)}</td>
-                <td style={{padding:"6px 14px",textAlign:"right",fontSize:12,fontWeight:500,color:C.txL,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.prior)}</td>
-                <td style={{padding:"6px 14px",textAlign:"right",borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}><ChangeBadge value={g.total.change}/></td>
+                <td style={{padding:"7px 16px",fontSize:13.5,fontWeight:700,color:g.accent,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}>Total {g.label}</td>
+                <td style={{padding:"7px 14px",textAlign:"right",fontSize:13.5,fontWeight:700,color:C.tx,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.current)}</td>
+                <td style={{padding:"7px 14px",textAlign:"right",fontSize:13.5,fontWeight:500,color:C.txL,borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`,fontVariantNumeric:"tabular-nums",fontFamily:"'JetBrains Mono',monospace",letterSpacing:"-0.02em"}}>{fF(g.total.prior)}</td>
+                <td style={{padding:"7px 14px",textAlign:"right",borderBottom:`2px solid ${C.border}`,borderTop:`1px solid ${g.accent}22`}}><ChangeBadge value={g.total.change}/></td>
               </tr>
             </React.Fragment>))}
           </tbody>

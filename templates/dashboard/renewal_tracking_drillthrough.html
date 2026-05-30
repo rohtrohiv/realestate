@@ -237,6 +237,19 @@
 }
 .ren-modal-save:hover { background:#1C2E47; }
 .ren-modal-save:disabled { opacity:.5; cursor:not-allowed; }
+.ren-step-clear {
+  margin-top:8px; padding:0; border:none; background:none;
+  color:#B91C1C; font-size:11px; font-weight:600; cursor:pointer;
+  font-family:'DM Sans',system-ui,sans-serif; text-decoration:underline;
+}
+.ren-step-clear:hover { color:#7F1D1D; }
+.ren-modal-clear-all {
+  padding:9px 16px; border:1px solid #FCA5A5; border-radius:8px; background:#fff;
+  color:#B91C1C; font-weight:600; font-size:13px; cursor:pointer; transition:all .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.ren-modal-clear-all:hover { background:#FEF2F2; border-color:#F87171; }
+.ren-modal-clear-all:disabled { opacity:.5; cursor:not-allowed; }
 
 /* Save flash */
 .ren-save-success {
@@ -929,8 +942,13 @@ document.addEventListener('DOMContentLoaded', function(){
                 <option value="Letter">Letter</option>
               </select>
             </div>
+            <div class="ren-form-group" style="flex:0 0 96px;">
+              <label for="ren_contact_by">By (initials)</label>
+              <input type="text" id="ren_contact_by" maxlength="6" placeholder="e.g. MS">
+            </div>
           </div>
           <div class="ren-step-skip-note" id="renStepNote"></div>
+          <button type="button" class="ren-step-clear" id="renStepClear">Clear this contact</button>
         </div>
 
         <!-- Contact History -->
@@ -961,6 +979,8 @@ document.addEventListener('DOMContentLoaded', function(){
               <option value="NTV">NTV</option>
               <option value="Renew">Renew</option>
               <option value="Transfer">Transfer</option>
+              <option value="Pending">Pending</option>
+              <option value="In Process Renewal">In Process Renewal</option>
               <option value="Lease Break">Lease Break</option>
             </select>
           </div>
@@ -981,6 +1001,7 @@ document.addEventListener('DOMContentLoaded', function(){
       </div>
     </div>
     <div class="ren-modal-footer">
+      <button type="button" class="ren-modal-clear-all" id="renModalClearAll">Clear all</button>
       <div class="ren-modal-updated" id="renModalUpdated"></div>
       <button type="button" class="ren-modal-cancel" id="renModalCancel">Cancel</button>
       <button type="button" class="ren-modal-save" id="renModalSave">Save Changes</button>
@@ -995,6 +1016,7 @@ document.addEventListener('DOMContentLoaded', function(){
 
   var overrides = JSON.parse('{{ overrides_json|escapejs }}');
   var csrfToken = '{{ csrf_token }}';
+  var currentUserInitials = '{{ current_user_initials|escapejs }}';
   var agentCache = {};
 
   /* DOM refs */
@@ -1008,8 +1030,11 @@ document.addEventListener('DOMContentLoaded', function(){
   var stepTabs  = document.querySelectorAll('#renStepTabs .ren-step-tab');
   var contactDateInput  = document.getElementById('ren_contact_date');
   var contactTypeSelect = document.getElementById('ren_contact_type');
+  var contactByInput    = document.getElementById('ren_contact_by');
   var stepNoteEl = document.getElementById('renStepNote');
   var historyEl  = document.getElementById('renContactHistory');
+  var stepClearBtn = document.getElementById('renStepClear');
+  var clearAllBtn  = document.getElementById('renModalClearAll');
 
   var currentSiteUnit = '';
   var currentLeaseExp = '';
@@ -1047,12 +1072,16 @@ document.addEventListener('DOMContentLoaded', function(){
     return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : '4th';
   }
 
-  /* Parse stored contact string like "02/28 - Email" or "02/28/2026 - Call" */
+  /* Parse stored contact string like "02/28 - Email - MS" (date - type - initials).
+     Tolerates older 2-part "02/28 - Email" and date-only values. */
   function parseContact(str){
-    if(!str || str === '-') return {date:'', type:''};
-    var dashIdx = str.indexOf(' - ');
-    if(dashIdx === -1) return {date:str.trim(), type:''};
-    return {date:str.substring(0, dashIdx).trim(), type:str.substring(dashIdx + 3).trim()};
+    if(!str || str === '-') return {date:'', type:'', by:''};
+    var parts = str.split(' - ');
+    return {
+      date: (parts[0] || '').trim(),
+      type: (parts[1] || '').trim(),
+      by:   (parts[2] || '').trim(),
+    };
   }
 
   /* Convert MM/DD or MM/DD/YYYY to YYYY-MM-DD for input[type=date] */
@@ -1069,12 +1098,18 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 
   /* Format YYYY-MM-DD + type into the stored string "MM/DD - Type" */
-  function formatContactStr(isoDate, typeStr){
-    if(!isoDate && !typeStr) return '';
+  function formatContactStr(isoDate, typeStr, byStr){
+    if(!isoDate && !typeStr && !byStr) return '';
     var datePart = '';
     if(isoDate){
       var p = isoDate.split('-');
       datePart = p[1] + '/' + p[2];
+    }
+    /* Positional "date - type - initials". Keep all three slots when initials
+       are present (type may be empty) so the value round-trips through
+       parseContact unambiguously. */
+    if(byStr){
+      return datePart + ' - ' + (typeStr || '') + ' - ' + byStr;
     }
     if(typeStr){
       return datePart + ' - ' + typeStr;
@@ -1122,9 +1157,11 @@ document.addEventListener('DOMContentLoaded', function(){
     if(parsed.date){
       contactDateInput.value = toISODate(parsed.date);
       contactTypeSelect.value = parsed.type || '';
+      contactByInput.value = parsed.by || currentUserInitials || '';
     } else {
       contactDateInput.value = todayISO();
       contactTypeSelect.value = '';
+      contactByInput.value = currentUserInitials || '';
     }
 
     /* Show helpful note */
@@ -1141,13 +1178,14 @@ document.addEventListener('DOMContentLoaded', function(){
   function commitCurrentStep(){
     var dateVal = contactDateInput.value;
     var typeVal = contactTypeSelect.value;
+    var byVal = (contactByInput.value || '').trim();
     if(dateVal && typeVal){
-      contactData[currentStep] = formatContactStr(dateVal, typeVal);
+      contactData[currentStep] = formatContactStr(dateVal, typeVal, byVal);
     } else if(dateVal && !typeVal){
-      /* Date entered but no type - still save the date */
-      contactData[currentStep] = formatContactStr(dateVal, '');
+      /* Date entered but no type - still save the date (+ initials if present) */
+      contactData[currentStep] = formatContactStr(dateVal, '', byVal);
     }
-    /* If both empty, leave as-is (don't clear existing data) */
+    /* If no date, leave as-is (auto-filled initials alone don't create a contact) */
     syncHiddenFields();
     renderContactHistory();
   }
@@ -1191,6 +1229,18 @@ document.addEventListener('DOMContentLoaded', function(){
   /* When date or type changes, auto-commit to contactData */
   contactDateInput.addEventListener('change', function(){ commitCurrentStep(); updateStepTabs(); });
   contactTypeSelect.addEventListener('change', function(){ commitCurrentStep(); updateStepTabs(); });
+  contactByInput.addEventListener('input', function(){ commitCurrentStep(); updateStepTabs(); });
+
+  /* Clear the currently-selected contact step (persists on Save) */
+  stepClearBtn.addEventListener('click', function(){
+    contactData[currentStep] = '';
+    contactDateInput.value = '';
+    contactTypeSelect.value = '';
+    contactByInput.value = currentUserInitials || '';
+    syncHiddenFields();
+    updateStepTabs();
+    renderContactHistory();
+  });
 
   /* ── Open modal ── */
   function openModal(tr){
@@ -1284,6 +1334,7 @@ document.addEventListener('DOMContentLoaded', function(){
     document.body.style.overflow = 'hidden';
     saveBtn.disabled = false;
     saveBtn.textContent = 'Save Changes';
+    clearAllBtn.disabled = false;
   }
 
   /* ── Close modal ── */
@@ -1435,6 +1486,48 @@ document.addEventListener('DOMContentLoaded', function(){
       alert('Failed to save. Please try again.');
       saveBtn.disabled = false;
       saveBtn.textContent = 'Save Changes';
+    });
+  });
+
+  /* ── Clear all: delete the entire override row for this unit ── */
+  clearAllBtn.addEventListener('click', function(){
+    if(!currentSiteUnit || !currentLeaseExp) return;
+    if(!confirm('Remove ALL renewal tracking data (contacts, offer, decision, notes) for this unit? This cannot be undone.')) return;
+
+    clearAllBtn.disabled = true;
+    var origTr = currentRowTr || document.querySelector('tr[data-site-unit="' + currentSiteUnit + '"][data-lease-exp="' + currentLeaseExp + '"]');
+    var key = currentSiteUnit + '|' + currentLeaseExp;
+
+    fetch('/drillthrough/renewal-tracking/delete/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrfToken,
+      },
+      body: JSON.stringify({ site_unit: currentSiteUnit, lease_exp: currentLeaseExp }),
+    })
+    .then(function(r){
+      if(!r.ok) throw new Error('Delete failed');
+      return r.json();
+    })
+    .then(function(data){
+      delete overrides[key];
+      if(origTr){
+        origTr.classList.remove('has-override');
+        ['Override Offer','Override %','1st Contact','2nd Contact','3rd Contact','4th Contact',
+         'Actual Offer','Term Chosen','Concession','Notes','Renewal Decision','Agent Assigned']
+          .forEach(function(lbl){ setTableCell(origTr, lbl, '-'); });
+      }
+      var toast = document.createElement('div');
+      toast.className = 'ren-save-success';
+      toast.textContent = 'Renewal data cleared';
+      document.body.appendChild(toast);
+      setTimeout(function(){ toast.remove(); }, 2500);
+      closeModal();
+    })
+    .catch(function(err){
+      alert('Failed to clear. Please try again.');
+      clearAllBtn.disabled = false;
     });
   });
 

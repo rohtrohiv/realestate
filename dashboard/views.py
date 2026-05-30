@@ -488,6 +488,42 @@ def _get_insights_subheader(request=None):
 		}
 
 
+def _should_serve_loading_shell(request) -> bool:
+    """Return True when a cache-miss landing page should serve the loading shell.
+
+    The shell is a self-contained skeleton page that paints instantly and then
+    fetches the real page via a follow-up request marked with ?_real=1.
+    Bypassed for the follow-up fetch, HTMX/AJAX requests, and explicit opt-out.
+    """
+    if request.GET.get('_real') == '1':
+        return False
+    if request.GET.get('shell') == '0':
+        return False
+    if request.headers.get('X-Requested-With') == 'OlyShellFetch':
+        return False
+    # Only intercept top-level navigations, not AJAX/fetch from other pages.
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return False
+    if not request.method == 'GET':
+        return False
+    return True
+
+
+def _render_loading_shell(request, kpi_count: int = 5, title: str = 'Loading | Olympus'):
+    """Render the skeleton shell that auto-fetches the real page."""
+    from django.shortcuts import render
+    import json as _json
+    qs = request.GET.copy()
+    qs['_real'] = '1'
+    real_url = f"{request.path}?{qs.urlencode()}"
+    return render(request, 'dashboard/loading_shell.html', {
+        'shell_title': title,
+        'shell_real_url': real_url,
+        'shell_real_url_json': _json.dumps(real_url),
+        'shell_kpi_range': range(kpi_count),
+    })
+
+
 def _get_user_group_slugs(request) -> set:
     """
     UUID-safe group slug resolution for access decisions.
@@ -715,6 +751,31 @@ def _apply_sso_context(context: Optional[Dict[str, object]], request, refresh_gr
 	context['dashboard_only_access'] = 'spbusinessmanagers' in group_set and not context['has_full_access']
 	context['user_group_slugs'] = list(group_set)
 	return context
+
+
+def _user_initials(request) -> str:
+	"""Best-effort initials for the logged-in user, used to auto-fill renewal
+	contact logs. Tries Django first/last name, then SSO claims, then email."""
+	if request is None or not getattr(request, 'user', None):
+		return ''
+	u = request.user
+	fn = (getattr(u, 'first_name', '') or '').strip()
+	ln = (getattr(u, 'last_name', '') or '').strip()
+	if fn or ln:
+		return (fn[:1] + ln[:1]).upper()
+	claims = getattr(request, 'sso_claims', None) or {}
+	gn = str(claims.get('given_name', '') or '').strip()
+	sn = str(claims.get('family_name', '') or '').strip()
+	if gn or sn:
+		return (gn[:1] + sn[:1]).upper()
+	name = str(claims.get('name', '') or '').strip()
+	if name:
+		return ''.join(p[:1] for p in name.split()[:2]).upper()
+	email = (getattr(u, 'email', '') or '').strip()
+	if '@' in email:
+		segs = [s for s in re.split(r'[._-]+', email.split('@')[0]) if s]
+		return ''.join(s[:1] for s in segs[:2]).upper()
+	return ''
 
 
 def _split_community_label(label: str) -> Tuple[str, str]:
@@ -1536,65 +1597,27 @@ def advanced_analytics(request):
 	rls_active = not (allowed_property_numbers is None and allowed_property_names is None)
 	allowed_name_set = set(allowed_property_names or []) if allowed_property_names is not None else None
 
-	# Load real filter options from the database
+	# Filter-panel dropdown data, scoped to the active properties for the selected
+	# period (defaults to the current month when no period params are present).
+	# This ensures the Community / Investor / Regional dropdowns only offer
+	# properties active in the period — not every property that ever appeared in
+	# lease-trend history (~118). RLS is applied inside _scoped_filter_options via
+	# DashboardPageService, and the live month-change refresh is served by
+	# /api/active-communities/ (filter_panel.js → _refreshCommunitiesForMonth).
 	try:
-		# Try to reuse cached filter options/maps (single source of truth)
-		cache_ttl = 60 * 60  # 1 hour
-		use_cached = allowed_name_set is None
-		cached_filters = cache.get('analytics_filter_options') if use_cached else None
-		if cached_filters:
-			properties = cached_filters.get('properties', [])
-			investors = cached_filters.get('investors', [])
-			managers = cached_filters.get('managers', [])
-			investor_properties = cached_filters.get('investor_properties', {})
-			investor_managers = cached_filters.get('investor_managers', {})
-			property_managers = cached_filters.get('property_managers', {})
-		else:
-			# Fetch all distinct (investor, regional_area_manager, property_name) tuples once
-			distinct_rows = list(OlympusLeaseTrendAnalysis.objects.values('investor','regional_area_manager','property_name').distinct())
-			# Build unique sets
-			prop_set = set()
-			inv_set = set()
-			mgr_set = set()
-			investor_properties = {}
-			investor_managers = {}
-			property_managers = {}
-			for row in distinct_rows:
-				inv = (row.get('investor') or '').strip()
-				rm = (row.get('regional_area_manager') or '').strip()
-				prop = (row.get('property_name') or '').strip()
-				if prop:
-					prop_set.add(prop)
-				if inv:
-					inv_set.add(inv)
-				if rm:
-					mgr_set.add(rm)
-				# populate mappings
-				if inv:
-					investor_properties.setdefault(inv, set()).add(prop)
-					investor_managers.setdefault(inv, set()).add(rm)
-				if prop:
-					property_managers.setdefault(prop, set()).add(rm)
-			# Convert sets to sorted lists and remove empties
-			properties = sorted([p for p in prop_set if p])
-			investors = sorted([i for i in inv_set if i])
-			managers = sorted([m for m in mgr_set if m])
-			investor_properties = {k: sorted([p for p in v if p]) for k, v in investor_properties.items()}
-			investor_managers = {k: sorted([m for m in v if m]) for k, v in investor_managers.items()}
-			property_managers = {k: sorted([m for m in v if m]) for k, v in property_managers.items()}
-			# Cache for faster subsequent page loads (only when unrestricted)
-			if use_cached:
-				cache.set('analytics_filter_options', {
-					'properties': properties,
-					'investors': investors,
-					'managers': managers,
-					'investor_properties': investor_properties,
-					'investor_managers': investor_managers,
-					'property_managers': property_managers
-				}, timeout=cache_ttl)
-		
+		_fo = _scoped_filter_options(
+			_resolve_filter_panel_params(request),
+			allowed_property_numbers,
+			allowed_property_names,
+		)
+		properties = _fo.get('properties', [])
+		investors = _fo.get('investors', [])
+		managers = _fo.get('managers', [])
+		investor_properties = _fo.get('investor_properties', {})
+		investor_managers = _fo.get('investor_managers', {})
+		property_managers = _fo.get('property_managers', {})
 	except Exception:
-		# Fallback to empty lists if database query fails
+		# Fallback to empty lists if the query fails
 		properties = []
 		investors = []
 		managers = []
@@ -1602,35 +1625,6 @@ def advanced_analytics(request):
 		investor_managers = {}
 		property_managers = {}
 
-	# Apply RLS filtering to cached/computed options
-	if allowed_name_set is not None:
-		if not allowed_name_set:
-			properties = []
-			investors = []
-			managers = []
-			investor_properties = {}
-			investor_managers = {}
-			property_managers = {}
-		else:
-			property_managers = {
-				prop: sorted({rm for rm in (rms or []) if rm})
-				for prop, rms in property_managers.items()
-				if prop in allowed_name_set
-			}
-			properties = sorted(property_managers.keys())
-			investor_properties = {
-				inv: sorted([prop for prop in (props or []) if prop in allowed_name_set])
-				for inv, props in investor_properties.items()
-			}
-			investor_properties = {inv: props for inv, props in investor_properties.items() if props}
-			investor_managers = {
-				inv: sorted({rm for prop in props for rm in property_managers.get(prop, [])})
-				for inv, props in investor_properties.items()
-			}
-			investor_managers = {inv: rms for inv, rms in investor_managers.items() if rms}
-			investors = sorted(investor_properties.keys())
-			managers = sorted({rm for rms in property_managers.values() for rm in rms})
-	
 	# Get period options for filter panel (years with quarters and months)
 	# Use DashboardPageService to get properly formatted period options
 	# Pass empty params to get all available periods
@@ -6923,6 +6917,8 @@ def move_out_reasons_drillthrough(request):
 			"""
 			cursor.execute(_comm_sql, _raw_comm_params)
 			communities = [row[0] for row in cursor.fetchall() if row[0]]
+			# Scope to properties active this month (drops sold/inactive, ~118 -> ~78)
+			communities = _scope_community_options(communities, request)
 		except Exception as _ce:
 			print('Move-out community list failed:', _ce)
 			communities = []
@@ -9736,6 +9732,10 @@ def _prepare_delinquency_drill_query(request):
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
 	)
+	# Scope the Community/Property filter to properties active this month
+	# (drops sold/inactive, ~111 -> ~78). See _scope_community_options.
+	if filter_options.get('community'):
+		filter_options['community'] = _scope_community_options(filter_options['community'], request)
 
 	if not select_parts:
 		return {
@@ -13334,6 +13334,10 @@ def _prepare_avg_turn_time_drill_query(request):
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
 	)
+	# Scope the Community/Property filter to properties active this month
+	# (drops sold/inactive, ~117 -> ~78). See _scope_community_options.
+	if filter_options.get('community'):
+		filter_options['community'] = _scope_community_options(filter_options['community'], request)
 
 	if not select_parts:
 		return {
@@ -14253,6 +14257,10 @@ def _build_vacancy_cost_drill_context(request):
 		allowed_numbers=allowed_numbers,
 		allowed_names=allowed_names,
 	)
+	# Scope the Community/Property filter to properties active this month
+	# (drops sold/inactive, ~117 -> ~78). See _scope_community_options.
+	if filter_options.get('community'):
+		filter_options['community'] = _scope_community_options(filter_options['community'], request)
 
 	# Build filter clauses
 	filter_clauses = []
@@ -15335,7 +15343,9 @@ def trade_out_drillthrough_view(request):
 		community_sql += ' ORDER BY community_name'
 		cursor.execute(community_sql, community_params)
 		communities = [row[0] for row in cursor.fetchall()]
-		
+		# Scope to properties active this month (drops sold/inactive, ~111 -> ~78)
+		communities = _scope_community_options(communities, request)
+
 		vp_conditions = ['"Regional VP  | Sr. VP" IS NOT NULL']
 		vp_params = []
 		if rls_active:
@@ -16254,6 +16264,176 @@ def _calculate_avg_turn_time_from_drill_through(request, params, selected_months
 	return None
 
 
+def _resolve_filter_panel_params(request):
+	"""Return a params dict describing the period selected in the filter panel.
+
+	Falls back to the CURRENT month when the request carries no period params, so
+	a freshly-loaded filter panel scopes its dropdowns to the currently-active
+	portfolio (matching the dashboard's default).
+	"""
+	g = request.GET
+	if any(g.get(k) for k in ('period_mode', 'period_month', 'period_quarter', 'period_year', 'period')):
+		return g
+	return {'period_mode': 'month', 'period_month': datetime.now().strftime('%b-%Y')}
+
+
+def _scoped_filter_options(params, allowed_property_numbers=None, allowed_property_names=None):
+	"""DashboardPageService.get_filter_options() scoped to the active properties
+	for the period described by *params*.
+
+	Centralises the rule that every filter-panel dropdown (community / investor /
+	regional manager and the cascade maps built from them) must only list
+	properties active in the selected period — i.e. exclude sold, disposed and
+	pre-recap properties. Shared by the dashboard, the advanced-analytics page,
+	and active_communities_api so all filter panels stay consistent.
+	"""
+	from .property_utils import get_active_properties_for_periods, parse_period_dates
+	try:
+		period_dates, _mode = parse_period_dates(params)
+	except Exception:
+		period_dates = []
+	active_codes = None
+	if period_dates:
+		aps = get_active_properties_for_periods(
+			period_dates,
+			allowed_property_numbers=allowed_property_numbers,
+			allowed_property_names=allowed_property_names,
+			exclude_livcor=True,
+		)
+		active_codes = list(aps.codes) if aps else []
+	svc = DashboardPageService(
+		params,
+		allowed_property_numbers=allowed_property_numbers,
+		allowed_property_names=allowed_property_names,
+		active_property_codes=active_codes,
+	)
+	return svc.get_filter_options()
+
+
+def _scope_community_options(options, request, period_date=None):
+	"""Return the filter's community / property options as the FULL set of
+	properties active in the CURRENT month (the canonical active set), not the
+	(often sparser) distinct values a given drill-through view happens to have.
+	This guarantees every page shows the complete active portfolio (e.g. all 78)
+	instead of dropping the handful of recapped properties a view lacks rows for.
+
+	The options intentionally do NOT change with the page's date filter: keeping
+	them pinned to the current active portfolio means a community selection made
+	while viewing one period never gets stranded when the user switches periods
+	(a smaller historic option set would otherwise leave the extra current
+	properties unselected on return). Pass *period_date* explicitly to override.
+
+	Behaviour:
+	  • Existing options that are active are KEPT verbatim (their exact strings
+	    match that page's data, so filtering keeps working).
+	  • Active properties NOT represented in the page's options are APPENDED, in
+	    the page's detected format — plain names ("1818 Church") or code-prefixed
+	    labels ("119-Olympus Waterford").
+	  • Sold / disposed / pre-recap properties are never included.
+	RLS-applied and recap-aware. FAILS OPEN — on any error returns options as-is.
+	"""
+	if not options:
+		return options
+	from .property_utils import get_active_properties_for_period
+	import calendar as _cal
+	from datetime import date as _date
+	try:
+		allowed_nums, allowed_names = _get_user_property_access(request)
+		if period_date is None:
+			# Always the current month-end: filter options stay stable across the
+			# page's date filter so historic selections don't get stranded.
+			_t = _date.today()
+			period_date = _date(_t.year, _t.month, _cal.monthrange(_t.year, _t.month)[1])
+		aps = get_active_properties_for_period(
+			period_date,
+			allowed_property_numbers=allowed_nums,
+			allowed_property_names=allowed_names,
+			exclude_livcor=True,
+		)
+		# Canonical active properties: one (code, name) per code active as of the date.
+		canon = [(str(c), (aps.names.get(c) or '').strip()) for c in aps.codes]
+		canon = [(c, n) for c, n in canon if n]
+		if not canon:
+			return options  # fail open
+
+		# Map any code (including recap alias/old codes) to its canonical active
+		# code, so options stored under an old code still resolve to one property.
+		code_to_canon = {c: c for c, _ in canon}
+		try:
+			from .property_utils import _load_recap_map
+			_rmap, _, _ = _load_recap_map()  # alias(old) -> current(new)
+			for _o, _n in _rmap.items():
+				if str(_n) in code_to_canon:
+					code_to_canon[str(_o)] = str(_n)
+		except Exception:
+			pass
+		active_name_lc = {n.lower() for _, n in canon}
+
+		# Detect the page's option format from a sample value.
+		sample = next((str(o) for o in options if o), '')
+		code_prefixed = bool(re.match(r'^\s*\d+\s*-\s*.+$', sample))
+
+		kept = []
+		covered_codes = set()   # canonical codes already represented
+		covered_names = set()   # lowercased names already represented
+		for o in options:
+			s = str(o).strip()
+			m = re.match(r'^\s*(\d+)\s*-\s*(.+)$', s)
+			if m:
+				code, nm = m.group(1), m.group(2).strip().lower()
+				canon_code = code_to_canon.get(code)
+				if canon_code:
+					kept.append(o); covered_codes.add(canon_code)
+				elif nm in active_name_lc:
+					kept.append(o); covered_names.add(nm)
+			elif s.lower() in active_name_lc:
+				kept.append(o); covered_names.add(s.lower())
+
+		# Append active properties not yet represented, in the page's format.
+		for code, name in canon:
+			if code in covered_codes or name.lower() in covered_names:
+				continue
+			kept.append(f"{code}-{name}" if code_prefixed else name)
+			covered_codes.add(code); covered_names.add(name.lower())
+
+		return sorted(dict.fromkeys(kept), key=lambda x: str(x).lower())
+	except Exception as _exc:
+		logger.warning('[_scope_community_options] scoping failed, returning unscoped: %s', _exc)
+		return options
+
+
+@login_required
+def active_communities_api(request):
+	"""Return the community (property) names active in a given month.
+
+	Used by the dashboard filter panel (filter_panel.js → _refreshCommunitiesForMonth)
+	to repopulate the Community dropdown when the user stages a different month, so
+	the list only ever offers properties active in the selected month (~78) rather
+	than every property in lease-trend history (~118).
+
+	Query params:
+	    period_month : month label, e.g. "May-2026" or "May 2026".
+
+	The active set is the canonical get_active_properties_for_period result
+	(RLS-applied, LivCor-excluded), surfaced through the same month-scoped
+	get_filter_options() used to render the page, so this API and the
+	server-rendered Community list stay in agreement.
+	"""
+	from .property_utils import parse_period_dates
+
+	month_label = (request.GET.get('period_month') or '').strip()
+	if not month_label:
+		return JsonResponse({'communities': [], 'error': 'period_month required'}, status=400)
+
+	params = {'period_mode': 'month', 'period_month': month_label}
+	if not parse_period_dates(params)[0]:
+		return JsonResponse({'communities': [], 'error': 'unrecognized period_month'}, status=400)
+
+	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
+	fo = _scoped_filter_options(params, allowed_property_numbers, allowed_property_names)
+	return JsonResponse({'communities': fo.get('properties') or []})
+
+
 @login_required
 def dashboard(request):
 	user = request.user
@@ -16295,6 +16475,10 @@ def dashboard(request):
 	if _db_cached_ctx:
 		_db_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 		return render(request, 'dashboard/dashboard.html', _db_cached_ctx)
+
+	# Cache miss → paint the loading shell first; it will re-fetch with ?_real=1.
+	if _should_serve_loading_shell(request):
+		return _render_loading_shell(request, kpi_count=5, title='Dashboard | Olympus')
 
 	# Dashboard period logic:
 	# - Current month (default): show LIVE daily data (as of today)
@@ -16453,6 +16637,12 @@ def dashboard(request):
 	else:
 		_db_active_codes = None
 		_db_active_props = None
+
+	# Period-active codes BEFORE investor/manager/community narrowing. Used to
+	# scope the (otherwise unfiltered) filter-panel dropdowns so they list only
+	# properties active in the selected month, while still showing every
+	# investor / manager / community option available for that month.
+	_dropdown_active_codes = list(_db_active_codes) if _db_active_codes is not None else None
 
 	# Narrow active codes by user-selected filters so investor/regional/community
 	# cascade through EVERY query in both DashboardService and DashboardPageService
@@ -17423,6 +17613,11 @@ def dashboard(request):
 		unfiltered_params,
 		allowed_property_numbers=allowed_property_numbers,
 		allowed_property_names=allowed_property_names,
+		# Scope the dropdowns (and the investor/manager→community cascade map
+		# derived from them) to properties active in the selected month, so the
+		# Community filter lists only active properties (~78) instead of every
+		# property in lease-trend history (~118).
+		active_property_codes=_dropdown_active_codes,
 	)
 	svc_unfiltered_ctx = svc_unfiltered.get_filter_options()
 
@@ -18195,6 +18390,7 @@ def dashboard(request):
 		try:
 			import calendar as _rc_cal
 			from django.db import connection as _conn
+			from .renewal_metrics import renewal_conversion as _renewal_conversion
 			# Resolve active filters to property_numbers using the same KPI queryset
 			_filter_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
 				investor__iexact='BLACKSTONE/LIVCOR'
@@ -18319,80 +18515,20 @@ def dashboard(request):
 						# Map old recap code to new
 						_pn = _rc_active.recap_map.get(_pn, _pn) if _rc_active else _pn
 						_rc_kpi_by_prop[_pn] = (int(_kb['expirations'] or 0), int(_kb['renewed'] or 0))
-					# FLER per-property (more complete for current month)
-					_rc_fler_by_prop = {}
-					try:
-						# FLER + fact_lease_report join with early-move-out exclusion
-						# (Theresa rule, 2026-04-27, memory:
-						# feedback_expirations_exclude_early_moveouts.md). Drop only
-						# leases that moved out BEFORE the start of the scheduled
-						# month — keep NULL actual_end (still occupied).
-						_rc_fler_ph = ','.join(['%s'] * len(_prop_nums))
-						with _conn.cursor() as _fler_c:
-							_fler_c.execute(f"""
-								SELECT SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int AS prop_code,
-									COUNT(*) AS total_exp,
-									COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
-								FROM web_ai.fact_lease_expiration_renewal ler
-								LEFT JOIN web_ai.fact_lease_report lr
-									ON lr.site_id_property_unit_number = ler.site_id_property_unit_number
-									AND lr."ScheduledLeaseEnd"::date = ler.lease_end_date
-								WHERE ler.lease_end_date >= %s AND ler.lease_end_date <= %s
-								AND ler.import_type = 'Current'
-								AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_rc_fler_ph})
-								AND (lr."ActualLeaseEnd" IS NULL
-								     OR lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', ler.lease_end_date))
-								GROUP BY prop_code
-							""", [_rc_latest.replace(day=1), _rc_latest] + _prop_nums)
-							for _fc, _fe, _fr in _fler_c.fetchall():
-								_fc = _rc_active.recap_map.get(int(_fc), int(_fc)) if _rc_active else int(_fc)
-								_rc_fler_by_prop[_fc] = (int(_fe), int(_fr))
-					except Exception:
-						pass
-					# Sum per-property with FLER confirmation (same logic as popup)
-					_rc_per_prop = {}  # code -> (exp, ren)
-					_rc_all_codes = set(_rc_kpi_by_prop.keys()) | set(_rc_fler_by_prop.keys())
-					if _rc_active:
-						_rc_all_codes |= _rc_active.codes
-					for _pc in _rc_all_codes:
-						# FLER is primary (matches detail view).
-						# KPI is fallback only when FLER has no data.
-						_fler = _rc_fler_by_prop.get(_pc)
-						if _fler and _fler[0] > 0:
-							_kexp, _kren = _fler
-						else:
-							_kexp, _kren = _rc_kpi_by_prop.get(_pc, (0, 0))
-						_rc_per_prop[_pc] = (_kexp, _kren)
-					# vw_fact_lease fallback: catch renewals missed by KPI/FLER
-					_vfl_zero_codes = [pc for pc, (e, r) in _rc_per_prop.items() if r == 0 and e > 0]
-					if _vfl_zero_codes:
-						try:
-							_vfl_exp = list(_vfl_zero_codes)
-							for _vc in list(_vfl_zero_codes):
-								_old_vc = _rc_recap_rev_card.get(_vc)
-								if _old_vc and _old_vc not in _vfl_exp:
-									_vfl_exp.append(_old_vc)
-							_vfl_ph = ','.join(['%s'] * len(_vfl_exp))
-							with _conn.cursor() as _vfl_c:
-								_vfl_c.execute(f"""
-									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
-										COUNT(*) AS ren_count
-									FROM web_ai.vw_fact_lease
-									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_vfl_ph})
-									AND lease_end_date >= %s AND lease_end_date <= %s
-									AND renewal_start_date IS NOT NULL
-									AND occupancy_status IN ('Current resident', 'Former resident')
-									AND (moved_out_date IS NULL OR moved_out_date >= %s)
-									GROUP BY prop_code
-								""", _vfl_exp + [_rc_latest.replace(day=1), _rc_latest, _rc_latest.replace(day=1)])
-								for _vr in _vfl_c.fetchall():
-									_vc = _rc_active.recap_map.get(int(_vr[0]), int(_vr[0])) if _rc_active else int(_vr[0])
-									if _vc in _rc_per_prop and _rc_per_prop[_vc][1] == 0:
-										_rc_per_prop[_vc] = (_rc_per_prop[_vc][0], int(_vr[1]))
-						except Exception:
-							pass
-					_rc_kpi_exp = sum(e for e, r in _rc_per_prop.values())
-					_rc_kpi_ren = sum(r for e, r in _rc_per_prop.values())
+					# Authoritative renewal conversion - shared with the Renewal Tracker.
+					# Source: web_ai.vw_fact_lease_expiration_renewal (import_type='Current').
+					# FLER decision counts primary; KPI table fallback for codes with no
+					# decision rows; vw_fact_lease.renewal_start_date catch. Early move-outs
+					# excluded (Theresa rule). See dashboard/renewal_metrics.py.
+					_rc_res = _renewal_conversion(
+						_prop_nums, _rc_latest.replace(day=1), _rc_latest,
+						exclude_early_moveouts=True,
+						kpi_fallback=_rc_kpi_by_prop,
+						vfl_fallback=True,
+						recap_map=(_rc_active.recap_map if _rc_active else None),
+					)
+					_rc_kpi_exp = _rc_res['expirations']
+					_rc_kpi_ren = _rc_res['renewed']
 				else:
 					_rc_kpi_exp = 0
 					_rc_kpi_ren = 0
@@ -18404,164 +18540,69 @@ def dashboard(request):
 				_rc_use_kpi_table = True
 
 			if not _rc_use_kpi_table:
-				# Use fact_lease_report for historical months (accurate for completed months)
-				rc_sql = f"""
-				SELECT COUNT(*) AS total_exp,
-				       COUNT(*) FILTER (
-				           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-				           AND lr."ActualLeaseEnd" IS NOT NULL
-				           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-				           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-				       ) AS total_renewed
-				FROM web_ai.fact_lease_report lr
-				LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-					ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-					AND ler.import_type = 'Current'
-					AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-				LEFT JOIN LATERAL (
-					SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-					FROM web_ai.vw_fact_lease fl2
-					WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-						AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-					ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-					LIMIT 1
-				) fl ON true
-				WHERE {' AND '.join(rc_where)}
-			"""
-				with _conn.cursor() as _cur:
-					_cur.execute(rc_sql, rc_params)
-					rc_row = _cur.fetchone()
-				if rc_row and rc_row[0] and rc_row[0] > 0:
-					kpi_overrides['renewal_conversion'] = round(rc_row[1] / rc_row[0] * 100, 1)
-					kpi_overrides['renewal_renewed_count'] = rc_row[1]
-					kpi_overrides['renewal_expirations_count'] = rc_row[0]
-					print(f'[RENEWAL_CONV] mode={sel_mode}, renewed={rc_row[1]}, total={rc_row[0]}, rate={kpi_overrides["renewal_conversion"]}%')
-
-				# ── Prior-year renewal conversion for YoY comparison ──
-				# Uses same fact_lease_report methodology as current year
-				rc_py_where = ["fl.occupancy_status IN ('Current resident', 'Former resident')",
-				               """(
-				                   (lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-				                   OR (lr."ActualLeaseEnd" IS NULL)
-				               )"""]
-				rc_py_params = []
-				if _prop_nums:
-					ph = ','.join(['%s'] * len(_prop_nums))
-					rc_py_where.append(f"SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({ph})")
-					rc_py_params.extend(_prop_nums)
-
-				_rc_py_date_clauses = []
+				# Historical / multi-month selections use the SAME authoritative LER calc
+				# as the current month and the Renewal Tracker (renewal_metrics), so every
+				# selected period aligns across pages. Build the date range(s) and aggregate.
+				import calendar as _rc_cal3
+				_rc_ranges = []
 				if sel_mode == 'month' and selected_months:
 					for pm in selected_months:
-						mm = re.match(r'([A-Za-z]{3})[- ](\d{4})', pm)
+						mm = re.match(r'([A-Za-z]{3})[- ]([0-9]{4})', pm)
 						if mm:
-							mon_abbr, yr = mm.groups()
 							try:
-								mon_num = list(_rc_cal.month_abbr).index(mon_abbr)
-								_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
-								rc_py_params.extend([mon_num, int(yr) - 1])
+								_mn = list(_rc_cal.month_abbr).index(mm.group(1)); _yr = int(mm.group(2))
+								_rc_ranges.append((date(_yr, _mn, 1), date(_yr, _mn, _rc_cal3.monthrange(_yr, _mn)[1])))
 							except Exception:
 								pass
 				elif sel_mode == 'quarter' and selected_quarters:
 					for pq in selected_quarters:
-						parts = re.split('[-_]', pq)
-						qpart = parts[0].upper()
-						yr = parts[-1]
+						_parts = re.split('[-_]', pq); _yr = int(_parts[-1])
 						try:
-							qnum = int(re.sub('[^0-9]', '', qpart))
-							start_month = (qnum - 1) * 3 + 1
-							for m in range(start_month, start_month + 3):
-								_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
-								rc_py_params.extend([m, int(yr) - 1])
+							_qn = int(re.sub('[^0-9]', '', _parts[0])); _sm = (_qn - 1) * 3 + 1; _em = _sm + 2
+							_rc_ranges.append((date(_yr, _sm, 1), date(_yr, _em, _rc_cal3.monthrange(_yr, _em)[1])))
 						except Exception:
 							pass
 				elif sel_mode == 'year' and selected_years:
-					for py in selected_years:
-						if py and py != 'all' and str(py).isdigit():
-							_rc_py_date_clauses.append('EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s')
-							rc_py_params.append(int(py) - 1)
-				else:
-					# Default: same KPI month, prior year (matches Portfolio Overview)
-					if _rc_latest:
-						_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s)')
-						rc_py_params.extend([_rc_latest.month, _rc_latest.year - 1])
-					else:
-						_rc_py_date_clauses.append('(EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(MONTH FROM CURRENT_DATE) AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = EXTRACT(YEAR FROM CURRENT_DATE) - 1)')
+					for _py in selected_years:
+						if _py and _py != 'all' and str(_py).isdigit():
+							_yr = int(_py); _rc_ranges.append((date(_yr, 1, 1), date(_yr, 12, 31)))
+				_rc_h_exp = 0
+				_rc_h_ren = 0
+				for _rs, _re_ in _rc_ranges:
+					_rc_h = _renewal_conversion(
+						_prop_nums, _rs, _re_,
+						exclude_early_moveouts=True, vfl_fallback=True,
+						recap_map=(_rc_active.recap_map if _rc_active else None),
+					)
+					_rc_h_exp += _rc_h['expirations']
+					_rc_h_ren += _rc_h['renewed']
+				if _rc_h_exp > 0:
+					kpi_overrides['renewal_conversion'] = round(_rc_h_ren / _rc_h_exp * 100, 1)
+					kpi_overrides['renewal_renewed_count'] = _rc_h_ren
+					kpi_overrides['renewal_expirations_count'] = _rc_h_exp
+					print('[RENEWAL_CONV] mode=%s (shared LER) renewed=%s total=%s' % (sel_mode, _rc_h_ren, _rc_h_exp))
 
-				if _rc_py_date_clauses:
-					rc_py_where.append(f"({' OR '.join(_rc_py_date_clauses)})")
-					rc_py_sql = f"""
-						SELECT COUNT(*) AS total_exp,
-						       COUNT(*) FILTER (
-						           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-						           AND lr."ActualLeaseEnd" IS NOT NULL
-						           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-						           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-						       ) AS total_renewed
-						FROM web_ai.fact_lease_report lr
-						LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-							ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-							AND ler.import_type = 'Current'
-							AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-						LEFT JOIN LATERAL (
-							SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-							FROM web_ai.vw_fact_lease fl2
-							WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-								AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-							ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-							LIMIT 1
-						) fl ON true
-						WHERE {' AND '.join(rc_py_where)}
-					"""
-					with _conn.cursor() as _cur_py:
-						_cur_py.execute(rc_py_sql, rc_py_params)
-						rc_py_row = _cur_py.fetchone()
-					pass  # Original PY calc removed — using override below
-
-			# Override renewal YoY: use same fact_lease_report PY formula as Portfolio Overview
-			# Query PY without property code filter (same as Portfolio popup)
+			# Renewal YoY pill: prior-year via the shared authoritative LER calc
+			# (same method/filters as the current period, for an apples-to-apples delta).
 			if _rc_latest and kpi_overrides.get('renewal_conversion'):
 				try:
-					_rc_py_month2 = _rc_latest.month
-					_rc_py_year2 = _rc_latest.year - 1
-					with connection.cursor() as _rc_py_cur2:
-						_rc_py_cur2.execute("""
-							SELECT COUNT(*) AS total_exp,
-							       COUNT(*) FILTER (
-							           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-							           AND lr."ActualLeaseEnd" IS NOT NULL
-							           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-							           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-							       ) AS total_renewed
-							FROM web_ai.fact_lease_report lr
-							LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-								ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-								AND ler.import_type = 'Current'
-								AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-							LEFT JOIN LATERAL (
-								SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-								FROM web_ai.vw_fact_lease fl2
-								WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-									AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-								ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-								LIMIT 1
-							) fl ON true
-							WHERE EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-								AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-								AND fl.occupancy_status IN ('Current resident', 'Former resident')
-								AND (
-									(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-									OR (lr."ActualLeaseEnd" IS NULL)
-								)
-						""", [_rc_py_month2, _rc_py_year2])
-						_rc_py2 = _rc_py_cur2.fetchone()
-						if _rc_py2 and _rc_py2[0] and _rc_py2[0] > 0:
-							py_rate = round(_rc_py2[1] / _rc_py2[0] * 100, 1)
-							cy_rate = kpi_overrides['renewal_conversion']
-							yoy_diff = round(cy_rate - py_rate, 1)
-							kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
-							kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
-							kpi_overrides['renewal_yoy_show'] = True
+					import calendar as _rc_cal4
+					_py2_year = _rc_latest.year - 1
+					_py2_month = _rc_latest.month
+					_py2_end_day = _rc_cal4.monthrange(_py2_year, _py2_month)[1]
+					# Prior-year via the shared authoritative calc (same method as current period)
+					_rc_py2res = _renewal_conversion(
+						_prop_nums, date(_py2_year, _py2_month, 1), date(_py2_year, _py2_month, _py2_end_day),
+						exclude_early_moveouts=True, vfl_fallback=True,
+						recap_map=(_rc_active.recap_map if _rc_active else None),
+					)
+					if _rc_py2res['expirations'] > 0:
+						py_rate = _rc_py2res['rate']
+						cy_rate = kpi_overrides['renewal_conversion']
+						yoy_diff = round(cy_rate - py_rate, 1)
+						kpi_overrides['renewal_yoy_pct'] = abs(yoy_diff)
+						kpi_overrides['renewal_yoy_up'] = yoy_diff >= 0
+						kpi_overrides['renewal_yoy_show'] = True
 				except Exception as _rc_yoy_exc:
 					print(f'Renewal YoY override failed: {_rc_yoy_exc}')
 
@@ -19164,14 +19205,16 @@ def dashboard(request):
 		'investors': None,
 		'regional_managers': svc_unfiltered_ctx.get('managers'),
 		# Deduplicate communities list by property_name (when multi-period, same property appears multiple times)
-		'communities': list({
-			(p.get('property_name') or p.get('name') or p.get('community') or str(p)): p
-			for p in (svc_ctx.get('properties_list') or [])
-			# Exclude LivCor properties from the Community filter dropdown.
-			# Covers Livcor, BLACKSTONE/LIVCOR, and Blackstone-only ('BX') partners.
-			if 'livcor' not in (p.get('investor') or '').lower()
-			and 'blackstone' not in (p.get('investor') or '').lower()
-		}.values()),
+		# Community filter options come from the month-scoped active-property set
+		# (svc_unfiltered_ctx is scoped by the selected month's active codes and
+		# already excludes LivCor). Using the same source as the
+		# investor/manager→community cascade map below keeps the base list and the
+		# cascade in agreement (~78 active for the current month, not ~118
+		# all-time). properties_list previously dropped recapped communities
+		# (78 → 72); the scoped get_filter_options recovers them via recap fan-out.
+		'communities': [
+			{'property_name': p} for p in (svc_unfiltered_ctx.get('properties') or [])
+		],
 		'inv_to_regional': svc_unfiltered_ctx.get('investor_managers'),
 		'inv_reg_to_communities': inv_reg_to_communities,
 		'inv_to_regional_json': json.dumps(svc_unfiltered_ctx.get('investor_managers', {})),
@@ -20904,120 +20947,37 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						_rc_old_to_new[_old_c] = _new_c
 				print(f'[RENEWAL_CONV_SNAP] SOT={len(_rc_master)}, expanded={len(_rc_expanded)}, recap_mappings={_rc_old_to_new}')
 				if _rc_master:
-					from django.db import connection as _rc_conn
-					_rc_ph = ','.join(['%s'] * len(_rc_expanded))
-					_rc_sql = f"""
-						SELECT SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int AS prop_code,
-							   COUNT(*) AS total_exp,
-							   COUNT(*) FILTER (
-							       WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-							       AND lr."ActualLeaseEnd" IS NOT NULL
-							       AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-							       AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-							   ) AS total_renewed
-						FROM web_ai.fact_lease_report lr
-						LEFT JOIN LATERAL (
-							SELECT ler2.*
-							FROM web_ai.fact_lease_expiration_renewal ler2
-							WHERE ler2.site_id_property_unit_number = lr.site_id_property_unit_number
-								AND ler2.lease_end_date = lr."ScheduledLeaseEnd"::date
-							ORDER BY CASE ler2.import_type WHEN 'Current' THEN 0 ELSE 1 END,
-								ler2.insert_date DESC
-							LIMIT 1
-						) ler ON true
-						LEFT JOIN LATERAL (
-							SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-							FROM web_ai.vw_fact_lease fl2
-							WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-								AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-							ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-							LIMIT 1
-						) fl ON true
-						WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
-							AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-							AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-							AND fl.occupancy_status IN ('Current resident', 'Former resident')
-							AND (
-								(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-								OR (lr."ActualLeaseEnd" IS NULL)
-							)
-						GROUP BY prop_code
-					"""
-					_rc_params = _rc_expanded + [_kpi_month, _kpi_year]
-					with _rc_conn.cursor() as _rc_cur:
-						_rc_cur.execute(_rc_sql, _rc_params)
-						_rc_by_prop = {}
-						for _r in _rc_cur.fetchall():
-							_rcode = _rc_old_to_new.get(_r[0], _r[0])
-							_rc_by_prop[_rcode] = (_r[1], _r[2])
-					# KPI confirmation: FLR misses renewals when FLER records
-					# don't exist. Cross-check with KPI table and use its values
-					# when FLR shows 0 renewed but KPI has data.
-					_hist_kpi = {}
-					try:
-						_hist_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
-							investor__icontains='livcor'
-						).filter(
-							enddateofmonth__year=_kpi_year,
-							enddateofmonth__month=_kpi_month,
-							property_number__in=_rc_expanded,
-						)
-						for _hk in _hist_kpi_qs.values('property_number', 'expirations', 'renewed'):
-							_hk_code = _rc_old_to_new.get(int(_hk['property_number']), int(_hk['property_number']))
-							_hist_kpi[_hk_code] = (int(_hk['expirations'] or 0), int(_hk['renewed'] or 0))
-					except Exception:
-						pass
-					# ── FLER fallback: for properties missing from fact_lease_report,
-					# query fact_lease_expiration_renewal directly ──
-					_fler_fallback = {}
-					try:
-						_fler_missing = [pc for pc in _rc_expanded if pc not in _rc_by_prop]
-						if _fler_missing:
-							_fler_ph = ','.join(['%s'] * len(_fler_missing))
-							with _rc_conn.cursor() as _fler_cur:
-								_fler_cur.execute(f"""
-									SELECT SPLIT_PART(site_id_property_unit_number, '-', 2)::int AS prop_code,
-										   COUNT(*) AS total_exp,
-										   COUNT(*) FILTER (WHERE decision = 'Renewed') AS total_renewed
-									FROM web_ai.fact_lease_expiration_renewal
-									WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int IN ({_fler_ph})
-									  AND EXTRACT(MONTH FROM lease_end_date) = %s
-									  AND EXTRACT(YEAR FROM lease_end_date) = %s
-									  AND import_type = 'Current'
-									GROUP BY prop_code
-								""", _fler_missing + [_kpi_month, _kpi_year])
-								for _fr in _fler_cur.fetchall():
-									_fc = _rc_old_to_new.get(_fr[0], _fr[0])
-									_fler_fallback[_fc] = (int(_fr[1]), int(_fr[2]))
-							if _fler_fallback:
-								print(f'[RENEWAL_CONV_SNAP] FLER fallback filled {len(_fler_fallback)} properties: {_fler_fallback}')
-					except Exception as _fler_exc:
-						print(f'[RENEWAL_CONV_SNAP] FLER fallback error: {_fler_exc}')
+					# Authoritative renewal conversion via the shared calc
+					# (dashboard/renewal_metrics.py), identical to the Renewal Tracker.
+					# Source: web_ai.vw_fact_lease_expiration_renewal (import_type='Current').
+					# A lease counts as renewed when its lease_end_date is in the month and
+					# decision='Renewed' -- the renewal need not complete that month. No
+					# kpi_fallback, so the Overview card/popup totals match the Tracker exactly
+					# (current and historical). recap_map folds old codes into new for
+					# per-property attribution and does not change totals; the module's own
+					# vfl_fallback recovers renewals the decision feed misses.
+					import calendar as _rc_cal_snap
+					from .renewal_metrics import renewal_conversion as _rc_renewal_conversion
+					_rc_last_day = _rc_cal_snap.monthrange(_kpi_year, _kpi_month)[1]
+					_rc_res = _rc_renewal_conversion(
+						_rc_expanded,
+						date(_kpi_year, _kpi_month, 1),
+						date(_kpi_year, _kpi_month, _rc_last_day),
+						exclude_early_moveouts=True,
+						vfl_fallback=True,
+						recap_map=_rc_old_to_new,
+					)
+					_rc_per_prop = _rc_res['per_prop']
 					for _pc, _pname in _rc_master.items():
-						_sched = _rc_by_prop.get(_pc, (0, 0))
-						_sched_exp, _sched_ren = _sched
-						# KPI confirmation: if FLR shows 0 renewed but KPI has data
-						_hkpi = _hist_kpi.get(_pc)
-						if _hkpi and _hkpi[1] > 0 and _sched_ren == 0:
-							_sched_ren = _hkpi[1]
-							if _hkpi[0] > _sched_exp:
-								_sched_exp = _hkpi[0]
-						elif _hkpi and _sched_exp == 0 and _hkpi[0] > 0:
-							_sched_exp, _sched_ren = _hkpi
-						# FLER fallback: if still 0 expirations, use expiration_renewal table
-						if _sched_exp == 0:
-							_fler = _fler_fallback.get(_pc)
-							if _fler and _fler[0] > 0:
-								_sched_exp, _sched_ren = _fler
+						_sched_exp, _sched_ren = _rc_per_prop.get(_pc, (0, 0))
 						_conv_pct = round(_sched_ren / _sched_exp * 100, 2) if _sched_exp > 0 else 0.0
-						_rc_row = {
+						rc.append({
 							'name': _pname,
 							'code': _pc,
 							'value': _conv_pct,
 							'expirations': _sched_exp,
 							'renewed': _sched_ren,
-						}
-						rc.append(_rc_row)
+						})
 			except Exception as _rc_exc:
 				import traceback; traceback.print_exc()
 				# Fallback: use KPI table values
@@ -29850,6 +29810,7 @@ def renewal_tracking_drillthrough(request):
 	from django.db import connection
 	from django.urls import reverse
 	from urllib.parse import urlencode
+	from .renewal_metrics import renewal_conversion as _renewal_conversion
 
 	ctx = _apply_sso_context({}, request)
 	flt = _build_renewal_tracking_filters(request)
@@ -29883,23 +29844,55 @@ def renewal_tracking_drillthrough(request):
 		m = cur.fetchone()
 		total_units = m[0] or 0
 
-		# Renewal rate from decision data
-		rate_sql = ROAR_CTE + f"""
-		SELECT
-			COUNT(*) AS total,
-			COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed
-		FROM roar_pivoted rp
-		LEFT JOIN prop d ON d.property_number = rp.property_number
-		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = rp.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = rp."Current_Lease_Expiration"
-		WHERE {where_sql}
-		"""
-		cur.execute(rate_sql, params)
-		rate_row = cur.fetchone()
-		renewed_count = rate_row[1] or 0
-		renewal_rate = round(renewed_count / rate_row[0] * 100, 1) if rate_row[0] else 0
+		# Renewal conversion over the selected expiry window — authoritative LER
+		# decision counts (web_ai.vw_fact_lease_expiration_renewal,
+		# import_type='Current'), shared with the Portfolio Overview via
+		# dashboard/renewal_metrics.py. This counts the FULL expiring population,
+		# NOT just the ROAR offer snapshot (ROAR only covers units with generated
+		# offers, ~21% of expirations), which is why the Tracker headline now
+		# agrees with the Overview for the same month.
+		# Headline renewal uses the canonical active-property set + recap_map -- the
+		# SAME universe the Portfolio Overview uses (get_active_properties_for_period
+		# + recap), so the two pages report identical totals, currently and
+		# historically. The bare prop_nums (used by the ROAR + decision sections
+		# below) can include sold or old-recap codes; the headline deliberately uses
+		# the active universe so a disposed property never inflates the rate.
+		_rt_es = filters.get('expiry_start') or f'{date.today().year}-01-01'
+		_rt_ee = filters.get('expiry_end') or f'{date.today().year}-12-31'
+		from .property_utils import get_active_properties_for_period as _rt_get_active
+		try:
+			_rt_pe = date.fromisoformat(_rt_ee)
+		except Exception:
+			_rt_pe = date.today()
+		_rt_allowed_nums, _rt_allowed_names = _get_user_property_access(request)
+		_rt_active = _rt_get_active(_rt_pe, allowed_property_numbers=_rt_allowed_nums,
+			allowed_property_names=_rt_allowed_names, exclude_livcor=True)
+		if _rt_active:
+			_rt_codes = list(_rt_active.codes)
+			_rt_recap_map = _rt_active.recap_map
+			_rt_recap_rev = _rt_active.recap_reverse or {}
+			for _nc in list(_rt_codes):
+				_oc = _rt_recap_rev.get(_nc)
+				if _oc and _oc not in _rt_codes:
+					_rt_codes.append(_oc)
+		else:
+			_rt_codes = list(prop_nums)
+			_rt_recap_map = None
+		# Honor community/investor/regional filters: restrict to the filtered set.
+		_f = filters
+		if (_f.get('community') and _f['community'][0]) or (_f.get('investor') and _f['investor'][0]) or (_f.get('regional_manager') and _f['regional_manager'][0]):
+			_rt_keep = set(prop_nums)
+			for _oc2, _nc2 in (_rt_recap_map or {}).items():
+				if _nc2 in _rt_keep:
+					_rt_keep.add(_oc2)
+			_rt_codes = [c for c in _rt_codes if c in _rt_keep]
+		_rt_conv = _renewal_conversion(
+			_rt_codes, _rt_es, _rt_ee,
+			exclude_early_moveouts=True, vfl_fallback=True, recap_map=_rt_recap_map,
+		)
+		_rt_total_exp = _rt_conv['expirations']
+		renewed_count = _rt_conv['renewed']
+		renewal_rate = _rt_conv['rate']
 
 		# Full-year expirations from fact_lease (captures all historical + future expirations,
 		# unlike ROAR which only has the current snapshot and misses already-expired units).
@@ -29920,10 +29913,10 @@ def renewal_tracking_drillthrough(request):
 			yr_params.extend(list(set(prop_nums)))
 		cur.execute(yr_fact_sql, yr_params)
 		full_year_expirations = cur.fetchone()[0] or 0
-		exp_pct_of_year = round(total_units / full_year_expirations * 100, 1) if full_year_expirations else 0
+		exp_pct_of_year = round(_rt_total_exp / full_year_expirations * 100, 1) if full_year_expirations else 0
 
 		metrics = {
-			'total_expirations': total_units,
+			'total_expirations': _rt_total_exp,
 			'renewal_rate': renewal_rate,
 			'renewed_count': renewed_count,
 			'avg_increase_dollar': round(float(m[3] or 0), 0),
@@ -29967,10 +29960,11 @@ def renewal_tracking_drillthrough(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -30000,9 +29994,11 @@ def renewal_tracking_drillthrough(request):
 			'labels': [r[0] for r in dec_rows],
 			'values': [r[1] for r in dec_rows],
 		}
-		total_units = sum(decision_chart['values'])
-		metrics['total_expirations'] = total_units
-		metrics['exp_pct_of_year'] = round(total_units / metrics['full_year_expirations'] * 100, 1) if metrics['full_year_expirations'] else 0
+		# Headline totals come from the authoritative LER conversion above
+		# (renewal_metrics), NOT the decision-chart sum, so the KPI cards match
+		# the Portfolio Overview. The donut below stays a vw_fact_lease breakdown
+		# for the richer move-out categories (Early Termination / Skip / Eviction).
+		_decision_chart_total = sum(decision_chart['values'])
 
 		# Build decision breakdown (YOY now uses KPI data, computed later)
 		_dec_colors = {
@@ -30137,7 +30133,7 @@ def renewal_tracking_drillthrough(request):
 			data_sql = ROAR_CTE + f"""
 			SELECT DISTINCT ON (fl.site_id_property_unit_number)
 				COALESCE(d.property_name, rp."Property_Name") AS property_name,
-				SPLIT_PART(fl.site_id_property_unit_number, '-', 3) AS unit,
+				REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 				COALESCE(rp."Floor_Plan", fl.floor_plan) AS floor_plan,
 				rp."Unit_Type",
 				ler.name AS resident_name,
@@ -30202,12 +30198,43 @@ def renewal_tracking_drillthrough(request):
 			_rt_logger.warning('[RenewalTracking] data_sql fetchall() done — %s rows returned in %.2fs total', len(data_rows), _time.time() - _t0)
 
 		# ── 5. Filter Options ──
-		cur.execute("SELECT DISTINCT community_name FROM web_ai.olympus_lease_kpis_trend_monthly WHERE community_name IS NOT NULL AND community_name <> '' ORDER BY community_name")
-		community_options = [r[0] for r in cur.fetchall()]
-		cur.execute("SELECT DISTINCT equity_partner FROM web_ai.olympus_lease_kpis_trend_monthly WHERE equity_partner IS NOT NULL AND equity_partner <> '' ORDER BY equity_partner")
-		investor_options = [r[0] for r in cur.fetchall()]
-		cur.execute("SELECT DISTINCT regional_area_manager FROM web_ai.olympus_lease_kpis_trend_monthly WHERE regional_area_manager IS NOT NULL AND regional_area_manager <> '' ORDER BY regional_area_manager")
-		regional_options = [r[0] for r in cur.fetchall()]
+		# Scope the Property/Community (+ Investor / Regional Manager) dropdowns to
+		# the CURRENT active portfolio (~78), NOT the selected expiry window. Keeping
+		# the options pinned to current means the filter is stable across date
+		# changes, so a community selection made for a historic month doesn't get
+		# stranded (a smaller historic set would leave the extra current properties
+		# unselected on return). Mirrors _scope_community_options on other pages.
+		from dashboard.models import OlympusLeaseKpisTrendMonthly as _RTMonthly
+		from .property_utils import get_active_properties_for_period as _rt_active, _load_recap_map as _rt_recap
+		import calendar as _rt_cal
+		from datetime import date as _rt_date
+		_rt_allowed_nums, _rt_allowed_names = _get_user_property_access(request)
+		_rt_today = _rt_date.today()
+		_rt_pe = _rt_date(_rt_today.year, _rt_today.month, _rt_cal.monthrange(_rt_today.year, _rt_today.month)[1])
+		try:
+			_rt_aps = _rt_active(_rt_pe, allowed_property_numbers=_rt_allowed_nums,
+								 allowed_property_names=_rt_allowed_names, exclude_livcor=True)
+			_rt_codes = set(_rt_aps.codes)
+			# Recap fan-out: monthly rows for recapped properties can sit under the
+			# historical (old) code while active codes only carry the new code.
+			_rt_map, _, _ = _rt_recap()
+			for _rt_o, _rt_n in _rt_map.items():
+				if _rt_n in _rt_codes:
+					_rt_codes.add(_rt_o)
+		except Exception as _rt_exc:
+			logger.warning('[RenewalTracking] active-property scoping failed: %s', _rt_exc)
+			_rt_codes = set()
+
+		if _rt_codes:
+			_rt_scoped = _RTMonthly.objects.filter(property_number__in=list(_rt_codes))
+			# Community list = canonical active set (every active property for the
+			# period), so it matches the other drill-throughs (~78 for current)
+			# rather than only the properties that happen to have monthly KPI rows.
+			community_options = sorted(n for n in _rt_aps.name_set() if n)
+			investor_options = sorted(i for i in _rt_scoped.values_list('investor', flat=True).distinct() if i)
+			regional_options = sorted(r for r in _rt_scoped.values_list('regional_area_manager', flat=True).distinct() if r)
+		else:
+			community_options, investor_options, regional_options = [], [], []
 
 		fp_opts_sql = ROAR_CTE + """
 		SELECT DISTINCT rp."Floor_Plan" FROM roar_pivoted rp
@@ -30855,10 +30882,11 @@ def renewal_tracking_drillthrough(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -30907,8 +30935,8 @@ def renewal_tracking_drillthrough(request):
 			})
 
 	# ── YOY comparison ──
-	# Current period: use already-computed ROAR metrics (matches page numbers).
-	# Prior year: use fact_lease (ROAR snapshot only has current state).
+	# Both periods use the shared authoritative LER conversion (renewal_metrics),
+	# so current vs prior year are computed identically.
 	_exp_s = filters.get('expiry_start', '')
 	_exp_e = filters.get('expiry_end', '')
 	_kpi_yoy = {}
@@ -30920,33 +30948,33 @@ def renewal_tracking_drillthrough(request):
 		_cur_ren = metrics['renewed_count']
 		_cur_conv = metrics['renewal_rate']
 		_cur_pct = metrics['avg_increase_pct']
-		# Prior year from fact_lease
+		# Prior year via the shared authoritative calc (same settings as the
+		# current period, so the YoY comparison is apples-to-apples).
 		_py_start = _sel_start - relativedelta(years=1)
 		_py_end = _sel_end - relativedelta(years=1)
-		_py_fact_sql = """
-			SELECT COUNT(*) AS expirations,
-			       COUNT(*) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
-			       AVG(CASE WHEN ler.decision = 'Renewed'
-			                     AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
-			                     AND ler.actual_rent::numeric > 0
-			                THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
-			                     / ler.actual_rent::numeric * 100 END) AS avg_inc_pct
+		_py_conv_res = _renewal_conversion(_rt_codes, _py_start, _py_end, exclude_early_moveouts=True, vfl_fallback=True, recap_map=_rt_recap_map)
+		_py_exp = _py_conv_res['expirations']
+		_py_ren = _py_conv_res['renewed']
+		_py_conv = _py_conv_res['rate']
+		# Prior-year avg rent-increase % (rent metric, not part of conversion calc)
+		_py_pct_sql = """
+			SELECT AVG(CASE WHEN ler.decision = 'Renewed'
+				AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
+				AND ler.actual_rent::numeric > 0
+			THEN (ler.new_rent::numeric - ler.actual_rent::numeric)
+				/ ler.actual_rent::numeric * 100 END)
 			FROM web_ai.vw_fact_lease_expiration_renewal ler
 			WHERE ler.import_type = 'Current'
 			  AND ler.lease_end_date >= %s AND ler.lease_end_date <= %s
 		"""
-		_py_params = [_py_start, _py_end]
+		_py_pct_params = [_py_start, _py_end]
 		if prop_nums:
 			_ph = ','.join(['%s'] * len(set(prop_nums)))
-			_py_fact_sql += f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
-			_py_params.extend(list(set(prop_nums)))
+			_py_pct_sql += f" AND SPLIT_PART(ler.site_id_property_unit_number, '-', 2)::int IN ({_ph})"
+			_py_pct_params.extend(list(set(prop_nums)))
 		with connection.cursor() as _yoy_cur:
-			_yoy_cur.execute(_py_fact_sql, _py_params)
-			_py_row = _yoy_cur.fetchone()
-			_py_exp = _py_row[0] or 0
-			_py_ren = _py_row[1] or 0
-			_py_conv = round(_py_ren / _py_exp * 100, 1) if _py_exp else 0
-			_py_pct = round(float(_py_row[2] or 0), 1)
+			_yoy_cur.execute(_py_pct_sql, _py_pct_params)
+			_py_pct = round(float((_yoy_cur.fetchone()[0]) or 0), 1)
 		# YOY diffs
 		_kpi_yoy = {
 			'expirations': _cur_exp - _py_exp,
@@ -31030,6 +31058,7 @@ def renewal_tracking_drillthrough(request):
 		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'drill_reset_url': reverse('renewal_tracking_drillthrough'),
 		'overrides_json': json.dumps(overrides_map),
+		'current_user_initials': _user_initials(request),
 		'property_display': property_display,
 		'expiry_start_display': expiry_start_display,
 		'expiry_end_display': expiry_end_display,
@@ -31139,10 +31168,11 @@ def renewal_tracking_property_breakdown(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -31291,10 +31321,11 @@ def renewal_tracking_unit_breakdown(request):
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Skip'
 				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND DATE_TRUNC('month', COALESCE(fl.moved_out_date, fl.scheduled_move_out)) < DATE_TRUNC('month', fl.lease_end_date)
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
 				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
 				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
 				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
 				     THEN 'Notice Given'
@@ -31416,7 +31447,7 @@ def renewal_tracking_drillthrough_export(request):
 	_inner_sql = ROAR_CTE + f"""
 	SELECT DISTINCT ON (fl.site_id_property_unit_number)
 		COALESCE(d.property_name, rp."Property_Name") AS property_name,
-		SPLIT_PART(fl.site_id_property_unit_number, '-', 3) AS unit,
+		REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 		COALESCE(rp."Floor_Plan", fl.floor_plan) AS floor_plan,
 		rp."Unit_Type",
 		ler.name AS resident_name,
@@ -31634,6 +31665,39 @@ def renewal_tracking_save(request):
 		defaults=updates,
 	)
 	return JsonResponse({'status': 'ok', 'created': created})
+
+
+@login_required
+def renewal_tracking_delete(request):
+	"""AJAX endpoint to delete a renewal tracking override row entirely
+	(resets every override/contact column for that unit back to empty)."""
+	import json as _json
+	from datetime import date as _date
+	from dashboard.models import RenewalTrackingOverride
+
+	if request.method != 'POST':
+		return JsonResponse({'error': 'POST required'}, status=405)
+
+	try:
+		body = _json.loads(request.body)
+	except (ValueError, TypeError):
+		return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+	site_unit = body.get('site_unit', '').strip()
+	lease_exp = body.get('lease_exp', '').strip()
+	if not site_unit or not lease_exp:
+		return JsonResponse({'error': 'Missing site_unit or lease_exp'}, status=400)
+
+	try:
+		lease_date = _date.fromisoformat(lease_exp)
+	except ValueError:
+		return JsonResponse({'error': 'Invalid lease_exp'}, status=400)
+
+	deleted, _ = RenewalTrackingOverride.objects.filter(
+		site_id_property_unit_number=site_unit,
+		lease_expiration=lease_date,
+	).delete()
+	return JsonResponse({'status': 'ok', 'deleted': deleted})
 
 
 @login_required
@@ -32340,13 +32404,73 @@ def home_redirect(request):
 
 	spbusinessmanagers → /dashboard/
 	everyone else      → overview page (default landing)
+
+	If session has _next_after_login (set by /r/ trampoline before SSO),
+	honor it once and clear the stash. This rescues deep-link emails from
+	django-auth-adfs dropping the ?next= param through the OAuth callback.
 	"""
+	from django.shortcuts import redirect
+	if request.user.is_authenticated:
+		stashed = request.session.pop('_next_after_login', None)
+		if stashed and _is_safe_redirect_target(stashed):
+			return redirect(stashed)
 	group_slugs = _get_user_group_slugs(request)
 	full_access_groups = {'spcorporate', 'spregionalmanager', 'spdeveloper'}
 	if 'spbusinessmanagers' in group_slugs and not (group_slugs & full_access_groups):
-		from django.shortcuts import redirect
 		return redirect('/dashboard/')
 	return overview_page(request)
+
+
+# Path-prefix allowlist for the /r/ trampoline. Add new entries when emails
+# start deep-linking to other pages. Keep deliberately narrow — any path here
+# can be reached via /r/?to=… without authentication-time validation beyond
+# Django's @login_required on the target view.
+DEEP_LINK_ALLOWED_PREFIXES = (
+	'/portfolio-digest/',
+	'/overview/',
+	'/dashboard/',
+	'/my-pipeline/',
+	'/expenses/',
+)
+
+
+def _is_safe_redirect_target(path: str) -> bool:
+	"""Same-origin relative-path check + allowlist. Rejects open redirects."""
+	if not path or not isinstance(path, str):
+		return False
+	if not path.startswith('/') or path.startswith('//') or '://' in path:
+		return False
+	return any(path.startswith(p) for p in DEEP_LINK_ALLOWED_PREFIXES)
+
+
+def redirect_with_session_next(request):
+	"""Trampoline that stashes the post-auth destination in session.
+
+	The django-auth-adfs OAuth callback drops the ?next= query param on the
+	round trip, so deep-links from emails (e.g. the "Manage subscribers"
+	button in the Portfolio Overview email) land users at the home page
+	instead of where they wanted to go. This view stashes the path in the
+	session and redirects to it; if @login_required on the target kicks in,
+	SSO completes, home_redirect picks up the stash and forwards to the
+	intended destination.
+
+	URL: /r/?to=/portfolio-digest/subscribers/
+
+	The target path must match DEEP_LINK_ALLOWED_PREFIXES to prevent
+	open-redirect abuse. Failures return HTTP 400, NOT a redirect to a
+	default page — that way the attempt is visible in logs and not silently
+	rerouted.
+	"""
+	from django.http import HttpResponseBadRequest
+	from django.shortcuts import redirect
+	to = (request.GET.get('to') or '').strip()
+	if not _is_safe_redirect_target(to):
+		return HttpResponseBadRequest(
+			'Invalid redirect target. The /r/ trampoline only allows '
+			'relative paths under: ' + ', '.join(DEEP_LINK_ALLOWED_PREFIXES)
+		)
+	request.session['_next_after_login'] = to
+	return redirect(to)
 
 
 @login_required
@@ -32367,6 +32491,10 @@ def overview_page(request):
 	if _ov_cached_ctx:
 		_ov_cached_ctx['is_developer'] = 'spdeveloper' in _get_user_group_slugs(request)
 		return render(request, 'dashboard/overview.html', _ov_cached_ctx)
+
+	# Cache miss → paint the loading shell first; it will re-fetch with ?_real=1.
+	if _should_serve_loading_shell(request):
+		return _render_loading_shell(request, kpi_count=5, title='Portfolio Overview | Olympus')
 
 	from .models import OlympusLeaseTrendAnalysis, OlympusLeaseKpisTrendMonthly
 	from .property_utils import get_active_properties_for_period
@@ -32836,124 +32964,72 @@ def overview_page(request):
 			_ov_turn_den += 1
 		avg_turn = round(_ov_turn_num / _ov_turn_den, 1) if _ov_turn_den else 0
 
-	# Expirations/renewed: use KPI table for current month, fact_lease_report for historical
+	# Renewal conversion -- shared authoritative calc (dashboard/renewal_metrics.py),
+	# identical to the Renewal Tracker, for current AND historical months. A lease is
+	# renewed when its lease_end_date is in the selected month and decision='Renewed'
+	# (the renewal need not complete that month). Normally re-confirmed by the
+	# property_snapshots_api override below; this is the fallback if that doesn't run.
 	rc_expirations = 0
 	rc_renewed = 0
 	avg_renewal_conversion = 0
-	if _is_current_month_selected:
-		# Current month: KPI table is more accurate (fact_lease_report has survivorship bias)
-		_rc_fb = current_kpi.aggregate(total_expirations=Sum('expirations'), total_renewed=Sum('renewed'))
-		rc_expirations = int(_rc_fb.get('total_expirations') or 0)
-		rc_renewed = int(_rc_fb.get('total_renewed') or 0)
-		avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
-	# Exclude properties acquired or sold during the KPI month
-	_rc_month_start = latest_kpi_date.replace(day=1) if latest_kpi_date else None
-	_rc_excl = set()
-	if _rc_month_start and latest_kpi_date:
-		for _pn, (_acq, _sold) in _ss_acq_map.items():
-			if _acq and _rc_month_start <= _acq <= latest_kpi_date:
-				_rc_excl.add(_pn)
-			if _sold and _rc_month_start <= _sold <= latest_kpi_date:
-				_rc_excl.add(_pn)
-	_rc_prop_codes = []
-	_rc_ph = ''
-	if latest_kpi_date:
-		_rc_prop_codes = [p for p in current_kpi.values_list('property_number', flat=True).distinct() if p not in _rc_excl]
-		_rc_ph = ','.join(['%s'] * len(_rc_prop_codes)) if _rc_prop_codes else ''
+	# Property set = active codes + old recap codes (mirrors property_snapshots_api).
+	_rc_codes = []
+	if _active_props:
+		_rc_codes = list(_active_props.codes)
+		_rc_recap_rev_a = _active_props.recap_reverse or {}
+		for _nc in list(_rc_codes):
+			_oc = _rc_recap_rev_a.get(_nc)
+			if _oc and _oc not in _rc_codes:
+				_rc_codes.append(_oc)
+	_rc_prop_codes = _rc_codes  # kept for the prior-year block below
 	try:
-		if latest_kpi_date and not _is_current_month_selected:
-			if _rc_prop_codes:
-				_rc_sql = f"""
-					SELECT COUNT(*) AS total_exp,
-					       COUNT(*) FILTER (
-					           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-					           AND lr."ActualLeaseEnd" IS NOT NULL
-					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-					       ) AS total_renewed
-					FROM web_ai.fact_lease_report lr
-					LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-						AND ler.import_type = 'Current'
-						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-					LEFT JOIN LATERAL (
-						SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-						FROM web_ai.vw_fact_lease fl2
-						WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-							AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-						ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-						LIMIT 1
-					) fl ON true
-					WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
-						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-						AND fl.occupancy_status IN ('Current resident', 'Former resident')
-						AND (
-							(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-							OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-						)
-				"""
-				with connection.cursor() as _rc_cur:
-					_rc_cur.execute(_rc_sql, _rc_prop_codes + [latest_kpi_date.month, latest_kpi_date.year])
-					_rc_row = _rc_cur.fetchone()
-					rc_expirations = int(_rc_row[0] or 0)
-					rc_renewed = int(_rc_row[1] or 0)
+		if latest_kpi_date and _rc_codes:
+			import calendar as _rc_cal_a
+			from .renewal_metrics import renewal_conversion as _rc_renewal_conv
+			_rc_last_a = _rc_cal_a.monthrange(latest_kpi_date.year, latest_kpi_date.month)[1]
+			_rc_res_a = _rc_renewal_conv(
+				_rc_codes,
+				date(latest_kpi_date.year, latest_kpi_date.month, 1),
+				date(latest_kpi_date.year, latest_kpi_date.month, _rc_last_a),
+				exclude_early_moveouts=True,
+				vfl_fallback=True,
+				recap_map=_recap_map,
+			)
+			rc_expirations = _rc_res_a['expirations']
+			rc_renewed = _rc_res_a['renewed']
 	except Exception as _rc_exc:
-		print(f'[OVERVIEW] fact_lease_report renewal count failed: {_rc_exc}')
-		# Fallback to KPI table
+		print(f'[OVERVIEW] renewal_conversion failed: {_rc_exc}')
 		_rc_fb = current_kpi.aggregate(total_expirations=Sum('expirations'), total_renewed=Sum('renewed'))
 		rc_expirations = int(_rc_fb.get('total_expirations') or 0)
 		rc_renewed = int(_rc_fb.get('total_renewed') or 0)
-
-	# Compute renewal conversion % from scheduled data
+	# Compute renewal conversion %
 	avg_renewal_conversion = round(rc_renewed / rc_expirations * 100, 1) if rc_expirations > 0 else 0
 
-	# ── Prior-year renewal conversion using same fact_lease_report formula ──
+	# -- Prior-year renewal conversion (same authoritative calc) --
 	# Cached per-month: PY values are static once the month rolls over.
 	rc_py_rate = None
 	try:
-		if latest_kpi_date and _rc_prop_codes:
+		if latest_kpi_date and _rc_codes:
 			_rc_py_month = latest_kpi_date.month
 			_rc_py_year = latest_kpi_date.year - 1
-			_rc_py_cache_key = f'overview_rc_py_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			# v2 key: method changed from fact_lease_report to renewal_metrics.
+			_rc_py_cache_key = f'overview_rc_py_v2_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
 			rc_py_rate = _ov_cache.get(_rc_py_cache_key)
 			if rc_py_rate is None:
-				_rc_py_sql = f"""
-					SELECT COUNT(*) AS total_exp,
-					       COUNT(*) FILTER (
-					           WHERE (ler.decision = 'Renewed' OR (ler.decision IS NULL AND fl.renewal_start_date IS NOT NULL))
-					           AND lr."ActualLeaseEnd" IS NOT NULL
-					           AND EXTRACT(MONTH FROM lr."ActualLeaseEnd"::date) = EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date)
-					           AND EXTRACT(YEAR FROM lr."ActualLeaseEnd"::date) = EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date)
-					       ) AS total_renewed
-					FROM web_ai.fact_lease_report lr
-					LEFT JOIN web_ai.fact_lease_expiration_renewal ler
-						ON ler.site_id_property_unit_number = lr.site_id_property_unit_number
-						AND ler.import_type = 'Current'
-						AND ler.lease_end_date = lr."ScheduledLeaseEnd"::date
-					LEFT JOIN LATERAL (
-						SELECT fl2.occupancy_status, fl2.moved_out_date, fl2.renewal_start_date
-						FROM web_ai.vw_fact_lease fl2
-						WHERE fl2.site_id_property_unit_number = lr.site_id_property_unit_number
-							AND fl2.lease_end_date = lr."ScheduledLeaseEnd"::date
-						ORDER BY fl2.is_current_lease DESC, fl2.lease_id DESC
-						LIMIT 1
-					) fl ON true
-					WHERE SPLIT_PART(lr.site_id_property_unit_number, '-', 2)::int IN ({_rc_ph})
-						AND EXTRACT(MONTH FROM lr."ScheduledLeaseEnd"::date) = %s
-						AND EXTRACT(YEAR FROM lr."ScheduledLeaseEnd"::date) = %s
-						AND fl.occupancy_status IN ('Current resident', 'Former resident')
-						AND (
-							(lr."ActualLeaseEnd" IS NOT NULL AND lr."ActualLeaseEnd"::date >= DATE_TRUNC('month', lr."ScheduledLeaseEnd"::date))
-							OR (lr."ActualLeaseEnd" IS NULL AND ler.decision = 'MTM')
-						)
-				"""
-				with connection.cursor() as _rc_py_cur:
-					_rc_py_cur.execute(_rc_py_sql, _rc_prop_codes + [_rc_py_month, _rc_py_year])
-					_rc_py_row = _rc_py_cur.fetchone()
-					if _rc_py_row and _rc_py_row[0] and _rc_py_row[0] > 0:
-						rc_py_rate = round(_rc_py_row[1] / _rc_py_row[0] * 100, 1)
-						_ov_cache.set(_rc_py_cache_key, rc_py_rate, None)  # No expiry — key rotates monthly
+				import calendar as _rc_cal_py
+				from .renewal_metrics import renewal_conversion as _rc_renewal_conv_py
+				_rc_py_last = _rc_cal_py.monthrange(_rc_py_year, _rc_py_month)[1]
+				_rc_py_res = _rc_renewal_conv_py(
+					_rc_codes,
+					date(_rc_py_year, _rc_py_month, 1),
+					date(_rc_py_year, _rc_py_month, _rc_py_last),
+					exclude_early_moveouts=True,
+					vfl_fallback=True,
+					recap_map=_recap_map,
+				)
+				if _rc_py_res['expirations'] > 0:
+					rc_py_rate = _rc_py_res['rate']
+					_ov_cache.set(_rc_py_cache_key, rc_py_rate, None)  # No expiry -- key rotates monthly
 	except Exception as _rc_py_exc:
 		print(f'[OVERVIEW] Prior-year renewal conversion failed: {_rc_py_exc}')
 
@@ -34700,8 +34776,14 @@ def overview_page(request):
 					context['avg_renewal_conversion'] = avg_renewal_conversion
 					context['rc_expirations'] = rc_expirations
 					context['rc_renewed'] = rc_renewed
-					# Re-sync YoY tooltip so "Current" matches the snapshot-derived card value
-					if health_yoy.get('renewal_conversion'):
+					# Re-sync YoY so the pill matches the snapshot-derived card value.
+					# rc_py_rate is prior-year from the same renewal_metrics calc, so
+					# recompute the full pp delta (not just the displayed "curr").
+					if health_yoy.get('renewal_conversion') is not None and rc_py_rate is not None:
+						_rc_yoy_resync = _pp_yoy(avg_renewal_conversion, rc_py_rate)
+						if _rc_yoy_resync is not None:
+							health_yoy['renewal_conversion'] = _rc_yoy_resync
+					elif health_yoy.get('renewal_conversion'):
 						health_yoy['renewal_conversion']['curr'] = f"{avg_renewal_conversion:.2f}%"
 		except Exception:
 			pass
@@ -40135,7 +40217,13 @@ def budget_builder_save(request):
     user_email = (profile.get('email') or profile.get('upn') or '') if isinstance(profile, dict) else ''
     if not user_email:
         user_email = getattr(getattr(request, 'user', None), 'email', '') or ''
+    # If replace=True, the payload is the full set of overrides for this property+year.
+    # Delete prior rows so cleared overrides don't linger (they'd otherwise win over the
+    # recomputed default and silently freeze the cell at a stale value).
+    if body.get('replace'):
+        BudgetBuilderEntry.objects.filter(property_code=prop_code, year=year).delete()
     saved = 0
+    errors = []
     for key, value in entries.items():
         try:
             account_name, mi_str = key.rsplit('__', 1)
@@ -40146,9 +40234,12 @@ def budget_builder_save(request):
                 defaults={'value': int(value), 'updated_by': user_email},
             )
             saved += 1
-        except Exception:
-            continue
-    return JsonResponse({'status': 'ok', 'saved': saved})
+        except Exception as exc:
+            errors.append({'key': key, 'error': str(exc)})
+    resp = {'status': 'ok', 'saved': saved}
+    if errors:
+        resp['errors'] = errors[:10]  # cap to avoid huge payloads
+    return JsonResponse(resp)
 
 
 @login_required
@@ -42981,15 +43072,11 @@ def critical_incident_email_report(request):
         # Resolution details
         resolution = (inc.resolution_details or '').strip()
 
-        # Build "still needed" text
-        if next_steps and resolution:
-            still_needed = next_steps
-        elif next_steps:
-            still_needed = next_steps
-        elif resolution:
-            still_needed = resolution
-        else:
-            still_needed = 'No Next Steps / No Resolution Details'
+        # Raw fields go to the AI prompt downstream so it can REASON about
+        # what's still needed from the full incident context (description +
+        # status + actions_taken + any explicit next-step note). Don't pre-
+        # build "still_needed" here — let the model derive it.
+        still_needed = next_steps or resolution or ''
 
         properties[name]['incidents'].append({
             'days': inc.days_since_incident or 0,
@@ -42997,6 +43084,8 @@ def critical_incident_email_report(request):
             'status': inc.incident_status or '',
             'description': desc,
             'still_needed': still_needed,
+            'actions_taken': (inc.actions_taken or '').strip(),
+            'is_resolved': bool(inc.is_resolved),
             'date': inc.incident_datetime.strftime('%m-%d-%Y') if inc.incident_datetime else '',
             'regional_manager': inc.portfolio or '',
             'is_critical': inc.is_critical_final,
@@ -43036,27 +43125,53 @@ def critical_incident_email_report(request):
             from django.conf import settings as _settings
             _api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
             if _api_key and prop_list:
-                # Build a numbered list of all incidents for the AI
+                # Build a numbered list of all incidents for the AI. Pass the
+                # full context (description + status + actions_taken +
+                # resolved-flag + any explicit next-steps note) so the model
+                # can REASON about what's still needed instead of just
+                # paraphrasing one field.
                 lines = []
                 idx = 0
                 for prop in prop_list:
                     for inc in prop['incidents']:
                         desc = (inc['description'] or '').strip()
                         still = (inc['still_needed'] or '').strip()
+                        status_txt = (inc.get('status') or '').strip()
+                        actions = (inc.get('actions_taken') or '').strip()
+                        resolved = inc.get('is_resolved')
                         lines.append(
                             f'[{idx}] Property: {prop["name"]}\n'
                             f'  Description: {desc}\n'
-                            f'  Still needed: {still}'
+                            f'  Status: {status_txt or "(none)"}\n'
+                            f'  Actions taken: {actions or "(none recorded)"}\n'
+                            f'  Resolved: {"yes" if resolved else "no"}\n'
+                            f'  Next-step note from RM: {still or "(none)"}'
                         )
                         idx += 1
 
                 prompt = (
-                    'Summarize each incident below into exactly 2 parts:\n'
+                    'You are summarizing pending critical property incidents for an executive '
+                    'email digest. For each numbered incident below, produce exactly 2 fields:\n'
                     '- "description": 1-2 sentence summary of what happened\n'
-                    '- "still_needed": 1 sentence summary of what is still needed\n\n'
-                    'Return ONLY a JSON array in order, like:\n'
-                    '[{"description":"...","still_needed":"..."},{"description":"...","still_needed":"..."}]\n\n'
-                    'Keep it professional and concise. Do not add any text outside the JSON array.\n\n'
+                    '- "still_needed": 1 sentence describing what is still needed before the '
+                    'incident can be considered complete.\n\n'
+                    'How to derive still_needed:\n'
+                    '  1. If the RM typed an explicit "Next-step note", treat that as the source '
+                    'of truth and summarize it.\n'
+                    '  2. Otherwise REASON from the description + status + actions-taken to infer '
+                    'the logical next concrete action. Be specific to the situation — do not just '
+                    'paraphrase the status. Examples:\n'
+                    '       desc: "Resident drove U-Haul into garage gate, damaging it";\n'
+                    '       status: "Pending Part(s) – Ordered"; actions: "Ordered parts, gate left open"\n'
+                    '         -> "Install the replacement gate parts when they arrive and verify the gate operates correctly."\n\n'
+                    '       desc: "Resident reported water stain on bedroom ceiling; inspection '
+                    'revealed TPO roof damage above"; status: "Pending Repairs – Trying to find vendor";\n'
+                    '         -> "Engage a roofing vendor to repair the TPO damage above the affected unit."\n\n'
+                    '  3. If Resolved=yes AND no next-step note AND no obvious lingering action, '
+                    'return an EMPTY STRING for still_needed. Do NOT invent filler like "No further action required".\n\n'
+                    'Return ONLY a JSON array in the same order as the input, like:\n'
+                    '[{"description":"...","still_needed":"..."}]\n\n'
+                    'Keep it professional, specific, and one sentence. Do not add any text outside the JSON array.\n\n'
                     + '\n\n'.join(lines)
                 )
                 client = _anthropic.Anthropic(api_key=_api_key)
@@ -43071,6 +43186,54 @@ def critical_incident_email_report(request):
                 if raw.startswith('```'):
                     raw = raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
                 parsed = _json.loads(raw)
+
+                # ── ChatGPT review pass ──────────────────────────────
+                # Per Theresa 2026-05-29: "have Olly send to Chatgpt to
+                # approve of what it puts in the notes." Send Claude's
+                # draft + the original incident context to GPT-5 for a
+                # final accuracy + clarity review. GPT-5 returns the
+                # same JSON shape with any improvements applied.
+                # Silent fall-through to Claude's output if review fails.
+                try:
+                    import openai as _openai
+                    _openai_key = getattr(_settings, 'OPENAI_API_KEY', '')
+                    if _openai_key:
+                        oa_review_prompt = (
+                            'You are reviewing AI-generated summaries of critical property '
+                            'incidents before they are sent to executives. For each incident '
+                            'you receive (1) the SOURCE context — what actually happened, '
+                            'the workflow status, actions already taken, and any next-step '
+                            'note from the RM — and (2) a DRAFT summary {description, '
+                            'still_needed} written by another AI.\n\n'
+                            'Your job: return a JSON array (same length, same order) where '
+                            'each item is the FINAL {description, still_needed} after your '
+                            'review. Improve specificity, accuracy, and clarity. Keep each '
+                            'field to 1-2 sentences. Drop filler. If the draft\'s '
+                            'still_needed is already accurate and well-phrased, keep it.\n\n'
+                            'Rules:\n'
+                            '  - Ground every "still_needed" in the source context.\n'
+                            '  - If the incident is Resolved=yes AND nothing is meaningfully '
+                            'pending, return an EMPTY STRING for still_needed.\n'
+                            '  - Do NOT invent details that aren\'t in the source.\n'
+                            '  - Return ONLY the JSON array, no markdown fences, no prose.\n\n'
+                            'SOURCE CONTEXT:\n' + '\n\n'.join(lines) + '\n\n'
+                            'DRAFT SUMMARIES (from the other AI):\n' + _json.dumps(parsed, ensure_ascii=False)
+                        )
+                        oa_client = _openai.OpenAI(api_key=_openai_key)
+                        oa_resp = oa_client.chat.completions.create(
+                            model='gpt-5',
+                            messages=[{'role': 'user', 'content': oa_review_prompt}],
+                        )
+                        oa_raw = (oa_resp.choices[0].message.content or '').strip()
+                        if oa_raw.startswith('```'):
+                            oa_raw = oa_raw.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+                        oa_parsed = _json.loads(oa_raw)
+                        # Only replace if GPT returned a list of correct length.
+                        if isinstance(oa_parsed, list) and len(oa_parsed) == len(parsed):
+                            parsed = oa_parsed
+                except Exception:
+                    pass  # Keep Claude's output if the GPT review fails.
+
                 idx = 0
                 for prop in prop_list:
                     for inc in prop['incidents']:
@@ -43140,7 +43303,15 @@ def critical_incident_email_report(request):
                     if len(still) > 250:
                         still = still[:250] + '...'
                 h += f'<li>{desc}</li>'
-                h += f'<li>Still needed: {still}</li>'
+                # Suppress only when the value is genuinely empty/blank or one of
+                # the obvious empty markers. Pending incidents whose RM hasn't
+                # typed next-steps yet now get a status-derived line built upstream
+                # (still_needed = 'Status: <X>' -> AI paraphrases), so we want
+                # to keep those visible — they're what tells the reader what
+                # the incident is waiting on.
+                _still_lc = (still or '').strip().lower()
+                if _still_lc and _still_lc not in ('na', 'n/a', 'none', '-', '—'):
+                    h += f'<li>Still needed: {still}</li>'
                 h += '</ul>'
             h += '</li>'
         h += '</ul></div>'
@@ -47628,7 +47799,7 @@ def renewal_pipeline(request):
 	with connection.cursor() as cur:
 		cur.execute(f"""
 			SELECT p.property_name,
-				SPLIT_PART(r.site_id_property_unit_number, '-', 3) AS unit,
+				REGEXP_REPLACE(r.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 				r.name,
 				r.actual_rent,
 				r.lease_end_date,
@@ -47970,10 +48141,36 @@ def site_visit_list_api(request):
 			visits = visits.filter(q)
 
 	limit = min(int(request.GET.get('limit', 500)), 2000)
-	visits = visits[:limit]
+	visits = list(visits[:limit])
+
+	# Build a property_code → (rvp_name, svp_name) map from SOT for the
+	# property_numbers present in this result set. Use a LEFT-JOIN-style
+	# .get() in Python so historical visits on disposed properties (not in
+	# is_current_flag='Y') simply get empty role names rather than dropped.
+	# Filtering by is_current_flag='Y' guarantees uniqueness on property_code
+	# (current row only); reviewer-flagged duplicate-row risk addressed.
+	rvp_svp_by_code = {}
+	prop_codes = sorted({int(v.property_number) for v in visits if v.property_number is not None})
+	if prop_codes:
+		ph = ','.join(['%s'] * len(prop_codes))
+		with connection.cursor() as _cur:
+			_cur.execute(
+				f'''SELECT property_code, "Regional VP", "Senior VP"
+				    FROM web_ai.vw_property_source_of_truth
+				    WHERE property_code IN ({ph}) AND is_current_flag = 'Y' ''',
+				prop_codes,
+			)
+			for _pc, _rvp, _svp in _cur.fetchall():
+				if _pc is None:
+					continue
+				rvp_svp_by_code[int(_pc)] = ((_rvp or ''), (_svp or ''))
 
 	results = []
 	for v in visits:
+		_rvp, _svp = rvp_svp_by_code.get(
+			int(v.property_number) if v.property_number is not None else -1,
+			('', ''),
+		)
 		results.append({
 			'id': v.id,
 			'property_number': v.property_number,
@@ -47985,12 +48182,88 @@ def site_visit_list_api(request):
 			'notes': v.notes,
 			'regional_manager': v.regional_manager,
 			'regional_manager_email': v.regional_manager_email,
+			'rvp_name': _rvp,
+			'svp_name': _svp,
 			'outlook_event_id': v.outlook_event_id,
 			'source': v.source,
 			'created_at': v.created_at.isoformat() if v.created_at else None,
 		})
 
 	return JsonResponse({'visits': results})
+
+
+@login_required
+def site_visit_roster_api(request):
+	"""GET: full RM / RVP / SVP roster for the filter dropdowns.
+
+	Pulls from web_ai.vw_property_source_of_truth (is_current_flag='Y'),
+	deduplicates, resolves emails via dashboard.site_visit_cadence
+	._find_email_by_full_name, drops the President per get_president_email().
+
+	Returns:
+	    {"rms":  [{"name": ..., "email": ...}, ...],
+	     "rvps": [...],
+	     "svps": [...]}
+
+	Names are sorted case-insensitively by display name. If the cadence module
+	can't be imported (e.g. circular-import edge case), email resolution is
+	skipped silently and only names are returned — the dropdowns still work.
+	"""
+	try:
+		from .site_visit_cadence import _find_email_by_full_name, get_president_email
+		pres = (get_president_email() or '').lower()
+	except Exception:
+		logger.exception('site_visit_roster_api: cadence helpers unavailable')
+		_find_email_by_full_name = lambda _n: None  # noqa: E731
+		pres = ''
+
+	rms, rvps, svps = {}, {}, {}
+	try:
+		with connection.cursor() as c:
+			c.execute(
+				'''SELECT DISTINCT regional_area_manager, "Regional VP", "Senior VP"
+				   FROM web_ai.vw_property_source_of_truth
+				   WHERE is_current_flag = 'Y' '''
+			)
+			rows = c.fetchall()
+	except Exception as exc:
+		logger.exception('site_visit_roster_api: SOT query failed')
+		return JsonResponse({'rms': [], 'rvps': [], 'svps': [], 'error': str(exc)[:300]}, status=500)
+
+	# Cache name → email lookups so we don't re-query for the same person
+	# across multiple SOT rows (one person typically holds the same role
+	# on many properties).
+	email_cache = {}
+	def _email_for(nm):
+		if not nm:
+			return ''
+		if nm in email_cache:
+			return email_cache[nm]
+		try:
+			em = (_find_email_by_full_name(nm) or '').lower()
+		except Exception:
+			em = ''
+		email_cache[nm] = em
+		return em
+
+	for rm_nm, rvp_nm, svp_nm in rows:
+		for nm, bucket in ((rm_nm, rms), (rvp_nm, rvps), (svp_nm, svps)):
+			if not nm:
+				continue
+			em = _email_for(nm)
+			if em and pres and em == pres:
+				continue
+			if nm not in bucket:
+				bucket[nm] = em
+
+	def _ser(d):
+		return [{'name': k, 'email': v} for k, v in sorted(d.items(), key=lambda kv: kv[0].lower())]
+
+	return JsonResponse({
+		'rms':  _ser(rms),
+		'rvps': _ser(rvps),
+		'svps': _ser(svps),
+	})
 
 
 @login_required
@@ -48105,6 +48378,8 @@ def site_visit_compliance_matrix_api(request):
 				except ValueError:
 					pass
 		rm_filter = (request.GET.get('rm') or '').strip().lower()
+		rvp_filter = (request.GET.get('rvp') or '').strip().lower()
+		svp_filter = (request.GET.get('svp') or '').strip().lower()
 		olympus_only = (request.GET.get('olympus_only') or '').strip().lower() in ('1', 'true', 'yes')
 
 		aps = get_active_properties_for_period(
@@ -48118,13 +48393,19 @@ def site_visit_compliance_matrix_api(request):
 			ph = ','.join(['%s'] * len(aps.codes))
 			with connection.cursor() as cur:
 				cur.execute(
-					f"""SELECT property_code, regional_area_manager, type
+					f"""SELECT property_code, regional_area_manager, type,
+					           "Regional VP", "Senior VP"
 					    FROM web_ai.vw_property_source_of_truth
 					    WHERE property_code IN ({ph}) AND is_current_flag='Y'""",
 					list(aps.codes),
 				)
 				rm_by_code = {
-					int(r[0]): {'rm': (r[1] or ''), 'type': (r[2] or '')}
+					int(r[0]): {
+						'rm':  (r[1] or ''),
+						'type': (r[2] or ''),
+						'rvp': (r[3] or ''),
+						'svp': (r[4] or ''),
+					}
 					for r in cur.fetchall() if r[0] is not None
 				}
 
@@ -48136,6 +48417,8 @@ def site_visit_compliance_matrix_api(request):
 			name = get_property_name_override(code) or d['name']
 			meta = rm_by_code.get(code) or {}
 			rm_name = meta.get('rm', '')
+			rvp_name = meta.get('rvp', '')
+			svp_name = meta.get('svp', '')
 			ptype = meta.get('type', '')
 			# Skip property types Olympus RMs don't site-visit:
 			#   - 'Owned/Not Managed': Olympus owns the building but a 3rd-party PMS
@@ -48145,6 +48428,10 @@ def site_visit_compliance_matrix_api(request):
 			if prop_filter_set and code not in prop_filter_set:
 				continue
 			if rm_filter and rm_filter not in (rm_name or '').lower():
+				continue
+			if rvp_filter and rvp_filter not in (rvp_name or '').lower():
+				continue
+			if svp_filter and svp_filter not in (svp_name or '').lower():
 				continue
 			try:
 				m = compute_property_current_status(code, today)
@@ -50629,7 +50916,7 @@ def lease_audit(request):
 
 			cur.execute(f'''
 				SELECT p.property_name,
-				       SPLIT_PART(fl.site_id_property_unit_number, '-', 3) || '-' || SPLIT_PART(fl.site_id_property_unit_number, '-', 4) AS unit,
+				       REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', '') AS unit,
 				       fl.household_name,
 				       fl.lease_rent,
 				       fl.market_plus_addl,
@@ -53749,6 +54036,15 @@ def sms_opt_in_page(request):
     return render(request, 'dashboard/sms_opt_in.html')
 
 
+@login_required
+def git_workflow_page(request):
+    """Internal git workflow guide — restricted to spdeveloper group + superusers."""
+    group_slugs = getattr(request, 'user_group_slugs', set()) or _get_user_group_slugs(request)
+    if 'spdeveloper' not in group_slugs and not request.user.is_superuser:
+        return render(request, 'dashboard/403.html', status=403)
+    return render(request, 'dashboard/git_workflow.html')
+
+
 def privacy_policy_page(request):
     """Public privacy policy page (no login required) — referenced by Twilio A2P campaign for TCR review."""
     return render(request, 'dashboard/privacy_policy.html')
@@ -55347,272 +55643,6 @@ def investor_kpis_export(request):
 
 
 @login_required
-def revenue_management_page(request):
-	"""Revenue Management page — effective rent vs market rent, occupancy, and revenue KPIs."""
-	import json as _json
-	from django.db.models import Max, Avg, Sum, F, FloatField, ExpressionWrapper
-
-	_apply_sso_context({}, request)
-	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
-
-	# Latest snapshot date
-	snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(latest=Max('snapshotdate'))['latest']
-
-	qs = OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
-	if allowed_property_numbers:
-		qs = qs.filter(property_number__in=allowed_property_numbers)
-	elif allowed_property_names:
-		qs = qs.filter(property_name__in=allowed_property_names)
-
-	# Filter params
-	selected_investor = request.GET.get('investor', '')
-	selected_rm = request.GET.get('regional_manager', '')
-	selected_community = request.GET.get('community', '')
-
-	if selected_investor:
-		qs = qs.filter(investor=selected_investor)
-	if selected_rm:
-		qs = qs.filter(regional_area_manager=selected_rm)
-	if selected_community:
-		qs = qs.filter(property_name__icontains=selected_community)
-
-	# Portfolio KPIs
-	agg = qs.aggregate(
-		avg_eff_rent=Avg('effective_rent'),
-		avg_mkt_rent=Avg('market_rent'),
-		total_units=Sum('total_units'),
-		occupied_units=Sum('occupied_units'),
-	)
-	avg_eff  = round(agg['avg_eff_rent'] or 0, 0)
-	avg_mkt  = round(agg['avg_mkt_rent'] or 0, 0)
-	total_units   = agg['total_units'] or 0
-	occupied_units = agg['occupied_units'] or 0
-	occupancy_pct = round(occupied_units / total_units * 100, 1) if total_units else 0
-	rent_to_market = round(avg_eff / avg_mkt * 100, 1) if avg_mkt else 0
-	monthly_revenue = round(avg_eff * occupied_units / 1000, 0)  # $k
-
-	# Property-level table rows
-	rows = list(qs.values(
-		'property_name', 'total_units', 'occupied_units',
-		'effective_rent', 'market_rent', 'percentage_occupacy',
-		'avg_amount_per_sqft', 'regional_area_manager', 'investor',
-	).order_by('property_name'))
-	for r in rows:
-		eff  = float(r['effective_rent'] or 0)
-		mkt  = float(r['market_rent'] or 0)
-		r['effective_rent']    = round(eff, 0)
-		r['market_rent']       = round(mkt, 0)
-		r['variance']          = round(eff - mkt, 0)
-		r['variance_pct']      = round((eff - mkt) / mkt * 100, 1) if mkt else 0
-		r['percentage_occupacy'] = round(float(r['percentage_occupacy'] or 0), 1)
-		r['avg_amount_per_sqft'] = round(float(r['avg_amount_per_sqft'] or 0), 2)
-
-	# Trend chart: avg effective rent + avg market rent by month (last 24 snapshots)
-	trend_qs = OlympusLeaseTrendAnalysis.objects.values('snapshotdate').annotate(
-		avg_eff=Avg('effective_rent'),
-		avg_mkt=Avg('market_rent'),
-		avg_occ=Avg('percentage_occupacy'),
-	).order_by('-snapshotdate')[:24]
-	trend_data = sorted(trend_qs, key=lambda x: x['snapshotdate'])
-	chart_labels = [r['snapshotdate'].strftime('%b %y') for r in trend_data]
-	chart_eff    = [round(float(r['avg_eff'] or 0), 0) for r in trend_data]
-	chart_mkt    = [round(float(r['avg_mkt'] or 0), 0) for r in trend_data]
-	chart_occ    = [round(float(r['avg_occ'] or 0), 1) for r in trend_data]
-
-	# Filter options
-	investors = list(OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
-		.exclude(investor__isnull=True).exclude(investor='')
-		.values_list('investor', flat=True).distinct().order_by('investor'))
-	regional_managers = list(OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
-		.exclude(regional_area_manager__isnull=True).exclude(regional_area_manager='')
-		.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager'))
-
-	context = {
-		'page_title': 'Revenue Management',
-		'snap_date': snap_latest,
-		'avg_eff_rent': avg_eff,
-		'avg_mkt_rent': avg_mkt,
-		'rent_to_market': rent_to_market,
-		'occupancy_pct': occupancy_pct,
-		'monthly_revenue': monthly_revenue,
-		'total_units': total_units,
-		'occupied_units': occupied_units,
-		'rows': rows,
-		'row_count': len(rows),
-		'chart_labels_json': _json.dumps(chart_labels),
-		'chart_eff_json': _json.dumps(chart_eff),
-		'chart_mkt_json': _json.dumps(chart_mkt),
-		'chart_occ_json': _json.dumps(chart_occ),
-		'investors': investors,
-		'regional_managers': regional_managers,
-		'selected_investor': selected_investor,
-		'selected_rm': selected_rm,
-		'selected_community': selected_community,
-		'sso_profile': getattr(request, 'sso_profile', {}),
-		'sso_group_names': getattr(request, 'sso_group_names', {}),
-	}
-	return render(request, 'dashboard/revenue_management.html', context)
-
-
-@login_required
-def mmr_page(request):
-	"""Monday Management Report – prior Monday through Sunday data."""
-	from dateutil.relativedelta import relativedelta
-
-	today = date.today()
-	# Prior week: Monday through Sunday
-	# weekday(): Monday=0, Sunday=6
-	days_since_monday = today.weekday()  # days since last Monday (could be 0 if today is Monday)
-	if days_since_monday == 0:
-		# Today is Monday – show the Monday-Sunday that ended yesterday
-		week_end = today - timedelta(days=1)   # last Sunday
-	else:
-		week_end = today - timedelta(days=today.weekday() + 1)  # prior Sunday
-	week_start = week_end - timedelta(days=6)  # Monday of that week
-
-	# Month keys for renewals
-	base_month = date(today.year, today.month, 1)
-	month0 = base_month
-	month1 = base_month + relativedelta(months=1)
-	month2 = base_month + relativedelta(months=2)
-
-	# Latest snapshot date
-	snap_latest = OlympusLeaseTrendAnalysis.objects.aggregate(Max('snapshotdate'))['snapshotdate__max']
-
-	# Filter support
-	selected_rm = (request.GET.get('regional_manager') or '').strip()
-	selected_community = (request.GET.get('community') or '').strip()
-
-	qs = OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
-	if selected_rm:
-		qs = qs.filter(regional_area_manager=selected_rm)
-	if selected_community:
-		qs = qs.filter(property_name__icontains=selected_community)
-
-	props = list(qs.values(
-		'property_name', 'property_number', 'business_manager', 'regional_area_manager',
-		'total_units', 'occupied_units', 'percentage_occupacy',
-		'effective_rent', 'market_rent', 'avg_amount_per_sqft',
-		'total_move_ins', 'total_move_outs', 'ntv', 'mtm',
-		'visit', 'applications', 'cancelled', 'denied',
-		'vacant_pre_leased', 'occupied_pre_leased',
-		'current_month_expiring', 'next_month_expiring', 'month_after_next_expiring',
-	).order_by('property_name'))
-
-	# Delinquency buckets by property
-	# PostgreSQL money type requires a two-step cast (money->numeric) so use raw SQL
-	delinq_map = {}
-	with connection.cursor() as _cur:
-		_cur.execute("""
-			SELECT
-				community_name,
-				SUM("0-30 Days"::numeric)      AS d_0_30,
-				SUM("30-60 Days"::numeric)     AS d_30_60,
-				SUM("60-90 Days"::numeric)     AS d_60_90,
-				SUM("90 plus days"::numeric)   AS d_90_plus,
-				SUM(total_delinquent::numeric) AS total_delinquent
-			FROM "web_ai"."delinquency_drill_through"
-			WHERE community_name IS NOT NULL
-			GROUP BY community_name
-		""")
-		_cols = [c.name for c in _cur.description]
-		for _row in _cur.fetchall():
-			_r = dict(zip(_cols, _row))
-			delinq_map[_r['community_name']] = _r
-
-	# Build per-property rows
-	rows = []
-	for p in props:
-		prop_name = p['property_name'] or ''
-		dq = delinq_map.get(prop_name, {})
-		total = p['total_units'] or 0
-		occupied = p['occupied_units'] or 0
-		occ = round(float(p['percentage_occupacy'] or 0), 1)
-		eff_rent = round(float(p['effective_rent'] or 0), 0)
-		mkt_rent = round(float(p['market_rent'] or 0), 0)
-		psf = round(float(p['avg_amount_per_sqft'] or 0), 2)
-		gross_rent = round(eff_rent * occupied, 0)
-		visits = p['visit'] or 0
-		apps = p['applications'] or 0
-		net_leases = (p['vacant_pre_leased'] or 0) + (p['occupied_pre_leased'] or 0)
-		closing_ratio = round(apps / visits * 100, 0) if visits > 0 else 0
-		rows.append({
-			'property_name': prop_name,
-			'business_manager': p['business_manager'] or '—',
-			'regional_area_manager': p['regional_area_manager'] or '—',
-			'total_units': total,
-			'occupancy_pct': occ,
-			'occupied_units': occupied,
-			'eff_rent': eff_rent,
-			'mkt_rent': mkt_rent,
-			'gross_rent_psf': psf,
-			'gross_rent': gross_rent,
-			'move_ins': p['total_move_ins'] or 0,
-			'move_outs': p['total_move_outs'] or 0,
-			'ntv': p['ntv'] or 0,
-			'mtm': p['mtm'] or 0,
-			'visits': visits,
-			'applications': apps,
-			'cancelled': p['cancelled'] or 0,
-			'denied': p['denied'] or 0,
-			'net_leases': net_leases,
-			'closing_ratio': int(closing_ratio),
-			'curr_month_exp': p['current_month_expiring'] or 0,
-			'next_month_exp': p['next_month_expiring'] or 0,
-			'month2_exp': p['month_after_next_expiring'] or 0,
-			'delinq_0_30': round(float(dq.get('d_0_30') or 0), 0),
-			'delinq_30_60': round(float(dq.get('d_30_60') or 0), 0),
-			'delinq_60_90': round(float(dq.get('d_60_90') or 0), 0),
-			'delinq_90_plus': round(float(dq.get('d_90_plus') or 0), 0),
-			'total_delinquent': round(float(dq.get('total_delinquent') or 0), 0),
-		})
-
-	# Portfolio totals / averages
-	n = len(rows)
-	avg_occ = round(sum(r['occupancy_pct'] for r in rows) / n, 1) if n else 0
-	port_total_units = sum(r['total_units'] for r in rows)
-	port_move_ins = sum(r['move_ins'] for r in rows)
-	port_move_outs = sum(r['move_outs'] for r in rows)
-	port_ntv = sum(r['ntv'] for r in rows)
-	port_delinquent = round(sum(r['total_delinquent'] for r in rows), 0)
-	port_curr_exp = sum(r['curr_month_exp'] for r in rows)
-	port_next_exp = sum(r['next_month_exp'] for r in rows)
-	port_m2_exp = sum(r['month2_exp'] for r in rows)
-
-	regional_managers = list(OlympusLeaseTrendAnalysis.objects.filter(snapshotdate=snap_latest)
-		.exclude(regional_area_manager__isnull=True).exclude(regional_area_manager='')
-		.values_list('regional_area_manager', flat=True).distinct().order_by('regional_area_manager'))
-
-	context = {
-		'page_title': 'Monday Management Report',
-		'week_start': week_start,
-		'week_end': week_end,
-		'snap_date': snap_latest,
-		'rows': rows,
-		'row_count': n,
-		'avg_occ': avg_occ,
-		'port_total_units': port_total_units,
-		'port_move_ins': port_move_ins,
-		'port_move_outs': port_move_outs,
-		'port_ntv': port_ntv,
-		'port_delinquent': port_delinquent,
-		'port_curr_exp': port_curr_exp,
-		'port_next_exp': port_next_exp,
-		'port_m2_exp': port_m2_exp,
-		'month0_label': month0.strftime('%b %Y'),
-		'month1_label': month1.strftime('%b %Y'),
-		'month2_label': month2.strftime('%b %Y'),
-		'regional_managers': regional_managers,
-		'selected_rm': selected_rm,
-		'selected_community': selected_community,
-		'sso_profile': getattr(request, 'sso_profile', {}),
-		'sso_group_names': getattr(request, 'sso_group_names', {}),
-	}
-	return render(request, 'dashboard/mmr.html', context)
-
-
-
-@login_required
 def ops_page(request):
 	"""OPS Property Audit dashboard – reads from OpsPropertyAudit (populated by import_ops_audit)."""
 	import json as _json
@@ -56696,781 +56726,6 @@ def concession_gl_drillthrough(request):
 
 
 @login_required
-def private_rental_income_page(request):
-	"""Monthly Rental Income Review – Private Portfolio."""
-	import json as _json
-	from types import SimpleNamespace
-	from dashboard.models import PrivateRentalIncomeProperty
-
-	# ── All available periods ──────────────────────────────────────────────────
-	all_periods = sorted(
-		PrivateRentalIncomeProperty.objects.values_list('period', flat=True).distinct(),
-		reverse=True,
-	)
-	period_options = list(dict.fromkeys(p.strftime('%Y-%m') for p in all_periods))
-
-	quarter_options, _seen_q = [], set()
-	for p in all_periods:
-		key = f"{p.year}-Q{(p.month - 1) // 3 + 1}"
-		if key not in _seen_q:
-			_seen_q.add(key)
-			quarter_options.append(key)
-
-	year_options, _seen_y = [], set()
-	for p in all_periods:
-		if p.year not in _seen_y:
-			_seen_y.add(p.year)
-			year_options.append(p.year)
-
-	# ── View-by selector ──────────────────────────────────────────────────────
-	view_by = (request.GET.get('view_by') or 'month').strip()
-
-	selected_period_str = (request.GET.get('period') or (period_options[0] if period_options else '')).strip()
-	selected_quarter    = (request.GET.get('quarter') or (quarter_options[0] if quarter_options else '')).strip()
-	selected_year       = int(request.GET.get('year') or (year_options[0] if year_options else 0))
-
-	if view_by == 'quarter' and selected_quarter:
-		try:
-			qyr, qn = selected_quarter.split('-Q')
-			qyr, qn = int(qyr), int(qn)
-			q_months = {1: [1,2,3], 2: [4,5,6], 3: [7,8,9], 4: [10,11,12]}[qn]
-			periods_in_range = [p for p in all_periods if p.year == qyr and p.month in q_months]
-			period_label = f"Q{qn} {qyr}"
-		except Exception:
-			periods_in_range = []
-			period_label = selected_quarter
-	elif view_by == 'year' and selected_year:
-		periods_in_range = [p for p in all_periods if p.year == selected_year]
-		period_label = str(selected_year)
-	else:
-		view_by = 'month'
-		period_date = None
-		period_label = selected_period_str
-		if selected_period_str:
-			try:
-				from datetime import date as _date
-				y, m = selected_period_str.split('-')
-				period_date = _date(int(y), int(m), 1)
-				period_label = f"{calendar.month_name[int(m)]} {y}"
-			except Exception:
-				pass
-		periods_in_range = [period_date] if period_date else []
-
-	# ── Fetch all property rows for the selected range ─────────────────────────
-	all_prop_rows = list(
-		PrivateRentalIncomeProperty.objects.filter(period__in=periods_in_range)
-		if periods_in_range else PrivateRentalIncomeProperty.objects.none()
-	)
-
-	# ── Helper ─────────────────────────────────────────────────────────────────
-	def _pct(delta, budget):
-		try:
-			return round(delta / budget * 100, 2) if budget else None
-		except Exception:
-			return None
-
-	# ── Aggregate property rows ────────────────────────────────────────────────
-	prop_agg = {}
-	for r in all_prop_rows:
-		key = r.asset_name
-		if key not in prop_agg:
-			prop_agg[key] = dict(gross_actual=0, gross_budget=0,
-				vacancy_actual=0, vacancy_budget=0,
-				concession_actual=0, concession_budget=0,
-				total_actual=0, total_budget=0)
-		d = prop_agg[key]
-		d['gross_actual']      += r.gross_income_actual or 0
-		d['gross_budget']      += r.gross_income_budget or 0
-		d['vacancy_actual']    += r.vacancy_actual or 0
-		d['vacancy_budget']    += r.vacancy_budget or 0
-		d['concession_actual'] += r.concession_actual or 0
-		d['concession_budget'] += r.concession_budget or 0
-		d['total_actual']      += r.total_rental_actual or 0
-		d['total_budget']      += r.total_rental_budget or 0
-
-	all_prop_obj = sorted([
-		SimpleNamespace(
-			asset_name=key,
-			gross_income_actual=d['gross_actual'],
-			gross_income_budget=d['gross_budget'],
-			gross_income_delta=d['gross_actual'] - d['gross_budget'],
-			gross_income_pct_delta=_pct(d['gross_actual'] - d['gross_budget'], d['gross_budget']),
-			vacancy_actual=d['vacancy_actual'],
-			vacancy_budget=d['vacancy_budget'],
-			vacancy_delta=d['vacancy_actual'] - d['vacancy_budget'],
-			vacancy_pct_delta=_pct(d['vacancy_actual'] - d['vacancy_budget'], d['vacancy_budget']),
-			concession_actual=d['concession_actual'],
-			concession_budget=d['concession_budget'],
-			concession_delta=d['concession_actual'] - d['concession_budget'],
-			concession_pct_delta=_pct(d['concession_actual'] - d['concession_budget'], d['concession_budget']),
-			total_rental_actual=d['total_actual'],
-			total_rental_budget=d['total_budget'],
-			total_rental_delta=d['total_actual'] - d['total_budget'],
-			total_rental_pct_delta=_pct(d['total_actual'] - d['total_budget'], d['total_budget']),
-		)
-		for key, d in prop_agg.items()
-	], key=lambda r: r.asset_name)
-
-	prop_rows = all_prop_obj
-
-	# ── Portfolio totals ───────────────────────────────────────────────────────
-	def _sum(field):
-		return sum(getattr(r, field) or 0 for r in prop_rows)
-
-	port_gross_actual       = _sum('gross_income_actual')
-	port_gross_budget       = _sum('gross_income_budget')
-	port_gross_delta        = _sum('gross_income_delta')
-	port_vacancy_actual     = _sum('vacancy_actual')
-	port_concession_actual  = _sum('concession_actual')
-	port_total_actual       = _sum('total_rental_actual')
-	port_total_budget       = _sum('total_rental_budget')
-	port_total_delta        = _sum('total_rental_delta')
-
-	# ── Chart data (top 20 properties by total rental delta, ascending) ───────
-	sorted_by_delta = sorted(all_prop_obj, key=lambda r: r.total_rental_delta)
-	chart_props = sorted_by_delta[:20]
-	chart_labels = [r.asset_name for r in chart_props]
-	chart_actual  = [round(r.total_rental_actual or 0) for r in chart_props]
-	chart_budget  = [round(r.total_rental_budget or 0) for r in chart_props]
-
-	# ── Bottom 5 property performers by % delta ────────────────────────────────
-	def _bottom5(attr):
-		pairs = [(r.asset_name, round(getattr(r, attr) or 0, 2)) for r in all_prop_obj if getattr(r, attr) is not None]
-		pairs.sort(key=lambda x: x[1])
-		bottom = pairs[:5]
-		labels = [p[0] for p in bottom]
-		values = [p[1] for p in bottom]
-		colors = ['rgba(239,68,68,.8)' if v < 0 else 'rgba(16,185,129,.8)' for v in values]
-		return {'labels': labels, 'values': values, 'colors': colors}
-
-	b5_gross      = _bottom5('gross_income_pct_delta')
-	b5_vacancy    = _bottom5('vacancy_pct_delta')
-	b5_concession = _bottom5('concession_pct_delta')
-	b5_total      = _bottom5('total_rental_pct_delta')
-
-	context = {
-		'page_title':        'Private Portfolio — Monthly Rental Income',
-		'view_by':           view_by,
-		'period_options':    period_options,
-		'quarter_options':   quarter_options,
-		'year_options':      year_options,
-		'selected_period':   selected_period_str,
-		'selected_quarter':  selected_quarter,
-		'selected_year':     selected_year,
-		'period_label':      period_label,
-		'prop_rows':         prop_rows,
-		'prop_count':        len(prop_rows),
-		'port_gross_actual':      round(port_gross_actual),
-		'port_gross_budget':      round(port_gross_budget),
-		'port_gross_delta':       round(port_gross_delta),
-		'port_vacancy_actual':    round(port_vacancy_actual),
-		'port_concession_actual': round(port_concession_actual),
-		'port_total_actual':      round(port_total_actual),
-		'port_total_budget':      round(port_total_budget),
-		'port_total_delta':       round(port_total_delta),
-		'chart_labels_json': _json.dumps(chart_labels),
-		'chart_actual_json': _json.dumps(chart_actual),
-		'chart_budget_json': _json.dumps(chart_budget),
-		'b5_gross_json':      _json.dumps(b5_gross),
-		'b5_vacancy_json':    _json.dumps(b5_vacancy),
-		'b5_concession_json': _json.dumps(b5_concession),
-		'b5_total_json':      _json.dumps(b5_total),
-		'sso_profile':     getattr(request, 'sso_profile', {}),
-		'sso_group_names': getattr(request, 'sso_group_names', {}),
-	}
-	return render(request, 'dashboard/private_rental_income.html', context)
-
-
-# ── MMR Boxscore (Private Portfolio) ──────────────────────────────────────────
-
-@login_required
-def mmr_boxscore_page(request):
-	"""MMR Boxscore — per-property view parsed from XLS files in Z:\\MMR\\PrivatePortfolio."""
-	import os
-	import xlrd as _xlrd
-	import glob as _glob
-	import re as _re
-	from datetime import datetime as _dt, date as _date
-
-	BOXSCORE_DIR = 'Z:/MMR/PrivatePortfolio'
-	# ── Discover properties with Boxscore files ──
-	box_files = sorted(_glob.glob(os.path.join(BOXSCORE_DIR, '*Boxscore*.xls')))
-	property_map = {}  # property_name -> boxscore_path
-	for fp in box_files:
-		base = os.path.basename(fp)
-		# Filename pattern: {id}_{PropertyName}_Boxscore_{num}.xls
-		m = _re.match(r'\d+_(.+?)_Boxscore_', base)
-		if m:
-			property_map[m.group(1)] = fp
-
-	property_names = sorted(property_map.keys())
-	selected = request.GET.get('property', property_names[0] if property_names else '')
-
-	data = {}
-	exp_months = []  # list of {'label': 'Mar-26', 'expirations': N, ...}
-
-	if selected and selected in property_map:
-		box_path = property_map[selected]
-		try:
-			wb = _xlrd.open_workbook(box_path)
-			ws = wb.sheet_by_index(0)
-
-			def _sv(r, c):
-				try:
-					v = ws.cell_value(r, c)
-					if isinstance(v, str):
-						v = v.strip().replace('(', '-').replace(')', '').replace(',', '')
-						if not v or v == '-':
-							return 0
-					return float(v)
-				except Exception:
-					return 0
-
-			# Date range from params row
-			params = str(ws.cell_value(8, 4)) if ws.nrows > 8 else ''
-			date_range = ''
-			dm = _re.search(r'Date Range:\s*(.+?)$', params)
-			if dm:
-				date_range = dm.group(1).strip()
-
-			snap_date = ''
-			sd = _re.search(r'As of\s+(\d{2}/\d{2}/\d{4})', str(ws.cell_value(5, 11)) if ws.nrows > 5 else '')
-			if sd:
-				snap_date = sd.group(1)
-
-			# Find key rows dynamically by label in col 0
-			def _find_row(label, start=0, end=None):
-				"""Return the first row where col 0 starts with label."""
-				for r in range(start, end or ws.nrows):
-					v = str(ws.cell_value(r, 0)).strip()
-					if v.startswith(label):
-						return r
-				return None
-
-			def _find_section_header(phrase, start=0):
-				"""Return the row that contains phrase anywhere in col 0."""
-				for r in range(start, ws.nrows):
-					v = str(ws.cell_value(r, 0)).strip()
-					if phrase in v:
-						return r
-				return None
-
-			# Property Totals
-			pt_row = _find_row('Property Totals') or 24
-			total_units = int(_sv(pt_row, 12))
-			total_occupied = int(_sv(pt_row, 45))
-			total_vacant = int(_sv(pt_row, 15))
-			occ_pct = round(_sv(pt_row, 91), 2)
-
-			# Leasing Totals
-			lt_row = _find_row('Totals:', pt_row + 1) or 56
-			move_ins = int(_sv(lt_row, 16))
-			move_outs = int(_sv(lt_row, 22))
-			signed_renewals = int(_sv(lt_row, 42))
-			gross_leases = int(_sv(lt_row, 71))
-			cancelled_denied = int(_sv(lt_row, 81))
-			net_leases = int(_sv(lt_row, 92))
-
-			# Count detail rows in a section (between header and next section)
-			def _count_detail(section_phrase, start=0):
-				hdr = _find_section_header(section_phrase, start)
-				if hdr is None:
-					return 0, hdr
-				cnt = 0
-				for r in range(hdr + 2, min(hdr + 40, ws.nrows)):
-					v = str(ws.cell_value(r, 0)).strip()
-					if not v or v == '-':
-						continue
-					if v == 'Unit':
-						continue
-					# Skip cancelled-notice annotations (‡ U+2021, ï, �, etc.)
-					if v[0] in '\u2021\u00ef\ufffd' or v.startswith('�'):
-						continue
-					if any(kw in v for kw in ['Lease', 'Move-In', 'Move-Out', 'Notice', 'Vacanc', '*']):
-						break
-					cnt += 1
-				return cnt, hdr
-
-			# If leasing totals row had blank move-ins, count detail rows
-			if move_ins == 0:
-				mi_new, _ = _count_detail('Move-Ins -  New Residents')
-				mi_xfer, _ = _count_detail('Move-Ins - Transferring Residents')
-				move_ins = mi_new + mi_xfer
-
-			if move_outs == 0:
-				mo_exit, _ = _count_detail('Move-Outs - Exiting Residents')
-				mo_xfer, _ = _count_detail('Move-Outs - Transferring Residents')
-				move_outs = mo_exit + mo_xfer
-
-			# Count cancelled and denied from detail sections
-			cancelled_count, _ = _count_detail('Cancelled')
-			denied_count, _ = _count_detail('Denied')
-
-			# Weekly NTV: count from the NTV detail section (notices tendered this week only)
-			ntv, _ = _count_detail('Notice to Vacate')
-
-			# If gross_leases is 0, count from detail sections
-			if gross_leases == 0:
-				gl_vacant, _ = _count_detail('Leases - New Residents - Vacant')
-				gl_prelease, _ = _count_detail('Leases - New Residents - Occupied')
-				gross_leases = gl_vacant + gl_prelease
-
-			if net_leases == 0 and gross_leases > 0:
-				net_leases = gross_leases - cancelled_count - denied_count
-
-			# Closing ratio
-			closing_ratio = 0
-			if gross_leases + cancelled_count + denied_count > 0:
-				closing_ratio = round(gross_leases / (gross_leases + cancelled_count + denied_count) * 100)
-
-			# Availability — find "Occupied On Notice:" row dynamically
-			on_notice = 0
-			on_row = _find_row('Occupied On Notice:')
-			if on_row is not None:
-				on_notice = int(_sv(on_row, 14))
-
-			# MTM from Summary by Floorplan (Lease Expiration file)
-			total_mtm = 0
-
-			data = {
-				'date_range': date_range,
-				'snap_date': snap_date,
-				'total_units': total_units,
-				'total_occupied': total_occupied,
-				'total_vacant': total_vacant,
-				'occ_pct': occ_pct,
-				'move_ins': move_ins,
-				'move_outs': move_outs,
-				'ntv': ntv,
-				'gross_leases': gross_leases,
-				'cancelled': cancelled_count,
-				'denied': denied_count,
-				'net_leases': net_leases,
-				'closing_ratio': closing_ratio,
-				'signed_renewals': signed_renewals,
-				'on_notice': on_notice,
-			}
-		except Exception as e:
-			data = {'error': str(e)}
-
-		# ── Parse Lease Expiration Renewal Detail for expiration months ──
-		exp_pattern = os.path.join(BOXSCORE_DIR, f'*{selected}*Lease Expiration Renewal Detail*.xls')
-		exp_files = _glob.glob(exp_pattern)
-		if exp_files:
-			try:
-				ewb = _xlrd.open_workbook(exp_files[0])
-
-				# Lease Expiration Detail sheet — group by month
-				if 'Lease Expiration Detail' in ewb.sheet_names():
-					ews = ewb.sheet_by_name('Lease Expiration Detail')
-					month_data = {}  # (year, month) -> {expirations, renewed, vacating, unknown}
-					for r in range(2, ews.nrows):
-						# Lease end date col 14
-						end_raw = str(ews.cell_value(r, 14)).strip()
-						decision = str(ews.cell_value(r, 15)).strip()
-						if not end_raw or end_raw == 'N/A':
-							continue
-						try:
-							end_dt = _dt.strptime(end_raw.split(' ')[0], '%m/%d/%Y')
-						except Exception:
-							continue
-						key = (end_dt.year, end_dt.month)
-						if key not in month_data:
-							month_data[key] = {'expirations': 0, 'renewals': 0, 'vacating': 0, 'unknown': 0, 'mtm': 0, 'pending': 0}
-						month_data[key]['expirations'] += 1
-						dec_lower = decision.lower()
-						if dec_lower == 'renewed':
-							month_data[key]['renewals'] += 1
-						elif dec_lower == 'vacating':
-							month_data[key]['vacating'] += 1
-						elif dec_lower == 'month to month':
-							month_data[key]['mtm'] += 1
-						else:
-							month_data[key]['unknown'] += 1
-
-					# Current month and next 2
-					today = _date.today()
-					for offset in range(3):
-						m = today.month + offset
-						y = today.year
-						if m > 12:
-							m -= 12
-							y += 1
-						key = (y, m)
-						md = month_data.get(key, {'expirations': 0, 'renewals': 0, 'vacating': 0, 'unknown': 0, 'mtm': 0, 'pending': 0})
-						label_dt = _date(y, m, 1)
-						closing = 0
-						decidable = md['expirations'] - md['unknown']
-						if decidable > 0:
-							closing = round(md['renewals'] / decidable * 100)
-						exp_months.append({
-							'label': label_dt.strftime('%b-%y'),
-							'month_year': label_dt.strftime('%B %Y'),
-							'expirations': md['expirations'],
-							'vacating': md['vacating'],
-							'renewals': md['renewals'],
-							'pending': md['pending'],
-							'undecided': md['unknown'],
-							'mtm': md['mtm'],
-							'closing_ratio': closing,
-						})
-
-				# MTM from Summary by Floorplan
-				if 'Summary by Floorplan' in ewb.sheet_names():
-					sws = ewb.sheet_by_name('Summary by Floorplan')
-					for r in range(2, sws.nrows):
-						v0 = str(sws.cell_value(r, 0)).strip()
-						if v0.lower() == 'total':
-							try:
-								total_mtm = int(float(sws.cell_value(r, 5)))
-							except Exception:
-								pass
-							break
-					data['total_mtm'] = total_mtm
-					if total_units > 0:
-						data['mtm_pct'] = round(total_mtm / total_units * 100)
-					else:
-						data['mtm_pct'] = 0
-			except Exception:
-				pass
-
-	# ── Build on-notice unit list from Lease Expiration Detail ──
-	on_notice_units = []
-	if selected and selected in property_map and exp_months:
-		exp_pattern2 = os.path.join(BOXSCORE_DIR, f'*{selected}*Lease Expiration Renewal Detail*.xls')
-		exp_files2 = _glob.glob(exp_pattern2)
-		if exp_files2:
-			try:
-				ewb2 = _xlrd.open_workbook(exp_files2[0])
-				if 'Lease Expiration Detail' in ewb2.sheet_names():
-					ews2 = ewb2.sheet_by_name('Lease Expiration Detail')
-					today = _date.today()
-					for r in range(2, ews2.nrows):
-						decision = str(ews2.cell_value(r, 15)).strip()
-						if decision != 'Vacating':
-							continue
-						unit = str(ews2.cell_value(r, 0)).strip()
-						fp = str(ews2.cell_value(r, 1)).strip()
-						name = str(ews2.cell_value(r, 2)).strip()
-						end_raw = str(ews2.cell_value(r, 14)).strip()
-						rent_raw = str(ews2.cell_value(r, 3)).strip()
-						try:
-							end_dt = _dt.strptime(end_raw.split(' ')[0], '%m/%d/%Y').date()
-						except Exception:
-							continue
-						# Only include future or recent (last 30 days) vacating
-						if end_dt >= today.replace(day=1):
-							on_notice_units.append({
-								'unit': unit,
-								'floor_plan': fp,
-								'name': name,
-								'lease_end': end_dt.strftime('%m/%d/%Y'),
-								'rent': rent_raw,
-							})
-					on_notice_units.sort(key=lambda x: x['lease_end'])
-			except Exception:
-				pass
-
-	# ── Delinquency from PostgreSQL (raw data) ──
-	delinq = {}
-	if selected:
-		try:
-			from django.db import connections
-
-			def _clean_num(expr):
-				"""SQL expression to strip $, commas, parens from currency strings before casting."""
-				return f"NULLIF(REGEXP_REPLACE({expr}::text, '[^0-9.\\\\-]', '', 'g'), '')::numeric"
-
-			with connections['default'].cursor() as cur:
-				# Find the most recent fiscal_as_of date for this property, then aggregate that period
-				sql = f"""
-					WITH latest AS (
-						SELECT "Fiscal As Of month Year"
-						FROM {DELINQUENCY_DRILL_VIEW}
-						WHERE property_name ILIKE %s
-						ORDER BY fiscal_as_of DESC
-						LIMIT 1
-					)
-					SELECT l."Fiscal As Of month Year",
-						   COALESCE(SUM({_clean_num('"0-30 Days"')}), 0) AS d030,
-						   COALESCE(SUM({_clean_num('"30-60 Days"')}), 0) AS d3060,
-						   COALESCE(SUM({_clean_num('"60-90 Days"')}), 0) AS d6090,
-						   COALESCE(SUM({_clean_num('"90 plus days"')}), 0) AS d90plus,
-						   SUM(CASE WHEN d.is_under_eviction IN ('Y', 'Yes') THEN 1 ELSE 0 END) AS eviction_count,
-						   COUNT(CASE WHEN {_clean_num('"30-60 Days"')} > 0
-										OR {_clean_num('"60-90 Days"')} > 0
-										OR {_clean_num('"90 plus days"')} > 0 THEN 1 END) AS units_31plus
-					FROM {DELINQUENCY_DRILL_VIEW} d
-					JOIN latest l ON d."Fiscal As Of month Year" = l."Fiscal As Of month Year"
-					WHERE d.property_name ILIKE %s
-					GROUP BY l."Fiscal As Of month Year"
-				"""
-				cur.execute(sql, [f'%{selected}%', f'%{selected}%'])
-				row = cur.fetchone()
-
-			if row:
-				period_raw = str(row[0] or '')
-				# Convert period from MMYYYY (e.g. '032026') to 'Mar-2026'
-				if len(period_raw) == 6 and period_raw.isdigit():
-					try:
-						period_label = _dt.strptime(period_raw, '%m%Y').strftime('%b-%Y')
-					except Exception:
-						period_label = period_raw
-				else:
-					period_label = period_raw
-
-				d030 = float(row[1] or 0)
-				d3060 = float(row[2] or 0)
-				d6090 = float(row[3] or 0)
-				d90plus = float(row[4] or 0)
-				total = d030 + d3060 + d6090 + d90plus
-				delinq = {
-					'period': period_label,
-					'd030': d030,
-					'd3060': d3060,
-					'd6090': d6090,
-					'd90plus': d90plus,
-					'total': total,
-					'd030_pct': round(d030 / total * 100) if total else 0,
-					'eviction_count': int(row[5] or 0),
-					'units_31plus': int(row[6] or 0),
-				}
-		except Exception as exc:
-			print(f'MMR Boxscore delinquency DB query failed: {exc}')
-			pass
-
-	context = {
-		'property_names': property_names,
-		'selected': selected,
-		'data': data,
-		'exp_months': exp_months,
-		'on_notice_units': on_notice_units,
-		'delinq': delinq,
-		'sso_profile':     getattr(request, 'sso_profile', {}),
-		'sso_group_names': getattr(request, 'sso_group_names', {}),
-	}
-	return render(request, 'dashboard/mmr_boxscore.html', context)
-
-
-# ────────────────────────────────────────────────────────────────────────────
-# Move-Out Reasons
-# ────────────────────────────────────────────────────────────────────────────
-@login_required
-def moveout_reasons_page(request):
-	import os, re, collections, xlrd, openpyxl, tempfile, shutil
-
-	SOURCE_FOLDER = (
-		'C:/Users/CharlotteRamirez/OneDrive - Olympus Property'
-		'/Reports/PowerBIReportsFile/Reports/ReasonForMoveOuts'
-	)
-	REFERENCE_FILE = (
-		'C:/Users/CharlotteRamirez/OneDrive - Olympus Property'
-		'/Reports/Archive/Old Reports/1 Reasons for Moveout2024.xlsm'
-	)
-	CATEGORIES = [
-		'Affordability', 'COVID', 'Dissatisfied', 'Employment',
-		'Familial Change', 'Health', 'Home Purchase', 'Location',
-		'Military', 'Other', 'Skip/Evict/ForcedMove', 'Transfer', 'Unknown',
-	]
-	EXTRA_MAPPINGS = {
-		'new build': 'Home Purchase', 'buy house': 'Home Purchase',
-		'immigration status change': 'Familial Change',
-		'need a bigger space (not willing to transfer)': 'Familial Change',
-		'moving in with partner/family': 'Familial Change',
-		'needs a 3 bedroom home': 'Familial Change',
-		'outgrown space': 'Familial Change',
-		'moving to senior living facility': 'Health',
-		'need ada housing': 'Health', 'resident passed away': 'Health',
-		'illness in family': 'Health',
-		'asked to move due to payment history': 'Skip/Evict/ForcedMove',
-		'non-payment and vacant unit/': 'Skip/Evict/ForcedMove',
-		'mutual due to non compliance of community policies': 'Skip/Evict/ForcedMove',
-		'forced eviction': 'Skip/Evict/ForcedMove', 'tos': 'Skip/Evict/ForcedMove',
-		'non-renewalof lease for housekeeping standards': 'Skip/Evict/ForcedMove',
-		'less expensive apartment': 'Affordability', 'pricing increase': 'Affordability',
-		'can no longer afford': 'Affordability', 'has become too expensive': 'Affordability',
-		'something more affordable': 'Affordability',
-		'pcs': 'Military', 'international military': 'Military',
-		'moving to dallas': 'Employment', 'moving out of town for work': 'Employment',
-		'no longer working in midland': 'Employment',
-		'no longer living in midland': 'Location',
-		'need to live in dallas county': 'Location',
-		'moving to a different city.': 'Location', 'moving to a new area': 'Location',
-		'something new': 'Other', 'lifestyle changes': 'Other',
-		'personal reason': 'Unknown', 'chose not to say': 'Unknown',
-		'peniding': 'Unknown', 'decided not to move': 'Unknown',
-	}
-	KEYWORD_RULES = [
-		(['transfer to sister site', 'sister to sister', 'transfer to 402',
-		  'transfer to 109', 'transfer to 3 bedroom', 'employee transfer to',
-		  'transferring to'], 'Transfer'),
-		(['military', 'pcs', 'deployment'], 'Military'),
-		(['bought', 'buy home', 'buy house', 'purchase home', 'purchasing home',
-		  'new build', 'new construction'], 'Home Purchase'),
-		(['afford', 'pricing', 'price increase', 'price too', 'rent increase',
-		  'rent too', 'cheaper', 'financial', 'money problem', 'lower rent',
-		  'cost too', 'expensive'], 'Affordability'),
-		(['evict', 'non-payment', 'forced move', 'skip', 'non-compliance',
-		  'housekeeping', 'lease violation'], 'Skip/Evict/ForcedMove'),
-		(['transfer'], 'Transfer'),
-		(['job', 'work', 'employ', 'career', 'relocat'], 'Employment'),
-		(['family', 'child', 'baby', 'pregnant', 'marriage', 'divorce',
-		  'roommate', 'partner', 'spouse'], 'Familial Change'),
-		(['health', 'illness', 'sick', 'medical', 'hospice', 'senior living',
-		  'ada', 'disability', 'passed away', 'deceased'], 'Health'),
-		(['covid', 'pandemic'], 'COVID'),
-		(['location', 'commute', 'closer to', 'farther from', 'city', 'state',
-		  'area', 'neighborhood'], 'Location'),
-	]
-
-	def infer_cat(reason):
-		key = reason.lower()
-		if key in EXTRA_MAPPINGS:
-			return EXTRA_MAPPINGS[key]
-		for kws, cat in KEYWORD_RULES:
-			if any(kw in key for kw in kws):
-				return cat
-		return 'Other'
-
-	# ── Build reason->category map from reference file ───────────────────────
-	reason_cat = {}
-	# Historical year data from reference: {category: {year: count}}
-	hist_cats = {cat: {'2023': 0, '2024': 0} for cat in CATEGORIES}
-	try:
-		tmp = os.path.join(tempfile.gettempdir(), 'moveout_ref.xlsm')
-		shutil.copy2(REFERENCE_FILE, tmp)
-		wb_ref = openpyxl.load_workbook(tmp, data_only=True, read_only=True)
-		ws_ref = wb_ref['Reasons']
-		rows_ref = list(ws_ref.iter_rows(values_only=True))
-
-		# Rows 3 (index 3) is the header: Category | None | 2022 | 2023 | 2024
-		# Rows 4-15 (index 4-15) are category data
-		for row in rows_ref[4:17]:
-			if row[0] and row[0] in CATEGORIES:
-				cat = row[0]
-				hist_cats[cat]['2023'] = int(row[3] or 0)
-				hist_cats[cat]['2024'] = int(row[4] or 0)
-
-		# Build reason->category mapping from detail rows (row 20+)
-		for i, row in enumerate(rows_ref):
-			if i < 20:
-				continue
-			r_val, c_val = row[0], row[1]
-			if r_val and c_val:
-				v = str(c_val).strip()
-				if v.lower() == 'covid':
-					v = 'COVID'
-				elif v.lower() in ('employment', 'other'):
-					v = v.title()
-				else:
-					v = v.title()
-				reason_cat[str(r_val).strip().lower()] = v
-	except Exception as e:
-		print(f'moveout_reasons: could not load reference file: {e}')
-
-	# ── Parse Former Residents XLS files (2024+ combined) ───────────────────
-	overall_reasons = collections.defaultdict(int)
-	by_prop = collections.OrderedDict()
-
-	try:
-		for fname in sorted(os.listdir(SOURCE_FOLDER)):
-			if not fname.lower().endswith('.xls'):
-				continue
-			path = os.path.join(SOURCE_FOLDER, fname)
-			wb = xlrd.open_workbook(path)
-			ws = wb.sheet_by_index(0)
-			param = ''
-			for r in range(ws.nrows):
-				v = str(ws.cell_value(r, 0)).strip()
-				if v.startswith('Parameters:'):
-					param = v
-					break
-			if 'Former Residents' not in param:
-				continue
-			header_row = None
-			for r in range(ws.nrows):
-				if str(ws.cell_value(r, 0)).strip() == 'Category':
-					header_row = r
-					break
-			if header_row is None:
-				continue
-			m = re.match(r'^\d+_(.*?)_Reasons for Move Outs_\d+\.xls$', fname, re.IGNORECASE)
-			prop_name = re.sub(r'^zHistorical-', '', m.group(1)).strip() if m else fname
-			if prop_name not in by_prop:
-				by_prop[prop_name] = collections.defaultdict(int)
-			for r in range(header_row + 1, ws.nrows):
-				col3 = str(ws.cell_value(r, 3)).strip()
-				col4 = ws.cell_value(r, 4)
-				if col3 and col3 not in ('Reason', 'Category') and col4 != '':
-					try:
-						cnt = int(float(col4))
-					except Exception:
-						cnt = 0
-					if cnt > 0:
-						overall_reasons[col3] += cnt
-						by_prop[prop_name][col3] += cnt
-	except Exception as e:
-		print(f'moveout_reasons: parse error: {e}')
-
-	def to_cat_counts(reason_dict):
-		cat_counts = collections.defaultdict(int)
-		for reason, cnt in reason_dict.items():
-			cat = reason_cat.get(reason.lower()) or infer_cat(reason)
-			cat_counts[cat] += cnt
-		ordered = [(c, cat_counts.get(c, 0)) for c in CATEGORIES]
-		total = sum(cat_counts.values())
-		return ordered, total
-
-	# Overall current-period cat counts
-	current_cats_ordered, current_total = to_cat_counts(overall_reasons)
-	current_cats = {c: v for c, v in current_cats_ordered}
-
-	# 2025-2026 YTD = current total minus 2024 reference total (per category)
-	ytd_cats = {
-		cat: max(0, current_cats.get(cat, 0) - hist_cats[cat]['2024'])
-		for cat in CATEGORIES
-	}
-
-	# Build year-by-year rows: [(cat, 2023, 2024, 2025_26_ytd, current_total)]
-	year_rows = []
-	for cat in CATEGORIES:
-		y2023   = hist_cats[cat]['2023']
-		y2024   = hist_cats[cat]['2024']
-		ytd     = ytd_cats[cat]
-		year_rows.append((cat, y2023, y2024, ytd))
-
-	totals_2023 = sum(hist_cats[c]['2023'] for c in CATEGORIES)
-	totals_2024 = sum(hist_cats[c]['2024'] for c in CATEGORIES)
-	totals_ytd  = sum(ytd_cats[c] for c in CATEGORIES)
-
-	# Per-property current period
-	props_data = {}
-	for prop, reasons in by_prop.items():
-		cats, tot = to_cat_counts(reasons)
-		props_data[prop] = {'cats': cats, 'total': tot}
-
-	selected_prop = request.GET.get('prop', '')
-	prop_names = sorted(by_prop.keys())
-
-	context = {
-		'categories':    CATEGORIES,
-		'year_rows':     year_rows,
-		'totals_2023':   totals_2023,
-		'totals_2024':   totals_2024,
-		'totals_ytd':    totals_ytd,
-		'hist_cats':     hist_cats,
-		'ytd_cats':      ytd_cats,
-		'current_total': current_total,
-		'props_data':    props_data,
-		'prop_names':    prop_names,
-		'selected_prop': selected_prop,
-		'sso_profile':     getattr(request, 'sso_profile', {}),
-		'sso_group_names': getattr(request, 'sso_group_names', {}),
-	}
-	return render(request, 'dashboard/moveout_reasons.html', context)
-
-
-@login_required
 def hr_jobs_dashboard(request):
 	"""HR / Jobs Summary Weekly dashboard.
 
@@ -57874,4 +57129,353 @@ def hr_jobs_email_outlook(request):
 	response = HttpResponse(eml, content_type='message/rfc822')
 	response['Content-Disposition'] = f'attachment; filename="Open_Roles_{safe_date}.eml"'
 	return response
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Portfolio Overview email — subscriber management
+# (see Z:\app\Approved\nehal-daily-portfolio-overview-9-30am\README.md §5)
+# ─────────────────────────────────────────────────────────────────────────
+
+ALLOWED_SUBSCRIBER_DOMAINS = ('olympusproperty.com',)
+PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY = 'portfolio_digest_directory_v1'
+
+# Who can remove anyone from the subscriber list. Everyone else can only
+# remove (a) themselves or (b) someone they personally added.
+PORTFOLIO_DIGEST_REMOVE_ADMINS = (
+	'theresa.morgan@olympusproperty.com',
+	'nehal.patel@olympusproperty.com',
+)
+
+
+def _norm_email(s: str) -> str:
+	return (s or '').strip().lower()
+
+
+def _can_remove_subscriber(viewer_email: str, sub) -> bool:
+	"""Permission gate for removing a PortfolioDigestSubscriber row.
+
+	Allowed when the viewer is:
+	  - One of PORTFOLIO_DIGEST_REMOVE_ADMINS (Theresa or Nehal)
+	  - The subscriber themselves (self-unsubscribe)
+	  - The person who added them (matched on the added_by email)
+	"""
+	v = _norm_email(viewer_email)
+	if not v:
+		return False
+	if v in (_norm_email(a) for a in PORTFOLIO_DIGEST_REMOVE_ADMINS):
+		return True
+	if v == _norm_email(getattr(sub, 'email', '')):
+		return True
+	if v == _norm_email(getattr(sub, 'added_by', '')):
+		return True
+	return False
+
+
+def _annotate_subscribers_for_viewer(subs, viewer_email: str) -> list:
+	"""Return a list of dicts the templates use to render rows + Remove button.
+
+	Each dict gets a ``can_remove`` flag so the Remove form is rendered only
+	when permitted. Keeping it in the view (not the template) keeps the
+	template free of permission logic.
+	"""
+	rows = []
+	for s in subs:
+		rows.append({
+			'pk': s.pk,
+			'email': s.email,
+			'added_by': s.added_by,
+			'added_ts': s.added_ts,
+			'can_remove': _can_remove_subscriber(viewer_email, s),
+		})
+	return rows
+
+# Token-signed access for the email-linked manage page.
+# v2: token embeds the recipient's email so forwarded emails don't grant access —
+# the manage view requires SSO and verifies SSO email == token email.
+# Domain allowlist for adds remains enforced. TTL = 7 days; fresh token every send.
+# Salt bumped from v1 → v2 to invalidate any in-flight v1 tokens after deploy.
+PORTFOLIO_DIGEST_TOKEN_SALT = 'portfolio-digest-subscriber-manage-v2'
+PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
+
+
+def make_portfolio_digest_token(recipient_email: str) -> str:
+	"""Sign a token that grants the named recipient access to the manage page.
+
+	The recipient email is embedded in the payload so the manage view can
+	require SSO authentication and verify the logged-in user matches.
+	"""
+	from django.core.signing import TimestampSigner
+	signer = TimestampSigner(salt=PORTFOLIO_DIGEST_TOKEN_SALT)
+	payload = f'manage:{(recipient_email or "").strip().lower()}'
+	return signer.sign(payload)
+
+
+def _verify_portfolio_digest_token(token: str) -> str | None:
+	"""Return the embedded recipient email if the token is valid+unexpired, else None."""
+	from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+	if not token:
+		return None
+	signer = TimestampSigner(salt=PORTFOLIO_DIGEST_TOKEN_SALT)
+	try:
+		payload = signer.unsign(token, max_age=PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC)
+	except (BadSignature, SignatureExpired):
+		return None
+	# Expected payload: 'manage:<email>'
+	if not payload.startswith('manage:'):
+		return None
+	return payload[len('manage:'):] or None
+
+
+def _build_subscriber_context(active_subs):
+	"""Shared context builder for both the SSO and token-keyed manage pages."""
+	subscribed_emails = {s.email for s in active_subs}
+	directory = [u for u in _olympus_directory() if u['email'] not in subscribed_emails]
+	return {
+		'subscribers': active_subs,
+		'allowed_domains': ALLOWED_SUBSCRIBER_DOMAINS,
+		'outlook_directory': directory,
+		'outlook_directory_json': directory,
+	}
+
+
+def _add_subscriber_or_message(request, email_raw: str, actor: str):
+	"""Validate + add/reactivate. Sets a django.contrib.messages entry.
+
+	Returns the created/updated PortfolioDigestSubscriber or None on validation failure.
+	"""
+	from django.contrib import messages
+	from django.core.validators import validate_email
+	from django.core.exceptions import ValidationError
+	from dashboard.models import PortfolioDigestSubscriber
+
+	email = (email_raw or '').strip().lower()
+	try:
+		validate_email(email)
+	except ValidationError:
+		messages.error(request, f'Invalid email: {email!r}')
+		return None
+	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
+	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
+		messages.error(
+			request,
+			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} '
+			f'addresses can subscribe to the daily Portfolio Overview email. Rejected: {email}.',
+		)
+		return None
+	sub, created = PortfolioDigestSubscriber.objects.get_or_create(
+		email=email,
+		defaults={'added_by': actor, 'is_active': True},
+	)
+	if not created and not sub.is_active:
+		sub.is_active = True
+		sub.removed_ts = None
+		sub.added_by = actor
+		sub.save()
+		messages.success(request, f'Re-activated {email}.')
+	elif created:
+		messages.success(request, f'Added {email}.')
+	else:
+		messages.info(request, f'{email} is already a subscriber.')
+	return sub
+
+
+def _olympus_directory():
+	"""Fetch enabled @olympusproperty.com users from Graph for typeahead autocomplete.
+
+	Cached 1 hour. Returns list of {'email', 'display_name'} sorted by email.
+
+	Field resolution: prefer the `mail` attribute, fall back to `userPrincipalName`
+	when `mail` is null. Some Azure AD accounts (service accounts, recently-created
+	users, certain license types) only have UPN populated; without the fallback
+	they'd be invisible to the typeahead.
+
+	Pagination: follows @odata.nextLink until exhausted so we don't silently cap at
+	a single page. Hard cap at 4 pages (~4000 users) as a defensive ceiling.
+
+	Failure is silent — empty list just means the typeahead has no entries,
+	which degrades gracefully (the email input is still usable).
+	"""
+	from django.core.cache import cache
+	cached = cache.get(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY)
+	if cached is not None:
+		return cached
+	users = []
+	seen = set()
+	try:
+		from dashboard.graph_api import _graph, GRAPH_BASE
+		# accountEnabled filter removes deactivated/disabled accounts.
+		path = '/users'
+		params = {
+			'$select': 'displayName,mail,userPrincipalName,accountEnabled',
+			'$top': 999,
+			'$filter': 'accountEnabled eq true',
+		}
+		for _page in range(4):
+			result = _graph(path, params)
+			for u in result.get('value', []):
+				email_raw = (u.get('mail') or u.get('userPrincipalName') or '').strip().lower()
+				if not email_raw or not email_raw.endswith('@olympusproperty.com'):
+					continue
+				if email_raw in seen:
+					continue
+				seen.add(email_raw)
+				users.append({
+					'email': email_raw,
+					'display_name': (u.get('displayName') or '').strip(),
+				})
+			next_link = result.get('@odata.nextLink')
+			if not next_link:
+				break
+			# Convert absolute nextLink back to a relative path the _graph helper accepts.
+			if next_link.startswith(GRAPH_BASE):
+				path = next_link[len(GRAPH_BASE):]
+				params = None  # query params are already in the next_link path
+			else:
+				break
+		users.sort(key=lambda u: u['email'])
+	except Exception:
+		users = []
+	# Cache successful pulls for an hour. NEVER cache empty results — gunicorn
+	# runs multiple LocMemCache workers; if one worker hits a transient Graph
+	# failure and caches [], that worker serves "No matches in the Outlook
+	# directory" until the entry expires, while neighbouring workers happily
+	# return 1200+ entries. Better to retry on every request until success.
+	if users:
+		cache.set(PORTFOLIO_DIGEST_DIRECTORY_CACHE_KEY, users, 3600)
+	return users
+
+
+@login_required
+def portfolio_digest_subscribers(request):
+	from dashboard.models import PortfolioDigestSubscriber
+	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	viewer_email = getattr(request.user, 'email', '')
+	ctx = _build_subscriber_context(subs)
+	ctx['subscribers'] = _annotate_subscribers_for_viewer(subs, viewer_email)
+	ctx['viewer_email'] = viewer_email
+	ctx = _apply_sso_context(ctx, request)
+	return render(request, 'dashboard/portfolio_digest_subscribers.html', ctx)
+
+
+@login_required
+def portfolio_digest_add_subscriber(request):
+	if request.method != 'POST':
+		return redirect('portfolio_digest_subscribers')
+	actor = getattr(request.user, 'email', '') or getattr(request.user, 'username', 'unknown')
+	_add_subscriber_or_message(request, request.POST.get('email'), actor)
+	return redirect('portfolio_digest_subscribers')
+
+
+@login_required
+def portfolio_digest_remove_subscriber(request, pk):
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import PortfolioDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('portfolio_digest_subscribers')
+
+	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	viewer_email = getattr(request.user, 'email', '')
+	if not _can_remove_subscriber(viewer_email, sub):
+		messages.error(
+			request,
+			f'Only the subscriber themselves, the person who added them ({sub.added_by or "—"}), '
+			f'or {", ".join(PORTFOLIO_DIGEST_REMOVE_ADMINS)} can remove {sub.email}.',
+		)
+		return redirect('portfolio_digest_subscribers')
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('portfolio_digest_subscribers')
+
+
+# ── Token-keyed manage page (email-link entry point) ─────────────────────
+# Standalone page (no base.html). Token is signed with the original recipient's
+# email; the view enforces SSO and verifies SSO-user email == token email so
+# forwarded emails don't grant access. Mirrors the privacy/sms-opt-in
+# standalone style.
+
+
+def _token_gate(request, token):
+	"""Common gate for the three manage_public endpoints.
+
+	Returns (recipient_email, deny_response). If deny_response is not None,
+	render/return it directly. Otherwise recipient_email is the verified
+	recipient and the caller may proceed.
+	"""
+	recipient_email = _verify_portfolio_digest_token(token)
+	if not recipient_email:
+		return None, render(
+			request,
+			'dashboard/portfolio_digest_manage_invalid.html',
+			{}, status=403,
+		)
+	# Require SSO. If not logged in, stash the URL in session and bounce
+	# through /login/ — home_redirect honors the stash after ADFS callback.
+	if not request.user.is_authenticated:
+		request.session['_next_after_login'] = request.path
+		return None, redirect('/login/?next=' + request.path)
+	# Verify SSO email matches token email.
+	sso_email = (getattr(request.user, 'email', '') or '').strip().lower()
+	if sso_email != recipient_email:
+		return None, render(
+			request,
+			'dashboard/portfolio_digest_manage_denied.html',
+			{'token_email': recipient_email, 'sso_email': sso_email},
+			status=403,
+		)
+	return recipient_email, None
+
+
+def portfolio_digest_manage_public(request, token):
+	"""Render the subscriber-manage page via signed token + SSO email match."""
+	recipient_email, deny = _token_gate(request, token)
+	if deny is not None:
+		return deny
+	from dashboard.models import PortfolioDigestSubscriber
+	subs = PortfolioDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	ctx = _build_subscriber_context(subs)
+	ctx['subscribers'] = _annotate_subscribers_for_viewer(subs, recipient_email)
+	ctx['token'] = token
+	ctx['recipient_email'] = recipient_email
+	return render(request, 'dashboard/portfolio_digest_manage_public.html', ctx)
+
+
+def portfolio_digest_manage_public_add(request, token):
+	recipient_email, deny = _token_gate(request, token)
+	if deny is not None:
+		return deny
+	if request.method != 'POST':
+		return redirect('portfolio_digest_manage_public', token=token)
+	# Attribute the add to the actual SSO user (not the generic "via email link").
+	_add_subscriber_or_message(request, request.POST.get('email'), recipient_email)
+	return redirect('portfolio_digest_manage_public', token=token)
+
+
+def portfolio_digest_manage_public_remove(request, token, pk):
+	recipient_email, deny = _token_gate(request, token)
+	if deny is not None:
+		return deny
+	if request.method != 'POST':
+		return redirect('portfolio_digest_manage_public', token=token)
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import PortfolioDigestSubscriber
+	sub = get_object_or_404(PortfolioDigestSubscriber, pk=pk, is_active=True)
+	if not _can_remove_subscriber(recipient_email, sub):
+		messages.error(
+			request,
+			f'Only the subscriber themselves, the person who added them ({sub.added_by or "—"}), '
+			f'or {", ".join(PORTFOLIO_DIGEST_REMOVE_ADMINS)} can remove {sub.email}.',
+		)
+		return redirect('portfolio_digest_manage_public', token=token)
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('portfolio_digest_manage_public', token=token)
 
