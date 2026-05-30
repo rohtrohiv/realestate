@@ -102,7 +102,7 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
                   AND move_in_date >= %s
                 ORDER BY move_in_date DESC, property_name
                 """,
-                ['2026-03-01'],  # DB seed boundary; pre-Loop&Tie era
+                ['2026-04-01'],  # Per Theresa 2026-05-30: no March move-ins
             )
             rows = cur.fetchall()
             latest_seen = None
