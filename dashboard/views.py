@@ -53648,7 +53648,8 @@ def move_in_gifts_page(request):
             _cur.execute("""
                 SELECT dip.onsiteid, dip.yardi_id, dip.property_number,
                        dip.entity_name, dip.property_name, dip.status,
-                       dip.investor, dip.sold_date, sot.type
+                       dip.investor, dip.sold_date, sot.type,
+                       sot.community_name
                 FROM analytics.dim_info_property dip
                 INNER JOIN web_ai.vw_property_source_of_truth sot
                   ON sot.property_code = dip.property_number
@@ -53661,10 +53662,15 @@ def move_in_gifts_page(request):
             _pnum_to_name = {}
             _active_pnums = set()
             _yardi_source_pnums = set()  # BX/LivCor properties — these are Yardi regardless of which file returned them
-            for onesite, yardi, pnum, ename, pname, status, investor, sold_date, ptype in _cur.fetchall():
+            for onesite, yardi, pnum, ename, pname, status, investor, sold_date, ptype, sot_name in _cur.fetchall():
                 if pnum is None: continue
                 p = int(pnum)
-                display = _clean_name(ename) or _clean_name(pname)
+                # Display name priority: SOT community_name (canonical operating
+                # name) -> dim_info_property.property_name -> entity_name as
+                # last resort. dim_info_property.entity_name often holds the
+                # legal/LLC name (e.g. "SYNC at Arden Park" for Lirio) which
+                # is NOT what users recognize.
+                display = _clean_name(sot_name) or _clean_name(pname) or _clean_name(ename)
                 if display: _pnum_to_name[p] = display
                 # SOT membership IS the active rule now; the query already
                 # filtered to is_current_flag='Y' and excluded Owned/Not Managed.
