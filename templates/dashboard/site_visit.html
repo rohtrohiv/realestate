@@ -631,8 +631,11 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     renderCalendar();
     updateStats();
 
-    // Filter changes also re-drive the matrix
-    if (typeof loadComplianceMatrix === 'function') loadComplianceMatrix();
+    // Re-render the compliance matrix client-side against the already-loaded
+    // matrixRows — no server fetch on filter change (per Theresa 2026-05-30:
+    // "Can that just sort and not repull data please"). renderMatrix reads
+    // the dropdown values directly.
+    if (typeof renderMatrix === 'function') renderMatrix();
   };
 
   function updateStats() {
