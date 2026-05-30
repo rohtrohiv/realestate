@@ -2028,12 +2028,23 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   function renderMatrix() {
     const tbody = document.getElementById('matrixTableBody');
 
-    // Filter to properties currently on the Red List (the curated priority
-    // list — red_now=True). Per Theresa 2026-05-29: "currently red" means on
-    // the Red List, NOT compliance-dot color.
+    // Filter by the toolbar dropdowns (RM, RVP, SVP, property) client-side
+    // against the already-loaded matrixRows — no server refetch. Per Theresa
+    // 2026-05-30: "the properties and the calendar need to sort by the
+    // selection." Each matrixRow has nested role objects (rm, rvp, svp)
+    // each with a .name; we match against the selected dropdown value.
     const redOnlyEl = document.getElementById('matrixRedOnly');
     const redOnly = !!(redOnlyEl && redOnlyEl.checked);
-    const visibleRows = redOnly ? matrixRows.filter(r => r.red_now) : matrixRows;
+    const rmFilter  = (document.getElementById('filterRM')  || {}).value || '';
+    const rvpFilter = (document.getElementById('filterRVP') || {}).value || '';
+    const svpFilter = (document.getElementById('filterSVP') || {}).value || '';
+    const propSet   = (typeof selectedPropCodes !== 'undefined' && selectedPropCodes) ? selectedPropCodes : new Set();
+    let visibleRows = matrixRows;
+    if (redOnly)    visibleRows = visibleRows.filter(r => r.red_now);
+    if (rmFilter)   visibleRows = visibleRows.filter(r => ((r.rm  || {}).name || '') === rmFilter);
+    if (rvpFilter)  visibleRows = visibleRows.filter(r => ((r.rvp || {}).name || '') === rvpFilter);
+    if (svpFilter)  visibleRows = visibleRows.filter(r => ((r.svp || {}).name || '') === svpFilter);
+    if (propSet.size) visibleRows = visibleRows.filter(r => propSet.has(String(r.property_code)));
 
     document.getElementById('matrixCount').textContent =
       `${visibleRows.length} propert${visibleRows.length === 1 ? 'y' : 'ies'}` +
