@@ -1878,6 +1878,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       .then(data => {
         _matrixRetries = 0;
         matrixRows = data.rows || [];
+        window._matrixLoaded = true;
         renderMatrix();
         renderPeopleMatrix();
       })
@@ -2028,11 +2029,18 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   function renderMatrix() {
     const tbody = document.getElementById('matrixTableBody');
 
+    // Bail out if the matrix data hasn't arrived yet. applyFilters() can fire
+    // earlier than loadComplianceMatrix's .then (visits API returns first), and
+    // without this guard renderMatrix would paint "0 properties" and the
+    // per-person sections would never refresh past "Loading…" because their
+    // render happens in the matrix-load callback.
+    if (!window._matrixLoaded) {
+      tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">Loading…</td></tr>';
+      return;
+    }
+
     // Filter by the toolbar dropdowns (RM, RVP, SVP, property) client-side
-    // against the already-loaded matrixRows — no server refetch. Per Theresa
-    // 2026-05-30: "the properties and the calendar need to sort by the
-    // selection." Each matrixRow has nested role objects (rm, rvp, svp)
-    // each with a .name; we match against the selected dropdown value.
+    // against the already-loaded matrixRows — no server refetch.
     const redOnlyEl = document.getElementById('matrixRedOnly');
     const redOnly = !!(redOnlyEl && redOnlyEl.checked);
     const rmFilter  = (document.getElementById('filterRM')  || {}).value || '';
