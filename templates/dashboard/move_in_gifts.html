@@ -8,7 +8,7 @@
       <div style="font-size:11px;color:#94A3B8;">Operations · Move-In Gift Fulfillment</div>
       <div style="font-size:18px;font-weight:700;color:#B8860B;text-transform:uppercase;letter-spacing:1px;margin:2px 0 0;">MOVE-IN GIFT FULFILLMENT</div>
       <div style="font-size:12px;color:#6D6A63;margin-top:2px;">
-        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount">{{ property_count }} of {{ active_property_count }} Properties</a>
+        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount" onclick="openPropertyBreakdown();return false;">{{ property_count }} of {{ active_property_count }} Properties</a>
         · <span id="headerResCount">{{ total_count }}</span> New Residents
         · Since {{ since_date }}
       </div>
@@ -125,6 +125,41 @@
       <button onclick="loadHistory(historyPage-1)" id="histPrev" style="padding:4px 12px;font-size:11px;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;background:#fff;">Prev</button>
       <span id="histPageInfo" style="font-size:11px;color:#6D6A63;padding:4px 8px;"></span>
       <button onclick="loadHistory(historyPage+1)" id="histNext" style="padding:4px 12px;font-size:11px;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;background:#fff;">Next</button>
+    </div>
+  </div>
+</div>
+
+<!-- Property Breakdown Modal -->
+<div id="propBreakdownModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:min(560px,92vw);max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+    <div style="padding:16px 20px;border-bottom:1px solid #ECEAE5;display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <div style="font-size:14px;font-weight:700;color:#1C2C4A;">Move-Ins by Property</div>
+        <div style="font-size:11px;color:#6D6A63;margin-top:2px;" id="propBreakdownSub">All currently active properties</div>
+      </div>
+      <button onclick="closePropertyBreakdown()" style="background:none;border:none;font-size:22px;cursor:pointer;color:#94A3B8;line-height:1;">&times;</button>
+    </div>
+    <div style="padding:10px 20px 6px;border-bottom:1px solid #F1F5F9;display:flex;gap:8px;align-items:center;">
+      <input id="propBreakdownSearch" oninput="renderPropertyBreakdown()" placeholder="Search property..." style="flex:1;padding:6px 10px;font-size:12px;border:1px solid #D1D5DB;border-radius:6px;outline:none;">
+      <label style="font-size:11px;color:#6D6A63;display:flex;align-items:center;gap:4px;cursor:pointer;">
+        <input type="checkbox" id="propBreakdownOnlyMoveIns" onchange="renderPropertyBreakdown()" style="margin:0;">
+        Hide 0
+      </label>
+    </div>
+    <div style="overflow-y:auto;flex:1;">
+      <table style="width:100%;font-size:12px;border-collapse:collapse;">
+        <thead style="position:sticky;top:0;background:#F8FAFC;">
+          <tr>
+            <th onclick="sortPropertyBreakdown('name')" style="text-align:left;padding:8px 20px;font-size:10px;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Property <span id="pbSortName" class="sort-arrow">▲▼</span></th>
+            <th onclick="sortPropertyBreakdown('count')" style="text-align:right;padding:8px 20px;font-size:10px;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;"># Move-Ins <span id="pbSortCount" class="sort-arrow sort-active">▼</span></th>
+          </tr>
+        </thead>
+        <tbody id="propBreakdownBody"></tbody>
+      </table>
+    </div>
+    <div style="padding:10px 20px;border-top:1px solid #ECEAE5;font-size:11px;color:#6D6A63;display:flex;justify-content:space-between;">
+      <span id="propBreakdownFooter"></span>
+      <button onclick="closePropertyBreakdown()" style="padding:4px 12px;font-size:11px;background:#fff;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;">Close</button>
     </div>
   </div>
 </div>
@@ -350,6 +385,65 @@ function sendToVendor() {
 
 // Date pickers start empty so the History fetch isn't pre-filtered by
 // the New Residents date window when the user first clicks the tab.
+
+// Property breakdown modal — shows all active properties with their
+// current move-in count (zero-filled), driven by ALL_ACTIVE_PROPERTIES +
+// COUNT_BY_PROP which are already populated above.
+var pbSort = {key: 'count', dir: 'desc'};
+function openPropertyBreakdown() {
+  document.getElementById('propBreakdownModal').style.display = 'flex';
+  document.getElementById('propBreakdownSearch').value = '';
+  document.getElementById('propBreakdownOnlyMoveIns').checked = false;
+  renderPropertyBreakdown();
+}
+function closePropertyBreakdown() {
+  document.getElementById('propBreakdownModal').style.display = 'none';
+}
+function sortPropertyBreakdown(key) {
+  if (pbSort.key === key) pbSort.dir = pbSort.dir === 'asc' ? 'desc' : 'asc';
+  else { pbSort.key = key; pbSort.dir = key === 'count' ? 'desc' : 'asc'; }
+  document.getElementById('pbSortName').className = 'sort-arrow' + (pbSort.key === 'name' ? ' sort-active' : '');
+  document.getElementById('pbSortName').textContent = pbSort.key === 'name' ? (pbSort.dir === 'asc' ? '▲' : '▼') : '▲▼';
+  document.getElementById('pbSortCount').className = 'sort-arrow' + (pbSort.key === 'count' ? ' sort-active' : '');
+  document.getElementById('pbSortCount').textContent = pbSort.key === 'count' ? (pbSort.dir === 'asc' ? '▲' : '▼') : '▲▼';
+  renderPropertyBreakdown();
+}
+function renderPropertyBreakdown() {
+  var q = document.getElementById('propBreakdownSearch').value.toLowerCase();
+  var hideZero = document.getElementById('propBreakdownOnlyMoveIns').checked;
+  var rows = ALL_ACTIVE_PROPERTIES.map(function(name) {
+    return {name: name, count: COUNT_BY_PROP[name] || 0};
+  }).filter(function(r) {
+    if (q && r.name.toLowerCase().indexOf(q) === -1) return false;
+    if (hideZero && r.count === 0) return false;
+    return true;
+  });
+  rows.sort(function(a, b) {
+    var va = a[pbSort.key], vb = b[pbSort.key];
+    if (pbSort.key === 'name') { va = va.toLowerCase(); vb = vb.toLowerCase(); }
+    if (va < vb) return pbSort.dir === 'asc' ? -1 : 1;
+    if (va > vb) return pbSort.dir === 'asc' ? 1 : -1;
+    // Tie-breaker: name asc, so the zero block stays alphabetical when sorted by count.
+    return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+  });
+  document.getElementById('propBreakdownBody').innerHTML = rows.map(function(r) {
+    var countColor = r.count > 0 ? '#22915A' : '#94A3B8';
+    var countWeight = r.count > 0 ? '600' : '400';
+    return '<tr style="border-bottom:1px solid #F1F5F9;">' +
+      '<td style="padding:8px 20px;color:#1D1B18;">' + r.name + '</td>' +
+      '<td style="padding:8px 20px;text-align:right;color:' + countColor + ';font-weight:' + countWeight + ';">' + r.count + '</td>' +
+    '</tr>';
+  }).join('');
+  var totalMoveIns = rows.reduce(function(s, r) { return s + r.count; }, 0);
+  document.getElementById('propBreakdownFooter').textContent = rows.length + ' propert' + (rows.length === 1 ? 'y' : 'ies') + ' · ' + totalMoveIns + ' move-in' + (totalMoveIns === 1 ? '' : 's');
+}
+// Close on backdrop click or Esc.
+document.getElementById('propBreakdownModal').addEventListener('click', function(e) {
+  if (e.target === this) closePropertyBreakdown();
+});
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('propBreakdownModal').style.display === 'flex') closePropertyBreakdown();
+});
 
 // Initial render
 renderTable(ALL_RESIDENTS);
