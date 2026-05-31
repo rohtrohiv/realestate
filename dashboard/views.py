@@ -4113,7 +4113,7 @@ def card_transactions_analytics(request):
 
 	date_format = '%Y-%m-%d'
 	default_end = timezone.now().date()
-	default_start = default_end - timedelta(days=180)
+	default_start = default_end.replace(day=1)
 
 	def parse_date(value, fallback):
 		try:
@@ -4180,12 +4180,13 @@ def card_transactions_analytics(request):
 			_k = t['merchant_name'] or 'Unspecified'
 			_merch_agg[_k]['total_spend'] += t['transaction_amount']
 			_merch_agg[_k]['txn_count'] += 1
-	top_merchants = sorted(
+	merchants_full = sorted(
 		[{'name': k, 'total_spend': v['total_spend'], 'txn_count': v['txn_count'],
 		  'share': float(v['total_spend'] / total_spend * 100) if total_spend else 0}
 		 for k, v in _merch_agg.items()],
 		key=lambda x: x['total_spend'], reverse=True
-	)[:10]
+	)
+	top_merchants = merchants_full[:10]
 
 	# Top cardholders
 	_ch_agg = defaultdict(lambda: {'total_spend': Decimal('0'), 'txn_count': 0})
@@ -4194,12 +4195,13 @@ def card_transactions_analytics(request):
 			_k = t['cardholder'] or 'Unspecified'
 			_ch_agg[_k]['total_spend'] += t['transaction_amount']
 			_ch_agg[_k]['txn_count'] += 1
-	top_cardholders = sorted(
+	cardholders_full = sorted(
 		[{'name': k, 'total_spend': v['total_spend'], 'txn_count': v['txn_count'],
 		  'share': float(v['total_spend'] / total_spend * 100) if total_spend else 0}
 		 for k, v in _ch_agg.items()],
 		key=lambda x: x['total_spend'], reverse=True
-	)[:10]
+	)
+	top_cardholders = cardholders_full[:10]
 
 	# Category spend
 	_cat_agg = defaultdict(Decimal)
@@ -4216,10 +4218,11 @@ def card_transactions_analytics(request):
 	for t in all_txns:
 		if t['transaction_amount'] is not None and t['merchant_state_province']:
 			_state_agg[t['merchant_state_province']] += t['transaction_amount']
-	state_spend = sorted(
+	state_spend_full = sorted(
 		[{'state': k, 'total_spend': v} for k, v in _state_agg.items()],
 		key=lambda x: x['total_spend'], reverse=True
-	)[:8]
+	)
+	state_spend = state_spend_full[:8]
 
 	# Single-month detection — start and end fall within the same calendar month
 	is_single_month = (start_date.year == end_date.year and start_date.month == end_date.month)
@@ -4342,7 +4345,11 @@ def card_transactions_analytics(request):
 		}]
 	}
 
-	_txn_rows = [{k: t[k] for k in ('effective_date', 'transaction_id', 'merchant_name', 'transaction_amount', 'cardholder', 'merchant_city', 'transaction_type')}
+	_txn_detail_keys = ('effective_date', 'transaction_id', 'merchant_name', 'transaction_amount',
+		'cardholder', 'merchant_city', 'merchant_state_province', 'merchant_country',
+		'mcc_description', 'sales_tax', 'transaction_type', 'dispute_indicator',
+		'transaction_approval_status')
+	_txn_rows = [{k: t[k] for k in _txn_detail_keys}
 		 for t in all_txns if t['transaction_amount'] is not None]
 
 	# Recent: sorted by date descending
@@ -4351,33 +4358,64 @@ def card_transactions_analytics(request):
 	# High-value: sorted by amount descending
 	high_value_table = sorted(_txn_rows, key=lambda x: (x['transaction_amount'] or Decimal('0')), reverse=True)[:25]
 
+	# Assign a stable key to every rendered row so a click can look up the full
+	# detail client-side (transaction_id is not unique — see line-item note above).
+	def _detail(row, key):
+		row['row_key'] = key
+		return {
+			'key': key,
+			'date': row['effective_date'].strftime('%b %d, %Y') if row['effective_date'] else '—',
+			'transaction_id': row.get('transaction_id') or '—',
+			'merchant': row['merchant_name'] or '—',
+			'amount': float(row['transaction_amount']) if row['transaction_amount'] is not None else None,
+			'cardholder': row['cardholder'] or '—',
+			'city': row['merchant_city'] or '—',
+			'state': row.get('merchant_state_province') or '',
+			'country': row.get('merchant_country') or '—',
+			'category': row.get('mcc_description') or '—',
+			'sales_tax': float(row['sales_tax']) if row.get('sales_tax') is not None else 0.0,
+			'type': row.get('transaction_type') or '—',
+			'dispute': row.get('dispute_indicator') or '—',
+			'approval': row.get('transaction_approval_status') or '—',
+			'flags': row.get('flag_str', ''),
+		}
+
+	txn_detail_map = {}
+	for _i, _r in enumerate(transactions_table):
+		txn_detail_map[f'r{_i}'] = _detail(_r, f'r{_i}')
+	for _i, _r in enumerate(high_value_table):
+		txn_detail_map[f'h{_i}'] = _detail(_r, f'h{_i}')
+	# flagged_transactions is built further below; its detail keys are added there.
+
 	range_days = max((end_date - start_date).days + 1, 1)
 	daily_average = total_spend / range_days if range_days else Decimal('0')
 	merchant_surcharge_total = Decimal('0')
 	dispute_count = sum(1 for t in all_txns if (t['dispute_indicator'] or '').upper() in ('Y', 'YES'))
-	pending_approvals = sum(1 for t in all_txns if (t['transaction_approval_status'] or '') in ('New', 'Stalled'))
+	pending_approvals = sum(1 for t in all_txns if (t['transaction_approval_status'] or '') == 'Stalled')
 	_us = {'US', 'USA', 'UNITED STATES', ''}
 	international_total = sum(
 		t['transaction_amount'] for t in all_txns
 		if t['transaction_amount'] is not None and t['merchant_country'].upper() not in _us
 	) or Decimal('0')
 
-	# Flagged / high-risk transactions (current month only)
+	# Flagged / high-risk transactions — scoped to the selected date range (all_txns is
+	# already filtered to start_date..end_date and the cardholder filter). 'Pending Approval'
+	# flags only 'Stalled' status; plain 'New' just means recently posted (normal), so
+	# including it would flag nearly every current-month transaction.
 	_HIGH_VALUE = Decimal('2500')
-	_current_month_start = default_end.replace(day=1)
 	flagged_transactions = []
-	for t in [t for t in all_txns if t['effective_date'] and t['effective_date'] >= _current_month_start]:
+	for t in all_txns:
+		if not t['effective_date']:
+			continue
 		flags = []
 		if (t['dispute_indicator'] or '').upper() in ('Y', 'YES'):
 			flags.append('Disputed')
-		if (t['transaction_approval_status'] or '') in ('New', 'Stalled'):
+		if (t['transaction_approval_status'] or '') == 'Stalled':
 			flags.append('Pending Approval')
 		if t['transaction_amount'] is not None and t['transaction_amount'] >= _HIGH_VALUE:
 			flags.append('High Value')
 		if t['merchant_country'] and t['merchant_country'].upper() not in _us:
 			flags.append(f"International ({t['merchant_country']})")
-		if t['effective_date'] and t['effective_date'].weekday() >= 5:
-			flags.append('Weekend')
 		if flags:
 			flagged_transactions.append({**t, 'flags': flags, 'flag_str': ', '.join(flags)})
 
@@ -4390,6 +4428,8 @@ def card_transactions_analytics(request):
 	flagged_transactions.sort(key=_flag_sort, reverse=True)
 	flagged_count = len(flagged_transactions)
 	flagged_total = sum(t['transaction_amount'] for t in flagged_transactions if t['transaction_amount'] is not None) or Decimal('0')
+	for _i, _r in enumerate(flagged_transactions[:100]):
+		txn_detail_map[f'f{_i}'] = _detail(_r, f'f{_i}')
 
 	context = {
 		'total_spend': total_spend,
@@ -4402,6 +4442,9 @@ def card_transactions_analytics(request):
 		'top_cardholders': top_cardholders,
 		'category_spend': category_spend,
 		'state_spend': state_spend,
+		'merchants_full': merchants_full,
+		'cardholders_full': cardholders_full,
+		'state_spend_full': state_spend_full,
 		'is_single_month': is_single_month,
 		'monthly_chart_json': json.dumps(monthly_chart),
 		'cardholder_chart_json': cardholder_chart_json,
@@ -4417,11 +4460,12 @@ def card_transactions_analytics(request):
 		'dispute_count': dispute_count,
 		'pending_approvals': pending_approvals,
 		'international_total': international_total,
-		'flagged_transactions': flagged_transactions[:50],
+		'flagged_transactions': flagged_transactions[:100],
 		'flagged_count': flagged_count,
 		'flagged_total': flagged_total,
 		'all_cardholders': all_cardholders,
 		'selected_cardholder': selected_cardholder,
+		'txn_detail_json': json.dumps(txn_detail_map),
 	}
 
 	context = _apply_sso_context(context, request)
