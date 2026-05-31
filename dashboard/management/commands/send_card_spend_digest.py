@@ -1,0 +1,297 @@
+"""
+Weekly Corporate Card Spend digest email.
+
+Summarizes one week of spend from web_ai.card_transactions — headline KPIs (with
+a trailing 4-week-average benchmark), spend by merchant / user / category, the
+week's largest transactions, and any flagged items — as a brand-styled HTML email
+sent via Microsoft Graph (the send_mail helper in dashboard/graph_api.py).
+
+Usage:
+    # Iterate on layout — writes HTML to a temp file and opens it in the browser:
+    python manage.py send_card_spend_digest --preview
+
+    # Send a test to one or more recipients:
+    python manage.py send_card_spend_digest --to nehal.patel@olympusproperty.com
+
+    # Print subject + summary, no send:
+    python manage.py send_card_spend_digest --dry-run
+
+    # Report a specific calendar week (Mon-Sun) — pass any date in that week:
+    python manage.py send_card_spend_digest --week-of 2026-05-20
+
+The reporting week is a calendar week, Monday through Sunday. With no --week-of,
+it defaults to the most recent COMPLETE Mon-Sun week in the data (a week isn't
+reported until its Sunday has passed).
+
+Notes:
+  - Mirrors the dashboard flag rules (Disputed, Stalled approval, High Value
+    >= $2,500, International) so the flagged callout matches /card-transactions/.
+  - MCC category labels are normalized for executives: misleading codes are
+    remapped (e.g. "BOOK STORES" -> "Online Retail (Amazon)") and the double
+    spaces in raw MCC text are collapsed to " & ".
+"""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+import webbrowser
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
+from django.template.loader import render_to_string
+
+# Default recipient when --to is omitted (the dashboard owner). A subscriber
+# model can replace this later, like PortfolioDigestSubscriber for the daily digest.
+DEFAULT_RECIPIENT = 'nehal.patel@olympusproperty.com'
+
+HIGH_VALUE = Decimal('2500')
+US_COUNTRIES = {'US', 'USA', 'UNITED STATES', ''}
+
+# MCC labels are raw and sometimes misleading; normalize for an exec-facing label.
+MCC_RELABEL = {
+    'BOOK STORES': 'Online Retail (Amazon)',
+}
+
+
+def clean_category(mcc: str) -> str:
+    """Friendly, exec-facing category label from a raw MCC description."""
+    if not mcc:
+        return 'Uncategorized'
+    key = mcc.strip().upper()
+    if key in MCC_RELABEL:
+        return MCC_RELABEL[key]
+    return re.sub(r'\s{2,}', ' & ', mcc.strip()).title()
+
+
+def _first_name_from_email(email: str) -> str:
+    if not email or '@' not in email:
+        return 'there'
+    first = email.split('@', 1)[0].split('.', 1)[0].split('+', 1)[0].split('_', 1)[0]
+    return first.capitalize() if first else 'there'
+
+
+class Command(BaseCommand):
+    help = 'Send the weekly Corporate Card Spend digest email.'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--preview', action='store_true',
+                            help='Render the email HTML to a temp file and open it in the browser. No send.')
+        parser.add_argument('--to', nargs='*', default=None,
+                            help='Recipient email(s), space-separated. Defaults to the dashboard owner.')
+        parser.add_argument('--dry-run', action='store_true',
+                            help='Print subject + summary to stdout. No send, no preview file.')
+        parser.add_argument('--week-of', default=None,
+                            help='Report the calendar week (Mon-Sun) containing this date (YYYY-MM-DD). '
+                                 'Default: most recent complete Mon-Sun week in the data.')
+
+    def handle(self, *args, **opts):
+        recipients = opts['to'] or [DEFAULT_RECIPIENT]
+        start, end = self._week_bounds(opts['week_of'])
+
+        self.stdout.write(f'Building card-spend digest for {start} … {end} (Mon–Sun)')
+        ctx = self._build_context(start, end)
+        subject = f"Weekly Card Spend — {ctx['week_range_display']}"
+
+        if opts['dry_run']:
+            self.stdout.write(self.style.WARNING(f'\n[DRY RUN] Subject: {subject}'))
+            self.stdout.write(f'  Recipients: {", ".join(recipients)}')
+            self.stdout.write(f'  Spend: ${ctx["_total"]:,.0f} · {ctx["total_transactions"]} txns · '
+                              f'{ctx["unique_cardholders"]} cardholders · {ctx["flagged_count"]} flagged')
+            self.stdout.write(f'  Summary: {re.sub(r"<[^>]+>", "", ctx["exec_summary"])}')
+            return
+
+        if opts['preview']:
+            html = render_to_string('email/card_spend_digest.html', ctx)
+            path = os.path.join(tempfile.gettempdir(), 'card_spend_digest_preview.html')
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(html)
+            self.stdout.write(self.style.SUCCESS(f'Preview written to: {path}'))
+            webbrowser.open(f'file:///{path.replace(os.sep, "/")}')
+            return
+
+        # Real send via Microsoft Graph.
+        from dashboard.graph_api import send_mail as graph_send_mail
+        from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'theresa.morgan@olympusproperty.com'
+        html = render_to_string('email/card_spend_digest.html', ctx)
+        self.stdout.write(f'Sending from: {from_email}')
+        sent, failed = 0, 0
+        for recipient in recipients:
+            self.stdout.write(f'Sending to:   {recipient}')
+            ok = graph_send_mail(from_email=from_email, to_emails=[recipient],
+                                 subject=subject, body_html=html)
+            if ok:
+                sent += 1
+            else:
+                failed += 1
+                self.stderr.write(self.style.ERROR(f'  Failed: {recipient}'))
+        if failed == 0 and sent > 0:
+            self.stdout.write(self.style.SUCCESS(f'Send succeeded — {sent} email(s) delivered.'))
+        else:
+            self.stderr.write(self.style.ERROR(
+                'Send failed — check the [Graph] send_mail error above. Most likely '
+                'Mail.Send is not granted on the Azure AD app reg for the sending mailbox.'))
+
+    # ── data ─────────────────────────────────────────────────────────────
+
+    def _week_bounds(self, week_of_opt):
+        """Return (monday, sunday) for the reporting calendar week.
+
+        With --week-of, use the Mon-Sun week containing that date. Otherwise use
+        the most recent COMPLETE week in the data: the week containing the latest
+        data date if that week's Sunday has been reached, else the week before.
+        """
+        if week_of_opt:
+            try:
+                d = datetime.strptime(week_of_opt, '%Y-%m-%d').date()
+            except ValueError:
+                raise CommandError(f'--week-of must be YYYY-MM-DD, got: {week_of_opt}')
+            monday = d - timedelta(days=d.weekday())   # weekday(): Mon=0 … Sun=6
+            return monday, monday + timedelta(days=6)
+
+        with connection.cursor() as c:
+            c.execute("SELECT MAX(transaction_date) FROM web_ai.card_transactions WHERE transaction_type != 'No'")
+            latest = c.fetchone()[0]
+        if not latest:
+            raise CommandError('No card transactions found in web_ai.card_transactions.')
+        monday = latest - timedelta(days=latest.weekday())
+        sunday = monday + timedelta(days=6)
+        if sunday > latest:                            # current week not finished -> step back
+            monday -= timedelta(days=7)
+            sunday -= timedelta(days=7)
+        return monday, sunday
+
+    def _load(self, start, end):
+        sql = """
+            SELECT transaction_date, transaction_amount, merchant_name, cardholder,
+                   merchant_city, merchant_state_province, merchant_country,
+                   mcc_description, dispute_indicator, transaction_approval_status
+            FROM web_ai.card_transactions
+            WHERE transaction_type != 'No' AND transaction_amount IS NOT NULL
+              AND transaction_date BETWEEN %s AND %s
+        """
+        with connection.cursor() as c:
+            c.execute(sql, [start, end])
+            cols = [d.name for d in c.description]
+            return [dict(zip(cols, r)) for r in c.fetchall()]
+
+    def _build_context(self, start, end) -> dict:
+        txns = self._load(start, end)
+
+        def total(rows):
+            return sum(t['transaction_amount'] for t in rows) or Decimal('0')
+
+        cur_total = total(txns)
+        n = len(txns)
+        avg = cur_total / n if n else Decimal('0')
+        cardholders = {t['cardholder'] for t in txns if t['cardholder']}
+
+        # Benchmark: trailing 4-week average (the 4 full weeks before this one).
+        trailing = []
+        for w in range(1, 5):
+            ws = start - timedelta(days=7 * w)
+            trailing.append(total(self._load(ws, ws + timedelta(days=6))))
+        trailing_avg = sum(trailing) / len(trailing) if trailing else Decimal('0')
+
+        def vs_avg(cur, base):
+            if not base:
+                return None
+            pct = float((cur - base) / base * 100)
+            arrow = '▲' if pct > 0 else ('▼' if pct < 0 else '—')
+            tone = 'bad' if pct > 0 else ('good' if pct < 0 else 'neutral')
+            return {'arrow': arrow, 'text': f'{abs(pct):.0f}% vs 4-wk avg', 'tone': tone}
+
+        kpis = [
+            {'label': 'Total Spend', 'value': f'${cur_total:,.0f}', 'wow': vs_avg(cur_total, trailing_avg)},
+            {'label': 'Transactions', 'value': f'{n:,}', 'sub': 'card swipes'},
+            {'label': 'Avg Ticket', 'value': f'${avg:,.0f}', 'sub': 'per transaction'},
+            {'label': 'Active Cardholders', 'value': str(len(cardholders)), 'sub': 'with spend this week'},
+        ]
+
+        top_merchants = self._rank(txns, 'merchant_name', cur_total, with_avg=False)
+        top_cardholders = self._rank(txns, 'cardholder', cur_total, with_avg=True)
+        top_categories = self._rank(txns, 'mcc_description', cur_total, with_avg=False, label_fn=clean_category)[:8]
+
+        high_value = [
+            {'date': t['transaction_date'].strftime('%b %d'),
+             'merchant': t['merchant_name'] or 'Unspecified',
+             'cardholder': t['cardholder'] or '—',
+             'amount': t['transaction_amount']}
+            for t in sorted(txns, key=lambda x: x['transaction_amount'], reverse=True)[:8]
+        ]
+
+        # Flagged — same rules as the dashboard.
+        flagged = [t for t in txns if self._flags(t)]
+        flagged_count = len(flagged)
+        flagged_total = total(flagged)
+
+        top10_merch_share = sum(m['share'] for m in top_merchants[:10])
+
+        # Executive summary sentence.
+        top_cat = top_categories[0]['name'] if top_categories else 'n/a'
+        second_cat = top_categories[1]['name'] if len(top_categories) > 1 else None
+        if trailing_avg:
+            _pct = (cur_total - trailing_avg) / trailing_avg * 100
+            trend = (f"{abs(_pct):.0f}% {'above' if _pct > 0 else 'below'} the 4-week average"
+                     if abs(_pct) >= 1 else "in line with the 4-week average")
+        else:
+            trend = "with no prior baseline"
+        cat_phrase = f"led by {top_cat}" + (f" and {second_cat}" if second_cat else '')
+        review = ("No transactions require review." if not flagged_count
+                  else f"{flagged_count} transaction{'s' if flagged_count != 1 else ''} flagged for review.")
+        exec_summary = (
+            f"Corporate card spend was <strong>${cur_total:,.0f}</strong> across "
+            f"<strong>{n:,}</strong> transactions this week ({trend}), {cat_phrase}. "
+            f"The top 10 merchants account for {top10_merch_share:.0f}% of spend. {review}")
+
+        site_url = getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
+        now = datetime.now()
+        generated = now.strftime('%a %b %d, %Y · %#I:%M %p') if os.name == 'nt' else now.strftime('%a %b %d, %Y · %-I:%M %p')
+
+        return {
+            'week_range_display': f"{start.strftime('%b %d')} – {end.strftime('%b %d, %Y')}",
+            'exec_summary': exec_summary,
+            'kpis': kpis,
+            'top_merchants': top_merchants[:10],
+            'top_cardholders': top_cardholders[:10],
+            'top_categories': top_categories,
+            'high_value': high_value,
+            'top10_merch_share': round(top10_merch_share),
+            'total_transactions': n,
+            'unique_cardholders': len(cardholders),
+            'flagged_count': flagged_count,
+            'flagged_total': flagged_total,
+            'dashboard_url': f'{site_url}/card-transactions/',
+            'generated_at': generated,
+            '_total': cur_total,  # for dry-run only
+        }
+
+    def _rank(self, txns, field, cur_total, with_avg, label_fn=None):
+        agg = defaultdict(lambda: {'s': Decimal('0'), 'c': 0})
+        for t in txns:
+            k = (label_fn(t[field]) if label_fn else (t[field] or 'Unspecified'))
+            agg[k]['s'] += t['transaction_amount']
+            agg[k]['c'] += 1
+        rows = []
+        for k, v in agg.items():
+            row = {'name': k, 'total_spend': v['s'], 'txn_count': v['c'],
+                   'share': float(v['s'] / cur_total * 100) if cur_total else 0}
+            if with_avg:
+                row['avg_ticket'] = v['s'] / v['c'] if v['c'] else Decimal('0')
+            rows.append(row)
+        return sorted(rows, key=lambda x: x['total_spend'], reverse=True)
+
+    def _flags(self, t) -> bool:
+        if (t['dispute_indicator'] or '').upper() in ('Y', 'YES'):
+            return True
+        if (t['transaction_approval_status'] or '') == 'Stalled':
+            return True
+        if t['transaction_amount'] is not None and t['transaction_amount'] >= HIGH_VALUE:
+            return True
+        if t['merchant_country'] and t['merchant_country'].upper() not in US_COUNTRIES:
+            return True
+        return False

@@ -1,0 +1,295 @@
+{% load humanize %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Weekly Card Spend — {{ week_range_display }}</title>
+<!--[if mso]>
+<style type="text/css">
+  table, td, div, h1, h2, h3, p, span, strong, a { font-family: 'Segoe UI', Arial, sans-serif !important; }
+</style>
+<xml>
+  <o:OfficeDocumentSettings>
+    <o:AllowPNG/>
+    <o:PixelsPerInch>96</o:PixelsPerInch>
+  </o:OfficeDocumentSettings>
+</xml>
+<![endif]-->
+</head>
+<body style="margin:0; padding:0; background:#FDFCFA; font-family:'Segoe UI',Arial,Helvetica,sans-serif; color:#1D1B18;">
+
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FDFCFA; padding:24px 0;">
+  <tr>
+    <td align="center">
+
+      <!--[if mso]>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="680" align="center"><tr><td>
+      <![endif]-->
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="680" style="max-width:680px; width:680px;">
+
+        <!-- ── Header bar ── -->
+        <tr>
+          <td style="background:#1C2C4A; padding:20px 28px; border-radius:8px 8px 0 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+              <tr>
+                <td style="color:#FDFCFA; font-size:18px; font-weight:700; letter-spacing:0.5px;">
+                  OLYMPUS PROPERTY
+                </td>
+                <td align="right" style="vertical-align:middle;">
+                  <div style="color:#59E6F6; font-size:11px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase;">
+                    Weekly Card Spend
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Title block ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:28px 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:22px; font-weight:700; color:#1C2C4A; line-height:1.2;">
+              Corporate card spend recap
+            </div>
+            <div style="font-size:13px; color:#6D6A63; margin-top:6px;">
+              For the week of <strong style="color:#1D1B18;">{{ week_range_display }}</strong>
+              · {{ total_transactions|intcomma }} transactions · {{ unique_cardholders }} cardholders
+            </div>
+          </td>
+        </tr>
+
+        <!-- ── Executive summary ── -->
+        {% if exec_summary %}
+        <tr>
+          <td style="background:#FFFFFF; padding:4px 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F4FBFC; border-left:3px solid #59E6F6; border-radius:4px;">
+              <tr>
+                <td style="padding:14px 16px; font-size:13px; color:#1D1B18; line-height:1.55;">
+                  {{ exec_summary|safe }}
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- ── KPI cards grid (2 columns) ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:8px 20px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+              {% for kpi in kpis %}
+              {% if forloop.counter0|divisibleby:2 %}<tr>{% endif %}
+                <td valign="top" width="50%" style="padding:6px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" height="104" style="background:#FBFAF6; border:1px solid #ECEAE5; border-radius:12px; height:104px;">
+                    <tr>
+                      <td valign="top" style="padding:12px 14px;">
+                        <div style="font-size:10px; color:#6D6A63; font-weight:700; letter-spacing:1.2px; text-transform:uppercase;">
+                          {{ kpi.label }}
+                        </div>
+                        <div style="font-size:22px; font-weight:700; color:#1D1B18; margin-top:6px; line-height:1;">
+                          {{ kpi.value }}
+                        </div>
+                        {% if kpi.wow %}
+                          {% if kpi.wow.tone == 'good' %}
+                            <div style="font-size:11px; color:#22915A; margin-top:6px; font-weight:600;">{{ kpi.wow.arrow }} {{ kpi.wow.text }}</div>
+                          {% elif kpi.wow.tone == 'bad' %}
+                            <div style="font-size:11px; color:#D44040; margin-top:6px; font-weight:600;">{{ kpi.wow.arrow }} {{ kpi.wow.text }}</div>
+                          {% else %}
+                            <div style="font-size:11px; color:#6D6A63; margin-top:6px; font-weight:600;">{{ kpi.wow.arrow }} {{ kpi.wow.text }}</div>
+                          {% endif %}
+                        {% endif %}
+                        {% if kpi.sub %}
+                          <div style="font-size:11px; color:#6D6A63; margin-top:6px;">{{ kpi.sub }}</div>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              {% if forloop.counter|divisibleby:2 or forloop.last %}</tr>{% endif %}
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Spend by Merchant ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:20px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Spend by Merchant
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Top {{ top_merchants|length }} merchants this week</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Merchant</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Spend</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Txns</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Share</td>
+              </tr>
+              {% for m in top_merchants %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">
+                  {{ m.name }}
+                </td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">${{ m.total_spend|floatformat:0|intcomma }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ m.txn_count }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ m.share|floatformat:1 }}%</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" style="padding:14px 0; text-align:center; color:#6D6A63;">No transactions this week.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Spend by User ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Spend by User
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Top {{ top_cardholders|length }} cardholders this week</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Cardholder</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Spend</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Txns</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Avg</td>
+              </tr>
+              {% for h in top_cardholders %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">
+                  {{ h.name }}
+                </td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">${{ h.total_spend|floatformat:0|intcomma }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ h.txn_count }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">${{ h.avg_ticket|floatformat:0|intcomma }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" style="padding:14px 0; text-align:center; color:#6D6A63;">No transactions this week.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Spend by Category ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Spend by Category
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Where the money went — by merchant category (MCC)</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Category</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Spend</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Txns</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Share</td>
+              </tr>
+              {% for cat in top_categories %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">
+                  {{ cat.name }}
+                </td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">${{ cat.total_spend|floatformat:0|intcomma }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ cat.txn_count }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ cat.share|floatformat:1 }}%</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" style="padding:14px 0; text-align:center; color:#6D6A63;">No transactions this week.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Largest Transactions ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Largest Transactions
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Top {{ high_value|length }} single charges this week</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Date</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Merchant</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Cardholder</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Amount</td>
+              </tr>
+              {% for t in high_value %}
+              <tr>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED; white-space:nowrap;">{{ t.date }}</td>
+                <td style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">{{ t.merchant }}</td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ t.cardholder }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">${{ t.amount|floatformat:0|intcomma }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" style="padding:14px 0; text-align:center; color:#6D6A63;">No transactions this week.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        {% if flagged_count %}
+        <!-- ── Flagged callout ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:20px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FBF1F1; border:1px solid #F0D6D6; border-radius:6px;">
+              <tr>
+                <td style="padding:14px 16px;">
+                  <div style="font-size:12px; font-weight:700; color:#D44040; letter-spacing:0.5px;">
+                    &#9873; {{ flagged_count }} transaction{{ flagged_count|pluralize }} flagged for review
+                  </div>
+                  <div style="font-size:11px; color:#6D6A63; margin-top:4px;">
+                    ${{ flagged_total|floatformat:0|intcomma }} total exposure · disputes, stalled approvals, high-value &amp; international
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- ── CTA ── -->
+        <tr>
+          <td align="center" style="background:#FFFFFF; padding:24px 28px 28px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <a href="{{ dashboard_url }}" style="display:inline-block; background:#1C2C4A; color:#FDFCFA; padding:12px 28px; text-decoration:none; font-size:13px; font-weight:600; border-radius:6px; letter-spacing:0.5px;">
+              Open Corporate Card Dashboard →
+            </a>
+          </td>
+        </tr>
+
+        <!-- ── Footer ── -->
+        <tr>
+          <td style="background:#1C2C4A; padding:16px 28px; border-radius:0 0 8px 8px; color:#FDFCFA; font-size:10px; text-align:center; letter-spacing:0.5px;">
+            Generated {{ generated_at }} · Weekly card-spend digest from the Olympus Dashboard
+          </td>
+        </tr>
+
+      </table>
+      <!--[if mso]>
+      </td></tr></table>
+      <![endif]-->
+
+    </td>
+  </tr>
+</table>
+
+</body>
+</html>
