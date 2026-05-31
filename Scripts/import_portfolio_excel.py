@@ -1,4 +1,4 @@
-"""
+r"""
 Import Portfolio Excel into the analytics property stage table.
 
 Source: Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx
@@ -27,7 +27,26 @@ django.setup()
 import openpyxl
 from django.db import connection
 
-SOURCE_FILE = r'Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+# The portfolio Excel lives on the azure-report-storage share, mapped to Z: in
+# interactive sessions. Scheduled tasks run in a session without that mapping,
+# so we fall back to the UNC path (and honor an env override for the server).
+_REL = r'Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+_SOURCE_CANDIDATES = [
+    os.environ.get('PORTFOLIO_EXCEL_PATH'),
+    'Z:\\' + _REL,
+    r'\\10.200.155.8\azure-report-storage' + '\\' + _REL,
+]
+
+
+def _resolve_source():
+    for cand in _SOURCE_CANDIDATES:
+        if cand and os.path.isfile(cand):
+            return cand
+    # Fall back to the mapped-drive path so the error message is the familiar one.
+    return 'Z:\\' + _REL
+
+
+SOURCE_FILE = _resolve_source()
 
 TARGET_TABLE = 'analytics.dim_real_estate_owned_managed_property_stage'
 
