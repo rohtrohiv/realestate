@@ -1,0 +1,419 @@
+{% extends "base.html" %}
+{% load tz %}
+{% block title %}Daily Focus Intake{% endblock %}
+
+{% block content %}
+<style>
+/* ── Daily Focus Intake ── */
+.df-intake {
+  max-width: 760px;
+  margin: 32px auto;
+  padding: 0 16px 80px;
+  font-family: 'DM Sans', Arial, sans-serif;
+}
+.df-hero {
+  background: #1C2C4A;
+  border-radius: 10px 10px 0 0;
+  padding: 20px 28px 18px;
+  margin-bottom: 0;
+}
+.df-hero h1 {
+  color: #59E6F6;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.df-hero p {
+  color: #C7D2FE;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.df-card {
+  background: #FDFCFA;
+  border: 1px solid #E5E7EB;
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  padding: 24px 28px;
+  margin-bottom: 20px;
+}
+.df-section-label {
+  font-size: 16px;
+  font-weight: 700;
+  color: #1C2C4A;
+  margin: 0 0 14px;
+}
+/* Topic toggle buttons — modelled on .mp-cqm-choice */
+.df-topic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.df-topic-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  background: #F9FAFB;
+  color: #1C2C4A;
+  border: 1px solid #E5E7EB;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.df-topic-btn:hover { background: #EEF2FF; border-color: #C7D2FE; }
+.df-topic-btn.selected {
+  background: #1C2C4A;
+  color: #fff;
+  border-color: #1C2C4A;
+}
+.df-topic-btn.selected::before { content: '✓ '; }
+/* Per-topic detail sections */
+.df-section { margin-top: 16px; display: none; }
+.df-section.visible { display: block; }
+.df-section-inner {
+  background: #F0F9FF;
+  border-left: 4px solid #59E6F6;
+  border-radius: 0 8px 8px 0;
+  padding: 16px 18px;
+}
+.df-section-inner h3 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: #1C2C4A;
+}
+.df-field { margin-bottom: 14px; }
+.df-field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 4px;
+}
+.df-field input[type="text"],
+.df-field textarea,
+.df-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #D1D5DB;
+  border-radius: 5px;
+  font-size: 13px;
+  font-family: inherit;
+  background: #fff;
+  color: #1C2C4A;
+}
+.df-field textarea { min-height: 80px; resize: vertical; }
+.df-field.freetext textarea { min-height: 90px; }
+/* Priority radio + notes */
+.df-final-block {
+  background: #FDFCFA;
+  border: 1px solid #E5E7EB;
+  border-radius: 10px;
+  padding: 20px 28px;
+  margin-bottom: 20px;
+}
+.df-priority-group {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.df-priority-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #374151;
+  cursor: pointer;
+  padding: 8px 14px;
+  border: 1px solid #E5E7EB;
+  border-radius: 6px;
+  background: #F9FAFB;
+  transition: background .12s;
+}
+.df-priority-label:has(input:checked) {
+  background: #1C2C4A;
+  color: #fff;
+  border-color: #1C2C4A;
+}
+.df-priority-label input { display: none; }
+.df-submit-btn {
+  display: inline-block;
+  background: #1C2C4A;
+  color: #59E6F6;
+  padding: 13px 32px;
+  border: none;
+  border-radius: 7px;
+  font-size: 15px;
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: .02em;
+  transition: opacity .12s;
+}
+.df-submit-btn:hover { opacity: .88; }
+.df-submit-btn:disabled { opacity: .5; cursor: default; }
+.df-banner {
+  display: none;
+  background: #D1FAE5;
+  border: 1px solid #10B981;
+  color: #065F46;
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.df-banner.error {
+  background: #FEE2E2;
+  border-color: #EF4444;
+  color: #991B1B;
+}
+</style>
+
+<div class="df-intake">
+  <div class="df-hero">
+    <h1>{{ meeting.subject }}</h1>
+    <p>
+      {{ meeting.meeting_date|date:"l, F j, Y" }}
+      &middot;
+      {{ meeting.start_dt|timezone:"America/Chicago"|time:"g:i A" }} – {{ meeting.end_dt|timezone:"America/Chicago"|time:"g:i A" }} CT
+    </p>
+    <p style="margin-top:8px;color:#E0F2FE;">
+      Hi {{ submission.attendee_name|default:submission.attendee_email }} — please flag your agenda items below.
+    </p>
+  </div>
+
+  <div class="df-card">
+    <div id="df-success-banner" class="df-banner" role="status"></div>
+
+    <!-- Step 1: topic toggles -->
+    <p class="df-section-label">Step 1 — Select topics you want to discuss</p>
+    <p style="font-size:12px;color:#6B7280;margin:-8px 0 14px;">
+      Click any that apply. You can select multiple.
+    </p>
+    <div class="df-topic-grid" id="df-topic-grid">
+      <!-- Rendered by JS from topicsData -->
+    </div>
+
+    <!-- Step 2: per-topic fields (show/hide) -->
+    <div id="df-topic-sections">
+      <!-- Rendered by JS -->
+    </div>
+  </div>
+
+  <!-- Final block: notes + priority -->
+  <div class="df-final-block">
+    <p class="df-section-label">Additional notes <span style="font-weight:400;font-size:13px;color:#6B7280;">(optional)</span></p>
+    <textarea id="df-notes" rows="4" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:13px;font-family:inherit;background:#fff;color:#1C2C4A;resize:vertical;">{{ submission.additional_notes }}</textarea>
+
+    <p class="df-section-label" style="margin-top:20px;">Meeting priority</p>
+    <div class="df-priority-group" id="df-priority-group">
+      <label class="df-priority-label">
+        <input type="radio" name="priority" value="must_discuss"> Must Discuss
+      </label>
+      <label class="df-priority-label">
+        <input type="radio" name="priority" value="if_time_allows" checked> If Time Allows
+      </label>
+      <label class="df-priority-label">
+        <input type="radio" name="priority" value="fyi_only"> FYI Only
+      </label>
+    </div>
+  </div>
+
+  <div id="df-banner-bottom" class="df-banner" role="status"></div>
+  <button class="df-submit-btn" id="df-submit-btn" type="button">Submit intake &#8594;</button>
+  <p style="font-size:11px;color:#9CA3AF;margin-top:10px;">
+    You can re-open this link to edit your responses until 5 minutes before the meeting.
+  </p>
+</div>
+
+<script>
+(function () {
+  var TOPICS = {{ topics_json|safe }};
+  var existingResponses = {{ existing_responses_json|safe }};
+  var existingSelected = {{ existing_selected_json|safe }};
+  var TOKEN = "{{ submission.token }}";
+  var PRIORITY_MAP = { must_discuss: 'must_discuss', if_time_allows: 'if_time_allows', fyi_only: 'fyi_only' };
+
+  // ── Build topic grid ──
+  var grid = document.getElementById('df-topic-grid');
+  var sectionsContainer = document.getElementById('df-topic-sections');
+
+  TOPICS.forEach(function (topic) {
+    // Toggle button
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'df-topic-btn';
+    btn.dataset.topic = topic.key;
+    btn.textContent = topic.label;
+    if (existingSelected.indexOf(topic.key) !== -1) {
+      btn.classList.add('selected');
+    }
+    btn.addEventListener('click', function () {
+      btn.classList.toggle('selected');
+      var sec = document.querySelector('[data-topic-section="' + topic.key + '"]');
+      if (sec) {
+        sec.classList.toggle('visible', btn.classList.contains('selected'));
+      }
+    });
+    grid.appendChild(btn);
+
+    // Detail section
+    var sec = document.createElement('div');
+    sec.className = 'df-section' + (existingSelected.indexOf(topic.key) !== -1 ? ' visible' : '');
+    sec.dataset.topicSection = topic.key;
+
+    var inner = document.createElement('div');
+    inner.className = 'df-section-inner';
+    inner.innerHTML = '<h3>' + topic.label + '</h3>';
+
+    var savedData = existingResponses[topic.key] || {};
+
+    if (topic.has_structured_fields && topic.fields.length) {
+      topic.fields.forEach(function (f) {
+        var div = document.createElement('div');
+        div.className = 'df-field';
+        var lbl = '<label for="df-' + topic.key + '-' + f.key + '">' + f.label + '</label>';
+        var inp = '';
+        var savedVal = (typeof savedData === 'object' && savedData !== null) ? (savedData[f.key] || '') : '';
+        if (f.type === 'textarea') {
+          inp = '<textarea id="df-' + topic.key + '-' + f.key + '" data-fkey="' + f.key + '" rows="3">' + escHtml(savedVal) + '</textarea>';
+        } else if (f.type === 'select') {
+          inp = '<select id="df-' + topic.key + '-' + f.key + '" data-fkey="' + f.key + '">';
+          inp += '<option value="">— select —</option>';
+          f.options.forEach(function (opt) {
+            var sel = savedVal === opt ? ' selected' : '';
+            inp += '<option value="' + escHtml(opt) + '"' + sel + '>' + escHtml(opt) + '</option>';
+          });
+          inp += '</select>';
+        } else {
+          inp = '<input type="text" id="df-' + topic.key + '-' + f.key + '" data-fkey="' + f.key + '" value="' + escHtml(savedVal) + '">';
+        }
+        div.innerHTML = lbl + inp;
+        inner.appendChild(div);
+      });
+    } else {
+      // Free text + priority for unstructured topics
+      var div = document.createElement('div');
+      div.className = 'df-field freetext';
+      var savedText = typeof savedData === 'string' ? savedData : '';
+      div.innerHTML = '<label for="df-' + topic.key + '-text">Details</label>'
+        + '<textarea id="df-' + topic.key + '-text" data-fkey="_text" rows="4">' + escHtml(savedText) + '</textarea>';
+      inner.appendChild(div);
+    }
+
+    sec.appendChild(inner);
+    sectionsContainer.appendChild(sec);
+  });
+
+  // ── Pre-fill priority ──
+  var existingPriority = {{ existing_responses_json|safe }}.__priority__ || "{{ submission.priority_level|default:'if_time_allows' }}";
+  document.querySelectorAll('[name=priority]').forEach(function (radio) {
+    if (radio.value === existingPriority) radio.checked = true;
+  });
+
+  // ── Collect state & submit ──
+  document.getElementById('df-submit-btn').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+
+    var selectedTopics = [];
+    document.querySelectorAll('.df-topic-btn.selected').forEach(function (b) {
+      selectedTopics.push(b.dataset.topic);
+    });
+
+    var responses = {};
+    selectedTopics.forEach(function (topicKey) {
+      var sec = document.querySelector('[data-topic-section="' + topicKey + '"]');
+      if (!sec) return;
+      var topic = TOPICS.find(function (t) { return t.key === topicKey; });
+      if (topic && topic.has_structured_fields && topic.fields.length) {
+        var obj = {};
+        sec.querySelectorAll('[data-fkey]').forEach(function (el) {
+          obj[el.dataset.fkey] = el.value;
+        });
+        responses[topicKey] = obj;
+      } else {
+        var textEl = sec.querySelector('[data-fkey="_text"]');
+        responses[topicKey] = textEl ? textEl.value : '';
+      }
+    });
+
+    var priorityEl = document.querySelector('[name=priority]:checked');
+    var priorityLevel = priorityEl ? priorityEl.value : 'if_time_allows';
+    var notes = document.getElementById('df-notes').value;
+
+    fetch('/api/daily-focus/' + TOKEN + '/submit/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        selected_topics: selectedTopics,
+        responses: responses,
+        priority_level: priorityLevel,
+        additional_notes: notes,
+      }),
+    })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      btn.disabled = false;
+      var banner = document.getElementById('df-success-banner');
+      var bannerB = document.getElementById('df-banner-bottom');
+      if (data.ok) {
+        banner.textContent = 'Submitted! You can still edit until 5 min before the meeting.';
+        banner.className = 'df-banner';
+        banner.style.display = 'block';
+        bannerB.textContent = 'Submitted successfully.';
+        bannerB.className = 'df-banner';
+        bannerB.style.display = 'block';
+      } else {
+        var msg = data.message || data.error || 'Submission failed. Please try again.';
+        banner.textContent = msg;
+        banner.className = 'df-banner error';
+        banner.style.display = 'block';
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    })
+    .catch(function () {
+      btn.disabled = false;
+      var banner = document.getElementById('df-success-banner');
+      banner.textContent = 'Network error. Please check your connection and try again.';
+      banner.className = 'df-banner error';
+      banner.style.display = 'block';
+    });
+  });
+
+  // Dismiss success banner whenever any form field changes (so user can tell
+  // their latest edits aren't yet saved). The success banner becomes stale
+  // the moment ANY new edit happens — clear it to avoid misleading the user.
+  function _dismissSuccessBanner() {
+    var topBanner = document.getElementById('df-success-banner');
+    var bottomBanner = document.getElementById('df-banner-bottom');
+    if (topBanner && topBanner.style.display !== 'none' && !topBanner.classList.contains('error')) {
+      topBanner.style.display = 'none';
+    }
+    if (bottomBanner && bottomBanner.style.display !== 'none' && !bottomBanner.classList.contains('error')) {
+      bottomBanner.style.display = 'none';
+    }
+  }
+  document.addEventListener('input', _dismissSuccessBanner, true);
+  document.addEventListener('change', _dismissSuccessBanner, true);
+  // Topic toggle buttons fire neither input nor change — bind explicitly.
+  document.querySelectorAll('.df-topic-btn').forEach(function (b) {
+    b.addEventListener('click', _dismissSuccessBanner);
+  });
+
+  function escHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+})();
+</script>
+{% endblock %}
