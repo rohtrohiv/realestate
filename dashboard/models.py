@@ -2942,7 +2942,16 @@ class DailyFocusMeeting(models.Model):
 
 
 class DailyFocusSubmission(models.Model):
-    """One attendee's intake response for a single meeting occurrence."""
+    """One attendee's intake response for a single meeting occurrence.
+
+    ``responses`` schema (v2): ``dict[topic_key, list[entry_dict]]``. Each entry has
+    its own ``entry_id`` (uuid hex). ``__priority__`` and other reserved keys at the
+    top level are not topic keys and are ignored by the bucketizer.
+
+    ``submitted_at`` = manual Save-now click.
+    ``auto_submitted_at`` = finalize cron stamp at ``start_dt - 5min``.
+    The compile job includes any submission with either timestamp set.
+    """
     ROLE_CHOICES = [
         ('organizer', 'organizer'),
         ('required', 'required'),
@@ -2958,6 +2967,8 @@ class DailyFocusSubmission(models.Model):
     attendee_role = models.CharField(max_length=20, choices=ROLE_CHOICES)
     token = models.CharField(max_length=64, unique=True, db_index=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    auto_submitted_at = models.DateTimeField(null=True, blank=True)
+    version = models.IntegerField(default=0)
     email_opened_at = models.DateTimeField(null=True, blank=True)
     selected_topics = models.JSONField(default=list)
     responses = models.JSONField(default=dict)
@@ -2970,3 +2981,28 @@ class DailyFocusSubmission(models.Model):
 
     def __str__(self):
         return f'DailyFocusSubmission {self.attendee_email} @ {self.meeting.meeting_date}'
+
+
+class DailyFocusAttachment(models.Model):
+    """Image upload attached to a single entry inside a submission's responses.
+
+    ``entry_id`` matches the ``entry_id`` inside ``submission.responses[topic_key]``.
+    """
+    submission = models.ForeignKey(
+        DailyFocusSubmission,
+        on_delete=models.CASCADE,
+        related_name='attachments',
+    )
+    entry_id = models.CharField(max_length=32, db_index=True)
+    topic_key = models.CharField(max_length=32)
+    filename = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=64)
+    size_bytes = models.IntegerField()
+    storage_path = models.CharField(max_length=512)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."daily_focus_attachment"'
+
+    def __str__(self):
+        return f'DailyFocusAttachment {self.filename} (sub={self.submission_id} entry={self.entry_id})'

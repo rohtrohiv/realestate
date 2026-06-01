@@ -58180,12 +58180,24 @@ def daily_focus_intake_view(request, token):
 			'meeting': meeting,
 		})
 
+	# Build attachment-map for prefill: {entry_id: [{id, filename, serve_url}, ...]}
+	attachments_by_entry = {}
+	for att in submission.attachments.all():
+		attachments_by_entry.setdefault(att.entry_id, []).append({
+			'id': att.id,
+			'filename': att.filename,
+			'content_type': att.content_type,
+			'serve_url': f'/daily-focus/{submission.token}/attachments/{att.id}/',
+		})
+
 	return render(request, 'daily_focus/intake.html', {
 		'submission': submission,
 		'meeting': meeting,
 		'topics_json': json.dumps(daily_focus.TOPICS),
 		'existing_responses_json': json.dumps(submission.responses),
 		'existing_selected_json': json.dumps(submission.selected_topics),
+		'existing_version': submission.version,
+		'attachments_by_entry_json': json.dumps(attachments_by_entry),
 	})
 
 
@@ -58226,9 +58238,8 @@ def daily_focus_submit_api(request, token):
 		return JsonResponse({'ok': False, 'error': 'bad_selected_topics'}, status=400)
 	selected_topics = [k for k in selected_topics if k in daily_focus.TOPIC_KEYS]
 
-	responses = payload.get('responses', {})
-	if not isinstance(responses, dict):
-		responses = {}
+	raw_responses = payload.get('responses', {})
+	responses = _df_normalize_responses(raw_responses, daily_focus.TOPIC_KEYS)
 
 	priority_level = payload.get('priority_level', '')
 	if priority_level not in daily_focus.PRIORITY_LEVELS and priority_level != '':
@@ -58241,19 +58252,19 @@ def daily_focus_submit_api(request, token):
 	submission.priority_level = priority_level
 	submission.additional_notes = additional_notes
 	submission.submitted_at = timezone.now()
+	submission.version = submission.version + 1
 	submission.save(update_fields=[
 		'selected_topics', 'responses', 'priority_level',
-		'additional_notes', 'submitted_at',
+		'additional_notes', 'submitted_at', 'version',
 	])
 
-	# Auto-compile + PATCH Outlook body on EVERY submit (not just late submitters).
-	# Per Theresa 2026-06-01: each submission should land in the meeting agenda
-	# immediately without needing a manual Regenerate.
-	threading.Thread(
-		target=daily_focus.compile_and_patch_meeting,
-		args=(meeting,),
-		daemon=True,
-	).start()
+	# Late-submitter auto-recompile if agenda was already patched
+	if meeting.agenda_patched_at is not None:
+		threading.Thread(
+			target=daily_focus.compile_and_patch_meeting,
+			args=(meeting,),
+			daemon=True,
+		).start()
 
 	return JsonResponse({'ok': True, 'submitted_at': submission.submitted_at.isoformat()})
 
@@ -58320,4 +58331,412 @@ def daily_focus_regenerate_api(request, meeting_id):
 	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
 	ok = daily_focus.compile_and_patch_meeting(meeting)
 	return JsonResponse({'ok': ok, 'agenda_html': meeting.agenda_html})
+
+
+def _df_normalize_responses(raw, topic_keys):
+	"""Coerce v1 (dict) or v2 (list of entry dicts) responses into v2 form.
+
+	Each entry must have an entry_id; missing ones get assigned a fresh uuid hex.
+	Unknown topic keys are dropped silently.
+	"""
+	import uuid as _uuid
+	out = {}
+	if not isinstance(raw, dict):
+		return out
+	for key, val in raw.items():
+		if key == '__priority__':
+			out[key] = val
+			continue
+		if key not in topic_keys:
+			continue
+		if isinstance(val, list):
+			cleaned = []
+			for entry in val:
+				if isinstance(entry, dict):
+					entry = {k: v for k, v in entry.items()}
+					if not entry.get('entry_id'):
+						entry['entry_id'] = _uuid.uuid4().hex
+					cleaned.append(entry)
+			out[key] = cleaned
+		elif isinstance(val, dict):
+			entry = {k: v for k, v in val.items()}
+			if not entry.get('entry_id'):
+				entry['entry_id'] = _uuid.uuid4().hex
+			out[key] = [entry]
+		elif isinstance(val, str):
+			out[key] = [{'_text': val, 'entry_id': _uuid.uuid4().hex}]
+		else:
+			out[key] = []
+	return out
+
+
+@csrf_exempt
+def daily_focus_autosave_api(request, token):
+	"""POST partial form state. Token is auth. Increments .version on success.
+
+	Body: {selected_topics, responses, priority_level, additional_notes, version}
+	Returns:
+	  200 {ok: true, version, saved_at}
+	  403 {ok: false, error: 'cutoff'}                    — edits closed
+	  409 {ok: false, error: 'version_mismatch', server_version, server_state}
+	  413 {ok: false, error: 'too_large'}                 — body > 256 KB
+	  400 {ok: false, error: 'invalid_json'|'bad_*'}
+	"""
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	# Body-size guard
+	try:
+		body_len = int(request.headers.get('Content-Length') or len(request.body))
+	except (TypeError, ValueError):
+		body_len = len(request.body)
+	if body_len > 256 * 1024:
+		return JsonResponse({'ok': False, 'error': 'too_large'}, status=413)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	meeting = submission.meeting
+
+	# Cutoff enforcement (matches submit_api semantics)
+	from django.conf import settings as _s
+	from datetime import timedelta
+	cutoff = meeting.start_dt - timedelta(minutes=_s.DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE)
+	if timezone.now() >= cutoff:
+		return JsonResponse({
+			'ok': False,
+			'error': 'cutoff',
+			'message': 'Edits closed 5 min before meeting start',
+		}, status=403)
+
+	try:
+		payload = json.loads(request.body)
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'ok': False, 'error': 'invalid_json'}, status=400)
+
+	# Version check
+	client_version = payload.get('version')
+	if not isinstance(client_version, int) or client_version != submission.version:
+		return JsonResponse({
+			'ok': False,
+			'error': 'version_mismatch',
+			'server_version': submission.version,
+			'server_state': {
+				'selected_topics': submission.selected_topics,
+				'responses': submission.responses,
+				'priority_level': submission.priority_level,
+				'additional_notes': submission.additional_notes,
+			},
+		}, status=409)
+
+	# Validate + normalize
+	selected_topics = payload.get('selected_topics', [])
+	if not isinstance(selected_topics, list):
+		return JsonResponse({'ok': False, 'error': 'bad_selected_topics'}, status=400)
+	selected_topics = [k for k in selected_topics if k in daily_focus.TOPIC_KEYS]
+
+	raw_responses = payload.get('responses', {})
+	responses = _df_normalize_responses(raw_responses, daily_focus.TOPIC_KEYS)
+
+	priority_level = payload.get('priority_level', '')
+	if priority_level not in daily_focus.PRIORITY_LEVELS and priority_level != '':
+		priority_level = ''
+
+	additional_notes = str(payload.get('additional_notes', ''))[:5000]
+
+	submission.selected_topics = selected_topics
+	submission.responses = responses
+	submission.priority_level = priority_level
+	submission.additional_notes = additional_notes
+	submission.version = submission.version + 1
+	submission.save(update_fields=[
+		'selected_topics', 'responses', 'priority_level',
+		'additional_notes', 'version',
+	])
+
+	return JsonResponse({
+		'ok': True,
+		'version': submission.version,
+		'saved_at': timezone.now().isoformat(),
+	})
+
+
+@csrf_exempt
+def daily_focus_olly_draft_api(request, token):
+	"""POST {topic_key, field_key?} -> {ok: true, draft, used_context}.
+
+	Token authenticates the submission. Calls Anthropic with a daily-focus
+	system prompt + the attendee's lightweight context (calendar + open
+	research items). Falls back to a polite error on missing key / failure.
+	"""
+	from django.shortcuts import get_object_or_404
+	from django.conf import settings as _s
+	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	try:
+		payload = json.loads(request.body or b'{}')
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'ok': False, 'error': 'invalid_json'}, status=400)
+
+	topic_key = str(payload.get('topic_key', ''))
+	if topic_key not in daily_focus.TOPIC_KEYS:
+		return JsonResponse({'ok': False, 'error': 'bad_topic'}, status=400)
+	field_key = str(payload.get('field_key', ''))
+
+	topic_label = topic_key
+	for t in daily_focus.TOPICS:
+		if t['key'] == topic_key:
+			topic_label = t['label']
+			break
+
+	context = daily_focus.build_olly_context(submission, topic_key, field_key)
+
+	api_key = getattr(_s, 'ANTHROPIC_API_KEY', '') or ''
+	if not api_key:
+		return JsonResponse({
+			'ok': False,
+			'error': 'no_anthropic_key',
+			'message': 'Olly is not configured on this environment.',
+		}, status=503)
+
+	try:
+		import anthropic as _anthropic
+		client = _anthropic.Anthropic(api_key=api_key)
+		attendee_name = submission.attendee_name or submission.attendee_email.split('@')[0]
+		ctx_lines = []
+		if context.get('recent_calendar'):
+			ctx_lines.append('Recent / upcoming calendar:')
+			for ev in context['recent_calendar'][:8]:
+				ctx_lines.append(f'  - {ev.get("subject", "")} ({ev.get("start", "")})')
+		if context.get('open_research_items'):
+			ctx_lines.append('Open work items the attendee is tagged on:')
+			for it in context['open_research_items'][:6]:
+				ctx_lines.append(f'  - {it.get("title", "")} (status: {it.get("status", "")})')
+		if not ctx_lines:
+			ctx_lines.append('(no recent context available)')
+		context_block = '\n'.join(ctx_lines)
+		system_prompt = (
+			f"You are Olly, drafting a Daily Focus Meeting agenda entry for "
+			f"{attendee_name} on topic '{topic_label}'. Based on the context "
+			f"below, draft a concise update suitable for a leadership meeting. "
+			f"Keep it to 2-4 sentences, factual, no marketing tone. Do not "
+			f"invent facts; if context is thin, write a generic placeholder "
+			f"the attendee can edit."
+		)
+		user_message = f"Context:\n{context_block}\n\nDraft an entry for '{topic_label}'."
+		resp = client.messages.create(
+			model='claude-haiku-4-20250514',
+			max_tokens=400,
+			system=system_prompt,
+			messages=[{'role': 'user', 'content': user_message}],
+		)
+		draft = resp.content[0].text if resp.content else ''
+	except Exception as e:
+		return JsonResponse({
+			'ok': False,
+			'error': 'olly_failed',
+			'message': f'Olly hit an error: {e}',
+		}, status=502)
+
+	resp_body = {
+		'ok': True,
+		'draft': draft,
+		'used_context': {
+			'calendar_events': len(context.get('recent_calendar', [])),
+			'research_items': len(context.get('open_research_items', [])),
+		},
+	}
+	if context.get('warnings'):
+		resp_body['warning'] = '; '.join(context['warnings'])[:200]
+	return JsonResponse(resp_body)
+
+
+# ── Daily Focus attachments ───────────────────────────────────────────────────
+
+def _df_attach_root():
+	import os
+	from django.conf import settings as _s
+	media = getattr(_s, 'MEDIA_ROOT', None) or os.path.join(_s.BASE_DIR, 'media')
+	root = os.path.join(media, 'daily_focus')
+	os.makedirs(root, exist_ok=True)
+	return root
+
+
+def _df_sniff_image_type(data: bytes) -> str:
+	"""Return 'png', 'jpeg', 'gif', or '' based on the file's magic bytes."""
+	if data.startswith(b'\x89PNG\r\n\x1a\n'):
+		return 'png'
+	if data[:3] == b'\xff\xd8\xff':
+		return 'jpeg'
+	if data[:6] in (b'GIF87a', b'GIF89a'):
+		return 'gif'
+	return ''
+
+
+def _df_strip_exif_save(file_obj, dest_path: str, image_kind: str):
+	"""Re-encode the image via Pillow to drop EXIF metadata.
+
+	Falls back to a byte copy if Pillow is unavailable (best-effort).
+	"""
+	try:
+		from PIL import Image
+		file_obj.seek(0)
+		img = Image.open(file_obj)
+		img.verify()
+		file_obj.seek(0)
+		img = Image.open(file_obj)
+		save_kwargs = {}
+		if image_kind == 'jpeg':
+			save_format = 'JPEG'
+			save_kwargs['quality'] = 88
+			if img.mode != 'RGB':
+				img = img.convert('RGB')
+		elif image_kind == 'png':
+			save_format = 'PNG'
+		elif image_kind == 'gif':
+			save_format = 'GIF'
+		else:
+			raise ValueError(f'unsupported image_kind {image_kind!r}')
+		img.save(dest_path, format=save_format, **save_kwargs)
+		return True
+	except Exception:
+		# Fallback: raw byte copy (EXIF would survive, but we still have
+		# server-side magic-byte validation as the safety net).
+		file_obj.seek(0)
+		with open(dest_path, 'wb') as out:
+			out.write(file_obj.read())
+		return False
+
+
+@csrf_exempt
+def daily_focus_attachment_upload_api(request, token):
+	"""POST multipart {file, topic_key, entry_id} -> {ok, attachment_id, serve_url, filename, content_type}."""
+	import os
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusSubmission, DailyFocusAttachment
+	from dashboard import daily_focus
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+
+	# Cutoff
+	from django.conf import settings as _s
+	from datetime import timedelta
+	cutoff = submission.meeting.start_dt - timedelta(
+		minutes=_s.DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE
+	)
+	if timezone.now() >= cutoff:
+		return JsonResponse({'ok': False, 'error': 'cutoff'}, status=403)
+
+	topic_key = request.POST.get('topic_key', '')
+	entry_id = request.POST.get('entry_id', '')
+	upload = request.FILES.get('file')
+	if not upload:
+		return JsonResponse({'ok': False, 'error': 'no_file'}, status=400)
+	if topic_key not in daily_focus.TOPIC_KEYS:
+		return JsonResponse({'ok': False, 'error': 'bad_topic'}, status=400)
+	if not entry_id or len(entry_id) > 64:
+		return JsonResponse({'ok': False, 'error': 'bad_entry_id'}, status=400)
+
+	# Size
+	if upload.size > 5 * 1024 * 1024:
+		return JsonResponse({'ok': False, 'error': 'too_large', 'message': 'max 5MB per file'}, status=413)
+
+	# Per-entry cap
+	current_count = DailyFocusAttachment.objects.filter(
+		submission=submission, entry_id=entry_id
+	).count()
+	if current_count >= 5:
+		return JsonResponse({'ok': False, 'error': 'too_many', 'message': 'max 5 images per entry'}, status=413)
+
+	# Server-side type sniff
+	head = upload.read(16)
+	upload.seek(0)
+	image_kind = _df_sniff_image_type(head)
+	if image_kind not in ('png', 'jpeg', 'gif'):
+		return JsonResponse({'ok': False, 'error': 'bad_image', 'message': 'PNG / JPG / GIF only'}, status=415)
+	content_type = f'image/{"jpeg" if image_kind == "jpeg" else image_kind}'
+
+	# Sanitize filename
+	original_name = upload.name or f'upload.{image_kind}'
+	safe_name = ''.join(c for c in original_name if c.isalnum() or c in '._-')[:120]
+	if not safe_name:
+		safe_name = f'upload.{image_kind}'
+
+	# Store
+	dest_dir = os.path.join(_df_attach_root(), str(submission.id), entry_id)
+	os.makedirs(dest_dir, exist_ok=True)
+	# Disambiguate filename by attachment-creation index
+	suffix = current_count + 1
+	stem, ext = os.path.splitext(safe_name)
+	stored_name = f'{stem}_{suffix}{ext}' if suffix > 1 else safe_name
+	dest_path = os.path.join(dest_dir, stored_name)
+	_df_strip_exif_save(upload, dest_path, image_kind)
+	final_size = os.path.getsize(dest_path)
+
+	att = DailyFocusAttachment.objects.create(
+		submission=submission,
+		entry_id=entry_id,
+		topic_key=topic_key,
+		filename=stored_name,
+		content_type=content_type,
+		size_bytes=final_size,
+		storage_path=dest_path,
+	)
+
+	return JsonResponse({
+		'ok': True,
+		'attachment_id': att.id,
+		'filename': att.filename,
+		'content_type': att.content_type,
+		'serve_url': f'/daily-focus/{submission.token}/attachments/{att.id}/',
+	})
+
+
+def daily_focus_attachment_serve(request, token, attachment_id):
+	"""GET — serve an attachment file. Token must match the attachment's submission."""
+	from django.http import FileResponse, HttpResponseNotFound, HttpResponseForbidden
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusSubmission, DailyFocusAttachment
+	import os
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	att = get_object_or_404(DailyFocusAttachment, pk=attachment_id)
+	if att.submission_id != submission.id:
+		return HttpResponseForbidden('token does not match attachment')
+	if not os.path.isfile(att.storage_path):
+		return HttpResponseNotFound('file missing')
+	return FileResponse(open(att.storage_path, 'rb'), content_type=att.content_type)
+
+
+@csrf_exempt
+def daily_focus_attachment_delete_api(request, token, attachment_id):
+	"""DELETE — remove the attachment row + file. Token authenticates."""
+	import os
+	from django.shortcuts import get_object_or_404
+	from .models import DailyFocusSubmission, DailyFocusAttachment
+
+	if request.method not in ('DELETE', 'POST'):
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	att = get_object_or_404(DailyFocusAttachment, pk=attachment_id)
+	if att.submission_id != submission.id:
+		return JsonResponse({'ok': False, 'error': 'token_mismatch'}, status=403)
+	try:
+		if att.storage_path and os.path.isfile(att.storage_path):
+			os.remove(att.storage_path)
+	except Exception:
+		pass
+	att.delete()
+	return JsonResponse({'ok': True})
 

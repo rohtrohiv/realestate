@@ -1,18 +1,22 @@
 """Daily Focus Meeting — dispatch + agenda logic.
 
 Three main surfaces:
-  - get_or_create_meeting_for_today()  → DailyFocusMeeting | None
-  - dispatch_intake_emails(meeting)   → dict
-  - compile_and_patch_meeting(meeting)→ bool
+  - get_or_create_meeting_for_tomorrow() → DailyFocusMeeting | None
+  - dispatch_intake_emails(meeting)      → dict
+  - compile_and_patch_meeting(meeting)   → bool
 """
+import base64
 import uuid
 import zoneinfo
 import logging
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from django.conf import settings
+from django.db.models import Q
+from django.template.defaultfilters import urlize
 from django.utils import timezone as dj_timezone
+from django.utils.html import conditional_escape
 
 from dashboard import graph_api
 
@@ -136,6 +140,106 @@ PRIORITY_LEVELS = ['must_discuss', 'if_time_allows', 'fyi_only']
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
+def _olly_context_cache_get(email: str):
+    from django.core.cache import cache
+    return cache.get(f'df_olly_ctx:{email.lower()}')
+
+
+def _olly_context_cache_set(email: str, value: dict):
+    from django.core.cache import cache
+    cache.set(f'df_olly_ctx:{email.lower()}', value, 60)
+
+
+def build_olly_context(submission, topic_key: str, field_key: str = '') -> dict:
+    """Gather lightweight context for the Olly draft endpoint.
+
+    Returns ``{recent_calendar, open_research_items, warnings}``. Hard 5-second
+    budget across all sources; on any per-source failure we attach a warning
+    and continue. Cached per (attendee_email) for 60 seconds.
+    """
+    import os
+    import json as _json
+    import time as _time
+
+    cached = _olly_context_cache_get(submission.attendee_email)
+    if cached is not None:
+        return cached
+
+    deadline = _time.monotonic() + 5.0
+    warnings = []
+    context = {
+        'attendee_email': submission.attendee_email,
+        'attendee_name': submission.attendee_name,
+        'topic_key': topic_key,
+        'field_key': field_key,
+        'recent_calendar': [],
+        'open_research_items': [],
+        'warnings': warnings,
+    }
+
+    # Recent calendar events (next 7 days)
+    if _time.monotonic() < deadline:
+        try:
+            events = graph_api.list_user_events(submission.attendee_email, days=7) or []
+            context['recent_calendar'] = [
+                {
+                    'subject': e.get('subject', '')[:120],
+                    'start': (e.get('start') or {}).get('dateTime', ''),
+                }
+                for e in events[:15]
+            ]
+        except Exception as e:
+            warnings.append(f'calendar: {e}')
+
+    # Open research items (Z:\app\Research\*\item.json — bounded)
+    if _time.monotonic() < deadline:
+        try:
+            research_root = r'Z:\app\Research'
+            if os.path.isdir(research_root):
+                seen = 0
+                for entry in os.listdir(research_root):
+                    if seen >= 200:
+                        warnings.append('research scan capped at 200')
+                        break
+                    if _time.monotonic() >= deadline:
+                        warnings.append('context truncated (deadline)')
+                        break
+                    ipath = os.path.join(research_root, entry, 'item.json')
+                    if not os.path.isfile(ipath):
+                        continue
+                    seen += 1
+                    try:
+                        with open(ipath, 'r', encoding='utf-8') as fh:
+                            item = _json.load(fh)
+                    except Exception:
+                        continue
+                    if item.get('status') in ('done', 'on_hold'):
+                        continue
+                    title = item.get('title') or item.get('slug') or entry
+                    if submission.attendee_email.lower() in _json.dumps(item).lower():
+                        context['open_research_items'].append({
+                            'slug': item.get('slug', entry),
+                            'title': str(title)[:120],
+                            'status': item.get('status', ''),
+                        })
+                    if len(context['open_research_items']) >= 10:
+                        break
+        except Exception as e:
+            warnings.append(f'research: {e}')
+
+    _olly_context_cache_set(submission.attendee_email, context)
+    return context
+
+
+def _next_business_day(d: date) -> date:
+    """Return the next weekday after *d*. Friday -> Monday, weekend -> Monday."""
+    nxt = d + timedelta(days=1)
+    # Mon=0 ... Sun=6
+    while nxt.weekday() >= 5:
+        nxt += timedelta(days=1)
+    return nxt
+
+
 def _iso_to_aware_dt(iso_str: str, tz_name: str = 'America/Chicago') -> datetime:
     """Parse an ISO datetime string from Graph (which returns local-tz strings
     for calendarView queries with the Prefer header) into a UTC-aware datetime."""
@@ -176,16 +280,16 @@ def _build_email_html(submission) -> str:
         f'Hi {submission.attendee_name or submission.attendee_email.split("@")[0]},</p>'
         '<p style="background:#FEF3C7;border-left:3px solid #F59E0B;padding:10px 14px;'
         'margin:0 0 16px;border-radius:4px;font-size:13px;color:#1C2C4A;">'
-        '<b>Quick heads-up:</b> the Daily Focus Meeting starts in ~60 minutes. '
-        'Take 2 minutes to flag what you want to cover so we can hit the ground running.</p>'
+        f'<b>Heads-up:</b> tomorrow\'s Daily Focus Meeting starts at {meeting_time}. '
+        'Fill out your intake any time before then — additions auto-save as you type.</p>'
         '<p style="margin:0 0 20px;color:#374151;font-size:14px;">'
-        'Click below to open your pre-meeting intake form. '
-        'It only takes a couple of minutes and helps the whole team focus on what matters most.</p>'
+        'Click below to open the intake form. Add entries as work happens throughout '
+        'the day; it will auto-submit 5 minutes before the meeting.</p>'
         f'<a href="{cta_url}" style="display:inline-block;background:#1C2C4A;color:#59E6F6;'
         'padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:600;'
         'font-size:15px;letter-spacing:.02em;">Open today\'s intake form &#8594;</a>'
         '<p style="margin:20px 0 0;font-size:11px;color:#9CA3AF;">'
-        f'This link is unique to you. Form closes 5 minutes before the meeting.</p>'
+        'This link is unique to you. Form closes 5 minutes before the meeting.</p>'
         '</div>'
         '</div>'
     )
@@ -194,28 +298,29 @@ def _build_email_html(submission) -> str:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def get_or_create_meeting_for_today():
-    """Fetch the NEXT upcoming Daily Focus Meeting from Graph and upsert its DB row.
+def get_or_create_meeting_for_tomorrow():
+    """Fetch the next business day's Daily Focus Meeting from Graph and upsert.
 
-    Despite the historical name, this now scans for the next non-cancelled
-    occurrence whose end-time is still in the future (looking ahead 14 days).
-    That way the dispatcher rolls forward when today has no meeting (e.g.
-    Monday) or when today's meeting has already ended.
+    Runs from the dispatch cron at weekdays 10:35 (after today's 10:00-10:30
+    meeting ends). Friday 10:35 looks up Monday's intake.
 
     On first create, fetches the full event body from the dedicated event endpoint
     (calendarView can truncate large bodies) and stores it as ``original_body_html``.
     On subsequent calls, refreshes only ``start_dt``, ``end_dt``, and ``is_cancelled``.
 
-    Returns DailyFocusMeeting or None if no upcoming meeting in the window.
+    Returns DailyFocusMeeting or None if no meeting on that date.
     """
     from dashboard.models import DailyFocusMeeting
 
-    event = graph_api.get_next_event(
+    target_date = _next_business_day(date.today())
+
+    event = graph_api.get_event_on_date(
         settings.DAILY_FOCUS_ORGANIZER_EMAIL,
+        target_date,
         settings.DAILY_FOCUS_MEETING_SUBJECT,
     )
     if event is None:
-        logger.info('[daily_focus] No upcoming Daily Focus meeting in the next 14 days, skipping.')
+        logger.info(f'[daily_focus] No meeting found for {target_date.isoformat()}, skipping.')
         return None
 
     event_id = event['id']
@@ -306,25 +411,92 @@ def dispatch_intake_emails(meeting) -> dict:
     return {'sent': sent, 'skipped': skipped}
 
 
+def _submission_is_empty(sub) -> bool:
+    """A submission counts as empty (skip in agenda) when every selected-topic
+    entry has only blank field values AND additional_notes is blank."""
+    if (sub.additional_notes or '').strip():
+        return False
+    responses = sub.responses or {}
+    selected = sub.selected_topics or []
+    for topic_key in selected:
+        entries = responses.get(topic_key)
+        if not entries:
+            continue
+        if isinstance(entries, dict):
+            entries = [entries]
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            for k, v in entry.items():
+                if k == 'entry_id':
+                    continue
+                if v is None:
+                    continue
+                if isinstance(v, str) and v.strip():
+                    return False
+                if not isinstance(v, str) and v:
+                    return False
+    return True
+
+
+def _render_value(value) -> str:
+    """HTML-escape then urlize a user-submitted value. Empty inputs return ''."""
+    if value is None:
+        return ''
+    text = str(value)
+    if not text.strip():
+        return ''
+    return urlize(conditional_escape(text), autoescape=True)
+
+
+def _attachments_inline_html(attachments) -> str:
+    """Return inline <img> tags using cid: refs for Outlook rendering."""
+    if not attachments:
+        return ''
+    parts = []
+    for att in attachments:
+        cid = f'df-att-{att.id}@daily-focus'
+        parts.append(
+            f'<div style="margin:6px 0;">'
+            f'<img src="cid:{cid}" alt="{conditional_escape(att.filename)}" '
+            f'style="max-width:600px;border:1px solid #E5E7EB;border-radius:4px;">'
+            f'</div>'
+        )
+    return ''.join(parts)
+
+
 def compile_agenda(meeting) -> str:
-    """Build an HTML agenda from all submitted responses for this meeting.
+    """Build an HTML agenda from all (submitted | auto-submitted) responses.
 
     Buckets: Must Discuss → Blockers → Decisions Needed → At-Risk Projects
              → FYI Updates → Action Items.
 
+    Schema (v2): responses[topic_key] is a list of entry dicts, each with an
+    entry_id. Empty drafts are silently skipped per Theresa's preference.
+
     Preserves meeting.original_body_html at the bottom (never re-fetches
     from Graph — that field is the immutable pre-PATCH snapshot).
-
-    Wraps the agenda block in HTML comment markers for debuggability.
     """
-    from dashboard.models import DailyFocusSubmission
+    from dashboard.models import DailyFocusAttachment
 
-    submissions = list(
-        meeting.submissions.filter(submitted_at__isnull=False)
-        .order_by('attendee_name', 'submitted_at')
+    submissions_qs = (
+        meeting.submissions
+        .filter(Q(submitted_at__isnull=False) | Q(auto_submitted_at__isnull=False))
+        .order_by('attendee_name', 'submitted_at', 'auto_submitted_at')
     )
+    submissions = [s for s in submissions_qs if not _submission_is_empty(s)]
 
-    # Bucket structure
+    # Pre-fetch all attachments for these submissions
+    attachments_by_entry = {}
+    if submissions:
+        atts = DailyFocusAttachment.objects.filter(
+            submission_id__in=[s.id for s in submissions]
+        )
+        for att in atts:
+            attachments_by_entry.setdefault(att.entry_id, []).append(att)
+
     buckets = {
         'must_discuss':     [],
         'blockers':         [],
@@ -334,6 +506,12 @@ def compile_agenda(meeting) -> str:
         'action_items':     [],
     }
 
+    def _topic_label(key):
+        for t in TOPICS:
+            if t['key'] == key:
+                return t['label']
+        return key
+
     for sub in submissions:
         priority = sub.priority_level or 'if_time_allows'
         name = sub.attendee_name or sub.attendee_email.split('@')[0]
@@ -341,52 +519,74 @@ def compile_agenda(meeting) -> str:
         responses = sub.responses or {}
         notes = sub.additional_notes or ''
 
-        # Route by priority_level
         if priority == 'must_discuss':
             target_list = buckets['must_discuss']
         elif priority == 'fyi_only':
             target_list = buckets['fyi_updates']
         else:
-            target_list = None  # will be filed per-topic
+            target_list = None
 
-        def _topic_label(key):
-            for t in TOPICS:
-                if t['key'] == key:
-                    return t['label']
-            return key
-
-        # Build per-topic entries
         for topic_key in selected:
             label = _topic_label(topic_key)
-            topic_data = responses.get(topic_key, {})
-            entry_lines = [f'<b>{name}</b> — {label}']
-            if isinstance(topic_data, dict):
-                for fk, fv in topic_data.items():
-                    if fv:
-                        entry_lines.append(f'<span style="color:#374151;margin-left:12px;">{fk}: {fv}</span>')
-            elif isinstance(topic_data, str) and topic_data:
-                entry_lines.append(f'<span style="color:#374151;margin-left:12px;">{topic_data}</span>')
-            entry_html = '<br>'.join(entry_lines)
+            raw_entries = responses.get(topic_key, [])
+            # Backward-compat: tolerate dict / str / list shapes
+            if isinstance(raw_entries, dict):
+                raw_entries = [raw_entries]
+            elif isinstance(raw_entries, str):
+                raw_entries = [{'_text': raw_entries}]
+            elif not isinstance(raw_entries, list):
+                raw_entries = []
 
-            if target_list is not None:
-                target_list.append(entry_html)
-            elif topic_key in ('blockers_risks',):
-                buckets['blockers'].append(entry_html)
-            elif topic_key in ('decisions_needed',):
-                buckets['decisions'].append(entry_html)
-            elif topic_key in ('timeline_concerns', 'priority_updates',):
-                buckets['at_risk'].append(entry_html)
-            else:
-                # Default bucket by priority
-                if priority == 'must_discuss':
-                    buckets['must_discuss'].append(entry_html)
+            for entry in raw_entries:
+                if not isinstance(entry, dict):
+                    continue
+                # Skip entries that have no content
+                rendered_field_lines = []
+                for fk, fv in entry.items():
+                    if fk == 'entry_id':
+                        continue
+                    rendered = _render_value(fv)
+                    if rendered:
+                        if fk == '_text':
+                            rendered_field_lines.append(
+                                f'<span style="color:#374151;margin-left:12px;">{rendered}</span>'
+                            )
+                        else:
+                            rendered_field_lines.append(
+                                f'<span style="color:#374151;margin-left:12px;">'
+                                f'{conditional_escape(fk)}: {rendered}</span>'
+                            )
+                entry_id = entry.get('entry_id', '')
+                attachments_html = _attachments_inline_html(
+                    attachments_by_entry.get(entry_id, [])
+                )
+                if not rendered_field_lines and not attachments_html:
+                    continue
+
+                entry_lines = [f'<b>{conditional_escape(name)}</b> — {conditional_escape(label)}']
+                entry_lines.extend(rendered_field_lines)
+                entry_html = '<br>'.join(entry_lines)
+                if attachments_html:
+                    entry_html += attachments_html
+
+                if target_list is not None:
+                    target_list.append(entry_html)
+                elif topic_key in ('blockers_risks',):
+                    buckets['blockers'].append(entry_html)
+                elif topic_key in ('decisions_needed',):
+                    buckets['decisions'].append(entry_html)
+                elif topic_key in ('timeline_concerns', 'priority_updates',):
+                    buckets['at_risk'].append(entry_html)
                 else:
-                    buckets['fyi_updates'].append(entry_html)
+                    if priority == 'must_discuss':
+                        buckets['must_discuss'].append(entry_html)
+                    else:
+                        buckets['fyi_updates'].append(entry_html)
 
-        # Additional notes → action items bucket
         if notes.strip():
+            rendered_notes = _render_value(notes.strip())
             buckets['action_items'].append(
-                f'<b>{name}</b> — Notes: {notes.strip()}'
+                f'<b>{conditional_escape(name)}</b> — Notes: {rendered_notes}'
             )
 
     # Render agenda HTML
@@ -450,16 +650,89 @@ def compile_agenda(meeting) -> str:
     return agenda_html
 
 
-def compile_and_patch_meeting(meeting) -> bool:
-    """Compile agenda and PATCH it into the Outlook event body.
+def _list_event_inline_attachment_cids(organizer_email: str, event_id: str) -> set:
+    """Return the set of df-att-* contentIds already attached to the Graph event.
 
-    Safe to call N times — each call rebuilds from ``original_body_html``
-    (stored in DB at create-time, never re-fetched) so the meeting body
-    never accumulates prior agendas.
+    Used for idempotency when retrying compile_and_patch_meeting — Graph does
+    not dedupe by contentId, so we must check before re-uploading.
+    """
+    try:
+        result = graph_api._graph(
+            f'/users/{urllib.parse.quote(organizer_email)}/events/{event_id}/attachments',
+            {'$select': 'id,name,contentId'},
+        )
+        existing = set()
+        for att in result.get('value', []):
+            cid = att.get('contentId') or ''
+            if cid.startswith('df-att-'):
+                existing.add(cid)
+        return existing
+    except Exception as e:
+        logger.warning(f'[daily_focus] could not list event attachments: {e}')
+        return set()
+
+
+def _upload_attachment_to_event(organizer_email: str, event_id: str, attachment) -> bool:
+    """Upload a single DailyFocusAttachment to a Graph event as an inline file.
+
+    Returns True on success.
+    """
+    try:
+        with open(attachment.storage_path, 'rb') as fh:
+            content_b64 = base64.b64encode(fh.read()).decode('ascii')
+        cid = f'df-att-{attachment.id}@daily-focus'
+        payload = {
+            '@odata.type': '#microsoft.graph.fileAttachment',
+            'name': attachment.filename,
+            'contentType': attachment.content_type,
+            'isInline': True,
+            'contentId': cid,
+            'contentBytes': content_b64,
+        }
+        graph_api._graph_post(
+            f'/users/{urllib.parse.quote(organizer_email)}'
+            f'/events/{event_id}/attachments',
+            payload,
+        )
+        return True
+    except Exception as e:
+        logger.warning(f'[daily_focus] attachment upload failed (id={attachment.id}): {e}')
+        return False
+
+
+def compile_and_patch_meeting(meeting) -> bool:
+    """Compile agenda, PATCH it into the Outlook event body, and ensure each
+    inline image is uploaded as a Graph fileAttachment with matching contentId.
+
+    Safe to call N times — agenda is rebuilt from ``original_body_html`` each
+    time, attachment upload is idempotent (skips contentIds already on the
+    event).
 
     Returns True on success, False on Graph error.
     """
+    from dashboard.models import DailyFocusAttachment
+
     html = compile_agenda(meeting)
+
+    # Upload attachments first so cid: refs in the HTML resolve when Outlook
+    # renders. Idempotency: only upload contentIds not already present.
+    referenced_sub_ids = [
+        s.id for s in meeting.submissions
+        .filter(Q(submitted_at__isnull=False) | Q(auto_submitted_at__isnull=False))
+    ]
+    attachments = list(
+        DailyFocusAttachment.objects.filter(submission_id__in=referenced_sub_ids)
+    ) if referenced_sub_ids else []
+    if attachments:
+        existing_cids = _list_event_inline_attachment_cids(
+            meeting.organizer_email, meeting.event_id
+        )
+        for att in attachments:
+            cid = f'df-att-{att.id}@daily-focus'
+            if cid in existing_cids:
+                continue
+            _upload_attachment_to_event(meeting.organizer_email, meeting.event_id, att)
+
     ok = graph_api.update_calendar_event_body(
         meeting.organizer_email,
         meeting.event_id,

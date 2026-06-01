@@ -2,6 +2,7 @@ from django.contrib import admin
 from .models import (
     ExpenseUserRole, ExpenseReport, Expense,
     ExpenseAttachment, ExpenseComment, ExpenseAuditLog,
+    DailyFocusMeeting, DailyFocusSubmission, DailyFocusAttachment,
 )
 
 
@@ -48,3 +49,30 @@ class ExpenseAuditLogAdmin(admin.ModelAdmin):
 
 admin.site.register(ExpenseAttachment)
 admin.site.register(ExpenseComment)
+
+
+@admin.register(DailyFocusMeeting)
+class DailyFocusMeetingAdmin(admin.ModelAdmin):
+    list_display = ('meeting_date', 'subject', 'organizer_email', 'is_cancelled', 'intake_sent_at', 'agenda_patched_at')
+    list_filter = ('is_cancelled', 'organizer_email')
+    search_fields = ('event_id', 'subject', 'organizer_email')
+    readonly_fields = ('event_id', 'created_at', 'updated_at')
+    date_hierarchy = 'meeting_date'
+
+
+@admin.register(DailyFocusSubmission)
+class DailyFocusSubmissionAdmin(admin.ModelAdmin):
+    list_display = ('attendee_email', 'meeting', 'attendee_role', 'submitted_at', 'auto_submitted_at', 'version')
+    list_filter = ('attendee_role', 'priority_level')
+    search_fields = ('attendee_email', 'attendee_name', 'token')
+    readonly_fields = ('token', 'version')
+    raw_id_fields = ('meeting',)
+
+
+@admin.register(DailyFocusAttachment)
+class DailyFocusAttachmentAdmin(admin.ModelAdmin):
+    list_display = ('filename', 'submission', 'topic_key', 'entry_id', 'size_bytes', 'uploaded_at')
+    list_filter = ('content_type', 'topic_key')
+    search_fields = ('filename', 'entry_id')
+    raw_id_fields = ('submission',)
+    readonly_fields = ('uploaded_at',)
