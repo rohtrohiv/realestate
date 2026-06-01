@@ -58246,13 +58246,14 @@ def daily_focus_submit_api(request, token):
 		'additional_notes', 'submitted_at',
 	])
 
-	# Late-submitter auto-recompile if agenda was already patched
-	if meeting.agenda_patched_at is not None:
-		threading.Thread(
-			target=daily_focus.compile_and_patch_meeting,
-			args=(meeting,),
-			daemon=True,
-		).start()
+	# Auto-compile + PATCH Outlook body on EVERY submit (not just late submitters).
+	# Per Theresa 2026-06-01: each submission should land in the meeting agenda
+	# immediately without needing a manual Regenerate.
+	threading.Thread(
+		target=daily_focus.compile_and_patch_meeting,
+		args=(meeting,),
+		daemon=True,
+	).start()
 
 	return JsonResponse({'ok': True, 'submitted_at': submission.submitted_at.isoformat()})
 
