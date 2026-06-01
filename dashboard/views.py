@@ -59505,6 +59505,7 @@ def synthetic_monitor_status(request):
 	return render(request, 'dashboard/synthetic_monitor_status.html', context)
 
 
+
 # ─────────────────────────────────────────────────────────────
 # ETL Monitor  (spdeveloper only)
 # ─────────────────────────────────────────────────────────────
@@ -59540,249 +59541,270 @@ def etl_monitor_summary_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT status, COUNT(*) AS cnt
-            FROM analytics.etl_pipeline_run
-            WHERE started_at >= NOW() - INTERVAL '24 hours'
-            GROUP BY status
-        """)
-        pipeline_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
-        cur.execute("""
-            SELECT status, COUNT(*) AS cnt
-            FROM (
-                SELECT DISTINCT ON (target_schema, target_table) status
-                FROM analytics.etl_table_log
-                ORDER BY target_schema, target_table, started_at DESC
-            ) t
-            GROUP BY status
-        """)
-        table_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
-        cur.execute("""
-            SELECT status, COUNT(*) AS cnt
-            FROM (
-                SELECT DISTINCT ON (view_schema, view_name) status
-                FROM analytics.etl_view_health_log
-                ORDER BY view_schema, view_name, checked_at DESC
-            ) v
-            GROUP BY status
-        """)
-        view_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT status, COUNT(*) AS cnt
+                FROM analytics.etl_pipeline_run
+                WHERE started_at >= NOW() - INTERVAL '24 hours'
+                GROUP BY status
+            """)
+            pipeline_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            cur.execute("""
+                SELECT status, COUNT(*) AS cnt
+                FROM (
+                    SELECT DISTINCT ON (target_schema, target_table) status
+                    FROM analytics.etl_table_log
+                    ORDER BY target_schema, target_table, started_at DESC
+                ) t
+                GROUP BY status
+            """)
+            table_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            cur.execute("""
+                SELECT status, COUNT(*) AS cnt
+                FROM (
+                    SELECT DISTINCT ON (view_schema, view_name) status
+                    FROM analytics.etl_view_health_log
+                    ORDER BY view_schema, view_name, checked_at DESC
+                ) v
+                GROUP BY status
+            """)
+            view_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
 
-    def to_dict(rows):
-        return {r['status']: r['cnt'] for r in rows}
+        def to_dict(rows):
+            return {r['status']: r['cnt'] for r in rows}
 
-    return JsonResponse({
-        'pipeline_24h': to_dict(pipeline_rows),
-        'tables':       to_dict(table_rows),
-        'views':        to_dict(view_rows),
-    })
+        return JsonResponse({
+            'pipeline_24h': to_dict(pipeline_rows),
+            'tables':       to_dict(table_rows),
+            'views':        to_dict(view_rows),
+        })
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
 
 
 def etl_monitor_pipeline_runs_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT
-                pipeline_run_id::text,
-                pipeline_label,
-                prefect_flow_run_name,
-                status,
-                total_tables,
-                tables_success,
-                tables_failed,
-                triggered_by,
-                started_at,
-                finished_at,
-                duration_secs
-            FROM analytics.etl_pipeline_run
-            ORDER BY started_at DESC
-            LIMIT 20
-        """)
-        cols = [c[0] for c in cur.description]
-        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-    for r in rows:
-        r['started_at_label'] = _etl_age_label(r['started_at'])
-        r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
-        r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
-        r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
-    return JsonResponse(rows, safe=False)
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    pipeline_run_id::text,
+                    pipeline_label,
+                    prefect_flow_run_name,
+                    status,
+                    total_tables,
+                    tables_success,
+                    tables_failed,
+                    triggered_by,
+                    started_at,
+                    finished_at,
+                    duration_secs
+                FROM analytics.etl_pipeline_run
+                ORDER BY started_at DESC
+                LIMIT 20
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        for r in rows:
+            r['started_at_label'] = _etl_age_label(r['started_at'])
+            r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
+            r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
+            r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
 
 
 def etl_monitor_pipeline_tables_api(request, run_id):
     denied = _require_developer(request)
     if denied:
         return denied
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT
-                target_schema,
-                target_table,
-                etl_category,
-                load_type,
-                status,
-                rows_before,
-                rows_loaded,
-                rows_after,
-                rows_deleted,
-                error_message,
-                started_at,
-                finished_at,
-                duration_secs
-            FROM analytics.etl_table_log
-            WHERE pipeline_run_id = %s
-            ORDER BY started_at
-        """, [run_id])
-        cols = [c[0] for c in cur.description]
-        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-    for r in rows:
-        r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
-        r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
-        r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
-    return JsonResponse(rows, safe=False)
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    target_schema,
+                    target_table,
+                    etl_category,
+                    load_type,
+                    status,
+                    rows_before,
+                    rows_loaded,
+                    rows_after,
+                    rows_deleted,
+                    error_message,
+                    started_at,
+                    finished_at,
+                    duration_secs
+                FROM analytics.etl_table_log
+                WHERE pipeline_run_id = %s
+                ORDER BY started_at
+            """, [run_id])
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        for r in rows:
+            r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
+            r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
+            r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
 
 
 def etl_monitor_table_status_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    from datetime import datetime, timezone
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT
-                target_schema,
-                target_table,
-                etl_category,
-                load_type,
-                status,
-                rows_before,
-                rows_loaded,
-                rows_after,
-                error_message,
-                started_at,
-                duration_secs
-            FROM analytics.etl_latest_table_snapshot
-            ORDER BY target_schema, target_table
-        """)
-        cols = [c[0] for c in cur.description]
-        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-    for r in rows:
-        r['age_label'] = _etl_age_label(r['started_at'])
-        r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
-        started_iso = r['started_at'].isoformat() if r['started_at'] else None
-        if r['started_at']:
-            dt = r['started_at']
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            diff_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600
-            r['is_stale'] = diff_h > _ETL_STALE_HOURS
-        else:
-            r['is_stale'] = False
-        r['started_at'] = started_iso
-    return JsonResponse(rows, safe=False)
+    try:
+        from datetime import datetime, timezone
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    target_schema,
+                    target_table,
+                    etl_category,
+                    load_type,
+                    status,
+                    rows_before,
+                    rows_loaded,
+                    rows_after,
+                    error_message,
+                    started_at,
+                    duration_secs
+                FROM analytics.etl_latest_table_snapshot
+                ORDER BY target_schema, target_table
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        for r in rows:
+            r['age_label'] = _etl_age_label(r['started_at'])
+            r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+            started_iso = r['started_at'].isoformat() if r['started_at'] else None
+            if r['started_at']:
+                dt = r['started_at']
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                diff_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600
+                r['is_stale'] = diff_h > _ETL_STALE_HOURS
+            else:
+                r['is_stale'] = False
+            r['started_at'] = started_iso
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
 
 
 def etl_monitor_view_health_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT
-                view_schema,
-                view_name,
-                view_type,
-                status,
-                row_count,
-                expected_min_rows,
-                last_refreshed,
-                error_message,
-                checked_at
-            FROM analytics.etl_latest_view_snapshot
-            ORDER BY view_schema, view_name
-        """)
-        cols = [c[0] for c in cur.description]
-        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-    for r in rows:
-        r['age_label']     = _etl_age_label(r['checked_at'])
-        r['refresh_label'] = _etl_age_label(r['last_refreshed'])
-        r['checked_at']    = r['checked_at'].isoformat()     if r['checked_at']     else None
-        r['last_refreshed'] = r['last_refreshed'].isoformat() if r['last_refreshed'] else None
-        r['row_count']     = int(r['row_count']) if r['row_count'] is not None else None
-    return JsonResponse(rows, safe=False)
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    view_schema,
+                    view_name,
+                    view_type,
+                    status,
+                    row_count,
+                    expected_min_rows,
+                    last_refreshed,
+                    error_message,
+                    checked_at
+                FROM analytics.etl_latest_view_snapshot
+                ORDER BY view_schema, view_name
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        for r in rows:
+            r['age_label']     = _etl_age_label(r['checked_at'])
+            r['refresh_label'] = _etl_age_label(r['last_refreshed'])
+            r['checked_at']    = r['checked_at'].isoformat()     if r['checked_at']     else None
+            r['last_refreshed'] = r['last_refreshed'].isoformat() if r['last_refreshed'] else None
+            r['row_count']     = int(r['row_count']) if r['row_count'] is not None else None
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
 
 
 def etl_monitor_stale_alerts_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    from datetime import datetime, timezone
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT
-                target_schema || '.' || target_table AS full_name,
-                MAX(started_at) AS last_run
-            FROM analytics.etl_table_log
-            WHERE status = 'success'
-            GROUP BY target_schema, target_table
-        """)
-        cols = [c[0] for c in cur.description]
-        loaded_rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-        cur.execute("""
-            SELECT DISTINCT target_schema || '.' || target_table AS full_name
-            FROM analytics.etl_table_log
-        """)
-        all_tables = [row[0] for row in cur.fetchall()]
-    loaded_map = {r['full_name']: r['last_run'] for r in loaded_rows}
-    now = datetime.now(timezone.utc)
-    alerts = []
-    for full_name in all_tables:
-        last = loaded_map.get(full_name)
-        if last:
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=timezone.utc)
-            diff_h = (now - last).total_seconds() / 3600
-            stale = diff_h > _ETL_STALE_HOURS
-        else:
-            stale = True
-        if stale:
-            alerts.append({
-                'table':    full_name,
-                'last_run': last.isoformat() if last else None,
-                'age':      _etl_age_label(last),
-            })
-    return JsonResponse(alerts, safe=False)
+    try:
+        from datetime import datetime, timezone
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    target_schema || '.' || target_table AS full_name,
+                    MAX(started_at) AS last_run
+                FROM analytics.etl_table_log
+                WHERE status = 'success'
+                GROUP BY target_schema, target_table
+            """)
+            cols = [c[0] for c in cur.description]
+            loaded_rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+            cur.execute("""
+                SELECT DISTINCT target_schema || '.' || target_table AS full_name
+                FROM analytics.etl_table_log
+            """)
+            all_tables = [row[0] for row in cur.fetchall()]
+        loaded_map = {r['full_name']: r['last_run'] for r in loaded_rows}
+        now = datetime.now(timezone.utc)
+        alerts = []
+        for full_name in all_tables:
+            last = loaded_map.get(full_name)
+            if last:
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+                diff_h = (now - last).total_seconds() / 3600
+                stale = diff_h > _ETL_STALE_HOURS
+            else:
+                stale = True
+            if stale:
+                alerts.append({
+                    'table':    full_name,
+                    'last_run': last.isoformat() if last else None,
+                    'age':      _etl_age_label(last),
+                })
+        return JsonResponse(alerts, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
 
 
 def etl_monitor_source_file_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    with connection.cursor() as cur:
-        cur.execute("""
-            SELECT
-                folder_path,
-                report_group,
-                onsiteid,
-                property_name,
-                file_name,
-                file_size_bytes,
-                last_modified_at,
-                row_count,
-                date_valid,
-                status,
-                notes,
-                checked_at
-            FROM analytics.property_file_audit_latest
-            ORDER BY property_name, report_group
-        """)
-        cols = [c[0] for c in cur.description]
-        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-    for r in rows:
-        r['last_modified_at'] = r['last_modified_at'].isoformat() if r['last_modified_at'] else None
-        r['checked_at']       = r['checked_at'].isoformat()       if r['checked_at']       else None
-        r['row_count']        = int(r['row_count']) if r['row_count'] is not None else None
-        r['file_size_bytes']  = int(r['file_size_bytes']) if r['file_size_bytes'] is not None else None
-    return JsonResponse(rows, safe=False)
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    folder_path,
+                    report_group,
+                    onsiteid,
+                    property_name,
+                    file_name,
+                    file_size_bytes,
+                    last_modified_at,
+                    row_count,
+                    date_valid,
+                    status,
+                    notes,
+                    checked_at
+                FROM analytics.property_file_audit_latest
+                ORDER BY property_name, report_group
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        for r in rows:
+            r['last_modified_at'] = r['last_modified_at'].isoformat() if r['last_modified_at'] else None
+            r['checked_at']       = r['checked_at'].isoformat()       if r['checked_at']       else None
+            r['row_count']        = int(r['row_count']) if r['row_count'] is not None else None
+            r['file_size_bytes']  = int(r['file_size_bytes']) if r['file_size_bytes'] is not None else None
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
