@@ -163,6 +163,41 @@
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
 .table-scroll tbody tr[data-site-unit]:hover td { background:#EFF6FF; }
 
+/* ── Notes cell: constrain width + clamp height, click to expand ──
+   Server-side renders the .ren-notes-body wrapper, so styling applies even
+   before JS runs. JS still adds .ren-notes-cell + has-overflow for the
+   click-to-expand behavior. The :has() selector keeps the styling working
+   purely on CSS as a fallback. */
+td.ren-notes-cell,
+td:has(> .ren-notes-body) {
+  width:320px; max-width:320px; min-width:320px;     /* hard cap so table doesn't grow with content */
+  vertical-align:top;
+  padding:8px 10px;
+}
+.ren-notes-body {
+  max-height:6em;                                     /* ~4-5 lines */
+  overflow:hidden;
+  position:relative;
+  font-size:12px;
+  line-height:1.4;
+  white-space:pre-line;                               /* render \n as line breaks */
+  overflow-wrap:anywhere;                             /* break long words/URLs */
+  color:#334155;
+}
+td.ren-notes-cell.expanded .ren-notes-body { max-height:none; }
+td.ren-notes-cell.has-overflow:not(.expanded) .ren-notes-body::after,
+td:has(> .ren-notes-body.show-fade) .ren-notes-body::after {
+  content:''; position:absolute; bottom:0; left:0; right:0; height:1.6em;
+  background:linear-gradient(rgba(255,255,255,0), #fff 80%);
+  pointer-events:none;
+}
+.ren-notes-toggle {
+  display:none; margin-top:4px; font-size:11px;
+  color:#1E3A8A; font-weight:600; cursor:pointer; user-select:none;
+  text-decoration:underline; text-decoration-style:dotted;
+}
+td.ren-notes-cell.has-overflow .ren-notes-toggle { display:inline-block; }
+
 /* ── Override indicator dot ── */
 .has-override { position:relative; }
 .has-override::after {
@@ -1030,7 +1065,27 @@ document.addEventListener('DOMContentLoaded', function(){
 (function(){
   'use strict';
 
-  var overrides = JSON.parse('{{ overrides_json|escapejs }}');
+  /* Defensive: a parse failure on ANY of these would otherwise abort the
+     entire IIFE, leaving the Notes cell unwrapped and the row click handler
+     unbound. Fall back to empty objects + log so the rest of the script
+     still runs. */
+  var overrides = {};
+  var realpageNotesMap = {};
+  var realpageContactsMap = {};
+  try { overrides = JSON.parse('{{ overrides_json|escapejs }}'); }
+  catch(e){ console.error('overrides_json parse failed', e); }
+  try { realpageNotesMap = JSON.parse('{{ realpage_notes_json|escapejs }}'); }
+  catch(e){ console.error('realpage_notes_json parse failed', e); }
+  try { realpageContactsMap = JSON.parse('{{ realpage_contacts_json|escapejs }}'); }
+  catch(e){ console.error('realpage_contacts_json parse failed', e); }
+
+  /* Per-slot fallback: manual override.contact_N wins, otherwise the Nth
+     auto-derived contact fills the cell. Mirror of _contact_slot() server-side. */
+  function contactSlot(manual, siteUnit, idx){
+    if(manual && String(manual).trim()) return String(manual).trim();
+    var auto = realpageContactsMap[siteUnit] || [];
+    return (idx < auto.length) ? auto[idx] : '-';
+  }
   var csrfToken = '{{ csrf_token }}';
   var currentUserInitials = '{{ current_user_initials|escapejs }}';
   var agentCache = {};
@@ -1068,9 +1123,100 @@ document.addEventListener('DOMContentLoaded', function(){
   document.querySelectorAll('[data-drill-table] tbody tr[data-site-unit]').forEach(function(tr){
     tr.addEventListener('click', function(e){
       if(e.target.closest('a') || e.target.closest('button')) return;
+      if(e.target.closest('.ren-notes-cell')) return;   /* notes-cell clicks toggle expand, not modal */
       openModal(tr);
     });
   });
+
+  /* ── Notes cell: server already rendered the .ren-notes-body wrapper,
+     so JS just adds the .ren-notes-cell class + click handler + overflow
+     detection. Cells that contain only '-' (no body div) are left alone. ── */
+  (function setupNotesCells(){
+    var notesColIdx = colMap['Notes'];
+    if(notesColIdx === undefined) return;
+    document.querySelectorAll('[data-drill-table] tbody td[data-col-index="' + notesColIdx + '"]').forEach(function(td){
+      adoptNotesCell(td);
+    });
+    requestAnimationFrame(function(){
+      document.querySelectorAll('td.ren-notes-cell').forEach(detectNotesOverflow);
+    });
+  })();
+
+  /* Wire up a server-rendered Notes cell: classify, bind click. */
+  function adoptNotesCell(td){
+    var body = td.querySelector('.ren-notes-body');
+    td.classList.add('ren-notes-cell');
+    td.classList.remove('expanded');
+    td.classList.remove('has-overflow');
+    if(!body){
+      td.classList.add('is-empty');
+      return;
+    }
+    td.classList.remove('is-empty');
+    if(!td.dataset.notesBound){
+      td.addEventListener('click', function(e){
+        e.stopPropagation();
+        if(!td.classList.contains('has-overflow')) return;
+        var expanded = td.classList.toggle('expanded');
+        var tog = td.querySelector('.ren-notes-toggle');
+        if(tog) tog.textContent = expanded ? 'Show less' : 'Show more';
+      });
+      td.dataset.notesBound = '1';
+    }
+  }
+
+  /* Build (or rebuild) the Notes cell from a raw text string. Used by
+     setTableCell after save/clear since those paths give us plain text,
+     not pre-rendered HTML. */
+  function buildNotesCell(td, rawText){
+    var text = (rawText || '').trim();
+    var isEmpty = (text === '' || text === '-');
+    td.classList.remove('expanded');
+    td.classList.remove('has-overflow');
+    td.innerHTML = '';
+    if(isEmpty){
+      td.classList.add('is-empty');
+      td.textContent = '-';
+      return;
+    }
+    td.classList.remove('is-empty');
+    td.classList.add('ren-notes-cell');
+    var body = document.createElement('div');
+    body.className = 'ren-notes-body';
+    body.textContent = text;
+    var toggle = document.createElement('span');
+    toggle.className = 'ren-notes-toggle';
+    toggle.textContent = 'Show more';
+    td.appendChild(body);
+    td.appendChild(toggle);
+    if(!td.dataset.notesBound){
+      td.addEventListener('click', function(e){
+        e.stopPropagation();
+        if(!td.classList.contains('has-overflow')) return;
+        var expanded = td.classList.toggle('expanded');
+        var tog = td.querySelector('.ren-notes-toggle');
+        if(tog) tog.textContent = expanded ? 'Show less' : 'Show more';
+      });
+      td.dataset.notesBound = '1';
+    }
+  }
+
+  /* Compare body's scrollHeight (full content) vs clientHeight (clipped by
+     max-height) — when content is longer than the visible area, flag the
+     cell with has-overflow so the toggle + fade gradient appear. */
+  function detectNotesOverflow(td){
+    if(td.classList.contains('is-empty')){
+      td.classList.remove('has-overflow');
+      return;
+    }
+    /* Measurement only meaningful while collapsed (max-height active). */
+    var wasExpanded = td.classList.contains('expanded');
+    if(wasExpanded) td.classList.remove('expanded');
+    var body = td.querySelector('.ren-notes-body');
+    var overflows = body && body.scrollHeight > body.clientHeight + 1;
+    td.classList.toggle('has-overflow', !!overflows);
+    if(wasExpanded) td.classList.add('expanded');
+  }
 
   function getCellText(tr, colName){
     var colIdx = colMap[colName];
@@ -1414,8 +1560,22 @@ document.addEventListener('DOMContentLoaded', function(){
     var ci = colMap[label];
     if(ci !== undefined){
       var td = tr.querySelector('td[data-col-index="' + ci + '"]');
-      if(td) td.textContent = value || '-';
+      if(!td) return;
+      if(label === 'Notes' && td.classList.contains('ren-notes-cell')){
+        setNotesCell(td, value);
+      } else {
+        td.textContent = value || '-';
+      }
     }
+  }
+
+  /* Save/clear paths reuse buildNotesCell so the wrapper structure + click
+     binding survive after the cell content is refreshed. Overflow detection
+     is deferred to next frame so the freshly-set content gets laid out
+     before scrollHeight is read. */
+  function setNotesCell(td, value){
+    buildNotesCell(td, value || '');
+    requestAnimationFrame(function(){ detectNotesOverflow(td); });
   }
 
   /* ── Save ── */
@@ -1470,11 +1630,11 @@ document.addEventListener('DOMContentLoaded', function(){
         try { setTableCell(tr, 'Override %', ovPct ? parseFloat(ovPct).toFixed(1) + '%' : '-'); }
         catch(e){ setTableCell(tr, 'Override %', ovPct || '-'); }
 
-        /* Contacts */
-        setTableCell(tr, '1st Contact', fields.contact_1 || '-');
-        setTableCell(tr, '2nd Contact', fields.contact_2 || '-');
-        setTableCell(tr, '3rd Contact', fields.contact_3 || '-');
-        setTableCell(tr, '4th Contact', fields.contact_4 || '-');
+        /* Contacts — per-slot merge: manual wins, else auto-derived from RealPage */
+        setTableCell(tr, '1st Contact', contactSlot(fields.contact_1, currentSiteUnit, 0));
+        setTableCell(tr, '2nd Contact', contactSlot(fields.contact_2, currentSiteUnit, 1));
+        setTableCell(tr, '3rd Contact', contactSlot(fields.contact_3, currentSiteUnit, 2));
+        setTableCell(tr, '4th Contact', contactSlot(fields.contact_4, currentSiteUnit, 3));
 
         /* Actual Offer */
         var actOffer = fields.actual_offer;
@@ -1484,7 +1644,13 @@ document.addEventListener('DOMContentLoaded', function(){
         /* Other deal terms */
         setTableCell(tr, 'Term Chosen', fields.term_chosen || '-');
         setTableCell(tr, 'Concession', fields.concession || '-');
-        setTableCell(tr, 'Notes', fields.notes || '-');
+        /* Notes cell shows manual override + RealPage retention notes merged */
+        var realpageBlob = realpageNotesMap[currentSiteUnit] || '';
+        var manualPart = (fields.notes || '').trim();
+        var mergedNotes = manualPart && realpageBlob
+          ? (manualPart + '\n' + realpageBlob)
+          : (manualPart || realpageBlob || '-');
+        setTableCell(tr, 'Notes', mergedNotes);
         setTableCell(tr, 'Renewal Decision', fields.renewal_decision || '-');
         setTableCell(tr, 'Agent Assigned', fields.agent_assigned || '-');
       }
@@ -1530,9 +1696,17 @@ document.addEventListener('DOMContentLoaded', function(){
       delete overrides[key];
       if(origTr){
         origTr.classList.remove('has-override');
-        ['Override Offer','Override %','1st Contact','2nd Contact','3rd Contact','4th Contact',
-         'Actual Offer','Term Chosen','Concession','Notes','Renewal Decision','Agent Assigned']
+        ['Override Offer','Override %','Actual Offer','Term Chosen','Concession',
+         'Renewal Decision','Agent Assigned']
           .forEach(function(lbl){ setTableCell(origTr, lbl, '-'); });
+        /* Contacts: fall back to auto-derived per slot (manual now cleared) */
+        setTableCell(origTr, '1st Contact', contactSlot('', currentSiteUnit, 0));
+        setTableCell(origTr, '2nd Contact', contactSlot('', currentSiteUnit, 1));
+        setTableCell(origTr, '3rd Contact', contactSlot('', currentSiteUnit, 2));
+        setTableCell(origTr, '4th Contact', contactSlot('', currentSiteUnit, 3));
+        /* Notes: fall back to RealPage retention notes if any (manual portion is now cleared) */
+        var realpageBlob = realpageNotesMap[currentSiteUnit] || '';
+        setTableCell(origTr, 'Notes', realpageBlob || '-');
       }
       var toast = document.createElement('div');
       toast.className = 'ren-save-success';

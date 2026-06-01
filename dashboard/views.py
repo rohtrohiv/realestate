@@ -29663,6 +29663,181 @@ roar_pivoted AS (
 RENEWAL_TRACKING_PAGE_SIZE = 100
 
 
+def _load_realpage_retention_notes_map(site_units):
+	"""For each site_id_property_unit_number in `site_units`, return a single
+	pre-formatted string of RealPage Resident Retention notes (one per line,
+	most recent first, `MM/DD/YYYY - <CreatedBy>: <note text>`). Returns {}
+	when site_units is empty.
+
+	No lease-window scoping: retention notes are explicitly renewal-cycle
+	notes, and the natural "current lease" pivot doesn't work — a unit that
+	already renewed has its current/future lease starting AFTER the
+	retention conversation that drove that renewal, so scoping by
+	lease_start_date filters out the very notes worth showing.
+
+	The CTE collapses fact_lease to one row per site_id_property_unit_number
+	purely to translate (property_id, unit) -> site_id; without it, joining
+	notes against a unit's multiple historical leases produces a cartesian
+	product where each note is duplicated once per historical lease."""
+	from django.db import connection
+	if not site_units:
+		return {}
+	notes_map = {}
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			WITH unit_map AS (
+				SELECT DISTINCT ON (site_id_property_unit_number)
+				       site_id_property_unit_number
+				  FROM analytics.fact_lease
+				 WHERE site_id_property_unit_number = ANY(%s)
+			)
+			SELECT um.site_id_property_unit_number,
+			       r.activity_date,
+			       r.created_by,
+			       r.notes
+			  FROM web_ai.realpage_activity_report r
+			  JOIN unit_map um
+			    ON um.site_id_property_unit_number LIKE r.property_id::text || '-%%-' || r.unit
+			 WHERE r.activity_type = 'Resident Retention'
+			 ORDER BY um.site_id_property_unit_number, r.activity_date DESC, r.id DESC
+			""",
+			[list(site_units)],
+		)
+		for site_unit, adate, by, txt in c.fetchall():
+			line = f"{adate.strftime('%m/%d/%Y')} - {(by or '').strip()}: {(txt or '').strip()}"
+			notes_map.setdefault(site_unit, []).append(line)
+	return {k: '\n'.join(v) for k, v in notes_map.items()}
+
+
+def _load_realpage_contacts_map(site_units):
+	"""For each site_id_property_unit_number in `site_units`, return a list
+	of up to 4 RealPage-derived contact dates (1st = earliest, 4th = most
+	recent within the window). Each entry is formatted `MM/DD/YYYY` — the
+	contact's type and author are already visible in the Notes column, so
+	duplicating them here would just be noise.
+
+	Window: contacts since the current resident's move-in date (LER move_in_date
+	if available, else fact_lease.lease_start_date for the latest lease per unit).
+	If more than 4 qualifying contacts exist, the four MOST RECENT are kept
+	but the slot ordering is chronological ascending (earliest fills slot 1).
+
+	Activity types that count as a contact:
+	  E-mail / Email / e-mail, Phone call / phone call,
+	  Text message / text message, Visit / visit / Visit -return / visit -return,
+	  Resident Retention, Follow Up / Follow-up.
+
+	Near-duplicate rows are collapsed (same date + normalized type + author +
+	notes head) so the RealPage Email/E-mail double-entry doesn't take 2 slots.
+
+	Returns {site_id_property_unit_number: [entry1, entry2, ...]} with up to 4
+	entries per unit."""
+	from django.db import connection
+	if not site_units:
+		return {}
+
+	# Raw activity_type strings that count as a "contact". Case variants
+	# from the source CSV are kept separately because Postgres comparison
+	# is case-sensitive on the activity_type column.
+	contact_types = [
+		'E-mail', 'Email', 'e-mail',
+		'Phone call', 'phone call',
+		'Text message', 'text message',
+		'Visit', 'visit', 'Visit -return', 'visit -return',
+		'Resident Retention',
+		'Follow Up', 'Follow-up',
+	]
+
+	by_unit = {}
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			WITH current_lease AS (
+				/* Pick the resident's currently-active lease, NOT a future
+				   renewal — without lease_start_date <= today the latest
+				   lease is the upcoming-renewal row whose move_in_date is
+				   in the future, which would filter out every contact. */
+				SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				       fl.site_id_property_unit_number,
+				       COALESCE(ler.move_in_date, fl.lease_start_date) AS move_in_date
+				  FROM analytics.fact_lease fl
+				  LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				    ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				   AND ler.import_type = 'Current'
+				   AND ler.lease_end_date = fl.lease_end_date
+				 WHERE fl.site_id_property_unit_number = ANY(%s)
+				   AND fl.lease_start_date <= CURRENT_DATE
+				 ORDER BY fl.site_id_property_unit_number,
+				          fl.lease_end_date DESC NULLS LAST
+			),
+			typed AS (
+				/* Attach a normalized type label so dedup collapses
+				   E-mail/Email/e-mail (and other case variants) into one
+				   contact instead of treating them as separate events. */
+				SELECT cl.site_id_property_unit_number AS site_unit,
+				       r.activity_date,
+				       r.activity_type,
+				       r.created_by,
+				       r.notes,
+				       r.id,
+				       CASE
+				         WHEN LOWER(r.activity_type) IN ('e-mail','email') THEN 'email'
+				         WHEN LOWER(r.activity_type) = 'phone call' THEN 'phone'
+				         WHEN LOWER(r.activity_type) = 'text message' THEN 'text'
+				         WHEN LOWER(r.activity_type) IN ('visit','visit -return') THEN 'visit'
+				         WHEN LOWER(r.activity_type) = 'resident retention' THEN 'retention'
+				         WHEN LOWER(r.activity_type) IN ('follow up','follow-up') THEN 'followup'
+				         ELSE LOWER(r.activity_type)
+				       END AS norm_type
+				  FROM web_ai.realpage_activity_report r
+				  JOIN current_lease cl
+				    ON cl.site_id_property_unit_number LIKE r.property_id::text || '-%%-' || r.unit
+				 WHERE r.activity_type = ANY(%s)
+				   AND (cl.move_in_date IS NULL OR r.activity_date >= cl.move_in_date)
+			),
+			deduped AS (
+				SELECT DISTINCT ON (site_unit, activity_date, norm_type, created_by, LEFT(notes, 80))
+				       site_unit, activity_date, activity_type, created_by, id
+				  FROM typed
+				 ORDER BY site_unit, activity_date, norm_type, created_by, LEFT(notes, 80), id
+			),
+			ranked AS (
+				SELECT site_unit, activity_date, activity_type, created_by,
+				       ROW_NUMBER() OVER (
+				         PARTITION BY site_unit
+				         ORDER BY activity_date DESC, id DESC
+				       ) AS rn
+				  FROM deduped
+			)
+			SELECT site_unit, activity_date, activity_type, created_by
+			  FROM ranked
+			 WHERE rn <= 4
+			 ORDER BY site_unit, activity_date ASC, rn DESC
+			""",
+			[list(site_units), contact_types],
+		)
+		for site_unit, adate, atype, by in c.fetchall():
+			# Date only — type and initials are already captured in the
+			# notes column, so duplicating them in the contact cells just
+			# adds visual noise. Matches the existing spreadsheet format
+			# (e.g. "3/3/2026" per cell).
+			by_unit.setdefault(site_unit, []).append(adate.strftime('%m/%d/%Y'))
+	return by_unit
+
+
+def _merge_notes_for_display(manual_notes, realpage_blob):
+	"""Concatenate manual (override) notes and RealPage retention notes
+	with no separator labels. Manual notes appear first to preserve user
+	context; RealPage entries follow with their own date/author prefix.
+	Returns empty string if both inputs are empty."""
+	parts = []
+	if manual_notes and str(manual_notes).strip():
+		parts.append(str(manual_notes).strip())
+	if realpage_blob and str(realpage_blob).strip():
+		parts.append(str(realpage_blob).strip())
+	return '\n'.join(parts)
+
+
 def _build_renewal_tracking_filters(request):
 	"""Resolve filter parameters and build WHERE clauses for renewal tracking."""
 	from datetime import date
@@ -30314,6 +30489,15 @@ def renewal_tracking_drillthrough(request):
 				'updated_at': ov.updated_at.strftime('%m/%d/%Y %I:%M %p') if ov.updated_at else '',
 			}
 
+	# Load RealPage Resident Retention notes for the same units — merged into
+	# the Notes cell at render time; manual override.notes still owns the modal.
+	realpage_notes_map = _load_realpage_retention_notes_map(_site_units) if _site_units else {}
+
+	# Auto-derived 1st-4th Contact slots from the activity report. Per-slot
+	# fallback: override.contact_N wins; otherwise the Nth auto-derived entry
+	# fills the cell.
+	realpage_contacts_map = _load_realpage_contacts_map(_site_units) if _site_units else {}
+
 	# Format table rows
 	# Column indices: 0=Property, 1=Unit, 2=FloorPlan, 3=UnitType, 4=Resident,
 	#   5=MoveIn, 6=MoveOut, 7=Tenure, 8=LeaseEnd, 9=CurrEffRent, 10=ActualRent, 11=CurrentTerm,
@@ -30383,10 +30567,17 @@ def renewal_tracking_drillthrough(request):
 			formatted.append(f'{float(ov_pct):.1f}%' if ov_pct else '-')
 		except (ValueError, TypeError):
 			formatted.append('-')
-		formatted.append(ov.get('contact_1', '') or '-')
-		formatted.append(ov.get('contact_2', '') or '-')
-		formatted.append(ov.get('contact_3', '') or '-')
-		formatted.append(ov.get('contact_4', '') or '-')
+		auto_contacts = realpage_contacts_map.get(site_unit, [])
+		def _contact_slot(manual, idx):
+			if manual:
+				return manual
+			if idx < len(auto_contacts):
+				return auto_contacts[idx]
+			return '-'
+		formatted.append(_contact_slot(ov.get('contact_1', ''), 0))
+		formatted.append(_contact_slot(ov.get('contact_2', ''), 1))
+		formatted.append(_contact_slot(ov.get('contact_3', ''), 2))
+		formatted.append(_contact_slot(ov.get('contact_4', ''), 3))
 		ov_actual = ov.get('actual_offer', '')
 		try:
 			formatted.append(f'${int(float(ov_actual)):,}' if ov_actual else '-')
@@ -30394,7 +30585,21 @@ def renewal_tracking_drillthrough(request):
 			formatted.append('-')
 		formatted.append(ov.get('term_chosen', '') or '-')
 		formatted.append(ov.get('concession', '') or '-')
-		formatted.append(ov.get('notes', '') or '-')
+		merged_notes = _merge_notes_for_display(
+			ov.get('notes', ''),
+			realpage_notes_map.get(site_unit, ''),
+		)
+		# Render with the .ren-notes-body wrapper server-side so CSS (width
+		# cap, white-space:pre-line, fade) applies even before JS runs. JS
+		# still handles overflow detection + click-to-expand.
+		if merged_notes:
+			import html as _html_mod
+			formatted.append(mark_safe(
+				'<div class="ren-notes-body">' + _html_mod.escape(merged_notes) + '</div>'
+				'<span class="ren-notes-toggle">Show more</span>'
+			))
+		else:
+			formatted.append('-')
 		formatted.append(ov.get('renewal_decision', '') or '-')
 		formatted.append(ov.get('agent_assigned', '') or '-')
 
@@ -31102,6 +31307,8 @@ def renewal_tracking_drillthrough(request):
 		'dashboard_return_url': request.GET.get('return_url') or request.META.get('HTTP_REFERER', '').split('?')[0] or reverse('overview_page'),
 		'drill_reset_url': reverse('renewal_tracking_drillthrough'),
 		'overrides_json': json.dumps(overrides_map),
+		'realpage_notes_json': json.dumps(realpage_notes_map),
+		'realpage_contacts_json': json.dumps(realpage_contacts_map),
 		'current_user_initials': _user_initials(request),
 		'property_display': property_display,
 		'expiry_start_display': expiry_start_display,
@@ -31574,6 +31781,12 @@ def renewal_tracking_drillthrough_export(request):
 			key = f"{ov.site_id_property_unit_number}|{ov.lease_expiration.isoformat()}"
 			overrides_export[key] = ov
 
+	# Same merge as the on-page table: manual override.notes + RealPage Resident
+	# Retention notes, no separator labels.
+	realpage_notes_map_export = _load_realpage_retention_notes_map(site_units_export)
+	# Per-slot contact merge: override.contact_N wins, else auto-derived[N-1].
+	realpage_contacts_map_export = _load_realpage_contacts_map(site_units_export)
+
 	headers = [
 		'Property Name', 'Unit', 'Floor Plan', 'Unit Type', 'Resident',
 		'Move-In', 'Move-Out Date', 'Tenure', 'Lease End', 'Current Eff. Rent', 'Actual Rent', 'Current Term', '12-Mo Offer', 'New Rent', 'New Lease Term',
@@ -31589,15 +31802,33 @@ def renewal_tracking_drillthrough_export(request):
 		lease_exp_str = lease_exp.isoformat() if hasattr(lease_exp, 'isoformat') else str(lease_exp) if lease_exp else ''
 		ov_key = f"{site_unit}|{lease_exp_str}"
 		ov = overrides_export.get(ov_key)
+		realpage_blob = realpage_notes_map_export.get(site_unit, '')
+		auto_contacts = realpage_contacts_map_export.get(site_unit, [])
+		def _slot(manual, idx):
+			if manual:
+				return manual
+			if idx < len(auto_contacts):
+				return auto_contacts[idx]
+			return ''
 		if ov:
+			merged_notes = _merge_notes_for_display(ov.notes or '', realpage_blob)
 			display_vals.extend([
 				ov.override_offer or '', ov.override_pct_increase or '',
-				ov.contact_1 or '', ov.contact_2 or '', ov.contact_3 or '', ov.contact_4 or '',
+				_slot(ov.contact_1 or '', 0),
+				_slot(ov.contact_2 or '', 1),
+				_slot(ov.contact_3 or '', 2),
+				_slot(ov.contact_4 or '', 3),
 				ov.actual_offer or '', ov.term_chosen or '', ov.concession or '',
-				ov.notes or '', ov.renewal_decision or '', ov.agent_assigned or '',
+				merged_notes, ov.renewal_decision or '', ov.agent_assigned or '',
 			])
 		else:
-			display_vals.extend([''] * 12)
+			# No manual override row, but RealPage data may still exist for this unit.
+			display_vals.extend([
+				'', '',
+				_slot('', 0), _slot('', 1), _slot('', 2), _slot('', 3),
+				'', '', '',
+				realpage_blob, '', '',
+			])
 		return display_vals
 
 	timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
