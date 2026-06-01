@@ -195,24 +195,27 @@ def _build_email_html(submission) -> str:
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def get_or_create_meeting_for_today():
-    """Fetch today's Daily Focus Meeting from Graph and upsert the DB row.
+    """Fetch the NEXT upcoming Daily Focus Meeting from Graph and upsert its DB row.
+
+    Despite the historical name, this now scans for the next non-cancelled
+    occurrence whose end-time is still in the future (looking ahead 14 days).
+    That way the dispatcher rolls forward when today has no meeting (e.g.
+    Monday) or when today's meeting has already ended.
 
     On first create, fetches the full event body from the dedicated event endpoint
     (calendarView can truncate large bodies) and stores it as ``original_body_html``.
     On subsequent calls, refreshes only ``start_dt``, ``end_dt``, and ``is_cancelled``.
 
-    Returns DailyFocusMeeting or None if no meeting today.
+    Returns DailyFocusMeeting or None if no upcoming meeting in the window.
     """
-    from datetime import date
     from dashboard.models import DailyFocusMeeting
 
-    event = graph_api.get_event_on_date(
+    event = graph_api.get_next_event(
         settings.DAILY_FOCUS_ORGANIZER_EMAIL,
-        date.today(),
         settings.DAILY_FOCUS_MEETING_SUBJECT,
     )
     if event is None:
-        logger.info('[daily_focus] No meeting found for today, skipping.')
+        logger.info('[daily_focus] No upcoming Daily Focus meeting in the next 14 days, skipping.')
         return None
 
     event_id = event['id']

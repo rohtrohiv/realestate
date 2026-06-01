@@ -1058,6 +1058,58 @@ def olly_inbox_summary(user_email: str) -> str:
 
 # ── Calendar ──────────────────────────────────────────────────────────────────
 
+def get_next_event(user_email: str, subject_match: str, lookahead_days: int = 14) -> dict | None:
+    """Return the next upcoming non-cancelled event matching *subject_match*.
+
+    Scans from now through ``now + lookahead_days`` and returns the FIRST event
+    whose end_dt is still in the future.  This lets the daily-focus dispatcher
+    skip past meetings that have already ended today and roll forward to the
+    next scheduled occurrence on a weekday (e.g. Monday afternoon → Tuesday's
+    meeting, since Daily Focus only runs Tue-Fri).
+    """
+    try:
+        from datetime import datetime, timedelta, timezone as _tz
+        now_utc = datetime.now(_tz.utc)
+        end_window = now_utc + timedelta(days=lookahead_days)
+        start_str = now_utc.strftime('%Y-%m-%dT%H:%M:%S')
+        end_str   = end_window.strftime('%Y-%m-%dT%H:%M:%S')
+        url = (
+            f'{GRAPH_BASE}/users/{urllib.parse.quote(user_email)}/calendarView'
+            f'?startDateTime={urllib.parse.quote(start_str)}'
+            f'&endDateTime={urllib.parse.quote(end_str)}'
+            f'&$select=id,subject,start,end,isCancelled,body,attendees'
+            f'&$orderby=start/dateTime'
+            f'&$top=100'
+        )
+        token = get_access_token()
+        req = urllib.request.Request(url, headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+            'Prefer': 'outlook.timezone="Central Standard Time"',
+        })
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+        for event in result.get('value', []):
+            if event.get('subject') != subject_match:
+                continue
+            if event.get('isCancelled', False):
+                continue
+            # End-time guard: skip events that have already ended.
+            end_iso = event.get('end', {}).get('dateTime')
+            if end_iso:
+                try:
+                    end_dt = datetime.fromisoformat(end_iso.split('.')[0]).replace(tzinfo=_tz.utc)
+                    if end_dt <= now_utc:
+                        continue
+                except ValueError:
+                    pass
+            return event
+        return None
+    except Exception as e:
+        print(f'[Graph] get_next_event error: {e}')
+        return None
+
+
 def get_event_on_date(user_email: str, target_date, subject_match: str) -> dict | None:
     """Return the first non-cancelled calendar event matching *subject_match* on *target_date*.
 
