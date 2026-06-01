@@ -1167,6 +1167,61 @@ class RealpageActivityReportSyncState(models.Model):
 		db_table = '"web_ai"."realpage_activity_report_sync_state"'
 
 
+class RenewalWorkbookRow(models.Model):
+	"""Per-unit renewal data extracted from SharePoint monthly renewal
+	workbooks. Phase 1 covers 4 properties (Cedar Park, Canyon Falls, Aiya,
+	Odyssey Lake) via per-property parser classes registered in
+	dashboard/renewal_workbook_parsers.py. The schema is the superset of
+	what any parser can produce; missing fields are blank/None."""
+	property_name = models.CharField(max_length=255)
+	property_number = models.IntegerField(null=True, blank=True)
+	year = models.IntegerField()
+	month = models.IntegerField()
+	apt = models.CharField(max_length=50, blank=True, default='')
+	resident_name = models.CharField(max_length=200, blank=True, default='')
+	floorplan = models.CharField(max_length=50, blank=True, default='')
+	sqft = models.IntegerField(null=True, blank=True)
+	move_in_date = models.DateField(null=True, blank=True)
+	lease_start_date = models.DateField(null=True, blank=True)
+	lease_end_date = models.DateField(null=True, blank=True)
+	override_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	override_pct = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+	contact_1 = models.CharField(max_length=255, blank=True, default='')
+	contact_2 = models.CharField(max_length=255, blank=True, default='')
+	contact_3 = models.CharField(max_length=255, blank=True, default='')
+	contact_4 = models.CharField(max_length=255, blank=True, default='')
+	actual_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	term_chosen = models.CharField(max_length=20, blank=True, default='')
+	concession = models.TextField(blank=True, default='')
+	notes = models.TextField(blank=True, default='')
+	renewal_decision = models.CharField(max_length=30, blank=True, default='')
+	agent_assigned = models.CharField(max_length=150, blank=True, default='')
+	source_file = models.CharField(max_length=512)
+	source_sheet = models.CharField(max_length=100, blank=True, default='')
+	source_row = models.IntegerField(null=True, blank=True)
+	source_row_hash = models.CharField(max_length=64)
+	parser_class = models.CharField(max_length=80, blank=True, default='')
+	loaded_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."renewal_workbook_row"'
+
+
+class RenewalWorkbookSyncState(models.Model):
+	"""Per-file sync bookkeeping for the renewal-workbook loader."""
+	source_file = models.CharField(max_length=512, primary_key=True)
+	property_name = models.CharField(max_length=255, blank=True, default='')
+	last_sync_at = models.DateTimeField(null=True, blank=True)
+	rows_read = models.IntegerField(default=0)
+	rows_inserted = models.IntegerField(default=0)
+	last_error = models.TextField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."renewal_workbook_sync_state"'
+
+
 class CriticalIncident(models.Model):
 	"""Stores incident reports from Leonardo (weekly Excel import).
 

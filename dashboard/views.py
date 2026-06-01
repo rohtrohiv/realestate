@@ -29825,6 +29825,75 @@ def _load_realpage_contacts_map(site_units):
 	return by_unit
 
 
+def _load_renewal_workbook_map(site_units):
+	"""For each site_id_property_unit_number in `site_units`, return a dict
+	keyed by f"{site_unit}|{lease_exp.isoformat()}" with the parsed workbook
+	row. Maps workbook (property_name + year + month + apt) to tracker rows
+	by joining via property number + lease_end_date year/month + apt suffix.
+
+	Same key shape as overrides_map so the row loop can pull from both maps
+	with the same key. Workbook data is the SECOND-precedence source for the
+	3-way merge (override > workbook > realpage)."""
+	from django.db import connection
+	if not site_units:
+		return {}
+	out: dict[str, dict] = {}
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			WITH prop AS (
+				SELECT DISTINCT ON (property_number)
+				       property_number, property_name
+				  FROM analytics.dim_info_property
+				 WHERE property_number IS NOT NULL
+				 ORDER BY property_number, modified_date DESC NULLS LAST
+			)
+			SELECT fl.site_id_property_unit_number,
+			       fl.lease_end_date,
+			       wbr.contact_1, wbr.contact_2, wbr.contact_3, wbr.contact_4,
+			       wbr.actual_offer, wbr.term_chosen, wbr.concession, wbr.notes,
+			       wbr.override_offer, wbr.override_pct,
+			       wbr.renewal_decision, wbr.agent_assigned,
+			       wbr.id
+			  FROM web_ai.renewal_workbook_row wbr
+			  JOIN prop p ON p.property_name = wbr.property_name
+			  JOIN analytics.fact_lease fl
+			    ON SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = p.property_number
+			   AND fl.site_id_property_unit_number LIKE '%%-' || wbr.apt
+			   AND EXTRACT(YEAR  FROM fl.lease_end_date)::int = wbr.year
+			   AND EXTRACT(MONTH FROM fl.lease_end_date)::int = wbr.month
+			 WHERE fl.site_id_property_unit_number = ANY(%s)
+			   AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			 ORDER BY fl.site_id_property_unit_number, fl.lease_end_date, wbr.id DESC
+			""",
+			[list(site_units)],
+		)
+		for row in c.fetchall():
+			site_unit, lease_exp, c1, c2, c3, c4, actual, term, conc, notes, \
+				ov_off, ov_pct, decision, agent, _id = row
+			key = f"{site_unit}|{lease_exp.isoformat()}"
+			# DISTINCT-ON-like behavior in Python: prefer the FIRST hit
+			# per key (order by lease_end_date then id DESC = most recent
+			# workbook row wins).
+			if key in out:
+				continue
+			out[key] = {
+				'contact_1': (c1 or '').strip(),
+				'contact_2': (c2 or '').strip(),
+				'contact_3': (c3 or '').strip(),
+				'contact_4': (c4 or '').strip(),
+				'actual_offer': str(actual) if actual is not None else '',
+				'term_chosen': (term or '').strip(),
+				'concession': (conc or '').strip(),
+				'notes': (notes or '').strip(),
+				'override_offer': str(ov_off) if ov_off is not None else '',
+				'override_pct_increase': str(ov_pct) if ov_pct is not None else '',
+				'renewal_decision': (decision or '').strip(),
+				'agent_assigned': (agent or '').strip(),
+			}
+	return out
+
+
 def _merge_notes_for_display(manual_notes, realpage_blob):
 	"""Concatenate manual (override) notes and RealPage retention notes
 	with no separator labels. Manual notes appear first to preserve user
@@ -30498,6 +30567,13 @@ def renewal_tracking_drillthrough(request):
 	# fills the cell.
 	realpage_contacts_map = _load_realpage_contacts_map(_site_units) if _site_units else {}
 
+	# Workbook map (Phase 1: 4 properties via per-property parsers). Acts
+	# as the SECOND-precedence source in the 3-way merge: override > workbook >
+	# realpage for contacts/offer/term/concession; for notes, workbook
+	# REPLACES realpage when workbook.notes is non-empty (workbooks are
+	# usually more curated, often duplicate the realpage notes).
+	workbook_map = _load_renewal_workbook_map(_site_units) if _site_units else {}
+
 	# Format table rows
 	# Column indices: 0=Property, 1=Unit, 2=FloorPlan, 3=UnitType, 4=Resident,
 	#   5=MoveIn, 6=MoveOut, 7=Tenure, 8=LeaseEnd, 9=CurrEffRent, 10=ActualRent, 11=CurrentTerm,
@@ -30554,40 +30630,56 @@ def renewal_tracking_drillthrough(request):
 			else:
 				formatted.append(str(val).strip() or '-')
 
-		# Append 12 override columns (22-33)
+		# Append 12 override columns (22-33). 3-way merge:
+		#   override (modal) > workbook (SharePoint) > realpage (auto-derived).
+		# For per-cell fields, the FIRST non-empty source wins.
 		ov_key = f"{site_unit}|{lease_exp_str}" if site_unit else ''
 		ov = overrides_map.get(ov_key, {})
-		ov_offer = ov.get('override_offer', '')
+		wb = workbook_map.get(ov_key, {})
+		def _first(*candidates):
+			for cand in candidates:
+				if cand is not None and str(cand).strip() not in ('', '-'):
+					return cand
+			return ''
+		ov_offer = _first(ov.get('override_offer'), wb.get('override_offer'))
 		try:
 			formatted.append(f'${int(float(ov_offer)):,}' if ov_offer else '-')
 		except (ValueError, TypeError):
 			formatted.append('-')
-		ov_pct = ov.get('override_pct_increase', '')
+		ov_pct = _first(ov.get('override_pct_increase'), wb.get('override_pct_increase'))
 		try:
 			formatted.append(f'{float(ov_pct):.1f}%' if ov_pct else '-')
 		except (ValueError, TypeError):
 			formatted.append('-')
 		auto_contacts = realpage_contacts_map.get(site_unit, [])
-		def _contact_slot(manual, idx):
-			if manual:
+		def _contact_slot(manual, wb_val, idx):
+			# 3-way: override > workbook > realpage auto-derived
+			if manual and str(manual).strip():
 				return manual
+			if wb_val and str(wb_val).strip():
+				return wb_val
 			if idx < len(auto_contacts):
 				return auto_contacts[idx]
 			return '-'
-		formatted.append(_contact_slot(ov.get('contact_1', ''), 0))
-		formatted.append(_contact_slot(ov.get('contact_2', ''), 1))
-		formatted.append(_contact_slot(ov.get('contact_3', ''), 2))
-		formatted.append(_contact_slot(ov.get('contact_4', ''), 3))
-		ov_actual = ov.get('actual_offer', '')
+		formatted.append(_contact_slot(ov.get('contact_1', ''), wb.get('contact_1', ''), 0))
+		formatted.append(_contact_slot(ov.get('contact_2', ''), wb.get('contact_2', ''), 1))
+		formatted.append(_contact_slot(ov.get('contact_3', ''), wb.get('contact_3', ''), 2))
+		formatted.append(_contact_slot(ov.get('contact_4', ''), wb.get('contact_4', ''), 3))
+		ov_actual = _first(ov.get('actual_offer'), wb.get('actual_offer'))
 		try:
 			formatted.append(f'${int(float(ov_actual)):,}' if ov_actual else '-')
 		except (ValueError, TypeError):
 			formatted.append('-')
-		formatted.append(ov.get('term_chosen', '') or '-')
-		formatted.append(ov.get('concession', '') or '-')
+		formatted.append(_first(ov.get('term_chosen'), wb.get('term_chosen')) or '-')
+		formatted.append(_first(ov.get('concession'), wb.get('concession')) or '-')
+		# Notes merge: per Morgan, workbook REPLACES realpage when workbook
+		# has notes (workbooks are curated, often duplicate the realpage
+		# notes). Override notes always stack on top either way.
+		wb_notes = wb.get('notes', '')
+		notes_second_source = wb_notes if wb_notes else realpage_notes_map.get(site_unit, '')
 		merged_notes = _merge_notes_for_display(
 			ov.get('notes', ''),
-			realpage_notes_map.get(site_unit, ''),
+			notes_second_source,
 		)
 		# Render with the .ren-notes-body wrapper server-side so CSS (width
 		# cap, white-space:pre-line, fade) applies even before JS runs. JS
@@ -30600,8 +30692,8 @@ def renewal_tracking_drillthrough(request):
 			))
 		else:
 			formatted.append('-')
-		formatted.append(ov.get('renewal_decision', '') or '-')
-		formatted.append(ov.get('agent_assigned', '') or '-')
+		formatted.append(_first(ov.get('renewal_decision'), wb.get('renewal_decision')) or '-')
+		formatted.append(_first(ov.get('agent_assigned'), wb.get('agent_assigned')) or '-')
 
 		table_rows.append({'values': formatted, 'site_unit': site_unit or '', 'lease_exp': lease_exp_str})
 
@@ -31786,6 +31878,8 @@ def renewal_tracking_drillthrough_export(request):
 	realpage_notes_map_export = _load_realpage_retention_notes_map(site_units_export)
 	# Per-slot contact merge: override.contact_N wins, else auto-derived[N-1].
 	realpage_contacts_map_export = _load_realpage_contacts_map(site_units_export)
+	# 3-way merge with workbook data (same precedence as on-page view).
+	workbook_map_export = _load_renewal_workbook_map(site_units_export)
 
 	headers = [
 		'Property Name', 'Unit', 'Floor Plan', 'Unit Type', 'Resident',
@@ -31802,32 +31896,54 @@ def renewal_tracking_drillthrough_export(request):
 		lease_exp_str = lease_exp.isoformat() if hasattr(lease_exp, 'isoformat') else str(lease_exp) if lease_exp else ''
 		ov_key = f"{site_unit}|{lease_exp_str}"
 		ov = overrides_export.get(ov_key)
+		wb = workbook_map_export.get(ov_key, {})
 		realpage_blob = realpage_notes_map_export.get(site_unit, '')
 		auto_contacts = realpage_contacts_map_export.get(site_unit, [])
-		def _slot(manual, idx):
-			if manual:
+		# Notes: workbook REPLACES realpage when workbook has notes (per
+		# Morgan); manual override notes always stack on top.
+		wb_notes = wb.get('notes', '')
+		notes_second = wb_notes if wb_notes else realpage_blob
+		def _first(*candidates):
+			for cand in candidates:
+				if cand is not None and str(cand).strip() not in ('', '-'):
+					return cand
+			return ''
+		def _slot(manual, wb_val, idx):
+			if manual and str(manual).strip():
 				return manual
+			if wb_val and str(wb_val).strip():
+				return wb_val
 			if idx < len(auto_contacts):
 				return auto_contacts[idx]
 			return ''
 		if ov:
-			merged_notes = _merge_notes_for_display(ov.notes or '', realpage_blob)
+			merged_notes = _merge_notes_for_display(ov.notes or '', notes_second)
 			display_vals.extend([
-				ov.override_offer or '', ov.override_pct_increase or '',
-				_slot(ov.contact_1 or '', 0),
-				_slot(ov.contact_2 or '', 1),
-				_slot(ov.contact_3 or '', 2),
-				_slot(ov.contact_4 or '', 3),
-				ov.actual_offer or '', ov.term_chosen or '', ov.concession or '',
-				merged_notes, ov.renewal_decision or '', ov.agent_assigned or '',
+				_first(ov.override_offer, wb.get('override_offer')),
+				_first(ov.override_pct_increase, wb.get('override_pct_increase')),
+				_slot(ov.contact_1 or '', wb.get('contact_1', ''), 0),
+				_slot(ov.contact_2 or '', wb.get('contact_2', ''), 1),
+				_slot(ov.contact_3 or '', wb.get('contact_3', ''), 2),
+				_slot(ov.contact_4 or '', wb.get('contact_4', ''), 3),
+				_first(ov.actual_offer, wb.get('actual_offer')),
+				_first(ov.term_chosen, wb.get('term_chosen')),
+				_first(ov.concession, wb.get('concession')),
+				merged_notes,
+				_first(ov.renewal_decision, wb.get('renewal_decision')),
+				_first(ov.agent_assigned, wb.get('agent_assigned')),
 			])
 		else:
-			# No manual override row, but RealPage data may still exist for this unit.
+			# No manual override row. Workbook + realpage may still have data.
+			merged_notes = _merge_notes_for_display('', notes_second)
 			display_vals.extend([
-				'', '',
-				_slot('', 0), _slot('', 1), _slot('', 2), _slot('', 3),
-				'', '', '',
-				realpage_blob, '', '',
+				wb.get('override_offer', ''), wb.get('override_pct_increase', ''),
+				_slot('', wb.get('contact_1', ''), 0),
+				_slot('', wb.get('contact_2', ''), 1),
+				_slot('', wb.get('contact_3', ''), 2),
+				_slot('', wb.get('contact_4', ''), 3),
+				wb.get('actual_offer', ''), wb.get('term_chosen', ''), wb.get('concession', ''),
+				merged_notes,
+				wb.get('renewal_decision', ''), wb.get('agent_assigned', ''),
 			])
 		return display_vals
 
