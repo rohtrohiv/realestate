@@ -97,7 +97,7 @@ def reverse_data_migration(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dashboard', '0051_daily_focus'),
+        ('dashboard', '0056_merge_0055_renewal_workbook_row_0055_merge_daily_focus'),
     ]
 
     operations = [
