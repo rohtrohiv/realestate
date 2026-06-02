@@ -285,6 +285,12 @@ DAILY_FOCUS_ATTENDEES = json.loads(os.getenv('DAILY_FOCUS_ATTENDEES', json.dumps
     {'name': 'Nehal Patel',     'email': 'nehal.patel@olympusproperty.com',     'role': 'required'},
     {'name': 'Julia Lawhorne',  'email': 'julia.lawhorne@olympusproperty.com',  'role': 'optional'},
 ])))
+# Intake auto-rebind: when the bound meeting is cancelled in Outlook, the intake
+# view hops the submission to the next scheduled Daily Focus and copies notes
+# across. Flag governs both the intake-time check and any future poller.
+DAILY_FOCUS_REBIND_ENABLED = os.getenv('DAILY_FOCUS_REBIND_ENABLED', 'true').lower() == 'true'
+DAILY_FOCUS_REBIND_LOOKAHEAD_DAYS = 14
+DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS = 60
 
 LOGGING = {
     "version": 1,
