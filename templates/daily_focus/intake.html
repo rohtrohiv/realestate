@@ -703,7 +703,11 @@
     entriesDiv.className = 'df-entries';
     inner.appendChild(entriesDiv);
 
+    // Phase 3: render ONLY draft entries in the topic section. Saved entries
+    // live exclusively in the "Already submitted" pane and reopen back to draft
+    // when clicked. Prevents the double-display of saved entries.
     (state.responses[topicKey] || []).forEach(function (entry, idx) {
+      if (entry.entry_state === 'saved') return;
       entriesDiv.appendChild(buildEntryCard(topic, entry, idx));
     });
 
@@ -1033,10 +1037,31 @@
     }
   }, 5000);
 
-  // Manual "Save now" — uses submit endpoint (stamps submitted_at)
+  // Manual "Save now" — uses submit endpoint (stamps submitted_at).
+  // Phase 3: also flip every non-empty draft entry to entry_state='saved' so
+  // the agenda compiler picks them up and they move to "Already submitted".
   document.getElementById('df-submit-btn').addEventListener('click', function () {
     var btn = this;
     btn.disabled = true;
+    var flippedAny = false;
+    TOPICS.forEach(function (t) {
+      (state.responses[t.key] || []).forEach(function (e) {
+        if (e.entry_state === 'saved') return;
+        // Skip entries with no content (still draft, don't pollute Already submitted)
+        var hasContent = Object.keys(e).some(function (k) {
+          if (k === 'entry_id' || k === 'entry_state' || k === 'priority_level') return false;
+          return typeof e[k] === 'string' && e[k].trim();
+        });
+        if (!hasContent) return;
+        e.entry_state = 'saved';
+        flippedAny = true;
+      });
+    });
+    if (flippedAny) {
+      // Re-render affected topic sections so saved entries leave the top area
+      TOPICS.forEach(function (t) { rerenderTopic(t.key); });
+      rebuildAlreadySubmitted();
+    }
     doSave(true);
     setTimeout(function () { btn.disabled = false; }, 1200);
   });
