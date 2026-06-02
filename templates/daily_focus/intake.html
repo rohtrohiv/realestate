@@ -527,21 +527,50 @@
     list.innerHTML = '';
     saved.forEach(function (item) {
       var row = document.createElement('div');
-      row.style.cssText = 'padding:8px 10px;background:#fff;border:1px solid #E5E7EB;border-radius:5px;margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;';
+      row.style.cssText = 'padding:8px 10px;background:#fff;border:1px solid #E5E7EB;border-radius:5px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:10px;';
       var left = document.createElement('div');
+      left.style.cssText = 'flex:1;min-width:0;';
       left.innerHTML = '<b style="font-size:12px;color:#1C2C4A;">' + escHtml(item.topic_label) + '</b><br><span style="font-size:12px;color:#6B7280;">' + escHtml(item.summary) + '</span>';
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = 'Reopen';
-      btn.style.cssText = 'padding:4px 10px;font-size:12px;background:#1C2C4A;color:#fff;border:none;border-radius:5px;cursor:pointer;';
-      btn.addEventListener('click', function (ev) {
+
+      var actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;';
+
+      var reopenBtn = document.createElement('button');
+      reopenBtn.type = 'button';
+      reopenBtn.textContent = 'Reopen';
+      reopenBtn.style.cssText = 'padding:4px 10px;font-size:12px;background:#1C2C4A;color:#fff;border:none;border-radius:5px;cursor:pointer;';
+      reopenBtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         reopenSavedEntry(item.topic_key, item.entry_id);
       });
+
+      var deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.textContent = 'Remove';
+      deleteBtn.style.cssText = 'padding:4px 10px;font-size:12px;background:#F3F4F6;color:#991B1B;border:1px solid #FCA5A5;border-radius:5px;cursor:pointer;';
+      deleteBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        deleteSavedEntry(item.topic_key, item.entry_id);
+      });
+
+      actions.appendChild(reopenBtn);
+      actions.appendChild(deleteBtn);
       row.appendChild(left);
-      row.appendChild(btn);
+      row.appendChild(actions);
       list.appendChild(row);
     });
+  }
+
+  function deleteSavedEntry(topicKey, entryId) {
+    var entries = state.responses[topicKey] || [];
+    state.responses[topicKey] = entries.filter(function (e) { return e.entry_id !== entryId; });
+    // If this was the last entry for the topic, drop it from selected too
+    if (state.responses[topicKey].length === 0) {
+      state.selected = state.selected.filter(function (k) { return k !== topicKey; });
+    }
+    rerenderTopic(topicKey);
+    rebuildAlreadySubmitted();
+    scheduleSave();
   }
 
   function reopenSavedEntry(topicKey, entryId) {
