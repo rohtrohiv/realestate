@@ -6,6 +6,7 @@ Three main surfaces:
   - compile_and_patch_meeting(meeting)   → bool
 """
 import base64
+import json
 import uuid
 import zoneinfo
 import logging
