@@ -129,6 +129,46 @@ class Command(BaseCommand):
 
         for primary_name, parser_cls in plan:
             self.stdout.write(f"\n-- {primary_name} ({parser_cls.__name__}) --")
+            storage = getattr(parser_cls, 'storage_type', 'sharepoint')
+
+            if storage == 'local':
+                # Filesystem source (e.g. The Enclave on P drive)
+                local_root = getattr(parser_cls, 'local_root', None)
+                if not local_root:
+                    self.stderr.write(self.style.ERROR(
+                        f"  Parser {parser_cls.__name__} has storage_type='local' "
+                        f"but no local_root set; skipping."
+                    ))
+                    continue
+                files = self._find_candidate_files_local(local_root, parser_cls, cutoff)
+                self.stdout.write(f"  Candidate files: {len(files)} (local: {local_root})")
+                if not files:
+                    continue
+                parser = parser_cls()
+                for f in files:
+                    file_path = f.get('path') or f.get('name', '')
+                    try:
+                        r_read, r_ins = self._process_file_local(
+                            f, parser, parser_cls, dry=dry,
+                        )
+                        totals['files_ok'] += 1
+                        totals['rows_read'] += r_read
+                        totals['rows_inserted'] += r_ins
+                        self.stdout.write(
+                            f"  OK  {f.get('name')}: read={r_read} inserted={r_ins}"
+                        )
+                    except Exception as exc:
+                        totals['files_failed'] += 1
+                        err_msg = f"{type(exc).__name__}: {exc}"[:500]
+                        self.stderr.write(self.style.ERROR(
+                            f"  FAIL {f.get('name')}: {err_msg}"
+                        ))
+                        logger.exception("Workbook parse failed: %s", file_path)
+                        if not dry:
+                            self._record_state(file_path, primary_name, 0, 0, err_msg)
+                continue
+
+            # SharePoint source (default)
             site_path = _renewal_workbook_site_path(primary_name)
             drive_id = gx.resolve_drive_id(site_host, site_path, library)
             if not drive_id:
@@ -173,7 +213,92 @@ class Command(BaseCommand):
             f"rows_inserted={totals['rows_inserted']}"
         ))
 
-    # ── file discovery ─────────────────────────────────────────────────────
+    # ── file discovery (local filesystem) ──────────────────────────────────
+
+    def _find_candidate_files_local(self, root_path: str, parser_cls, cutoff: datetime) -> list[dict]:
+        """Walk a local filesystem path (e.g. P drive) for files the parser's
+        filename_matches accepts. Filter by mtime within the backfill window.
+        Returns dicts shaped like the Graph-API path (name/path/lastModified)
+        so the rest of the pipeline doesn't care which source."""
+        import os as _os
+        if not _os.path.isdir(root_path):
+            self.stderr.write(self.style.ERROR(
+                f"  local_root not accessible: {root_path}"
+            ))
+            return []
+        parser = parser_cls()
+        out: list[dict] = []
+        for dirpath, _dirs, files in _os.walk(root_path):
+            for name in files:
+                if not parser.filename_matches(name):
+                    continue
+                full = _os.path.join(dirpath, name)
+                try:
+                    mtime = datetime.utcfromtimestamp(_os.path.getmtime(full))
+                except OSError:
+                    continue
+                if cutoff and mtime < cutoff:
+                    continue
+                out.append({
+                    'name': name,
+                    'path': full,   # absolute path — used as source_file identifier
+                    'mtime': mtime,
+                })
+        # Sort newest-first for deterministic order
+        out.sort(key=lambda d: d['mtime'], reverse=True)
+        return out
+
+    def _process_file_local(self, file_item: dict, parser, parser_cls, *, dry: bool) -> tuple[int, int]:
+        """Local-filesystem analog of _process_file. Reads bytes directly,
+        parses, upserts. source_file is the absolute path."""
+        import openpyxl
+
+        source_file = file_item.get('path') or ''
+        with open(source_file, 'rb') as fh:
+            raw = fh.read()
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=False)
+
+        rows_read = 0
+        rows_to_insert: list[tuple] = []
+        for prow in parser.parse(wb, source_file):
+            rows_read += 1
+            row_hash = prow.row_hash()
+            rows_to_insert.append((
+                prow.property_name, None, prow.year, prow.month,
+                prow.apt, prow.resident_name, prow.floorplan,
+                prow.sqft, prow.move_in_date, prow.lease_start_date, prow.lease_end_date,
+                prow.override_offer, prow.override_pct,
+                prow.contact_1, prow.contact_2, prow.contact_3, prow.contact_4,
+                prow.actual_offer, prow.term_chosen, prow.concession,
+                prow.notes, prow.renewal_decision, prow.agent_assigned,
+                source_file, prow.source_sheet, prow.source_row,
+                row_hash, parser_cls.__name__,
+            ))
+
+        if dry or not rows_to_insert:
+            return rows_read, 0
+
+        inserted = 0
+        with transaction.atomic():
+            with connection.cursor() as c:
+                c.execute(
+                    "SELECT COUNT(*) FROM web_ai.renewal_workbook_row WHERE source_file = %s",
+                    [source_file],
+                )
+                before = int(c.fetchone()[0] or 0)
+                c.executemany(INSERT_SQL, rows_to_insert)
+                c.execute(
+                    "SELECT COUNT(*) FROM web_ai.renewal_workbook_row WHERE source_file = %s",
+                    [source_file],
+                )
+                after = int(c.fetchone()[0] or 0)
+                inserted = max(0, after - before)
+            primary_name = parser_cls.properties[0] if parser_cls.properties else ''
+            self._record_state(source_file, primary_name, rows_read, inserted, None)
+
+        return rows_read, inserted
+
+    # ── file discovery (SharePoint) ────────────────────────────────────────
 
     def _find_candidate_files(self, drive_id: str, parser_cls, cutoff: datetime) -> list[dict]:
         """Walk the property's library for files the parser's filename_matches

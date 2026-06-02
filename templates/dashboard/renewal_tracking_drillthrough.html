@@ -2016,9 +2016,13 @@ document.addEventListener('click', function(e){
       </div>
       <div id="renWbStatus" style="min-height:36px;font-size:12px;color:#6D6A63;padding:8px 10px;background:#F8FAFC;border-radius:6px;border:1px solid #E5E9F0;"></div>
     </div>
-    <div style="padding:14px 20px;border-top:1px solid #E5E9F0;display:flex;justify-content:flex-end;gap:8px;background:#F8FAFC;">
+    <div style="padding:14px 20px;border-top:1px solid #E5E9F0;display:flex;align-items:center;justify-content:flex-end;gap:8px;background:#F8FAFC;">
       <button type="button" onclick="closeRenWorkbookModal()" style="padding:8px 16px;border:1px solid #CBD5E1;background:#fff;color:#1C2C4A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
-      <button type="button" id="renWbCreateBtn" onclick="renWbCreate()" style="padding:8px 16px;border:1px solid #22915A;background:#fff;color:#22915A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Create new</button>
+      <div id="renWbCreateGroup" style="position:relative;display:flex;align-items:center;gap:6px;">
+        <span id="renWbCreateInfo" tabindex="0" aria-label="Why is Create new disabled?" style="display:none;width:18px;height:18px;border-radius:50%;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:11px;font-weight:700;line-height:16px;text-align:center;cursor:help;font-family:Georgia,serif;font-style:italic;">i</span>
+        <div id="renWbCreateTooltip" role="tooltip" style="display:none;position:absolute;bottom:calc(100% + 8px);right:-8px;width:280px;padding:10px 12px;background:#1C2C4A;color:#fff;border-radius:8px;font-size:12px;line-height:1.45;box-shadow:0 6px 20px rgba(0,0,0,0.25);z-index:10;font-weight:400;text-align:left;"></div>
+        <button type="button" id="renWbCreateBtn" onclick="renWbCreate()" style="padding:8px 16px;border:1px solid #22915A;background:#fff;color:#22915A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Create new</button>
+      </div>
       <button type="button" id="renWbOpenBtn" onclick="renWbOpen()" style="padding:8px 16px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing</button>
     </div>
   </div>
@@ -2031,9 +2035,10 @@ document.addEventListener('click', function(e){
   try {
     cfg = JSON.parse('{{ renewal_workbook_config_json|escapejs }}');
   } catch (e) {
-    cfg = {properties: [], selected_community: [], expiry_start: '', expiry_end: ''};
+    cfg = {properties: [], selected_community: [], expiry_start: '', expiry_end: '', create_allowed: []};
   }
   var properties = cfg.properties || [];
+  var createAllowed = cfg.create_allowed || [];
   var preselectProp = (cfg.selected_community && cfg.selected_community[0]) || '';
   // Derive month/year from expiry_start (YYYY-MM-DD) when the page is filtered.
   var today = new Date();
@@ -2091,10 +2096,50 @@ document.addEventListener('click', function(e){
     populateDropdowns();
     document.getElementById('renWorkbookModal').style.display = 'flex';
     refreshPathPreview();
+    refreshCreateButtonState();
   };
   window.closeRenWorkbookModal = function(){
     document.getElementById('renWorkbookModal').style.display = 'none';
   };
+
+  /* Create New only generates Enclave-format workbooks. Disable the button
+     when the selected property isn't on the allowlist; the explanation
+     lives in a small "i" icon next to the button that shows a tooltip on
+     hover. Open existing stays enabled for all properties. */
+  function refreshCreateButtonState(){
+    var prop = document.getElementById('renWbProperty').value || '';
+    var btn = document.getElementById('renWbCreateBtn');
+    var info = document.getElementById('renWbCreateInfo');
+    var tooltip = document.getElementById('renWbCreateTooltip');
+    var supported = createAllowed.indexOf(prop) !== -1;
+    if (btn) {
+      btn.disabled = !supported;
+      btn.style.opacity = supported ? '1' : '0.45';
+      btn.style.cursor = supported ? 'pointer' : 'not-allowed';
+    }
+    if (info) info.style.display = supported ? 'none' : 'inline-block';
+    if (tooltip) {
+      tooltip.textContent = supported ? '' :
+        ('Create New only works for ' + createAllowed.join(' and ') +
+         ' right now. Other properties use different workbook layouts.');
+      /* Always hide initially; hover/focus binds reveal it. */
+      tooltip.style.display = 'none';
+    }
+  }
+
+  /* Hover/focus on the "i" icon shows the tooltip. Bind once. */
+  (function bindCreateInfoTooltip(){
+    var info = document.getElementById('renWbCreateInfo');
+    var tooltip = document.getElementById('renWbCreateTooltip');
+    if (!info || !tooltip || info.dataset.bound) return;
+    function show(){ if (info.style.display !== 'none') tooltip.style.display = 'block'; }
+    function hide(){ tooltip.style.display = 'none'; }
+    info.addEventListener('mouseenter', show);
+    info.addEventListener('mouseleave', hide);
+    info.addEventListener('focus', show);
+    info.addEventListener('blur', hide);
+    info.dataset.bound = '1';
+  })();
 
   function setStatus(msg, kind){
     var el = document.getElementById('renWbStatus');
@@ -2150,10 +2195,13 @@ document.addEventListener('click', function(e){
       .catch(function(){ setStatus('Could not compute path.', 'error'); });
   }
 
-  // Refresh preview when any field changes.
+  // Refresh preview + Create-button enable state when any field changes.
   ['renWbProperty', 'renWbMonth', 'renWbYear'].forEach(function(id){
     var el = document.getElementById(id);
-    if (el) el.addEventListener('change', refreshPathPreview);
+    if (el) {
+      el.addEventListener('change', refreshPathPreview);
+      el.addEventListener('change', refreshCreateButtonState);
+    }
   });
 
   window.renWbOpen = function(){
@@ -2191,26 +2239,79 @@ document.addEventListener('click', function(e){
     var p = getParams();
     if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
     setBusy(true);
-    setStatus('Creating blank workbook on SharePoint…');
+    setStatus('Building renewal workbook from template (pre-filling unit data)…');
     fetch('/api/renewal-workbook/', {
       method: 'POST',
       credentials: 'same-origin',
       headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
       body: JSON.stringify(p),
     })
-      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
+      .then(function(r){ return r.json().then(function(j){ return {status: r.status, ok: r.ok, data: j}; }); })
       .then(function(res){
         setBusy(false);
+        /* 409 — workbook already exists for this property+month. Show a
+           prominent popup-style error, NOT the silent "opening existing"
+           fallback. User must pick a different month/property OR explicitly
+           use the Open button to view the existing file. */
+        if (res.status === 409) {
+          showCreateConflictPopup(res.data, p);
+          return;
+        }
         if (!res.ok) { setStatus(res.data.error || 'Create failed.', 'error'); return; }
-        var msg = res.data.created
-          ? 'Created at ' + (res.data.full_path || res.data.path) + '. Opening in Excel Online…'
-          : (res.data.message || 'Workbook exists — opening it.');
-        setStatus(msg, 'ok');
-        if (res.data.webUrl) window.open(res.data.webUrl, '_blank', 'noopener');
-        setTimeout(closeRenWorkbookModal, 800);
+        if (res.data.created) {
+          setStatus('Created at ' + (res.data.full_path || res.data.path) + '. Opening in Excel Online…', 'ok');
+          if (res.data.webUrl) window.open(res.data.webUrl, '_blank', 'noopener');
+          setTimeout(closeRenWorkbookModal, 800);
+        } else {
+          /* Defensive: a non-409 non-created response shouldn't happen with
+             the new backend, but if it does, surface the message. */
+          setStatus(res.data.message || 'Workbook already exists at this path.', 'error');
+        }
       })
       .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
   };
+
+  /* Popup overlay shown when the server returns 409. Mirrors the styling
+     of the underlying renWorkbookModal so it reads as a clear alert. */
+  function showCreateConflictPopup(data, params){
+    var monthName = MONTH_NAMES[parseInt(params.month, 10) - 1] || params.month;
+    var existingUrl = data.webUrl || '';
+    var msg = data.error || ('A renewal spreadsheet for ' + params.property +
+                              ' ' + monthName + ' ' + params.year + ' already exists.');
+    var popup = document.createElement('div');
+    popup.id = 'renWbConflictPopup';
+    popup.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;';
+    popup.innerHTML =
+      '<div role="alertdialog" aria-labelledby="renWbConflictTitle" style="background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.25);max-width:480px;width:100%;padding:24px;font-family:\'DM Sans\',system-ui,sans-serif;">' +
+        '<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:12px;">' +
+          '<div style="flex-shrink:0;width:36px;height:36px;border-radius:50%;background:#FEE2E2;display:flex;align-items:center;justify-content:center;">' +
+            '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#991B1B" stroke-width="2.4"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+          '</div>' +
+          '<div style="flex:1;">' +
+            '<div id="renWbConflictTitle" style="font-size:15px;font-weight:700;color:#1C2C4A;margin-bottom:4px;">Cannot create — spreadsheet already exists</div>' +
+            '<div style="font-size:13px;color:#475569;line-height:1.5;">' + escapeHtml(msg) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">' +
+          '<button type="button" id="renWbConflictDismiss" style="padding:8px 14px;border:1px solid #CBD5E1;background:#fff;color:#334155;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Pick a different month</button>' +
+          (existingUrl
+            ? '<button type="button" id="renWbConflictOpen" style="padding:8px 14px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing instead</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(popup);
+    document.getElementById('renWbConflictDismiss').addEventListener('click', function(){
+      popup.remove();
+    });
+    if (existingUrl) {
+      document.getElementById('renWbConflictOpen').addEventListener('click', function(){
+        window.open(existingUrl, '_blank', 'noopener');
+        popup.remove();
+        closeRenWorkbookModal();
+      });
+    }
+    popup.addEventListener('click', function(e){ if (e.target === popup) popup.remove(); });
+  }
 
   // Inject a "Monthly Workbook" button into the table-tools row, next to the
   // existing Download dropdown. Done from this page (not the shared partial)

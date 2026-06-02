@@ -168,6 +168,14 @@ class BaseParser:
     # Property name(s) this parser handles. Subclass MUST set.
     properties: list[str] = []
 
+    # Storage location for this property's workbooks:
+    #   'sharepoint' (default) — discover/read via Microsoft Graph from the
+    #                            property's /MyProperties/<slug> subsite
+    #   'local'                — discover/read from a local filesystem path
+    #                            (e.g. P drive). Subclass MUST set `local_root`.
+    storage_type: str = 'sharepoint'
+    local_root: Optional[str] = None
+
     # Per-property unit-filter callback (only used by combined-property parsers).
     @staticmethod
     def unit_belongs_to(unit: str, property_name: str) -> bool:
@@ -278,13 +286,17 @@ class OdysseyLakeParser(BaseParser):
             return None
 
     def parse(self, wb, source_file: str) -> Iterator[ParsedRow]:
+        # Subclass-friendly: take property_name from `properties[0]` so a
+        # subclass (like TheEnclaveParser) can reuse this parse() body just
+        # by setting `properties = ['The Enclave']`.
+        prop_name = self.properties[0] if self.properties else ''
         ym = self._resolve_year_month(source_file)
         if not ym:
-            logger.warning('[Odyssey] Cannot parse year/month from %s', source_file)
+            logger.warning('[%s] Cannot parse year/month from %s', prop_name, source_file)
             return
         year, month = ym
         if self.main_sheet not in wb.sheetnames:
-            logger.warning('[Odyssey] Sheet %r missing in %s', self.main_sheet, source_file)
+            logger.warning('[%s] Sheet %r missing in %s', prop_name, self.main_sheet, source_file)
             return
         ws = wb[self.main_sheet]
         for r in self._iter_data_rows(ws, self.header_row + 1, self.apt_col, max_empty=8):
@@ -292,7 +304,7 @@ class OdysseyLakeParser(BaseParser):
             if not apt:
                 continue
             yield ParsedRow(
-                property_name='Odyssey Lake',
+                property_name=prop_name,
                 year=year, month=month, apt=apt,
                 resident_name=_str_or_blank(self._cell(ws, r, self.col_map['resident_name'])),
                 floorplan=_str_or_blank(self._cell(ws, r, self.col_map['floorplan'])),
@@ -473,10 +485,27 @@ class CedarCanyonParser(BaseParser):
                 )
 
 
+# ── TheEnclaveParser ──────────────────────────────────────────────────────
+
+class TheEnclaveParser(OdysseyLakeParser):
+    """The Enclave's monthly workbooks live on the P drive (not SharePoint)
+    at `P:\\The Enclave\\Reports\\Renewals\\<year>\\` and follow the SAME
+    filename + sheet layout as Odyssey Lake (`MM_The Enclave <Month> YYYY
+    Renewals.xlsx`, "Renewal Worksheet" sheet, header row 12). So the
+    parsing logic is identical — only storage location + property name
+    differ. Inheriting OdysseyLakeParser keeps the col_map + parse() body
+    DRY; we only override the property identity and storage attrs."""
+
+    properties = ['The Enclave']
+    storage_type = 'local'
+    local_root = r'P:\The Enclave\Reports\Renewals'
+
+
 # ── Registry ──────────────────────────────────────────────────────────────
 
 PROPERTY_PARSER_REGISTRY: dict[str, type[BaseParser]] = {
     'Odyssey Lake':  OdysseyLakeParser,
+    'The Enclave':   TheEnclaveParser,
     'Aiya':          AiyaParser,
     'Cedar Park':    CedarCanyonParser,
     'Canyon Falls':  CedarCanyonParser,

@@ -31431,6 +31431,10 @@ def renewal_tracking_drillthrough(request):
 			'selected_community': [c for c in (filters.get('community') or []) if c],
 			'expiry_start': filters.get('expiry_start') or '',
 			'expiry_end': filters.get('expiry_end') or '',
+			# Create New only generates Enclave-format workbooks; restrict to
+			# properties whose teams already use that layout. Other properties
+			# can still OPEN via this modal.
+			'create_allowed': RENEWAL_WORKBOOK_CREATE_ALLOWED,
 		}),
 	}
 	context['table_gear_card_fn'] = 'openDrillServiceCard' if context['is_developer'] else ''
@@ -32160,6 +32164,266 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 	return best_item
 
 
+# Path to the stripped master template (built by
+# scripts/build_renewal_template_master.py from the Enclave file). Single sheet
+# 'Renewal Worksheet', headers preserved, data rows empty. The create endpoint
+# loads this on every create, fills in banner cells + pre-filled unit rows,
+# and uploads to SharePoint at the target path.
+RENEWAL_WORKBOOK_TEMPLATE_PATH = r"Z:\BI_Reports\Scripts\Renewal Workbooks\renewal_template_master.xlsx"
+
+# Properties whose teams already use the Enclave-format workbook (which is
+# what the master template is built from). Create New only works for these.
+# Other properties (Aiya, Cedar Park, etc.) keep their existing workbook
+# layouts; they can OPEN their existing files via the modal but the Create
+# New button is disabled for them until their teams converge on the same
+# format OR we add a property-specific template per their layout.
+RENEWAL_WORKBOOK_CREATE_ALLOWED = [
+	'Odyssey Lake',
+	'The Enclave',
+]
+
+# Banner cells on the 'Renewal Worksheet' sheet that get parameterized per
+# workbook (property name, expirations window, as-of date). All other cells
+# in rows 1-11 stay as-is (legend, instructions, formulas).
+_RENEWAL_BANNER_CELLS = {
+	'property':       'N6',   # property name
+	'as_of_date':     'K9',   # text label, e.g. "As of Date: 6/2/2026"
+	'expir_start':    'I9',   # first day of selected month (datetime)
+	'expir_end':      'J9',   # last day of selected month (datetime)
+}
+
+# Data-row column map (Enclave template). Pre-fill these columns from the
+# query; everything else stays empty for the property team to fill in.
+_RENEWAL_DATA_COLS = {
+	'row_num':         'A',
+	'apt':             'B',
+	'floorplan':       'C',
+	'sqft':            'D',
+	'resident_name':   'E',
+	'first_name':      'F',
+	'last_name':       'G',
+	'move_in':         'H',
+	'lease_start':     'I',
+	'lease_end':       'J',
+	'current_term':    'K',
+	'aip':             'M',   # current actual rent
+	'new_lease':       'N',   # new_rent (if Renewed)
+	'mo12_offer':      'P',
+	'other_billings':  'Q',
+	'best_rate_term':  'AN',
+	'best_rate':       'AO',
+	'mtm_offer':       'AS',
+	'renewal_decision': 'BD',
+}
+
+# Number of data rows available in the template (rows 13-91).
+_RENEWAL_TEMPLATE_DATA_ROW_START = 13
+_RENEWAL_TEMPLATE_DATA_ROW_END = 91
+
+
+def _query_units_for_renewal_workbook(property_name: str, year: int, month: int) -> list[dict]:
+	"""Pull every unit expiring in the given (property, year, month) with
+	the columns the workbook pre-fills. Reuses the same SQL shape as the
+	renewal tracker page so behavior stays aligned."""
+	from django.db import connection
+	from datetime import date
+	import calendar as _cal
+
+	last_day = _cal.monthrange(year, month)[1]
+	start = date(year, month, 1)
+	end = date(year, month, last_day)
+
+	# vw_fact_lease is the view the tracker page uses — for properties where
+	# the source data has 2 site_id formats (e.g. Enclave keeps both
+	# `4647580-337-1101` AND `4647580-337-N/A-1101`), the N/A variant is the
+	# one that matches LER. DISTINCT ON keeps one row per physical unit,
+	# preferring rows that joined to LER successfully (rich data first).
+	sql = """
+	WITH latest_snapshot AS (
+	    SELECT insert_date::date AS max_date
+	      FROM analytics.fact_unit_renewel_offer_analysis_snapshot
+	     WHERE insert_date::date >= CURRENT_DATE - INTERVAL '7 days'
+	     GROUP BY insert_date::date
+	     ORDER BY COUNT(DISTINCT site_id_property_unit_number) DESC,
+	              insert_date::date DESC
+	     LIMIT 1
+	),
+	roar_pivoted AS (
+	    SELECT
+	        r.site_id_property_unit_number,
+	        r."Floor_Plan"                          AS floor_plan,
+	        MAX(r."Current_Lease_Effective Rent")  AS current_effective_rent,
+	        MAX(r."Current_Lease_Term")            AS current_lease_term,
+	        MAX(CASE WHEN r."Term" = '12'  THEN r."Renewal_Offers_Rent" END) AS offer_12_month,
+	        MAX(CASE WHEN r."Term" = 'MTM' THEN r."Renewal_Offers_Rent" END) AS offer_mtm,
+	        MIN(r."Renewal_Offers_Rent")           AS best_rate
+	      FROM analytics.fact_unit_renewel_offer_analysis_snapshot r,
+	           latest_snapshot ls
+	     WHERE r.insert_date::date = ls.max_date
+	     GROUP BY r.site_id_property_unit_number, r."Floor_Plan"
+	),
+	prop AS (
+	    SELECT DISTINCT ON (property_number)
+	           property_number, property_name
+	      FROM analytics.dim_info_property
+	     WHERE property_name = %s
+	     ORDER BY property_number, modified_date DESC NULLS LAST
+	),
+	joined AS (
+	    SELECT
+	        fl.site_id_property_unit_number,
+	        /* "Apt" = whatever follows the OneSiteId + property_number prefix.
+	           For Enclave-style "N/A-1101" we strip the literal "N/A-" too so
+	           the cell shows "1101" the way the team writes apt numbers. */
+	        REGEXP_REPLACE(
+	            REGEXP_REPLACE(fl.site_id_property_unit_number, '^[^-]+-[^-]+-', ''),
+	            '^N/A-', '', 'i'
+	        ) AS apt,
+	        COALESCE(rp.floor_plan, fl.floor_plan) AS floor_plan,
+	        ler.name              AS resident_name,
+	        ler.move_in_date,
+	        fl.lease_start_date,
+	        fl.lease_end_date,
+	        ler.actual_rent::numeric        AS actual_rent,
+	        ler.new_rent::numeric           AS new_rent,
+	        ler.new_lease_term::numeric     AS new_lease_term,
+	        ler.other_billings::numeric     AS other_billings,
+	        ler.decision,
+	        rp.current_lease_term,
+	        rp.offer_12_month,
+	        rp.offer_mtm,
+	        rp.best_rate,
+	        /* Tie-break priorities: LER match wins over ROAR match wins over
+	           no-data. Two separate boolean flags so LER strictly outranks
+	           ROAR (the N/A variant has LER but not ROAR for Enclave-style
+	           properties; the no-N/A variant has ROAR but not LER). */
+	        (ler.name IS NOT NULL) AS has_ler,
+	        (rp.offer_12_month IS NOT NULL) AS has_roar
+	      FROM web_ai.vw_fact_lease fl
+	      JOIN prop p ON p.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+	      LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+	        ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+	       AND ler.import_type = 'Current'
+	       AND ler.lease_end_date = fl.lease_end_date
+	      LEFT JOIN roar_pivoted rp
+	        /* For properties like Enclave whose fact_lease keeps both a
+	           "with N/A" and "no N/A" site_id variant per unit, ROAR only
+	           has the no-N/A version. Strip "-N/A-" off the fl side so the
+	           N/A variant — which is the one that matches LER — also
+	           matches ROAR, letting one row carry both resident data AND
+	           offer data. */
+	        ON rp.site_id_property_unit_number =
+	           REPLACE(fl.site_id_property_unit_number, '-N/A-', '-')
+	     WHERE fl.lease_end_date >= %s
+	       AND fl.lease_end_date <= %s
+	       AND fl.occupancy_status IN ('Current resident', 'Former resident')
+	)
+	SELECT DISTINCT ON (apt, lease_end_date)
+	       site_id_property_unit_number, apt, floor_plan, resident_name,
+	       move_in_date, lease_start_date, lease_end_date,
+	       actual_rent, new_rent, new_lease_term, other_billings, decision,
+	       current_lease_term, offer_12_month, offer_mtm, best_rate
+	  FROM joined
+	 ORDER BY apt, lease_end_date, has_ler DESC, has_roar DESC, site_id_property_unit_number
+	"""
+	rows: list[dict] = []
+	with connection.cursor() as c:
+		c.execute(sql, [property_name, start, end])
+		cols = [d[0] for d in c.description]
+		for r in c.fetchall():
+			rows.append(dict(zip(cols, r)))
+	return rows
+
+
+def _build_renewal_workbook_from_template(property_name: str, year: int, month: int) -> bytes:
+	"""Load the master template, fill the banner + data rows for the given
+	(property, year, month), and return the .xlsx bytes ready to upload."""
+	import calendar as _cal
+	import datetime as _dt
+	import openpyxl
+	from io import BytesIO
+	from openpyxl.utils import get_column_letter
+
+	if not os.path.exists(RENEWAL_WORKBOOK_TEMPLATE_PATH):
+		raise FileNotFoundError(
+			f"Master template not found at {RENEWAL_WORKBOOK_TEMPLATE_PATH}. "
+			f"Run `python scripts/build_renewal_template_master.py` to regenerate."
+		)
+
+	wb = openpyxl.load_workbook(RENEWAL_WORKBOOK_TEMPLATE_PATH, data_only=False)
+	ws = wb.active  # 'Renewal Worksheet' is the only sheet in the master
+
+	# Banner cells
+	last_day = _cal.monthrange(year, month)[1]
+	today = _dt.date.today()
+	as_of_str = f"{today.month}/{today.day}/{today.year}"  # platform-agnostic no-leading-zero
+	ws[_RENEWAL_BANNER_CELLS['property']]    = property_name
+	ws[_RENEWAL_BANNER_CELLS['as_of_date']]  = f"As of Date: {as_of_str}"
+	ws[_RENEWAL_BANNER_CELLS['expir_start']] = _dt.datetime(year, month, 1)
+	ws[_RENEWAL_BANNER_CELLS['expir_end']]   = _dt.datetime(year, month, last_day)
+
+	# Pre-fill data rows
+	units = _query_units_for_renewal_workbook(property_name, year, month)
+	row_idx = _RENEWAL_TEMPLATE_DATA_ROW_START
+	for i, u in enumerate(units, 1):
+		if row_idx > _RENEWAL_TEMPLATE_DATA_ROW_END:
+			# Template only has 79 data rows. Log and stop. The team can
+			# extend manually if a property has >79 expirations in one month.
+			break
+		# Split resident name (format usually "Last, First")
+		first_name, last_name = '', ''
+		if u.get('resident_name') and ',' in str(u['resident_name']):
+			parts = str(u['resident_name']).split(',', 1)
+			last_name = parts[0].strip()
+			first_name = parts[1].strip()
+		elif u.get('resident_name'):
+			first_name = str(u['resident_name']).strip()
+		# Current term: months between lease_start and lease_end (use ROAR's
+		# value if available, else compute from dates)
+		current_term = u.get('current_lease_term')
+		if current_term is None and u.get('lease_start_date') and u.get('lease_end_date'):
+			ls = u['lease_start_date']
+			le = u['lease_end_date']
+			if isinstance(ls, _dt.date) and isinstance(le, _dt.date):
+				months = (le.year - ls.year) * 12 + (le.month - ls.month)
+				current_term = months
+
+		def _set(col_letter, value):
+			ws[f"{col_letter}{row_idx}"] = value
+
+		_set(_RENEWAL_DATA_COLS['row_num'], i)
+		_set(_RENEWAL_DATA_COLS['apt'], u.get('apt') or '')
+		_set(_RENEWAL_DATA_COLS['floorplan'], u.get('floor_plan') or '')
+		# sqft: no reliable source — leave blank
+		_set(_RENEWAL_DATA_COLS['resident_name'], u.get('resident_name') or '')
+		_set(_RENEWAL_DATA_COLS['first_name'], first_name)
+		_set(_RENEWAL_DATA_COLS['last_name'], last_name)
+		_set(_RENEWAL_DATA_COLS['move_in'], u.get('move_in_date'))
+		_set(_RENEWAL_DATA_COLS['lease_start'], u.get('lease_start_date'))
+		_set(_RENEWAL_DATA_COLS['lease_end'], u.get('lease_end_date'))
+		_set(_RENEWAL_DATA_COLS['current_term'], current_term)
+		_set(_RENEWAL_DATA_COLS['aip'], u.get('actual_rent'))
+		# New Lease: only fill if the team has actually decided a renewal
+		new_rent = u.get('new_rent')
+		decision = (u.get('decision') or '').strip()
+		if new_rent and decision.lower() in ('renewed', 'renew'):
+			_set(_RENEWAL_DATA_COLS['new_lease'], new_rent)
+		_set(_RENEWAL_DATA_COLS['mo12_offer'], u.get('offer_12_month'))
+		_set(_RENEWAL_DATA_COLS['other_billings'], u.get('other_billings'))
+		# Best Rate Term: derived from ROAR best_rate offer's term (not in
+		# pivot today — leave blank, team can fill).
+		_set(_RENEWAL_DATA_COLS['best_rate'], u.get('best_rate'))
+		_set(_RENEWAL_DATA_COLS['mtm_offer'], u.get('offer_mtm'))
+		# Renewal Decision: only fill if already decided in LER
+		if decision and decision.lower() not in ('', 'pending'):
+			_set(_RENEWAL_DATA_COLS['renewal_decision'], decision)
+		row_idx += 1
+
+	buf = BytesIO()
+	wb.save(buf)
+	return buf.getvalue()
+
+
 def _build_blank_renewal_workbook() -> bytes:
 	"""Return the bytes of a blank .xlsx with the standard renewal-tracking header row."""
 	import openpyxl
@@ -32289,20 +32553,65 @@ def renewal_workbook_api(request):
 			})
 		return JsonResponse({'exists': False, 'path': path, 'full_path': full_display})
 
-	# POST → create. Refuse to overwrite — the user explicitly chose 'Create new'.
-	# If the file already exists, return its webUrl with created=false so the UI
-	# can switch to 'Open' without forcing the user back through the dialog.
+	# POST → create. First check the allowlist — the master template matches
+	# the Enclave/Odyssey workbook format. Other properties (Aiya, Cedar
+	# Park, etc.) use different layouts; creating an Enclave-format workbook
+	# for them would generate the wrong shape. Return 400 with a clear
+	# message so the UI can guide the user.
+	if raw_property not in RENEWAL_WORKBOOK_CREATE_ALLOWED:
+		return JsonResponse({
+			'error': (
+				f'Create New is only available for {", ".join(RENEWAL_WORKBOOK_CREATE_ALLOWED)} '
+				f'right now. Other properties use different workbook formats. '
+				f'You can still OPEN existing workbooks for {raw_property} via this modal.'
+			),
+			'reason': 'property_not_allowlisted',
+			'allowed': RENEWAL_WORKBOOK_CREATE_ALLOWED,
+		}, status=400)
+
+	# Hard-block when a file already exists at the target path OR when the
+	# smart search finds one under a slightly different filename (so the team
+	# can't accidentally create a second workbook for the same month).
+	# Returns 409 with `existing_url` so the UI can offer "Open existing instead?".
 	existing = _gx.get_drive_item_by_path(drive_id, path)
+	if not existing:
+		# Wider check via the same fuzzy search that powers the Open flow.
+		smart = _find_renewal_file_smart(drive_id, raw_property, year, month)
+		if smart:
+			existing = {
+				'webUrl': smart.get('webUrl', ''),
+				'path': smart.get('path', ''),
+				'name': smart.get('name', ''),
+			}
 	if existing:
+		import calendar as _cal
+		_month_name = _cal.month_name[month]  # e.g. "July"
 		return JsonResponse({
 			'created': False,
 			'exists': True,
 			'webUrl': existing.get('webUrl', ''),
-			'path': path,
+			'path': existing.get('path', path),
 			'full_path': full_display,
-			'message': 'Workbook already exists at this path — opening the existing file.',
-		})
-	content = _build_blank_renewal_workbook()
+			'matched_filename': existing.get('name', ''),
+			'error': (
+				f"A renewal spreadsheet for {raw_property} {_month_name} {year} "
+				f"already exists. Cannot create a second one for the same month."
+			),
+		}, status=409)
+
+	# No existing file — build from the master template (pre-filled with
+	# the property's units for this month) and upload.
+	try:
+		content = _build_renewal_workbook_from_template(raw_property, year, month)
+	except FileNotFoundError as exc:
+		return JsonResponse({'error': str(exc)}, status=503)
+	except Exception as exc:
+		import traceback
+		traceback.print_exc()
+		return JsonResponse({
+			'error': f"Failed to build workbook from template: {type(exc).__name__}: {exc}",
+		}, status=500)
+
 	item = _gx.upload_drive_item_by_path(
 		drive_id, path, content,
 		content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
