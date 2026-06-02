@@ -324,6 +324,23 @@
 </style>
 
 <div class="df-intake">
+  {% if request.GET.migrated %}
+  <div class="df-migrated-banner" style="margin:0 0 14px;padding:10px 14px;background:#FEF3C7;border-left:3px solid #F59E0B;border-radius:6px;font-size:13px;color:#78350F;font-family:'DM Sans',Arial,sans-serif;">
+    The previous meeting was cancelled. Your notes were moved to the next scheduled Daily Focus on
+    <strong>{% firstof meeting.meeting_date|date:"l, F j" meeting.start_dt|date:"l, F j" %}</strong>.
+  </div>
+  <script>
+    // Strip ?migrated=1 from the URL after first paint so a refresh / bookmark
+    // doesn't keep showing the banner.
+    if (window.history && window.history.replaceState) {
+      try {
+        var u = new URL(window.location.href);
+        u.searchParams.delete('migrated');
+        window.history.replaceState({}, '', u.toString());
+      } catch (e) { /* no-op */ }
+    }
+  </script>
+  {% endif %}
   <div class="df-hero">
     <h1>{{ meeting.subject }}</h1>
     <p>
@@ -1017,6 +1034,19 @@
       body: JSON.stringify(payload),
     })
     .then(function (r) {
+      if (r.status === 410) {
+        // Migrated — original meeting was cancelled. Hard-redirect to the new
+        // submission so the tab doesn't keep autosaving against a frozen row.
+        return r.json().then(function (data) {
+          if (data && data.redirect_url) {
+            setStatus('error', 'Meeting cancelled — moving you to the new form…');
+            window.location.assign(data.redirect_url);
+          } else {
+            setStatus('error', 'Meeting cancelled — please refresh');
+          }
+          return null;
+        });
+      }
       if (r.status === 409) {
         return r.json().then(function (data) {
           // Server state diverged — reload from server and warn the user.
@@ -1039,6 +1069,11 @@
         clientVersion = data.version != null ? data.version : (clientVersion + 1);
         lastSaveAt = new Date();
         setStatus('', 'Saved');
+      } else if (data.error === 'migrated' && data.redirect_url) {
+        // Defensive: in case the server returned 200 (or some other status)
+        // with a migrated payload, still hop the user over.
+        setStatus('error', 'Meeting cancelled — moving you to the new form…');
+        window.location.assign(data.redirect_url);
       } else {
         setStatus('error', data.message || data.error || 'Save failed');
       }

@@ -58219,6 +58219,7 @@ def daily_focus_my_intake_view(request):
 def daily_focus_intake_view(request, token):
 	"""Token-authenticated intake form. No login required — token IS the auth."""
 	from django.shortcuts import get_object_or_404
+	from django.conf import settings as _s
 	from .models import DailyFocusSubmission
 	from dashboard import daily_focus
 
@@ -58228,6 +58229,31 @@ def daily_focus_intake_view(request, token):
 	if submission.email_opened_at is None:
 		submission.email_opened_at = timezone.now()
 		submission.save(update_fields=['email_opened_at'])
+
+	# Auto-rebind: if this submission was already migrated (or the bound meeting
+	# is now cancelled in Outlook), forward the user to the current meeting's
+	# submission and copy their notes across. See dashboard/daily_focus.py for
+	# the merge/idempotency semantics.
+	if getattr(_s, 'DAILY_FOCUS_REBIND_ENABLED', True):
+		# Already migrated -> hop to the new one.
+		if submission.migrated_to_id:
+			return redirect(
+				reverse('daily_focus_intake', args=[submission.migrated_to.token])
+				+ '?migrated=1'
+			)
+		status = daily_focus.is_meeting_still_current(submission.meeting)
+		if status is False:
+			result = daily_focus.rebind_submission_to_next_meeting(submission)
+			if result is None:
+				return render(request, 'daily_focus/cancelled_no_future.html', {
+					'submission': submission,
+					'meeting': submission.meeting,
+				})
+			_, new_sub = result
+			return redirect(
+				reverse('daily_focus_intake', args=[new_sub.token]) + '?migrated=1'
+			)
+		# status is True (current) or None (transient Graph error) -> render as-is.
 
 	meeting = submission.meeting
 
@@ -58316,6 +58342,17 @@ def daily_focus_submit_api(request, token):
 		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
 
 	submission = get_object_or_404(DailyFocusSubmission, token=token)
+
+	# Migrated guard — stale tab from before a rebind. Tell the client to
+	# hard-redirect to the new submission rather than silently writing here.
+	if submission.migrated_to_id:
+		return JsonResponse({
+			'ok': False,
+			'error': 'migrated',
+			'message': 'Original meeting was cancelled. Continue on the new form.',
+			'redirect_url': reverse('daily_focus_intake', args=[submission.migrated_to.token]) + '?migrated=1',
+		}, status=410)
+
 	meeting = submission.meeting
 
 	# Enforce edit cutoff
@@ -58500,6 +58537,17 @@ def daily_focus_autosave_api(request, token):
 		return JsonResponse({'ok': False, 'error': 'too_large'}, status=413)
 
 	submission = get_object_or_404(DailyFocusSubmission, token=token)
+
+	# Migrated guard — stale tab from before a rebind. Tell the client to
+	# hard-redirect to the new submission rather than silently autosaving here.
+	if submission.migrated_to_id:
+		return JsonResponse({
+			'ok': False,
+			'error': 'migrated',
+			'message': 'Original meeting was cancelled. Continue on the new form.',
+			'redirect_url': reverse('daily_focus_intake', args=[submission.migrated_to.token]) + '?migrated=1',
+		}, status=410)
+
 	meeting = submission.meeting
 
 	# Cutoff enforcement (matches submit_api semantics)

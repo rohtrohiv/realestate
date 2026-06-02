@@ -531,30 +531,23 @@ def _carry_over_from_cancelled(target_meeting):
             )
 
 
-def get_or_create_meeting_for_tomorrow():
-    """Fetch the next business day's Daily Focus Meeting from Graph and upsert.
+def _upsert_meeting_from_graph_event(event: dict, organizer_email: str = None):
+    """Get-or-create a DailyFocusMeeting from a Graph event dict.
 
-    Runs from the dispatch cron at weekdays 10:35 (after today's 10:00-10:30
-    meeting ends). Friday 10:35 looks up Monday's intake.
+    Shared upsert path used by both ``get_or_create_meeting_for_tomorrow``
+    (dispatch cron) and ``rebind_submission_to_next_meeting`` (intake-time
+    rebind). On first create, fetches the full event body via the dedicated
+    event endpoint (calendarView may truncate large bodies). On subsequent
+    calls, refreshes only ``start_dt``, ``end_dt``, and ``is_cancelled``;
+    ``original_body_html`` is treated as immutable.
 
-    On first create, fetches the full event body from the dedicated event endpoint
-    (calendarView can truncate large bodies) and stores it as ``original_body_html``.
-    On subsequent calls, refreshes only ``start_dt``, ``end_dt``, and ``is_cancelled``.
-
-    Returns DailyFocusMeeting or None if no meeting on that date.
+    Returns the DailyFocusMeeting row. Does NOT trigger carry-over — callers
+    that want that step should run it after.
     """
     from dashboard.models import DailyFocusMeeting
 
-    target_date = _next_business_day(date.today())
-
-    event = graph_api.get_event_on_date(
-        settings.DAILY_FOCUS_ORGANIZER_EMAIL,
-        target_date,
-        settings.DAILY_FOCUS_MEETING_SUBJECT,
-    )
-    if event is None:
-        logger.info(f'[daily_focus] No meeting found for {target_date.isoformat()}, skipping.')
-        return None
+    if organizer_email is None:
+        organizer_email = settings.DAILY_FOCUS_ORGANIZER_EMAIL
 
     event_id = event['id']
     start_dt = _iso_to_aware_dt(event['start']['dateTime'])
@@ -563,7 +556,7 @@ def get_or_create_meeting_for_tomorrow():
     meeting, created = DailyFocusMeeting.objects.get_or_create(
         event_id=event_id,
         defaults={
-            'organizer_email': settings.DAILY_FOCUS_ORGANIZER_EMAIL,
+            'organizer_email': organizer_email,
             'meeting_date': start_dt.date(),
             'start_dt': start_dt,
             'end_dt': end_dt,
@@ -577,7 +570,7 @@ def get_or_create_meeting_for_tomorrow():
         # Fetch full body from the dedicated event endpoint (calendarView may truncate)
         try:
             full_event = graph_api._graph(
-                f'/users/{urllib.parse.quote(settings.DAILY_FOCUS_ORGANIZER_EMAIL)}'
+                f'/users/{urllib.parse.quote(organizer_email)}'
                 f'/events/{event_id}?$select=body'
             )
             meeting.original_body_html = full_event.get('body', {}).get('content', '')
@@ -595,6 +588,33 @@ def get_or_create_meeting_for_tomorrow():
         )
         meeting.refresh_from_db()
         logger.info(f'[daily_focus] Updated meeting row for event_id={event_id[:16]}')
+
+    return meeting
+
+
+def get_or_create_meeting_for_tomorrow():
+    """Fetch the next business day's Daily Focus Meeting from Graph and upsert.
+
+    Runs from the dispatch cron at weekdays 10:35 (after today's 10:00-10:30
+    meeting ends). Friday 10:35 looks up Monday's intake.
+
+    Also runs the phase-3 carry-over so saved entries from cancelled prior
+    meetings forward to this one.
+
+    Returns DailyFocusMeeting or None if no meeting on that date.
+    """
+    target_date = _next_business_day(date.today())
+
+    event = graph_api.get_event_on_date(
+        settings.DAILY_FOCUS_ORGANIZER_EMAIL,
+        target_date,
+        settings.DAILY_FOCUS_MEETING_SUBJECT,
+    )
+    if event is None:
+        logger.info(f'[daily_focus] No meeting found for {target_date.isoformat()}, skipping.')
+        return None
+
+    meeting = _upsert_meeting_from_graph_event(event, settings.DAILY_FOCUS_ORGANIZER_EMAIL)
 
     # Phase 3: forward any saved entries from cancelled prior meetings into
     # this one. Idempotent: source rows get carried_over_at stamped on first
@@ -1018,3 +1038,316 @@ def compile_and_patch_meeting(meeting) -> bool:
         meeting.save(update_fields=['last_error'])
         logger.error(f'[daily_focus] Agenda PATCH failed for meeting {meeting.pk}')
     return ok
+
+
+# ── Intake auto-rebind (cancelled → next scheduled) ──────────────────────────
+
+def is_meeting_still_current(meeting):
+    """Ask Graph: is *meeting*'s Outlook event still on the calendar and uncancelled?
+
+    Returns:
+      - True  if event exists, is not cancelled, and ``end_dt >= now()``.
+      - False if Graph returns 404, the event is cancelled, or it has ended.
+      - None  on transient errors (timeout / 5xx). Caller renders the page as-is
+              and does NOT rebind, so a flaky Graph call never silently boots
+              the user off the right meeting.
+
+    Cached for ``DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS`` to avoid hammering
+    Graph on rapid refreshes. None is never cached.
+    """
+    from django.core.cache import cache
+
+    cache_key = f'df_current:{meeting.event_id}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        event = graph_api._graph(
+            f'/users/{urllib.parse.quote(meeting.organizer_email)}'
+            f'/events/{meeting.event_id}',
+            {'$select': 'id,isCancelled,start,end'},
+        )
+    except Exception as e:
+        msg = str(e).lower()
+        # Treat 404 / not-found / item-not-found as definitive "cancelled/gone".
+        if '404' in msg or 'not found' in msg or 'itemnotfound' in msg:
+            cache.set(cache_key, False, settings.DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS)
+            return False
+        # Anything else (timeout, 5xx, network) is transient — do not cache,
+        # do not rebind. Render as-is.
+        logger.warning(f'[daily_focus] is_meeting_still_current transient error: {e}')
+        return None
+
+    if event.get('isCancelled', False):
+        cache.set(cache_key, False, settings.DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS)
+        return False
+
+    try:
+        end_iso = (event.get('end') or {}).get('dateTime', '')
+        if not end_iso:
+            cache.set(cache_key, False, settings.DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS)
+            return False
+        end_dt = _iso_to_aware_dt(end_iso)
+    except Exception as e:
+        logger.warning(f'[daily_focus] is_meeting_still_current parse error: {e}')
+        return None
+
+    result = end_dt >= dj_timezone.now()
+    cache.set(cache_key, result, settings.DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS)
+    return result
+
+
+def find_next_scheduled_meeting(organizer_email: str, from_dt: datetime) -> dict | None:
+    """Return the earliest non-cancelled Daily Focus event in Outlook strictly
+    after ``from_dt`` and within ``DAILY_FOCUS_REBIND_LOOKAHEAD_DAYS``.
+
+    Mirrors ``graph_api.get_event_on_date``'s shape exactly: same Prefer header,
+    same $select, same ISO format. Subject filter is post-fetch to match the
+    existing helper's brittleness profile (series-exception subject edits are a
+    known limitation, not introduced here).
+
+    Returns the raw Graph event dict, or None if nothing matches.
+    """
+    import json as _json
+    import urllib.request
+
+    from_local = from_dt.astimezone(_DISPLAY_TZ) if from_dt.tzinfo else from_dt.replace(tzinfo=_DISPLAY_TZ)
+    end_local = from_local + timedelta(days=settings.DAILY_FOCUS_REBIND_LOOKAHEAD_DAYS)
+    start_str = from_local.strftime('%Y-%m-%dT%H:%M:%S')
+    end_str   = end_local.strftime('%Y-%m-%dT%H:%M:%S')
+
+    try:
+        token = graph_api.get_access_token()
+        url = (
+            f'{graph_api.GRAPH_BASE}/users/{urllib.parse.quote(organizer_email)}/calendarView'
+            f'?startDateTime={urllib.parse.quote(start_str)}'
+            f'&endDateTime={urllib.parse.quote(end_str)}'
+            f'&$select=id,subject,start,end,isCancelled,body,attendees'
+            f'&$orderby=start/dateTime'
+            f'&$top=50'
+        )
+        req = urllib.request.Request(url, headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+            'Prefer': 'outlook.timezone="Central Standard Time"',
+        })
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = _json.loads(resp.read())
+    except Exception as e:
+        logger.warning(f'[daily_focus] find_next_scheduled_meeting error: {e}')
+        return None
+
+    target_subject = settings.DAILY_FOCUS_MEETING_SUBJECT
+    for event in result.get('value', []):
+        if event.get('isCancelled', False):
+            continue
+        if event.get('subject') != target_subject:
+            continue
+        # Defensive: skip events that have already ended (calendarView windows
+        # can include in-progress events whose start is in the past).
+        try:
+            ev_end = _iso_to_aware_dt((event.get('end') or {}).get('dateTime', ''))
+            if ev_end < dj_timezone.now():
+                continue
+        except Exception:
+            continue
+        return event
+    return None
+
+
+def _is_destination_empty(destination) -> bool:
+    """Empty-destination heuristic for the rebind merge step (§5.6).
+
+    True iff the destination has no selected_topics, no responses, and no
+    additional_notes — the common "freshly-created destination" path.
+    """
+    if destination.selected_topics:
+        return False
+    if destination.responses:
+        return False
+    if (destination.additional_notes or '').strip():
+        return False
+    return True
+
+
+def _merge_responses(source_responses: dict, dest_responses: dict) -> dict:
+    """Merge phase-2 responses (dict[topic] -> list[entry]) per §5.6 semantics.
+
+    For topics in both: destination's entries come first, then source entries
+    whose entry_id does NOT collide with a destination entry_id. On collision,
+    destination wins (the user already chose to keep the destination entry).
+    """
+    src = source_responses or {}
+    dst = dest_responses or {}
+    merged = {}
+    all_topics = set(src.keys()) | set(dst.keys())
+    for topic in all_topics:
+        dst_entries = dst.get(topic) or []
+        src_entries = src.get(topic) or []
+        # Coerce non-list values to empty lists (defensive against v1 leftovers)
+        if not isinstance(dst_entries, list):
+            dst_entries = []
+        if not isinstance(src_entries, list):
+            src_entries = []
+        if topic not in src:
+            merged[topic] = dst_entries
+            continue
+        if topic not in dst:
+            merged[topic] = src_entries
+            continue
+        # Both present — destination first, append non-colliding source entries
+        dst_entry_ids = {
+            e.get('entry_id') for e in dst_entries
+            if isinstance(e, dict) and e.get('entry_id')
+        }
+        combined = list(dst_entries)
+        for entry in src_entries:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get('entry_id') in dst_entry_ids:
+                continue  # collision — destination wins
+            combined.append(entry)
+        merged[topic] = combined
+    return merged
+
+
+def rebind_submission_to_next_meeting(submission):
+    """Rebind ``submission`` from a cancelled meeting to the next scheduled one.
+
+    Returns ``(destination_meeting, destination_submission)`` on success,
+    or ``None`` if no future Daily Focus is on the calendar within the
+    lookahead window (caller renders the cancelled_no_future template).
+
+    Idempotent: a second call for an already-migrated source returns the
+    existing destination tuple without re-copying.
+    """
+    from django.db import transaction
+    from dashboard.models import (
+        DailyFocusAttachment,
+        DailyFocusSubmission,
+    )
+
+    with transaction.atomic():
+        # Serialize concurrent rebinds (two tabs / poller-vs-intake race).
+        source = (
+            DailyFocusSubmission.objects
+            .select_for_update()
+            .select_related('meeting')
+            .get(pk=submission.pk)
+        )
+
+        # Idempotency guard — already migrated.
+        if source.migrated_to_id:
+            dest = (
+                DailyFocusSubmission.objects
+                .select_related('meeting')
+                .get(pk=source.migrated_to_id)
+            )
+            return (dest.meeting, dest)
+
+        next_event = find_next_scheduled_meeting(
+            source.meeting.organizer_email,
+            dj_timezone.now(),
+        )
+        if next_event is None:
+            return None
+
+        # Upsert destination meeting from the Graph event dict.
+        dest_meeting = _upsert_meeting_from_graph_event(
+            next_event,
+            source.meeting.organizer_email,
+        )
+
+        # If the rebind would land us back on the same meeting (shouldn't
+        # happen because find_next_scheduled_meeting skips cancelled events,
+        # but defend against weird Graph edge cases), bail.
+        if dest_meeting.pk == source.meeting_id:
+            logger.warning(
+                f'[daily_focus] rebind would land on same meeting pk={dest_meeting.pk}; skipping'
+            )
+            return None
+
+        # Get-or-create destination submission for the same attendee.
+        dest_sub, created = DailyFocusSubmission.objects.get_or_create(
+            meeting=dest_meeting,
+            attendee_email=source.attendee_email,
+            defaults={
+                'attendee_name': source.attendee_name,
+                'attendee_role': source.attendee_role,
+                'token': uuid.uuid4().hex,
+            },
+        )
+
+        # Lock the destination too so concurrent rebinds/intake hits don't
+        # race the field copy.
+        dest_sub = (
+            DailyFocusSubmission.objects
+            .select_for_update()
+            .get(pk=dest_sub.pk)
+        )
+
+        merge_line = (
+            f'[Merged from cancelled meeting on '
+            f'{source.meeting.meeting_date.strftime("%Y-%m-%d")}]'
+        )
+
+        if created or _is_destination_empty(dest_sub):
+            # Common path: destination is empty — verbatim copy.
+            dest_sub.selected_topics = list(source.selected_topics or [])
+            dest_sub.responses = dict(source.responses or {})
+            dest_sub.priority_level = source.priority_level
+            dest_sub.additional_notes = source.additional_notes
+            dest_sub.version = max(source.version, dest_sub.version) + 1
+        else:
+            # Non-empty destination — apply documented merge semantics.
+            # selected_topics: dedup union preserving destination order.
+            seen = set(dest_sub.selected_topics or [])
+            merged_topics = list(dest_sub.selected_topics or [])
+            for t in (source.selected_topics or []):
+                if t not in seen:
+                    merged_topics.append(t)
+                    seen.add(t)
+            dest_sub.selected_topics = merged_topics
+
+            # responses: per-topic merge.
+            dest_sub.responses = _merge_responses(
+                source.responses or {}, dest_sub.responses or {}
+            )
+
+            # priority_level: keep destination's (set intentionally on surviving meeting).
+            # additional_notes: concat with merge marker.
+            src_notes = (source.additional_notes or '').strip()
+            dst_notes = (dest_sub.additional_notes or '').strip()
+            parts = []
+            if dst_notes:
+                parts.append(dst_notes)
+            if src_notes:
+                parts.append(src_notes)
+            parts.append(merge_line)
+            dest_sub.additional_notes = '\n\n'.join(parts)
+
+            dest_sub.version = max(source.version, dest_sub.version) + 1
+
+        dest_sub.save(update_fields=[
+            'selected_topics', 'responses', 'priority_level',
+            'additional_notes', 'version',
+        ])
+
+        # Re-FK attachments — storage_path intentionally NOT touched (§5.5).
+        DailyFocusAttachment.objects.filter(submission_id=source.pk).update(
+            submission_id=dest_sub.pk,
+        )
+
+        # Freeze the source — back-pointer + timestamp.
+        source.migrated_to = dest_sub
+        source.migrated_at = dj_timezone.now()
+        source.save(update_fields=['migrated_to', 'migrated_at'])
+
+        logger.info(
+            f'[daily_focus] rebound submission {source.pk} '
+            f'(meeting {source.meeting.meeting_date}) -> {dest_sub.pk} '
+            f'(meeting {dest_meeting.meeting_date})'
+        )
+
+        return (dest_meeting, dest_sub)
