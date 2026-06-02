@@ -364,12 +364,6 @@
     </div>
     {% endif %}
 
-    <p class="df-section-label" style="display:none;">Step 1 &mdash; Select topics you want to discuss</p>
-    <p style="font-size:12px;color:#6B7280;margin:-8px 0 14px;display:none;">
-      Click any that apply. You can add multiple entries per topic.
-    </p>
-    <div class="df-topic-grid" id="df-topic-grid" style="display:none;"></div>
-
     <div id="df-topic-sections"></div>
 
     <div id="df-already-submitted" style="display:none;margin-top:18px;padding:12px 14px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:6px;">
@@ -381,22 +375,15 @@
     </div>
   </div>
 
-  <div class="df-final-block" style="display:none;">
-    <p class="df-section-label">Additional notes <span style="font-weight:400;font-size:13px;color:#6B7280;">(optional)</span></p>
-    <textarea id="df-notes" rows="4" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #D1D5DB;border-radius:5px;font-size:13px;font-family:inherit;background:#fff;color:#1C2C4A;resize:vertical;">{{ submission.additional_notes }}</textarea>
-
-    <p class="df-section-label" style="margin-top:20px;">Meeting priority</p>
-    <div class="df-priority-group" id="df-priority-group">
-      <label class="df-priority-label">
-        <input type="radio" name="priority" value="must_discuss"> Must Discuss
-      </label>
-      <label class="df-priority-label">
-        <input type="radio" name="priority" value="if_time_allows" checked> If Time Allows
-      </label>
-      <label class="df-priority-label">
-        <input type="radio" name="priority" value="fyi_only"> FYI Only
-      </label>
-    </div>
+  <!-- Notes + submission-level Meeting priority removed in phase 3:
+       per-entry priority lives on each entry card; notes never bucketed
+       cleanly into the agenda. Hidden placeholders kept so existing JS
+       references don't NPE. -->
+  <textarea id="df-notes" style="display:none;">{{ submission.additional_notes }}</textarea>
+  <div id="df-priority-group" style="display:none;">
+    <input type="radio" name="priority" value="must_discuss">
+    <input type="radio" name="priority" value="if_time_allows" checked>
+    <input type="radio" name="priority" value="fyi_only">
   </div>
 
   <div id="df-banner-bottom" class="df-banner" role="status"></div>
