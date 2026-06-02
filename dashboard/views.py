@@ -59011,7 +59011,32 @@ def synthetic_monitor_personas(request):
 		return JsonResponse({'error': 'forbidden'}, status=403)
 
 	paths_param = request.GET.get('paths', '')
-	paths = [p.strip() for p in paths_param.split(',') if p.strip()]
+	config_paths = [p.strip() for p in paths_param.split(',') if p.strip()]
+
+	# Discover all override pages so the monitor can verify each override.
+	# Each distinct page_slug → its URL prefix (resolved via spdeveloper row)
+	from .models import GroupAccessPolicy
+	override_slugs = list(UserAccessOverride.objects.values_list('page_slug', flat=True).distinct())
+	override_meta = {
+		row['page_slug']: row
+		for row in GroupAccessPolicy.objects.filter(
+			group_name='spdeveloper', page_slug__in=override_slugs,
+		).values('page_slug', 'page_url_prefix', 'page_label')
+	}
+	extra_pages = []
+	for slug in override_slugs:
+		meta = override_meta.get(slug)
+		if not meta or not meta['page_url_prefix']:
+			continue
+		# Skip paths the monitor already has in its config list
+		if meta['page_url_prefix'] in config_paths:
+			continue
+		extra_pages.append({
+			'path': meta['page_url_prefix'],
+			'name': meta['page_label'] or slug,
+		})
+	all_paths = list(config_paths) + [p['path'] for p in extra_pages]
+	paths = all_paths  # used by _expected_access below
 
 	from django.contrib.auth import get_user_model
 	from django.contrib.auth.models import Group
@@ -59112,7 +59137,11 @@ def synthetic_monitor_personas(request):
 		personas.append(entry)
 		seen_emails.add(em)
 
-	return JsonResponse({'personas': personas, 'count': len(personas)})
+	return JsonResponse({
+		'personas': personas,
+		'count': len(personas),
+		'extra_pages': extra_pages,
+	})
 
 
 @csrf_exempt
