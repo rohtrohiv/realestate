@@ -683,9 +683,7 @@
                     <a href="/access-management/">Access Management</a>
                     <a href="{% url 'impersonate_picker' %}">Impersonate User</a>
                     <a href="{% url 'git_workflow_page' %}">Git Workflow</a>
-                    {% if user.is_superuser or 'spdeveloper' in request.user_group_slugs %}
-                    <a href="{% url 'daily_focus_admin' %}">Daily Focus Meeting</a>
-                    {% endif %}
+                    <a href="{% url 'daily_focus_my_intake' %}">Daily Focus Meeting</a>
                   </div>
                 </div>
               </div>

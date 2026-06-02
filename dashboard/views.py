@@ -58158,6 +58158,36 @@ def portfolio_digest_manage_public_remove(request, token, pk):
 	return redirect('portfolio_digest_manage_public', token=token)
 # ── Daily Focus Meeting ───────────────────────────────────────────────────────
 
+@login_required
+def daily_focus_my_intake_view(request):
+	"""ADMIN-nav landing page for the logged-in user: redirect to THEIR own
+	intake form for the next upcoming Daily Focus Meeting.
+
+	Looks up DailyFocusSubmission rows whose attendee_email matches the
+	current user's email AND whose meeting hasn't ended yet, picks the
+	earliest, redirects to /daily-focus/<token>/.
+
+	Falls back to the admin page if the user has no upcoming submission
+	(e.g., not on the attendees list, or no meeting created yet).
+	"""
+	from .models import DailyFocusSubmission
+	from django.shortcuts import redirect
+
+	user_email = (getattr(request.user, 'email', '') or '').strip().lower()
+	if user_email:
+		sub = (
+			DailyFocusSubmission.objects
+			.filter(attendee_email__iexact=user_email,
+			        meeting__end_dt__gte=timezone.now())
+			.order_by('meeting__start_dt')
+			.first()
+		)
+		if sub:
+			return redirect('daily_focus_intake', token=sub.token)
+	# Fall back to admin view (organizers see status; non-attendees see "no upcoming")
+	return redirect('daily_focus_admin')
+
+
 def daily_focus_intake_view(request, token):
 	"""Token-authenticated intake form. No login required — token IS the auth."""
 	from django.shortcuts import get_object_or_404
