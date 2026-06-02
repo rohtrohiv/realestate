@@ -59105,6 +59105,6 @@ def synthetic_monitor_status(request):
 		'has_runs': bool(runs),
 		'runs_file': _SYNTHETIC_MONITOR_RUNS_FILE,
 	}
-	_apply_sso_context(request, context)
+	_apply_sso_context(context, request)
 	return render(request, 'dashboard/synthetic_monitor_status.html', context)
 
