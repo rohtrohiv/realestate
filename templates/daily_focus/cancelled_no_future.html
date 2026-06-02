@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load tz %}
+{% block title %}Daily Focus Meeting Cancelled{% endblock %}
+
+{% block content %}
+<div style="max-width:600px;margin:64px auto;padding:0 16px;font-family:'DM Sans',Arial,sans-serif;text-align:center;">
+  <div style="background:#1C2C4A;border-radius:10px 10px 0 0;padding:20px 28px;">
+    <h1 style="color:#59E6F6;margin:0;font-size:22px;">Daily Focus Meeting</h1>
+    <p style="color:#C7D2FE;margin:4px 0 0;font-size:13px;">
+      {% if meeting %}{{ meeting.meeting_date|date:"l, F j, Y" }}{% endif %}
+    </p>
+  </div>
+  <div style="background:#FDFCFA;border:1px solid #E5E7EB;border-top:none;border-radius:0 0 10px 10px;padding:32px 28px;">
+    <p style="font-size:36px;margin:0 0 12px;">📭</p>
+    <h2 style="color:#1C2C4A;margin:0 0 10px;font-size:20px;">This meeting was cancelled</h2>
+    <p style="color:#374151;font-size:14px;margin:0 0 18px;">
+      No future Daily Focus Meeting is on the calendar within the next two weeks,
+      so there's nowhere to move your notes right now.
+    </p>
+    <p style="color:#374151;font-size:14px;margin:0 0 24px;">
+      Reach out to the meeting organizer to confirm when the series resumes — once
+      a new Daily Focus is scheduled, the next intake email will pick up where you
+      left off.
+    </p>
+
+    {% if submission.additional_notes or submission.selected_topics %}
+    <div style="background:#F0FDF4;border:1px solid #10B981;border-radius:8px;padding:16px 20px;text-align:left;">
+      <p style="margin:0 0 8px;font-weight:600;color:#065F46;font-size:14px;">Your saved draft</p>
+      {% if submission.selected_topics %}
+      <p style="margin:0;font-size:13px;color:#374151;">
+        Topics: {{ submission.selected_topics|join:", " }}
+      </p>
+      {% endif %}
+      {% if submission.additional_notes %}
+      <p style="margin:8px 0 0;font-size:13px;color:#374151;white-space:pre-wrap;">
+        {{ submission.additional_notes }}
+      </p>
+      {% endif %}
+      <p style="margin:12px 0 0;font-size:11px;color:#6B7280;">
+        Your notes are preserved on the cancelled meeting. They will be moved
+        to the next Daily Focus the moment one is scheduled.
+      </p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

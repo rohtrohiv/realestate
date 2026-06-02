@@ -2979,6 +2979,16 @@ class DailyFocusSubmission(models.Model):
     responses = models.JSONField(default=dict)
     priority_level = models.CharField(max_length=20, blank=True)
     additional_notes = models.TextField(blank=True, default='')
+    # When the bound meeting is cancelled in Outlook, the rebind helper points
+    # this row at its successor (notes copied across; this row is read-only).
+    migrated_to = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='migrated_from',
+    )
+    migrated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = '"web_ai"."daily_focus_submission"'
