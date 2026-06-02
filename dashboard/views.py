@@ -59001,9 +59001,17 @@ def synthetic_monitor_personas(request):
 	Scope per Theresa: spcorporate + spregionalmanager users with a recent
 	last_login (within 30 days), plus any user with a UserAccessOverride row.
 	The monitor calls this once per run to know who to impersonate.
+
+	Optional query param: paths=/x/,/y/,... — if supplied, each persona dict
+	also includes an `expected_access` map { path: True|False } computed
+	from GroupAccessPolicy + UserAccessOverride. The monitor uses this to
+	verify actual HTTP responses match policy (pass on match, fail on drift).
 	"""
 	if 'spdeveloper' not in _get_user_group_slugs(request):
 		return JsonResponse({'error': 'forbidden'}, status=403)
+
+	paths_param = request.GET.get('paths', '')
+	paths = [p.strip() for p in paths_param.split(',') if p.strip()]
 
 	from django.contrib.auth import get_user_model
 	from django.contrib.auth.models import Group
@@ -59037,6 +59045,15 @@ def synthetic_monitor_personas(request):
 	personas = []
 	seen_emails = set()
 
+	# Helper: compute expected access for a user using the same logic as
+	# AccessControlMiddleware._is_path_allowed (group policy + user overrides).
+	from .middleware import _is_path_allowed
+	def _expected_access(group_slug, email):
+		if not paths:
+			return None
+		group_slugs_set = {group_slug}
+		return {p: _is_path_allowed(p.split('?')[0], group_slugs_set, email) for p in paths}
+
 	for slug in target_slugs:
 		group_names = slug_to_uuids.get(slug, []) + [slug]  # try UUID and literal
 		group_ids = list(Group.objects.filter(name__in=group_names).values_list('id', flat=True))
@@ -59054,11 +59071,15 @@ def synthetic_monitor_personas(request):
 			email = (u['email'] or u['username'] or '').strip().lower()
 			if not email or email in seen_emails:
 				continue
-			personas.append({
+			entry = {
 				'email': email,
 				'group': slug,
 				'last_login': u['last_login'].isoformat() if u['last_login'] else None,
-			})
+			}
+			access = _expected_access(slug, email)
+			if access is not None:
+				entry['expected_access'] = access
+			personas.append(entry)
 			seen_emails.add(email)
 			break  # one persona per group is enough
 
@@ -59075,11 +59096,20 @@ def synthetic_monitor_personas(request):
 		).first()
 		if not u or u.id in impersonator_user_ids:
 			continue
-		personas.append({
+		# Determine the user's primary group slug for policy resolution
+		user_groups = {g.lower() for g in u.groups.values_list('name', flat=True)}
+		resolved = {uuid_map.get(g, g) for g in user_groups}
+		primary = next(iter(resolved & {'spcorporate', 'spregionalmanager', 'spbusinessmanagers'}), '')
+		entry = {
 			'email': em,
 			'group': 'user_override',
+			'underlying_group': primary,
 			'last_login': u.last_login.isoformat() if u.last_login else None,
-		})
+		}
+		access = _expected_access(primary, em)
+		if access is not None:
+			entry['expected_access'] = access
+		personas.append(entry)
 		seen_emails.add(em)
 
 	return JsonResponse({'personas': personas, 'count': len(personas)})
