@@ -519,7 +519,24 @@ def compile_agenda(meeting) -> str:
         responses = sub.responses or {}
         notes = sub.additional_notes or ''
 
-        for topic_key in selected:
+        # Phase 3: include any topic that has entries with content, regardless of
+        # whether it's still in selected_topics. Phase 2's UX could leave entries
+        # orphaned when a topic got unselected — those should still surface on
+        # the agenda. Union of selected + topics with content, preserving order
+        # (selected first, then any extras in TOPICS declaration order).
+        topics_with_content = [
+            k for k in TOPIC_KEYS
+            if isinstance(responses.get(k), list) and any(
+                isinstance(e, dict) and any(
+                    v for k2, v in e.items()
+                    if k2 not in ('entry_id', 'entry_state', 'priority_level') and v
+                )
+                for e in responses.get(k, [])
+            )
+        ]
+        all_topics = list(dict.fromkeys(list(selected) + topics_with_content))
+
+        for topic_key in all_topics:
             label = _topic_label(topic_key)
             raw_entries = responses.get(topic_key, [])
             # Backward-compat: tolerate dict / str / list shapes
