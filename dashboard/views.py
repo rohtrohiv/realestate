@@ -58970,3 +58970,141 @@ def daily_focus_attachment_delete_api(request, token, attachment_id):
 	att.delete()
 	return JsonResponse({'ok': True})
 
+
+# ──────────────────────────────────────────────────────────────────────
+# Synthetic-monitor status page + ingestion endpoint
+# ──────────────────────────────────────────────────────────────────────
+_SYNTHETIC_MONITOR_RUNS_FILE = os.path.expanduser('~/synthetic_monitor_runs.json')
+_SYNTHETIC_MONITOR_MAX_RUNS = 200
+
+
+def _load_synthetic_monitor_runs():
+	try:
+		with open(_SYNTHETIC_MONITOR_RUNS_FILE, 'r', encoding='utf-8') as f:
+			data = json.load(f)
+		return data if isinstance(data, list) else []
+	except (FileNotFoundError, json.JSONDecodeError):
+		return []
+
+
+def _save_synthetic_monitor_runs(runs):
+	tmp_path = _SYNTHETIC_MONITOR_RUNS_FILE + '.tmp'
+	with open(tmp_path, 'w', encoding='utf-8') as f:
+		json.dump(runs, f, separators=(',', ':'))
+	os.replace(tmp_path, _SYNTHETIC_MONITOR_RUNS_FILE)
+
+
+@login_required
+def synthetic_monitor_personas(request):
+	"""Return the list of personas the monitor should impersonate.
+
+	Scope per Theresa: spcorporate + spregionalmanager users with a recent
+	last_login (within 30 days), plus any user with a UserAccessOverride row.
+	The monitor calls this once per run to know who to impersonate.
+	"""
+	if 'spdeveloper' not in _get_user_group_slugs(request):
+		return JsonResponse({'error': 'forbidden'}, status=403)
+
+	from django.contrib.auth import get_user_model
+	from django.contrib.auth.models import Group
+	from django.conf import settings as _s
+
+	# Reverse-map slug → Azure UUID(s) for spcorporate + spregionalmanager
+	uuid_map = getattr(_s, 'AZURE_GROUP_UUID_MAP', {})
+	slug_to_uuids = {}
+	for uuid, slug in uuid_map.items():
+		slug_to_uuids.setdefault(slug.lower(), []).append(uuid)
+
+	target_slugs = ['spcorporate', 'spregionalmanager']
+	cutoff = timezone.now() - timedelta(days=30)
+	User = get_user_model()
+
+	personas = []
+	seen_emails = set()
+
+	for slug in target_slugs:
+		group_names = slug_to_uuids.get(slug, []) + [slug]  # try UUID and literal
+		group_ids = list(Group.objects.filter(name__in=group_names).values_list('id', flat=True))
+		if not group_ids:
+			continue
+		qs = (User.objects
+			.filter(is_active=True, groups__id__in=group_ids, last_login__gte=cutoff)
+			.exclude(email='')
+			.exclude(username__iexact='agent-monitor@olympusproperty.com')
+			.order_by('-last_login')
+			.values('username', 'email', 'last_login')
+			.distinct())
+		for u in qs:
+			email = (u['email'] or u['username'] or '').strip().lower()
+			if not email or email in seen_emails:
+				continue
+			personas.append({
+				'email': email,
+				'group': slug,
+				'last_login': u['last_login'].isoformat() if u['last_login'] else None,
+			})
+			seen_emails.add(email)
+			break  # one persona per group is enough
+
+	# User overrides — anyone with at least one UserAccessOverride record
+	override_emails = (UserAccessOverride.objects
+		.values_list('email', flat=True)
+		.distinct())
+	for email in override_emails:
+		em = (email or '').strip().lower()
+		if not em or em in seen_emails:
+			continue
+		u = User.objects.filter(
+			email__iexact=em, is_active=True, last_login__gte=cutoff,
+		).first()
+		if not u:
+			continue
+		personas.append({
+			'email': em,
+			'group': 'user_override',
+			'last_login': u.last_login.isoformat() if u.last_login else None,
+		})
+		seen_emails.add(em)
+
+	return JsonResponse({'personas': personas, 'count': len(personas)})
+
+
+@csrf_exempt
+@login_required
+def synthetic_monitor_ingest(request):
+	"""POST endpoint for the synthetic-monitor agent to upload run results.
+
+	Auth: must be in spdeveloper (the agent-monitor account is). Body: full
+	run JSON as produced by Z:\\app\\agents\\synthetic_monitor\\monitor.py.
+	"""
+	if request.method != 'POST':
+		return JsonResponse({'error': 'method'}, status=405)
+	if 'spdeveloper' not in _get_user_group_slugs(request):
+		return JsonResponse({'error': 'forbidden'}, status=403)
+	try:
+		payload = json.loads(request.body or b'{}')
+	except json.JSONDecodeError:
+		return JsonResponse({'error': 'invalid_json'}, status=400)
+	if not isinstance(payload, dict) or 'results' not in payload:
+		return JsonResponse({'error': 'missing_fields'}, status=400)
+	runs = _load_synthetic_monitor_runs()
+	runs.append(payload)
+	runs = runs[-_SYNTHETIC_MONITOR_MAX_RUNS:]
+	_save_synthetic_monitor_runs(runs)
+	return JsonResponse({'ok': True, 'stored': len(runs)})
+
+
+@login_required
+def synthetic_monitor_status(request):
+	"""Diagnostic page showing recent synthetic-monitor crawl results."""
+	if 'spdeveloper' not in _get_user_group_slugs(request):
+		raise PermissionDenied("Monitor status is developer-only.")
+	runs = list(reversed(_load_synthetic_monitor_runs()))
+	context = {
+		'runs': runs,
+		'has_runs': bool(runs),
+		'runs_file': _SYNTHETIC_MONITOR_RUNS_FILE,
+	}
+	_apply_sso_context(request, context)
+	return render(request, 'dashboard/synthetic_monitor_status.html', context)
+

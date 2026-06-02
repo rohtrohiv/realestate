@@ -13,6 +13,11 @@ urlpatterns = [
     path('impersonate/<int:user_id>/start/',   _imp.impersonate_start,  name='impersonate_start_by_id'), # legacy direct-link
     path('impersonate/stop/',                  _imp.impersonate_stop,   name='impersonate_stop'),
 
+    # Synthetic monitor: persona discovery, ingestion endpoint, status page
+    path('api/synthetic-monitor/personas/', views.synthetic_monitor_personas, name='synthetic_monitor_personas'),
+    path('api/synthetic-monitor/runs/',     views.synthetic_monitor_ingest,   name='synthetic_monitor_ingest'),
+    path('monitor-status/',                 views.synthetic_monitor_status,    name='synthetic_monitor_status'),
+
     path('', views.home_redirect, name='home'),
     path('dashboard/', views.dashboard, name='dashboard'),
     #path('analytics/', views.property_analytics, name='property_analytics'),
