@@ -298,6 +298,129 @@ def _build_email_html(submission) -> str:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def classify_with_olly(submission, free_text: str) -> dict:
+    """Take a user's free-form intent string and ask Claude Haiku to:
+
+    - Pick the best matching topic_key from TOPICS
+    - Fill in that topic's fields with a draft
+    - Choose a priority_level
+    - Optionally raise a clarifying_question if details are too thin
+
+    Returns:
+        {
+            'topic_key': str,                  # from TOPIC_KEYS
+            'fields':    dict[str, str],       # keyed by field.key for that topic
+            'priority_level': str,             # one of PRIORITY_LEVELS
+            'clarifying_question': str | None, # non-empty if Olly needs more info
+            'confidence': float,               # 0..1
+        }
+
+    Raises on Anthropic error or missing API key.
+    """
+    from django.conf import settings as _s
+
+    api_key = getattr(_s, 'ANTHROPIC_API_KEY', '') or ''
+    if not api_key:
+        raise RuntimeError('ANTHROPIC_API_KEY is not configured on this environment.')
+
+    import anthropic as _anthropic
+
+    # Build topic schema summary for the prompt — Olly needs the keys + field
+    # shapes to know what to fill in.
+    schema_lines = []
+    for t in TOPICS:
+        key = t['key']
+        label = t['label']
+        if t.get('has_structured_fields') and t.get('fields'):
+            fnames = ', '.join(f['key'] for f in t['fields'])
+            schema_lines.append(f'- {key} ("{label}"): fields={fnames}')
+        else:
+            schema_lines.append(f'- {key} ("{label}"): fields=_text')
+    schema_block = '\n'.join(schema_lines)
+
+    existing = json.dumps(submission.responses or {}, default=str)[:4000]
+
+    system_prompt = (
+        "You are Olly, classifying a Daily Focus Meeting attendee's free-form "
+        "intent into the structured agenda schema. Pick ONE topic and draft its "
+        "fields concisely (1-3 sentences each, factual, no marketing tone). "
+        "If the user's text is too vague to fill the fields confidently, set "
+        "clarifying_question to a single short question that would unlock the gap. "
+        "Otherwise set clarifying_question to null.\n\n"
+        "Available topics (schema):\n"
+        f"{schema_block}\n\n"
+        "Priority levels: must_discuss, if_time_allows, fyi_only. Default to "
+        "if_time_allows when uncertain.\n\n"
+        "Respond with ONLY a single-line JSON object — no prose, no markdown — "
+        "matching this shape exactly:\n"
+        '{"topic_key": "...", "fields": {...}, "priority_level": "...", '
+        '"clarifying_question": null | "...", "confidence": 0.0-1.0}'
+    )
+
+    user_message = (
+        f"User intent:\n{(free_text or '').strip()[:2000]}\n\n"
+        f"Existing submitted entries (avoid duplicating these):\n{existing}\n\n"
+        "Classify and draft."
+    )
+
+    client = _anthropic.Anthropic(api_key=api_key)
+    resp = client.messages.create(
+        model='claude-haiku-4-5-20251001',
+        max_tokens=600,
+        system=system_prompt,
+        messages=[{'role': 'user', 'content': user_message}],
+    )
+    raw = resp.content[0].text if resp.content else '{}'
+
+    # Strip code fences if Claude wrapped it in markdown despite the instruction
+    raw_stripped = raw.strip()
+    if raw_stripped.startswith('```'):
+        raw_stripped = raw_stripped.strip('`')
+        # Drop leading "json" hint line if present
+        if raw_stripped.lower().startswith('json'):
+            raw_stripped = raw_stripped[4:]
+        raw_stripped = raw_stripped.strip()
+
+    try:
+        result = json.loads(raw_stripped)
+    except json.JSONDecodeError:
+        # If Claude returned non-JSON, surface a clarifying-question fallback so
+        # the UI can still recover gracefully.
+        return {
+            'topic_key': '',
+            'fields': {},
+            'priority_level': 'if_time_allows',
+            'clarifying_question': 'Could you give me a bit more detail about what you want to add?',
+            'confidence': 0.0,
+        }
+
+    # Validate + clamp
+    topic_key = result.get('topic_key', '')
+    if topic_key not in TOPIC_KEYS:
+        topic_key = ''
+    fields = result.get('fields') or {}
+    if not isinstance(fields, dict):
+        fields = {}
+    priority_level = result.get('priority_level', '')
+    if priority_level not in PRIORITY_LEVELS:
+        priority_level = 'if_time_allows'
+    clarifying_question = result.get('clarifying_question') or None
+    if isinstance(clarifying_question, str) and not clarifying_question.strip():
+        clarifying_question = None
+    try:
+        confidence = float(result.get('confidence', 0.0))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    return {
+        'topic_key': topic_key,
+        'fields': fields,
+        'priority_level': priority_level,
+        'clarifying_question': clarifying_question,
+        'confidence': max(0.0, min(1.0, confidence)),
+    }
+
+
 def get_or_create_meeting_for_tomorrow():
     """Fetch the next business day's Daily Focus Meeting from Graph and upsert.
 

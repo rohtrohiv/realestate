@@ -183,6 +183,7 @@ urlpatterns = [
     path('api/daily-focus/<str:token>/submit/',               views.daily_focus_submit_api,     name='daily_focus_submit'),
     path('api/daily-focus/<str:token>/autosave/',             views.daily_focus_autosave_api,   name='daily_focus_autosave'),
     path('api/daily-focus/<str:token>/olly-draft/',           views.daily_focus_olly_draft_api, name='daily_focus_olly_draft'),
+    path('api/daily-focus/<str:token>/olly-intake/',          views.daily_focus_olly_intake_api, name='daily_focus_olly_intake'),
     path('api/daily-focus/<str:token>/attachments/',          views.daily_focus_attachment_upload_api, name='daily_focus_attachment_upload'),
     path('api/daily-focus/<str:token>/attachments/<int:attachment_id>/', views.daily_focus_attachment_delete_api, name='daily_focus_attachment_delete'),
     path('daily-focus/<str:token>/attachments/<int:attachment_id>/', views.daily_focus_attachment_serve, name='daily_focus_attachment_serve'),

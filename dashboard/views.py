@@ -58220,6 +58220,47 @@ def daily_focus_intake_view(request, token):
 			'serve_url': f'/daily-focus/{submission.token}/attachments/{att.id}/',
 		})
 
+	# Phase 3: compute saved_topic_keys and submitted_entries server-side
+	# so the template can hide saved topics from Step 1 and surface a separate
+	# "Already submitted" list. Vacuous-truth-safe (topic with zero entries is
+	# NOT marked all-saved).
+	from django.conf import settings as _s
+	responses = submission.responses or {}
+	saved_topic_keys = []
+	submitted_entries = []
+	# Build a label map once
+	topic_label_map = {t['key']: t['label'] for t in daily_focus.TOPICS}
+	for key, entries in responses.items():
+		if not isinstance(entries, list) or not entries:
+			continue
+		all_saved = True
+		any_saved = False
+		for e in entries:
+			if not isinstance(e, dict):
+				continue
+			state = e.get('entry_state', '')
+			if state == 'saved':
+				any_saved = True
+				# Build a one-line summary for the "Already submitted" pane
+				summary_parts = []
+				for fk, fv in e.items():
+					if fk in ('entry_id', 'entry_state', 'priority_level'):
+						continue
+					if isinstance(fv, str) and fv.strip():
+						summary_parts.append(fv.strip())
+						break
+				summary = ' '.join(summary_parts)[:120] if summary_parts else '(no content)'
+				submitted_entries.append({
+					'topic_key':   key,
+					'topic_label': topic_label_map.get(key, key),
+					'entry_id':    e.get('entry_id', ''),
+					'summary':     summary,
+				})
+			else:
+				all_saved = False
+		if all_saved and any_saved:
+			saved_topic_keys.append(key)
+
 	return render(request, 'daily_focus/intake.html', {
 		'submission': submission,
 		'meeting': meeting,
@@ -58228,6 +58269,9 @@ def daily_focus_intake_view(request, token):
 		'existing_selected_json': json.dumps(submission.selected_topics),
 		'existing_version': submission.version,
 		'attachments_by_entry_json': json.dumps(attachments_by_entry),
+		'olly_intake_enabled': getattr(_s, 'DAILY_FOCUS_OLLY_INTAKE_ENABLED', True),
+		'saved_topic_keys_json': json.dumps(saved_topic_keys),
+		'submitted_entries_json': json.dumps(submitted_entries),
 	})
 
 
@@ -58586,6 +58630,84 @@ def daily_focus_olly_draft_api(request, token):
 	if context.get('warnings'):
 		resp_body['warning'] = '; '.join(context['warnings'])[:200]
 	return JsonResponse(resp_body)
+
+
+@csrf_exempt
+def daily_focus_olly_intake_api(request, token):
+	"""POST {free_text} -> {topic_key, fields, priority_level, clarifying_question?, confidence}.
+
+	Phase-3 conversational entrypoint: user types free-form intent, Olly classifies
+	into one of the 12 topics, drafts the fields, picks a priority, and optionally
+	asks a clarifying question.
+
+	Rate-limited per-token (10 calls / 60s window by default; configurable via
+	DAILY_FOCUS_OLLY_INTAKE_RATE_LIMIT_PER_MIN). Feature-flagged behind
+	DAILY_FOCUS_OLLY_INTAKE_ENABLED (default true). Cutoff-gated like submit/autosave.
+	"""
+	from django.shortcuts import get_object_or_404
+	from django.conf import settings as _s
+	from django.core.cache import cache
+	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
+
+	if request.method != 'POST':
+		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
+
+	if not getattr(_s, 'DAILY_FOCUS_OLLY_INTAKE_ENABLED', True):
+		return JsonResponse({'ok': False, 'error': 'feature_disabled'}, status=404)
+
+	submission = get_object_or_404(DailyFocusSubmission, token=token)
+	meeting = submission.meeting
+
+	# Cutoff enforcement
+	from datetime import timedelta
+	cutoff = meeting.start_dt - timedelta(minutes=_s.DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE)
+	if timezone.now() >= cutoff:
+		return JsonResponse({
+			'ok': False, 'error': 'cutoff',
+			'message': 'Edits closed 5 min before meeting start',
+		}, status=403)
+
+	# Rate limit: fixed 60s window per token. cache.add seeds counter at 1 with
+	# 60s TTL; subsequent calls within the window incr. Window expires on its own
+	# TTL — no permanent lockout.
+	rl_key = f'df_olly_intake_rl:{token}'
+	rl_limit = int(getattr(_s, 'DAILY_FOCUS_OLLY_INTAKE_RATE_LIMIT_PER_MIN', 10))
+	if cache.add(rl_key, 1, 60):
+		count = 1
+	else:
+		try:
+			count = cache.incr(rl_key)
+		except ValueError:
+			cache.set(rl_key, 1, 60)
+			count = 1
+	if count > rl_limit:
+		return JsonResponse({
+			'ok': False, 'error': 'rate_limited',
+			'message': f'Try again in <60s ({count}/{rl_limit} this minute)',
+		}, status=429)
+
+	try:
+		payload = json.loads(request.body or b'{}')
+	except (json.JSONDecodeError, ValueError):
+		return JsonResponse({'ok': False, 'error': 'invalid_json'}, status=400)
+
+	free_text = str(payload.get('free_text', '')).strip()
+	if not free_text or len(free_text) > 2000:
+		return JsonResponse({
+			'ok': False, 'error': 'invalid_input',
+			'message': 'free_text required, 1-2000 chars',
+		}, status=400)
+
+	try:
+		result = daily_focus.classify_with_olly(submission, free_text)
+	except Exception as e:
+		return JsonResponse({
+			'ok': False, 'error': 'classify_failed',
+			'message': f'Olly hit an error: {e}',
+		}, status=502)
+
+	return JsonResponse({'ok': True, **result})
 
 
 # ── Daily Focus attachments ───────────────────────────────────────────────────
