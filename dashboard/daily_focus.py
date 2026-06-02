@@ -1350,4 +1350,15 @@ def rebind_submission_to_next_meeting(submission):
             f'(meeting {dest_meeting.meeting_date})'
         )
 
-        return (dest_meeting, dest_sub)
+    # Compile + PATCH the destination meeting body so the carried-over agenda
+    # shows up in Outlook immediately. Fire on a daemon thread to keep the
+    # intake-view redirect snappy. Outside the atomic block so the rebind copy
+    # is durable before the compile reads it.
+    import threading
+    threading.Thread(
+        target=compile_and_patch_meeting,
+        args=(dest_meeting,),
+        daemon=True,
+    ).start()
+
+    return (dest_meeting, dest_sub)
