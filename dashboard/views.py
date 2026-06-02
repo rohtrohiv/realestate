@@ -58562,7 +58562,7 @@ def daily_focus_olly_draft_api(request, token):
 		)
 		user_message = f"Context:\n{context_block}\n\nDraft an entry for '{topic_label}'."
 		resp = client.messages.create(
-			model='claude-haiku-4-20250514',
+			model='claude-haiku-4-5-20251001',
 			max_tokens=400,
 			system=system_prompt,
 			messages=[{'role': 'user', 'content': user_message}],
