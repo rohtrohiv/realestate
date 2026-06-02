@@ -59019,6 +59019,21 @@ def synthetic_monitor_personas(request):
 	cutoff = timezone.now() - timedelta(days=30)
 	User = get_user_model()
 
+	# Exclude users who are themselves impersonators — impersonation refuses
+	# to target an impersonator-role account.
+	impersonator_slugs = {'spdeveloper', 'sphelpdesk'}
+	impersonator_uuids = [
+		uuid for uuid, slug in uuid_map.items() if slug in impersonator_slugs
+	]
+	impersonator_group_ids = set(
+		Group.objects.filter(name__in=impersonator_uuids + list(impersonator_slugs))
+		.values_list('id', flat=True)
+	)
+	impersonator_user_ids = set(
+		User.objects.filter(groups__id__in=impersonator_group_ids)
+		.values_list('id', flat=True)
+	)
+
 	personas = []
 	seen_emails = set()
 
@@ -59029,10 +59044,11 @@ def synthetic_monitor_personas(request):
 			continue
 		qs = (User.objects
 			.filter(is_active=True, groups__id__in=group_ids, last_login__gte=cutoff)
+			.exclude(id__in=impersonator_user_ids)
 			.exclude(email='')
 			.exclude(username__iexact='agent-monitor@olympusproperty.com')
 			.order_by('-last_login')
-			.values('username', 'email', 'last_login')
+			.values('id', 'username', 'email', 'last_login')
 			.distinct())
 		for u in qs:
 			email = (u['email'] or u['username'] or '').strip().lower()
@@ -59057,7 +59073,7 @@ def synthetic_monitor_personas(request):
 		u = User.objects.filter(
 			email__iexact=em, is_active=True, last_login__gte=cutoff,
 		).first()
-		if not u:
+		if not u or u.id in impersonator_user_ids:
 			continue
 		personas.append({
 			'email': em,
@@ -59074,12 +59090,25 @@ def synthetic_monitor_personas(request):
 def synthetic_monitor_ingest(request):
 	"""POST endpoint for the synthetic-monitor agent to upload run results.
 
-	Auth: must be in spdeveloper (the agent-monitor account is). Body: full
-	run JSON as produced by Z:\\app\\agents\\synthetic_monitor\\monitor.py.
+	Auth: must be in spdeveloper. When the monitor is mid-impersonation,
+	request.user is the impersonated persona (not in spdeveloper), but
+	request.real_user is the original impersonator (agent-monitor, who IS
+	in spdeveloper) — check that one too. Body: full run JSON as produced
+	by Z:\\app\\agents\\synthetic_monitor\\monitor.py.
 	"""
 	if request.method != 'POST':
 		return JsonResponse({'error': 'method'}, status=405)
-	if 'spdeveloper' not in _get_user_group_slugs(request):
+	authed = 'spdeveloper' in _get_user_group_slugs(request)
+	if not authed:
+		real_user = getattr(request, 'real_user', None)
+		if real_user is not None:
+			real_groups = {g.lower() for g in real_user.groups.values_list('name', flat=True)}
+			from django.conf import settings as _s
+			uuid_map = {k.lower(): v.lower() for k, v in getattr(_s, 'AZURE_GROUP_UUID_MAP', {}).items()}
+			resolved = {uuid_map.get(g, g) for g in real_groups}
+			if 'spdeveloper' in resolved:
+				authed = True
+	if not authed:
 		return JsonResponse({'error': 'forbidden'}, status=403)
 	try:
 		payload = json.loads(request.body or b'{}')
