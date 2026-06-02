@@ -698,10 +698,16 @@
     // Phase 3: render ONLY draft entries in the topic section. Saved entries
     // live exclusively in the "Already submitted" pane and reopen back to draft
     // when clicked. Prevents the double-display of saved entries.
+    var draftCount = 0;
     (state.responses[topicKey] || []).forEach(function (entry, idx) {
       if (entry.entry_state === 'saved') return;
+      draftCount += 1;
       entriesDiv.appendChild(buildEntryCard(topic, entry, idx));
     });
+    // Phase 3: hide the entire topic section if it has no draft entries.
+    // The conversational Olly flow re-shows it via Confirm; manual selection
+    // is gone. This kills the "empty topic frame" clutter Theresa flagged.
+    sec.style.display = draftCount > 0 ? '' : 'none';
 
     var addBtn = document.createElement('button');
     addBtn.type = 'button';
