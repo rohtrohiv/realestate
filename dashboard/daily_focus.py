@@ -1299,6 +1299,12 @@ def rebind_submission_to_next_meeting(submission):
             dest_sub.priority_level = source.priority_level
             dest_sub.additional_notes = source.additional_notes
             dest_sub.version = max(source.version, dest_sub.version) + 1
+            # Carry submitted state forward so compile_agenda counts the
+            # destination as a real submission. Without this, the carried-over
+            # saved entries are stranded — the row is filtered out before any
+            # entry-level rendering even happens.
+            dest_sub.submitted_at = source.submitted_at
+            dest_sub.auto_submitted_at = source.auto_submitted_at
         else:
             # Non-empty destination — apply documented merge semantics.
             # selected_topics: dedup union preserving destination order.
@@ -1328,10 +1334,18 @@ def rebind_submission_to_next_meeting(submission):
             dest_sub.additional_notes = '\n\n'.join(parts)
 
             dest_sub.version = max(source.version, dest_sub.version) + 1
+            # Merge-path submitted state: if either side was submitted, the
+            # destination should count as submitted in the compile. Earlier
+            # timestamp wins on ties (treat null as "not yet submitted").
+            if source.submitted_at and not dest_sub.submitted_at:
+                dest_sub.submitted_at = source.submitted_at
+            if source.auto_submitted_at and not dest_sub.auto_submitted_at:
+                dest_sub.auto_submitted_at = source.auto_submitted_at
 
         dest_sub.save(update_fields=[
             'selected_topics', 'responses', 'priority_level',
             'additional_notes', 'version',
+            'submitted_at', 'auto_submitted_at',
         ])
 
         # Re-FK attachments — storage_path intentionally NOT touched (§5.5).
