@@ -58163,28 +58163,46 @@ def daily_focus_my_intake_view(request):
 	"""ADMIN-nav landing page for the logged-in user: redirect to THEIR own
 	intake form for the next upcoming Daily Focus Meeting.
 
-	Looks up DailyFocusSubmission rows whose attendee_email matches the
-	current user's email AND whose meeting hasn't ended yet, picks the
-	earliest, redirects to /daily-focus/<token>/.
-
-	Falls back to the admin page if the user has no upcoming submission
-	(e.g., not on the attendees list, or no meeting created yet).
+	Logic (phase 3):
+	1. Look up the earliest DailyFocusSubmission whose meeting is upcoming AND
+	   NOT cancelled. If found, redirect to it.
+	2. Otherwise, materialize the next scheduled meeting via
+	   get_or_create_meeting_for_tomorrow (which also carries over saved
+	   entries from any prior cancelled meetings), then look up the user's
+	   submission on it.
+	3. Final fallback: admin page (organizers see status; non-attendees see
+	   "no upcoming").
 	"""
 	from .models import DailyFocusSubmission
+	from dashboard import daily_focus
 	from django.shortcuts import redirect
 
 	user_email = (getattr(request.user, 'email', '') or '').strip().lower()
-	if user_email:
-		sub = (
+
+	def _find_sub():
+		return (
 			DailyFocusSubmission.objects
 			.filter(attendee_email__iexact=user_email,
-			        meeting__end_dt__gte=timezone.now())
+			        meeting__end_dt__gte=timezone.now(),
+			        meeting__is_cancelled=False)
 			.order_by('meeting__start_dt')
 			.first()
 		)
+
+	if user_email:
+		sub = _find_sub()
 		if sub:
 			return redirect('daily_focus_intake', token=sub.token)
-	# Fall back to admin view (organizers see status; non-attendees see "no upcoming")
+		# No non-cancelled submission found — try to materialize next meeting.
+		# This also runs _carry_over_from_cancelled so prior cancelled meetings'
+		# entries get forwarded to the new one.
+		try:
+			daily_focus.get_or_create_meeting_for_tomorrow()
+		except Exception:
+			pass
+		sub = _find_sub()
+		if sub:
+			return redirect('daily_focus_intake', token=sub.token)
 	return redirect('daily_focus_admin')
 
 
