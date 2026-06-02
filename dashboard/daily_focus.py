@@ -422,6 +422,80 @@ def classify_with_olly(submission, free_text: str) -> dict:
     }
 
 
+def _carry_over_from_cancelled(target_meeting):
+    """Forward saved entries from cancelled prior meetings into target.
+
+    Walks all DailyFocusMeeting rows for the same organizer with:
+      - meeting_date < target.meeting_date
+      - is_cancelled = True
+      - carried_over_at IS NULL (not yet processed)
+
+    For each, copies every saved entry from each submission into the matching
+    attendee's submission on target (creating it if needed). Clones get fresh
+    entry_ids and a ``_carried_from`` marker. Stamps source.carried_over_at to
+    prevent re-runs.
+
+    Idempotent: re-invoking on the same target is a no-op once the source
+    is stamped.
+    """
+    from dashboard.models import DailyFocusMeeting, DailyFocusSubmission
+
+    if target_meeting.is_cancelled:
+        return  # No point seeding a cancelled meeting
+
+    prior_cancelled = DailyFocusMeeting.objects.filter(
+        organizer_email=target_meeting.organizer_email,
+        meeting_date__lt=target_meeting.meeting_date,
+        is_cancelled=True,
+        carried_over_at__isnull=True,
+    ).order_by('meeting_date')
+
+    for source in prior_cancelled:
+        carried_any = False
+        for source_sub in source.submissions.all():
+            entries_to_carry = []
+            for topic_key, entries in (source_sub.responses or {}).items():
+                if not isinstance(entries, list):
+                    continue
+                for e in entries:
+                    if isinstance(e, dict) and e.get('entry_state') == 'saved':
+                        entries_to_carry.append((topic_key, e))
+            if not entries_to_carry:
+                continue
+
+            target_sub, _ = DailyFocusSubmission.objects.get_or_create(
+                meeting=target_meeting,
+                attendee_email=source_sub.attendee_email,
+                defaults={
+                    'attendee_name': source_sub.attendee_name,
+                    'attendee_role': source_sub.attendee_role,
+                    'token': uuid.uuid4().hex,
+                },
+            )
+            target_responses = target_sub.responses or {}
+            source_date_str = source.meeting_date.isoformat()
+            for topic_key, entry in entries_to_carry:
+                new_entry = dict(entry)
+                new_entry['entry_id']      = uuid.uuid4().hex
+                # Mark drafts so the user can review/edit before they auto-finalize.
+                # Saved would surface them immediately on the next compile; draft
+                # gives Theresa a chance to amend stale items.
+                new_entry['entry_state']   = 'draft'
+                new_entry['_carried_from'] = source_date_str
+                target_responses.setdefault(topic_key, []).append(new_entry)
+            target_sub.responses = target_responses
+            target_sub.save(update_fields=['responses'])
+            carried_any = True
+
+        source.carried_over_at = dj_timezone.now()
+        source.save(update_fields=['carried_over_at'])
+        if carried_any:
+            logger.info(
+                f'[daily_focus] Carried over saved entries from cancelled '
+                f'{source.meeting_date} into {target_meeting.meeting_date}'
+            )
+
+
 def get_or_create_meeting_for_tomorrow():
     """Fetch the next business day's Daily Focus Meeting from Graph and upsert.
 
@@ -486,6 +560,14 @@ def get_or_create_meeting_for_tomorrow():
         )
         meeting.refresh_from_db()
         logger.info(f'[daily_focus] Updated meeting row for event_id={event_id[:16]}')
+
+    # Phase 3: forward any saved entries from cancelled prior meetings into
+    # this one. Idempotent: source rows get carried_over_at stamped on first
+    # pass and skipped thereafter.
+    try:
+        _carry_over_from_cancelled(meeting)
+    except Exception as e:
+        logger.warning(f'[daily_focus] carry_over_from_cancelled error (non-fatal): {e}')
 
     return meeting
 

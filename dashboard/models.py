@@ -2927,6 +2927,11 @@ class DailyFocusMeeting(models.Model):
     agenda_html = models.TextField(blank=True, default='')
     agenda_patched_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(blank=True, default='')
+    # Phase 3: when a meeting is cancelled, _carry_over_from_cancelled() walks
+    # this meeting's saved submission entries into the NEXT non-cancelled
+    # meeting's submissions, then stamps carried_over_at here so we never
+    # re-carry the same source twice.
+    carried_over_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
