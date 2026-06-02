@@ -422,6 +422,41 @@ def classify_with_olly(submission, free_text: str) -> dict:
     }
 
 
+def refresh_meeting_from_graph(meeting):
+    """Re-fetch the meeting's live state from Graph and update is_cancelled / times.
+
+    The dispatch flow creates a meeting row once and rarely revisits it.
+    Cancellations made in Outlook AFTER the row was created don't propagate
+    until someone explicitly refreshes — which is what this does.
+
+    Idempotent: returns the in-memory meeting object (re-fetched from DB
+    after any update) so callers can see the latest is_cancelled.
+    """
+    from dashboard.models import DailyFocusMeeting
+    try:
+        url = (
+            f'/users/{urllib.parse.quote(meeting.organizer_email)}'
+            f'/events/{meeting.event_id}?$select=isCancelled,start,end,subject'
+        )
+        evt = graph_api._graph(url)
+        if not evt:
+            return meeting
+        new_cancelled = bool(evt.get('isCancelled', False))
+        update_fields = []
+        if meeting.is_cancelled != new_cancelled:
+            meeting.is_cancelled = new_cancelled
+            update_fields.append('is_cancelled')
+        if update_fields:
+            meeting.save(update_fields=update_fields)
+            logger.info(
+                f'[daily_focus] Refreshed meeting {meeting.pk} '
+                f'({meeting.meeting_date}) is_cancelled -> {new_cancelled}'
+            )
+    except Exception as e:
+        logger.warning(f'[daily_focus] refresh_meeting_from_graph error: {e}')
+    return meeting
+
+
 def _carry_over_from_cancelled(target_meeting):
     """Forward saved entries from cancelled prior meetings into target.
 

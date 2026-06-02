@@ -58179,8 +58179,31 @@ def daily_focus_my_intake_view(request):
 
 	user_email = (getattr(request.user, 'email', '') or '').strip().lower()
 
-	def _find_sub():
-		return (
+	if user_email:
+		# Walk candidate submissions in start-time order. For each, refresh the
+		# underlying meeting from Graph so an Outlook cancellation propagates
+		# into our is_cancelled flag, then skip if cancelled.
+		candidates = list(
+			DailyFocusSubmission.objects
+			.filter(attendee_email__iexact=user_email,
+			        meeting__end_dt__gte=timezone.now())
+			.select_related('meeting')
+			.order_by('meeting__start_dt')
+		)
+		for sub in candidates:
+			daily_focus.refresh_meeting_from_graph(sub.meeting)
+			sub.meeting.refresh_from_db()
+			if not sub.meeting.is_cancelled:
+				return redirect('daily_focus_intake', token=sub.token)
+		# Every candidate is cancelled (or none existed). Materialize tomorrow's
+		# meeting via the dispatcher — this also runs _carry_over_from_cancelled
+		# so the cancelled meetings' saved entries forward to the new row.
+		try:
+			daily_focus.get_or_create_meeting_for_tomorrow()
+		except Exception:
+			pass
+		# Retry the lookup against the just-materialized row
+		sub = (
 			DailyFocusSubmission.objects
 			.filter(attendee_email__iexact=user_email,
 			        meeting__end_dt__gte=timezone.now(),
@@ -58188,19 +58211,6 @@ def daily_focus_my_intake_view(request):
 			.order_by('meeting__start_dt')
 			.first()
 		)
-
-	if user_email:
-		sub = _find_sub()
-		if sub:
-			return redirect('daily_focus_intake', token=sub.token)
-		# No non-cancelled submission found — try to materialize next meeting.
-		# This also runs _carry_over_from_cancelled so prior cancelled meetings'
-		# entries get forwarded to the new one.
-		try:
-			daily_focus.get_or_create_meeting_for_tomorrow()
-		except Exception:
-			pass
-		sub = _find_sub()
 		if sub:
 			return redirect('daily_focus_intake', token=sub.token)
 	return redirect('daily_focus_admin')
