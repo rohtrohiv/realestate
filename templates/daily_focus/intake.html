@@ -774,6 +774,24 @@
       e.stopPropagation();
       card.classList.toggle('open');
     });
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'df-entry-action';
+    closeBtn.textContent = 'Close';
+    closeBtn.title = 'Save this entry and move it back to Already submitted';
+    closeBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      // Skip empty entries — don't pollute Already submitted with blanks.
+      var hasContent = Object.keys(entry).some(function (k) {
+        if (k === 'entry_id' || k === 'entry_state' || k === 'priority_level') return false;
+        return typeof entry[k] === 'string' && entry[k].trim();
+      });
+      if (!hasContent) return;
+      entry.entry_state = 'saved';
+      rerenderTopic(topic.key);
+      rebuildAlreadySubmitted();
+      scheduleSave();
+    });
     var delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'df-entry-action del';
@@ -784,9 +802,11 @@
         return x.entry_id !== entry.entry_id;
       });
       rerenderTopic(topic.key);
+      rebuildAlreadySubmitted();
       scheduleSave();
     });
     actions.appendChild(editBtn);
+    actions.appendChild(closeBtn);
     actions.appendChild(delBtn);
     summary.appendChild(title);
     summary.appendChild(actions);
