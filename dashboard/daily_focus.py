@@ -513,18 +513,11 @@ def compile_agenda(meeting) -> str:
         return key
 
     for sub in submissions:
-        priority = sub.priority_level or 'if_time_allows'
+        sub_priority_fallback = sub.priority_level or ''
         name = sub.attendee_name or sub.attendee_email.split('@')[0]
         selected = sub.selected_topics or []
         responses = sub.responses or {}
         notes = sub.additional_notes or ''
-
-        if priority == 'must_discuss':
-            target_list = buckets['must_discuss']
-        elif priority == 'fyi_only':
-            target_list = buckets['fyi_updates']
-        else:
-            target_list = None
 
         for topic_key in selected:
             label = _topic_label(topic_key)
@@ -540,10 +533,23 @@ def compile_agenda(meeting) -> str:
             for entry in raw_entries:
                 if not isinstance(entry, dict):
                     continue
-                # Skip entries that have no content
+
+                # Phase 3: skip drafts. Only entries the user (or finalize cron)
+                # has explicitly marked saved appear in the agenda. Backward-compat:
+                # entries without an entry_state key (pre-phase-3 data) are treated
+                # as saved so existing meetings continue to render.
+                entry_state = entry.get('entry_state', 'saved')
+                if entry_state != 'saved':
+                    continue
+
+                # Phase 3: per-entry priority. Fall back to submission priority
+                # for pre-phase-3 data; default to '' if neither set.
+                priority = (entry.get('priority_level') or sub_priority_fallback or '').strip()
+
+                # Render entry content
                 rendered_field_lines = []
                 for fk, fv in entry.items():
-                    if fk == 'entry_id':
+                    if fk in ('entry_id', 'entry_state', 'priority_level'):
                         continue
                     rendered = _render_value(fv)
                     if rendered:
@@ -569,8 +575,13 @@ def compile_agenda(meeting) -> str:
                 if attachments_html:
                     entry_html += attachments_html
 
-                if target_list is not None:
-                    target_list.append(entry_html)
+                # Phase 3 bucket routing: priority-driven > topic-driven.
+                # If the entry has an explicit priority (must_discuss / fyi_only),
+                # it dominates the topic-based default bucket.
+                if priority == 'must_discuss':
+                    buckets['must_discuss'].append(entry_html)
+                elif priority == 'fyi_only':
+                    buckets['fyi_updates'].append(entry_html)
                 elif topic_key in ('blockers_risks',):
                     buckets['blockers'].append(entry_html)
                 elif topic_key in ('decisions_needed',):
@@ -578,10 +589,8 @@ def compile_agenda(meeting) -> str:
                 elif topic_key in ('timeline_concerns', 'priority_updates',):
                     buckets['at_risk'].append(entry_html)
                 else:
-                    if priority == 'must_discuss':
-                        buckets['must_discuss'].append(entry_html)
-                    else:
-                        buckets['fyi_updates'].append(entry_html)
+                    # No explicit priority + non-categorized topic → FYI default.
+                    buckets['fyi_updates'].append(entry_html)
 
         if notes.strip():
             rendered_notes = _render_value(notes.strip())

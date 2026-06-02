@@ -560,8 +560,49 @@
       body.appendChild(buildField(f, entry, function () { title.textContent = entrySummaryText(topic, entry, idx); }));
     }
     body.appendChild(buildAttachZone(topic, entry));
+    body.appendChild(buildEntryPriority(entry));
     card.appendChild(body);
     return card;
+  }
+
+  function buildEntryPriority(entry) {
+    var wrap = document.createElement('div');
+    wrap.className = 'df-field';
+    wrap.style.marginTop = '10px';
+    wrap.style.paddingTop = '10px';
+    wrap.style.borderTop = '1px dashed #E5E7EB';
+    var labelEl = document.createElement('label');
+    labelEl.textContent = 'Priority for this entry';
+    labelEl.style.fontSize = '12px';
+    labelEl.style.color = '#6B7280';
+    wrap.appendChild(labelEl);
+    var sel = document.createElement('select');
+    sel.style.width = '100%';
+    sel.style.padding = '6px 8px';
+    sel.style.border = '1px solid #D1D5DB';
+    sel.style.borderRadius = '5px';
+    sel.style.fontSize = '13px';
+    sel.style.background = '#fff';
+    sel.style.color = '#1C2C4A';
+    var opts = [
+      { v: 'must_discuss',   t: 'Must Discuss' },
+      { v: 'if_time_allows', t: 'If Time Allows' },
+      { v: 'fyi_only',       t: 'FYI Only' },
+    ];
+    var cur = entry.priority_level || state.priority || 'if_time_allows';
+    opts.forEach(function (o) {
+      var opt = document.createElement('option');
+      opt.value = o.v; opt.textContent = o.t;
+      if (cur === o.v) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    entry.priority_level = cur;
+    sel.addEventListener('change', function () {
+      entry.priority_level = sel.value;
+      scheduleSave();
+    });
+    wrap.appendChild(sel);
+    return wrap;
   }
 
   function buildField(f, entry, onChangeCb) {
