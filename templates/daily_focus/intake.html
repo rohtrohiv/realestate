@@ -364,6 +364,11 @@
     </div>
     {% endif %}
 
+    <!-- Hidden placeholder: JS attaches topic buttons here but they're never
+         shown. Removing the element entirely crashes the JS at grid.appendChild
+         and halts the rest of the script, including the Olly intake handlers. -->
+    <div class="df-topic-grid" id="df-topic-grid" style="display:none;"></div>
+
     <div id="df-topic-sections"></div>
 
     <div id="df-already-submitted" style="display:none;margin-top:18px;padding:12px 14px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:6px;">
