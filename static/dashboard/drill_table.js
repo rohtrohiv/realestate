@@ -174,6 +174,34 @@
       const saved = this._loadColumnState();
       const hiddenSet = new Set(saved.hidden || []);
 
+      // "Select All" master toggle, rendered like a column row. Checking it
+      // shows every column; unchecking it hides every column.
+      const masterRow = document.createElement('label');
+      masterRow.className = 'column-dropdown-select-all';
+      const masterCb = document.createElement('input');
+      masterCb.type = 'checkbox';
+      masterCb.className = 'js-column-select-all';
+      masterRow.appendChild(masterCb);
+      masterRow.appendChild(document.createTextNode('Select All'));
+      dropdown.appendChild(masterRow);
+
+      const columnCheckboxes = () => dropdown.querySelectorAll('input[type="checkbox"][data-col-idx]');
+      const syncMaster = () => {
+        const boxes = Array.from(columnCheckboxes());
+        const checked = boxes.filter(cb => cb.checked).length;
+        masterCb.checked = boxes.length > 0 && checked === boxes.length;
+        masterCb.indeterminate = checked > 0 && checked < boxes.length;
+      };
+      masterCb.addEventListener('change', () => {
+        const visible = masterCb.checked;
+        masterCb.indeterminate = false;
+        columnCheckboxes().forEach(cb => {
+          cb.checked = visible;
+          this._toggleColumn(Number(cb.dataset.colIdx), visible);
+        });
+        this._saveColumnState();
+      });
+
       // Build dropdown checkboxes
       headers.forEach(th => {
         const idx = Number(th.dataset.colIndex);
@@ -189,11 +217,16 @@
         cb.addEventListener('change', () => {
           this._toggleColumn(idx, cb.checked);
           this._saveColumnState();
+          syncMaster();
         });
       });
 
       // Apply saved hidden state
       hiddenSet.forEach(idx => this._toggleColumn(idx, false));
+      syncMaster();
+
+      // Sync the download links so an export matches the visible columns
+      this._syncExportLinks();
 
       // Toggle dropdown open/close
       btn.addEventListener('click', (e) => {
@@ -229,12 +262,33 @@
 
     _saveColumnState(){
       const hidden = [];
-      this.card.querySelectorAll('.js-column-dropdown input[type="checkbox"]').forEach(cb => {
+      this.card.querySelectorAll('.js-column-dropdown input[type="checkbox"][data-col-idx]').forEach(cb => {
         if(!cb.checked){ hidden.push(Number(cb.dataset.colIdx)); }
       });
       try {
         localStorage.setItem(this._storageKey + '_vis', JSON.stringify({ hidden }));
       } catch(e){}
+      this._syncExportLinks();
+    }
+
+    // Rewrite the Download links so the export only contains visible columns.
+    // Hidden column indices (original positions, stable across reorder) are
+    // passed as ?hide_cols=2,5 for the export view to drop.
+    _syncExportLinks(){
+      const links = this.card.querySelectorAll('.js-export-menu a[href]');
+      if(!links.length){ return; }
+      const hidden = [];
+      this.card.querySelectorAll('.js-column-dropdown input[type="checkbox"][data-col-idx]').forEach(cb => {
+        if(!cb.checked){ hidden.push(Number(cb.dataset.colIdx)); }
+      });
+      links.forEach(a => {
+        if(!a.dataset.baseHref){ a.dataset.baseHref = a.getAttribute('href') || ''; }
+        let href = a.dataset.baseHref;
+        if(hidden.length){
+          href += (href.indexOf('?') === -1 ? '?' : '&') + 'hide_cols=' + hidden.join(',');
+        }
+        a.setAttribute('href', href);
+      });
     }
 
     /* ── Column Drag Reorder ── */

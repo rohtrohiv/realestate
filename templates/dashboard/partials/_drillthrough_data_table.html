@@ -51,7 +51,7 @@
           {% endif %}
         {% endif %}
         <div class="column-toggle-wrap" style="position:relative;">
-          <button type="button" class="column-toggle-btn js-column-toggle-btn" aria-label="Show/hide columns">
+          <button type="button" class="column-toggle-btn js-column-toggle-btn" title="{{ columns_tooltip|default:'Show or hide table columns' }}" aria-label="{{ columns_tooltip|default:'Show or hide table columns' }}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/></svg>
             Columns
           </button>

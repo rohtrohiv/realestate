@@ -31393,6 +31393,7 @@ def renewal_tracking_drillthrough(request):
 		'table_loaded': _load_table,
 		'pagination': pagination,
 		'export_url': export_url,
+		'columns_tooltip': 'Control what columns are visible and included in the download',
 		'filters': filters,
 		'filter_blocks': filter_blocks,
 		'count_label': 'units',
@@ -31893,6 +31894,22 @@ def renewal_tracking_drillthrough_export(request):
 		'Actual Offer', 'Term Chosen', 'Concession', 'Notes', 'Renewal Decision', 'Agent Assigned',
 	]
 
+	# Column visibility from the on-page "Columns" selector: drop any columns
+	# the user hid so the download matches what's shown in the UI. hide_cols is
+	# a comma-separated list of 0-based column positions (aligned to `headers`).
+	_hidden_idx = set()
+	for _p in (request.GET.get('hide_cols', '') or '').split(','):
+		_p = _p.strip()
+		if _p.isdigit():
+			_hidden_idx.add(int(_p))
+	keep_idx = [i for i in range(len(headers)) if i not in _hidden_idx]
+	if not keep_idx:  # all columns hidden — fall back to exporting everything
+		keep_idx = list(range(len(headers)))
+	headers = [headers[i] for i in keep_idx]
+
+	def _project(vals):
+		return [vals[i] for i in keep_idx if i < len(vals)]
+
 	def _build_row(row):
 		display_vals = [v if v is not None else '' for v in row[:23]]
 		site_unit = row[23] if len(row) > 23 else ''
@@ -31972,11 +31989,13 @@ def renewal_tracking_drillthrough_export(request):
 
 		# Column indices (1-based) that should be forced to text
 		# Unit (2), Floor Plan (3), Unit Type (4), Current Term (11),
-		# New Lease Term (14), Best Rate Term (18)
-		text_cols = {2, 3, 4, 11, 14, 18}
+		# New Lease Term (14), Best Rate Term (18). Remap to post-filter
+		# positions since hidden columns shift everything left.
+		_text_orig0 = {1, 2, 3, 10, 13, 17}
+		text_cols = {keep_idx.index(o) + 1 for o in _text_orig0 if o in keep_idx}
 
 		for row_idx, row in enumerate(rows, 2):
-			vals = _build_row(row)
+			vals = _project(_build_row(row))
 			for col_idx, val in enumerate(vals, 1):
 				cell = ws.cell(row=row_idx, column=col_idx)
 				if col_idx in text_cols:
@@ -32015,7 +32034,7 @@ def renewal_tracking_drillthrough_export(request):
 	writer = csv.writer(response)
 	writer.writerow(headers)
 	for row in rows:
-		writer.writerow(_build_row(row))
+		writer.writerow(_project(_build_row(row)))
 	return response
 
 
