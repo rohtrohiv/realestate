@@ -610,8 +610,10 @@ def _resolve_sso_context(request, refresh_graph: bool = False) -> Dict[str, obje
             'claims': getattr(request, 'sso_claims', {}),
         }
 
-    # =======================    # RLS TESTING OVERRIDE
-    # =======================    RLS_TESTING = False   # <-- set False in prod
+    # =======================
+    # RLS TESTING OVERRIDE
+    # =======================
+    RLS_TESTING = False   # <-- set False in prod
 
     if RLS_TESTING:
         test_user = {
