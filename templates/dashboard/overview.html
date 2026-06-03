@@ -2210,6 +2210,7 @@ function renderPerformers(key) {
         if (!metric || !metric.rows) return;
         metric.rows.forEach(function(r) {
             if (!r.name) return;
+            if (r._no_data === true) return;   // skip phantom rows entirely
             if (!propMap[r.name]) propMap[r.name] = {};
             propMap[r.name][mk] = r.value;
             if (r.yoy !== undefined && r.yoy !== null) propMap[r.name][mk + '_yoy'] = r.yoy;
@@ -2245,7 +2246,12 @@ function renderPerformers(key) {
         return;
     }
 
-    var sorted = kpiData.rows.slice().filter(function(r){ return r.value !== null && r.value !== undefined; });
+    var sorted = kpiData.rows.slice().filter(function(r){
+      return r.value !== null && r.value !== undefined && r._no_data !== true;
+    });
+    // Capture phantom no-data rows for the count badge — same pattern as
+    // renewal_conversion's _rcNoExp below at line 2256.
+    var _noDataRows = (kpiData.rows || []).filter(function(r){ return r._no_data === true; });
     // Trade Out: exclude backfilled $0 rows (individual halves of combined communities)
     if (key === 'trade_out') {
       sorted = sorted.filter(function(r){ return r.count === undefined || r.count > 0; });
@@ -2277,6 +2283,17 @@ function renderPerformers(key) {
         _countBadge.style.color = '#1E40AF';
         _countBadge.textContent = _rankCount + ' of ' + _rcTotal + ' — ' + _rcNoExp.length + ' propert' + (_rcNoExp.length !== 1 ? 'ies' : 'y') + ' do not have expirations';
         _countBadge.title = _rcNoExp.map(function(r) {
+            return (r.code || '') + ' - ' + (r.name || '');
+        }).join('\n');
+        _countBadge.style.display = '';
+    } else if ((key === 'occupancy' || key === 'exposure') && _noDataRows.length > 0) {
+        // Theresa 2026-06-02: still SHOW phantom props in the count (so 80 ≡ portfolio
+        // size) but flag that N have no data yet and are excluded from the rankings.
+        var _ndTotal = _rankCount + _noDataRows.length;
+        _countBadge.style.background = '#F0F4FF';
+        _countBadge.style.color = '#1E40AF';
+        _countBadge.textContent = _rankCount + ' of ' + _ndTotal + ' — ' + _noDataRows.length + ' propert' + (_noDataRows.length !== 1 ? 'ies' : 'y') + ' do not have data yet';
+        _countBadge.title = _noDataRows.map(function(r) {
             return (r.code || '') + ' - ' + (r.name || '');
         }).join('\n');
         _countBadge.style.display = '';
@@ -3653,14 +3670,20 @@ function renderOvSnapshotTable(rows) {
       html += '<td style="text-align:right;">' + ren + '</td>';
     } else if (hasExposure) {
       var _expUnits = (r.vacant || 0) + (r.ntv || 0);
-      sumVacant += _expUnits;
-      sumTotal += (r.total || 0);
+      if (!r._no_data) {
+        sumVacant += _expUnits;
+        sumTotal += (r.total || 0);
+      }
       html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
       html += '<td style="text-align:right;">' + _expUnits + '</td>';
     } else if (hasOccupied) {
-      sumOcc += (r.occupied || 0);
-      sumTotal += (r.total || 0);
-      sumVacant += (r.vacant || 0);
+      // Phantom rows render in the body and ARE counted in the footer Total,
+      // but MUST NOT contribute to the Occ% calc per Theresa 2026-06-02.
+      if (!r._no_data) {
+        sumOcc += (r.occupied || 0);
+        sumTotal += (r.total || 0);
+        sumVacant += (r.vacant || 0);
+      }
       html += '<td style="text-align:right;">' + (r.total || 0).toLocaleString() + '</td>';
       html += '<td style="text-align:right;">' + (r.occupied || 0).toLocaleString() + '</td>';
       html += '<td style="text-align:right;">' + (r.vacant || 0).toLocaleString() + '</td>';

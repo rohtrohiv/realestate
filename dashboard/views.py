@@ -23794,9 +23794,14 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					elif k == 'delinquency':
 						_row.update({'d0_30': 0, 'd31_60': 0, 'd61_90': 0, 'd90_plus': 0})
 					elif k in ('occupancy',):
-						_row.update({'occupied': 0, 'total': 0})
+						# Theresa 2026-06-02: phantom rows MUST stay visible in the
+						# drillthrough body AND in the Total count, but MUST NOT appear
+						# in Top/Bottom Performers and MUST NOT be used in the Occ%
+						# calc. The _no_data flag carries this intent through to every
+						# client-side consumer in overview.html.
+						_row.update({'occupied': 0, 'total': 0, '_no_data': True})
 					elif k == 'exposure':
-						_row.update({'vacant': 0, 'ntv': 0, 'total': 0})
+						_row.update({'vacant': 0, 'ntv': 0, 'total': 0, '_no_data': True})
 					elif k == 'renewal_conversion':
 						_row.update({'expirations': 0, 'renewed': 0})
 					elif k == 'trade_out':
