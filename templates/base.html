@@ -1113,7 +1113,10 @@
   <script>
   (function () {
     var IDLE_MS    = {{ IDLE_SESSION_TIMEOUT }} * 1000;  // matches server IDLE_SESSION_TIMEOUT
-    var WARN_MS    = Math.min(120000, IDLE_MS * 0.2);   // 2 min warning, or 20% of timeout if smaller
+    // Warning fills the last half of the idle window, capped at 2 min. Keeps
+    // the 2-min warning in production (1800s timeout) while giving short test
+    // timeouts a meaningful warning window instead of just a few seconds.
+    var WARN_MS    = Math.min(120000, Math.floor(IDLE_MS / 2));
     var WRITE_MS   = 5000;                              // throttle localStorage writes to once per 5s
     var LS_KEY     = 'oly_last_activity';
     var LOGOUT_KEY = 'oly_session_expired';             // cross-tab logout broadcast
@@ -1210,7 +1213,7 @@
     });
 
     // ── Main tick (every second) ──────────────────────────────────────────
-    setInterval(function () {
+    function evaluate() {
       var elapsed   = now() - getLS();
       var remaining = IDLE_MS - elapsed;
 
@@ -1227,7 +1230,15 @@
       } else {
         if (warnShown) hideModal();
       }
-    }, 1000);
+    }
+    setInterval(evaluate, 1000);
+
+    // Browsers throttle setInterval in backgrounded tabs (sometimes pausing
+    // entirely). Re-evaluate immediately when the tab is shown again so the
+    // user sees the warning modal — or the redirect — without an extra delay.
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) evaluate();
+    });
 
     // ── Heartbeat ─────────────────────────────────────────────────────────
     // Fires at 1/3 of the idle timeout — keeps the server session alive
