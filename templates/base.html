@@ -1112,31 +1112,52 @@
 
   <script>
   (function () {
-    var IDLE_MS   = {{ IDLE_SESSION_TIMEOUT }} * 1000;  // matches server IDLE_SESSION_TIMEOUT
-    var WARN_MS   = Math.min(120000, IDLE_MS * 0.2);   // 2 min warning, or 20% of timeout if smaller
-    var LS_KEY    = 'oly_last_activity';
-    var PING_URL  = '/api/keepalive/';
-    var LOGIN_URL = '/login/';
+    var IDLE_MS    = {{ IDLE_SESSION_TIMEOUT }} * 1000;  // matches server IDLE_SESSION_TIMEOUT
+    var WARN_MS    = Math.min(120000, IDLE_MS * 0.2);   // 2 min warning, or 20% of timeout if smaller
+    var WRITE_MS   = 5000;                              // throttle localStorage writes to once per 5s
+    var LS_KEY     = 'oly_last_activity';
+    var LOGOUT_KEY = 'oly_session_expired';             // cross-tab logout broadcast
+    var PING_URL   = '/api/keepalive/';
+    var LOGIN_URL  = '/login/';
+
+    // Clear any stale logout marker from a previous session so it does not
+    // trip the storage listener on this fresh authenticated load.
+    try { localStorage.removeItem(LOGOUT_KEY); } catch (e) {}
 
     // ── Helpers ──────────────────────────────────────────────────────────
-    function now()             { return Date.now(); }
-    function getLS()           { return parseInt(localStorage.getItem(LS_KEY) || '0', 10); }
-    function setLS()           { localStorage.setItem(LS_KEY, now().toString()); }
+    function now()    { return Date.now(); }
+    function getLS()  { return parseInt(localStorage.getItem(LS_KEY) || '0', 10); }
+    var _lastWrite = 0;
+    function setLS() {
+      var t = now();
+      if (t - _lastWrite < WRITE_MS) return;  // throttle: at most one write per WRITE_MS
+      _lastWrite = t;
+      try { localStorage.setItem(LS_KEY, t.toString()); } catch (e) {}
+    }
     function getCsrf() {
       var m = document.cookie.match('(^|;)\\s*csrftoken=([^;]+)');
       return m ? m[2] : '';
     }
-    function ping(onExpired) {
+    function ping() {
       fetch(PING_URL, {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'X-CSRFToken': getCsrf(), 'Content-Type': 'application/json' }
+        // X-Requested-With marks this as AJAX so IdleTimeoutMiddleware returns
+        // 401 on expiry instead of a 302 to /login/ (which fetch would silently follow).
+        headers: {
+          'X-CSRFToken': getCsrf(),
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        }
       }).then(function (r) {
         if (r.status === 401) { expireNow(); }
       }).catch(function () {});
     }
     function expireNow() {
-      localStorage.removeItem(LS_KEY);
+      // Broadcast first so other tabs redirect immediately via the storage event,
+      // instead of waiting up to a second (or longer when backgrounded) for their tick.
+      try { localStorage.setItem(LOGOUT_KEY, now().toString()); } catch (e) {}
+      try { localStorage.removeItem(LS_KEY); } catch (e) {}
       window.location.href = LOGIN_URL;
     }
 
@@ -1158,6 +1179,7 @@
 
     // "Stay logged in" button
     document.getElementById('session-keepalive-btn').addEventListener('click', function () {
+      _lastWrite = 0;  // force the write through despite the throttle
       setLS();
       hideModal();
       ping();
@@ -1174,10 +1196,16 @@
       }, { passive: true });
     });
 
-    // Cross-tab: another tab updated localStorage → pick up its activity
+    // Cross-tab signals via localStorage:
+    //  - LOGOUT_KEY set  → another tab expired; follow it to /login/ immediately
+    //  - LS_KEY updated  → another tab is active; dismiss any warning here
     window.addEventListener('storage', function (e) {
+      if (e.key === LOGOUT_KEY && e.newValue) {
+        window.location.href = LOGIN_URL;
+        return;
+      }
       if (e.key === LS_KEY && warnShown) {
-        hideModal(); // Another tab was active — cancel the warning
+        hideModal();
       }
     });
 
