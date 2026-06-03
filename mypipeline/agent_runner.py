@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 # Single source of truth for workflow paths; matches Z:\app\workflow\_common.py.
 WORKFLOW_ROOT = Path(os.environ.get("WORKFLOW_ROOT", r"Z:\app"))
+RESEARCH_DIR = WORKFLOW_ROOT / "Research"
 APPROVED_DIR = WORKFLOW_ROOT / "Approved"
 DONE_DIR = APPROVED_DIR / "Done"
 
@@ -94,14 +95,17 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _find_item_dir(slug: str) -> Path:
-    """Locate ``Approved/<slug>/`` or ``Approved/Done/<slug>/``. Items being
-    actively run live under Approved/; tail-of-log requests may hit Done/
-    after completion."""
-    for base in (APPROVED_DIR, DONE_DIR):
+    """Locate ``Approved/<slug>/``, ``Approved/Done/<slug>/``, or
+    ``Research/<slug>/``. Items being actively run live under Approved/;
+    tail-of-log requests may hit Done/ after completion; QA-rejected items
+    live under Research/ with status=needs_revision."""
+    for base in (APPROVED_DIR, DONE_DIR, RESEARCH_DIR):
         candidate = base / slug
         if candidate.is_dir():
             return candidate
-    raise FileNotFoundError(f"No item folder named {slug!r} in Approved/ or Approved/Done/.")
+    raise FileNotFoundError(
+        f"No item folder named {slug!r} in Approved/, Approved/Done/, or Research/."
+    )
 
 
 def _load_item(slug: str) -> tuple[dict, Path]:
@@ -259,18 +263,41 @@ def spawn_agent(slug: str, seeded_prompt: str, work_type: str) -> dict:
         except subprocess.TimeoutExpired:
             log.warning("spawn_agent: fetch origin %s timed out for slug=%s", base_branch, slug)
 
-        # Retry case: only allow --force on the branch when execution.error is set.
         exec_block = data.setdefault("execution", {})
-        is_retry = bool(exec_block.get("error"))
+        qa = data.get("qa") or {}
+        is_crash_retry = bool(exec_block.get("error"))
+        is_qa_retry    = bool(qa.get("rejected_reason"))
+        is_retry       = is_crash_retry or is_qa_retry
         branch = f"pipeline/{slug}"
+
+        # QA retry continues from the prior failed commit so the tester's
+        # local checkout fast-forwards on the next pull. Crash retry (or
+        # first-time launch) starts from the base branch.
+        if is_qa_retry:
+            base_ref = f"origin/pipeline/{slug}"
+            # Fetch the pipeline branch so the worktree can branch from it.
+            try:
+                subprocess.run(
+                    ["git", "-C", str(DJANGO_REPO), "fetch", "origin",
+                     f"pipeline/{slug}"],
+                    check=False, timeout=60, capture_output=True,
+                )
+            except subprocess.TimeoutExpired:
+                log.warning("spawn_agent: fetch origin pipeline/%s timed out", slug)
+        else:
+            base_ref = f"origin/{base_branch}"
 
         wt_cmd = [
             "git", "-C", str(DJANGO_REPO),
             "worktree", "add", str(worktree),
-            "-b", branch, f"origin/{base_branch}",
+            "-b", branch, base_ref,
         ]
         if is_retry:
+            # --force AFTER `add`, and -b -> -B so the existing
+            # pipeline/<slug> branch can be reused.
             wt_cmd.insert(4, "--force")
+            b_idx = wt_cmd.index("-b")
+            wt_cmd[b_idx] = "-B"
         wt_res = subprocess.run(wt_cmd, capture_output=True, text=True, timeout=120)
         if wt_res.returncode != 0:
             raise OSError(

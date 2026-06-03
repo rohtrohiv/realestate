@@ -23,8 +23,9 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.contrib import messages
 from django.http import FileResponse, Http404, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.text import slugify
@@ -211,6 +212,7 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "qa_rejected_reason":         ((data.get("qa") or {}).get("rejected_reason") or ""),
             "qa_rejected_from_status":    ((data.get("qa") or {}).get("rejected_from_status") or ""),
             "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
+            "revision_rounds":            len(((data.get("qa") or {}).get("revision_history") or [])),
             "tester_name":                ((data.get("tester") or {}).get("name") or ""),
             "tester_email":               ((data.get("tester") or {}).get("email") or ""),
             # Fan-out agent state surfaced to the UI (Phase 1.5).
@@ -1301,13 +1303,126 @@ def qa_override(request, slug):
     return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
 
 
+def _escalate_to_human_review(slug: str, data: dict, item_dir: Path) -> None:
+    """Flip status to needs_human_review and email Theresa with the full
+    rejection history. Called when the retry cap is exceeded."""
+    from mypipeline.agent_runner import _save_item
+    data["status"] = "needs_human_review"
+    _save_item(data, item_dir)
+    _invalidate_stage_cache()
+
+    history = (data.get("qa") or {}).get("revision_history") or []
+    rounds_summary = "\n".join(
+        f"  Round {i+1} ({r.get('ts','?')}): {r.get('reason','')[:140]}"
+        for i, r in enumerate(history)
+    )
+    try:
+        from dashboard.graph_api import send_mail
+        send_mail(
+            from_email="Theresa.Morgan@olympusproperty.com",
+            to_emails=[settings.PIPELINE_NEEDS_HUMAN_REVIEW_EMAIL],
+            subject=f"[Claude pipeline] \U0001f6d1 {slug} — stuck after {len(history)} rejections",
+            body_html=(
+                f"<div style=\"font-family: 'DM Sans', sans-serif; color: #1C2C4A;\">"
+                f"<p><b>{data.get('title', slug)}</b> has been rejected "
+                f"{len(history)} times in a row. Auto-relaunch is paused.</p>"
+                f"<p>Rounds:</p><pre style=\"background:#FDFCFA; border:1px solid #ccc; padding:8px;\">"
+                f"{rounds_summary}</pre>"
+                f"<p>Click <b>Force relaunch</b> on /my-pipeline/ to override "
+                f"the cap, or close the item if the spec is fundamentally wrong.</p>"
+                f"</div>"
+            ),
+        )
+    except Exception as exc:
+        log.warning("_escalate_to_human_review: email failed slug=%s: %s", slug, exc)
+
+
+def _run_reject_sync(slug: str, reason: str, user_email: str) -> bool:
+    """Run reject_to_research.py synchronously. Returns True on success."""
+    import subprocess as _sp
+    from pathlib import Path as _P
+    script = _P(r"Z:\app\workflow") / "reject_to_research.py"
+    cmd = [_sys.executable, str(script), slug, "--reason", reason, "--by", user_email]
+    try:
+        result = _sp.run(
+            cmd,
+            cwd=str(_P(r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app")),
+            capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode != 0:
+            log.warning("reject_to_research.py failed slug=%s rc=%d stderr=%s",
+                        slug, result.returncode, (result.stderr or "")[:500])
+            return False
+        return True
+    except Exception as exc:
+        log.exception("reject_to_research.py error slug=%s: %s", slug, exc)
+        return False
+
+
+def _maybe_auto_relaunch(slug: str) -> dict | None:
+    """If auto-relaunch is enabled and under the retry cap, spawn a new agent.
+    Returns the agent state dict on success, None otherwise."""
+    if not settings.PIPELINE_AUTO_RELAUNCH_ON_REJECT:
+        return None
+    try:
+        from mypipeline.agent_runner import (
+            spawn_agent, CapExceeded, SelfModifyingConflict, _load_item, _pid_alive,
+        )
+        data, item_dir = _load_item(slug)
+
+        # Guard: don't spawn if prior agent is still alive.
+        prior_agent = (data.get("execution") or {}).get("agent") or {}
+        if _pid_alive(prior_agent.get("pid", 0)):
+            log.warning("auto-relaunch skipped — prior agent still running pid=%s",
+                        prior_agent.get("pid"))
+            return None
+
+        revision_count = len((data.get("qa") or {}).get("revision_history") or [])
+        if revision_count > settings.PIPELINE_MAX_REVISION_ROUNDS:
+            _escalate_to_human_review(slug, data, item_dir)
+            return None
+
+        prompt, work_type, _title = _build_seeded_prompt(slug)
+        return spawn_agent(slug, prompt, work_type)
+    except (CapExceeded, SelfModifyingConflict) as e:
+        log.warning("auto-relaunch deferred for slug=%s: %s", slug, e)
+        return None
+    except Exception:
+        log.exception("auto-relaunch failed for slug=%s", slug)
+        return None
+
+
+@login_required
+@require_http_methods(["POST"])
+def force_relaunch(request, slug):
+    """Force-relaunch an agent for a needs_human_review item, bypassing the
+    retry cap. Form-POSTed from the UI chip."""
+    _require_owner(request)
+    try:
+        prompt, work_type, _ = _build_seeded_prompt(slug)
+    except _LauncherError as e:
+        messages.error(request, f"Could not relaunch {slug}: {e.payload.get('error', str(e))}")
+        return redirect("mypipeline:index")
+    try:
+        from mypipeline.agent_runner import spawn_agent, CapExceeded, SelfModifyingConflict
+        spawn_agent(slug, prompt, work_type)
+        messages.success(request, f"Agent re-launched for {slug}.")
+    except (CapExceeded, SelfModifyingConflict) as e:
+        messages.error(request, f"Could not relaunch {slug}: {e}")
+    except Exception as e:
+        log.exception("force_relaunch failed slug=%s", slug)
+        messages.error(request, f"Could not relaunch {slug}: {e}")
+    return redirect("mypipeline:index")
+
+
 @login_required
 @require_http_methods(["POST"])
 def qa_reject(request, slug):
     """❌ Mark QA failed on an awaiting_qa item.
 
-    Captures the reason, fires reject_to_research.py which moves the folder
-    back to Research/<slug>/ with status=needs_revision.
+    Captures the reason, runs reject_to_research.py synchronously (moves the
+    folder back to Research/<slug>/ with status=needs_revision), then
+    optionally auto-relaunches a new agent if the feature flag is on.
     """
     _require_owner(request)
     if not SLUG_RE.match(slug):
@@ -1323,14 +1438,21 @@ def qa_reject(request, slug):
 
     user_email = getattr(request.user, "email", "") or "manual-button"
 
-    # The reject helper does its own validation + folder move + email; we
-    # just spawn it. Don't pre-mutate item.json — let the helper own it.
-    _fire_workflow_subprocess("reject_to_research.py", slug,
-                              "--reason", reason, "--by", user_email)
+    # Run reject synchronously so auto-relaunch can read updated item.json.
+    ok = _run_reject_sync(slug, reason, user_email)
     _invalidate_stage_cache()
-    log.info("mypipeline.qa_reject slug=%s by=%s reason=%r",
-             slug, user_email, reason[:120])
-    return JsonResponse({"ok": True, "slug": slug, "queued": "reject_to_research.py"})
+    log.info("mypipeline.qa_reject slug=%s by=%s reason=%r sync_ok=%s",
+             slug, user_email, reason[:120], ok)
+
+    relaunched = None
+    if ok:
+        relaunched = _maybe_auto_relaunch(slug)
+
+    return JsonResponse({
+        "ok": True, "slug": slug,
+        "queued": "reject_to_research.py",
+        "auto_relaunched": bool(relaunched),
+    })
 
 
 @login_required
@@ -1403,12 +1525,20 @@ def reject_after_qa(request, slug):
     if not reason:
         return JsonResponse({"error": "reason is required"}, status=400)
 
-    _fire_workflow_subprocess("reject_to_research.py", slug,
-                              "--reason", reason, "--by", user_email)
+    ok = _run_reject_sync(slug, reason, user_email)
     _invalidate_stage_cache()
-    log.info("mypipeline.reject_after_qa slug=%s by=%s reason=%r",
-             slug, user_email, reason[:120])
-    return JsonResponse({"ok": True, "slug": slug, "queued": "reject_to_research.py"})
+    log.info("mypipeline.reject_after_qa slug=%s by=%s reason=%r sync_ok=%s",
+             slug, user_email, reason[:120], ok)
+
+    relaunched = None
+    if ok:
+        relaunched = _maybe_auto_relaunch(slug)
+
+    return JsonResponse({
+        "ok": True, "slug": slug,
+        "queued": "reject_to_research.py",
+        "auto_relaunched": bool(relaunched),
+    })
 
 
 @login_required
@@ -1705,19 +1835,21 @@ class _LauncherError(Exception):
 
 
 def _resolve_approved_item_dir(slug: str) -> Path:
-    """Validate slug, return Approved/<slug>/ if it exists. Raises _LauncherError
-    with the right status code on failure."""
+    """Validate slug, return the item dir if it exists. Checks Approved/ first,
+    then Research/ (for QA-rejected items in needs_revision status).
+    Raises _LauncherError with the right status code on failure."""
     if not SLUG_RE.match(slug):
         raise _LauncherError(400, {"error": "invalid slug"})
-    base = _STAGE_TO_DIR["approved"].resolve()
-    item_dir = (base / slug).resolve()
-    try:
-        item_dir.relative_to(base)
-    except ValueError:
-        raise _LauncherError(400, {"error": "path escape"})
-    if not item_dir.is_dir():
-        raise _LauncherError(404, {"error": "item not found in Approved/"})
-    return item_dir
+    for stage in ("approved", "research"):
+        base = _STAGE_TO_DIR[stage].resolve()
+        item_dir = (base / slug).resolve()
+        try:
+            item_dir.relative_to(base)
+        except ValueError:
+            continue
+        if item_dir.is_dir():
+            return item_dir
+    raise _LauncherError(404, {"error": "item not found in Approved/ or Research/"})
 
 
 def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[str, str, str]:
@@ -1762,6 +1894,14 @@ def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[
     readme_path = str(item_dir / "README.md")
     branch = f"pipeline/{slug}"
     template_name = f"mypipeline/launch_prompts/{work_type}.txt"
+
+    # Rejection metadata for re-launch prompts (Step 3 of auto-relaunch).
+    qa = data.get("qa") or {}
+    rejected_reason = qa.get("rejected_reason") or ""
+    rejected_by = qa.get("rejected_by") or ""
+    revision_round = len(qa.get("revision_history") or [])
+    max_revision_rounds = settings.PIPELINE_MAX_REVISION_ROUNDS
+
     try:
         prompt = render_to_string(template_name, {
             "slug": slug,
@@ -1770,6 +1910,10 @@ def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[
             "readme_path": readme_path,
             "repo_path": _LAUNCH_REPO_PATH,
             "deploy_script": _LAUNCH_DEPLOY_SCRIPT,
+            "rejected_reason": rejected_reason,
+            "rejected_by": rejected_by,
+            "revision_round": revision_round,
+            "max_revision_rounds": max_revision_rounds,
         }).strip()
     except Exception as e:
         log.exception("_build_seeded_prompt: template render failed slug=%s wt=%s: %s",
