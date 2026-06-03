@@ -357,7 +357,7 @@ LOGGING = {
 # flips PIPELINE_FANOUT_ENABLED=1 after the smoke test in README §6.
 PIPELINE_FANOUT_ENABLED = os.environ.get("PIPELINE_FANOUT_ENABLED", "0").strip() in ("1", "true", "True")
 PIPELINE_FANOUT_MAX_PARALLEL = int(os.environ.get("PIPELINE_FANOUT_MAX_PARALLEL", "3"))
-PIPELINE_FANOUT_WORKTREE_ROOT = Path(os.environ.get("PIPELINE_FANOUT_WORKTREE_ROOT", r"Z:\app\worktrees"))
+PIPELINE_FANOUT_WORKTREE_ROOT = Path(os.environ.get("PIPELINE_FANOUT_WORKTREE_ROOT", r"C:\pipeline-worktrees"))
 PIPELINE_FANOUT_AGENT_TIMEOUT_SEC = int(os.environ.get("PIPELINE_FANOUT_AGENT_TIMEOUT_SEC", str(8 * 60 * 60)))
 PIPELINE_FANOUT_DEPLOY_LOCK = Path(os.environ.get("PIPELINE_FANOUT_DEPLOY_LOCK", r"Z:\app\.deploy_test.lock"))
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -293,12 +294,15 @@ def spawn_agent(slug: str, seeded_prompt: str, work_type: str) -> dict:
             "-b", branch, base_ref,
         ]
         if is_retry:
-            # --force AFTER `add`, and -b -> -B so the existing
-            # pipeline/<slug> branch can be reused.
-            wt_cmd.insert(4, "--force")
+            # --force at position 5 — AFTER `add` (worktree --force add is
+            # invalid syntax; the option belongs to add not worktree).
+            # -b -> -B so the existing pipeline/<slug> branch can be reused.
+            wt_cmd.insert(5, "--force")
             b_idx = wt_cmd.index("-b")
             wt_cmd[b_idx] = "-B"
-        wt_res = subprocess.run(wt_cmd, capture_output=True, text=True, timeout=120)
+        # 600s timeout (was 120s) — defensive even on local C: worktree root,
+        # initial checkout on a cold cache can take several minutes.
+        wt_res = subprocess.run(wt_cmd, capture_output=True, text=True, timeout=600)
         if wt_res.returncode != 0:
             raise OSError(
                 f"git worktree add failed for {slug}: "
@@ -317,19 +321,33 @@ def spawn_agent(slug: str, seeded_prompt: str, work_type: str) -> dict:
             _settings_json_payload(), encoding="utf-8"
         )
 
-        # Build Windows creation flags defensively — DETACHED_PROCESS isn't on
-        # every Python build. CREATE_NEW_PROCESS_GROUP + CREATE_NO_WINDOW is the
-        # safe pair; add DETACHED_PROCESS only if the attribute exists.
+        # CREATE_NEW_PROCESS_GROUP + CREATE_NO_WINDOW only. DETACHED_PROCESS
+        # on Windows detaches stdin/stdout/stderr from the child, which silently
+        # discards our log redirect — don't use it here.
         creationflags = 0
-        for flag in ("CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "DETACHED_PROCESS"):
+        for flag in ("CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
             creationflags |= getattr(subprocess, flag, 0)
 
         session_id = f"fanout-{slug}-{uuid.uuid4().hex[:8]}"
 
+        # Skip the npm claude.CMD wrapper — it spawns node.exe via cmd.exe and
+        # exits, so Popen captures the cmd.exe PID which dies almost immediately.
+        # Invoke node + cli.js directly so we track the real worker process.
+        node_exe = shutil.which("node")
+        cli_js = (
+            Path(os.environ.get("APPDATA", r"C:\Users\Administrator\AppData\Roaming"))
+            / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+        )
+        if not node_exe or not cli_js.is_file():
+            raise OSError(
+                f"Claude CLI not found. node={node_exe!r} cli.js={cli_js} exists={cli_js.is_file()}. "
+                "Install via `npm install -g @anthropic-ai/claude-code` or verify PATH."
+            )
+
         log_fh = log_path.open("ab")
         try:
             proc = subprocess.Popen(
-                ["claude", "-p", seeded_prompt, "--dangerously-skip-permissions"],
+                [node_exe, str(cli_js), "-p", seeded_prompt, "--dangerously-skip-permissions"],
                 cwd=str(worktree),
                 stdout=log_fh, stderr=subprocess.STDOUT,
                 creationflags=creationflags,
