@@ -57579,6 +57579,389 @@ def rental_income_page(request):
 	return render(request, 'dashboard/rental_income.html', context)
 
 
+@register_page('mmr', 'MMR Weekly', url_prefix='/revenue-management/mmr/')
+@login_required
+def mmr_page(request):
+	"""Weekly MMR (Monday Market Report) — one property at a time.
+
+	Stub: renders the cell-for-cell layout of the 'Olympus Template' tab in
+	Z:\\MMR\\Olympus MMR Template.xlsx with empty data placeholders. Section
+	data wiring is intentionally deferred — each section will be filled in
+	as we audit which DB resources back each Excel formula.
+	"""
+	from datetime import date as _date, timedelta as _timedelta
+
+	# ── Property dropdown — active properties from SOT ────────────────────────
+	# Excludes:
+	#   • BX and Livcor partnerships (equity_partner)
+	#   • Properties with a non-null original_sold_date (already disposed)
+	#   • Properties whose type is 'Development' (not yet operating)
+	properties = []
+	try:
+		with connection.cursor() as _cur:
+			_cur.execute(
+				"SELECT DISTINCT community_name FROM web_ai.vw_property_source_of_truth "
+				"WHERE is_current_flag = 'Y' "
+				"  AND community_name IS NOT NULL "
+				"  AND (equity_partner IS NULL OR equity_partner NOT IN ('BX', 'Livcor')) "
+				"  AND original_sold_date IS NULL "
+				"  AND (type IS NULL OR type <> 'Development') "
+				"ORDER BY community_name"
+			)
+			properties = [r[0] for r in _cur.fetchall() if r[0]]
+	except Exception as _e:
+		print(f'[MMR] property list lookup failed: {_e}')
+
+	selected_property = (request.GET.get('property') or '').strip()
+	if not selected_property and properties:
+		selected_property = properties[0]
+
+	# ── Community Overview: Manager Name + # of Units from SOT ────────────────
+	manager_name = None
+	unit_count = None
+	if selected_property:
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					"SELECT business_manager, unit_count FROM web_ai.vw_property_source_of_truth "
+					"WHERE is_current_flag = 'Y' AND community_name = %s LIMIT 1",
+					[selected_property],
+				)
+				_row = _cur.fetchone()
+				if _row:
+					_mgr, _units = _row
+					# Patch dirty MV values: '0' / '' / '-' / None all render as blank
+					if _mgr and str(_mgr).strip() not in ('0', '', '-'):
+						manager_name = str(_mgr).strip()
+					if _units is not None:
+						try:
+							unit_count = int(_units)
+						except (TypeError, ValueError):
+							unit_count = None
+		except Exception as _e:
+			print(f'[MMR] community overview lookup failed: {_e}')
+
+	# ── Week picker — week_end is the Sunday of the displayed week ────────────
+	today = _date.today()
+	# Most-recently-completed Sunday: if today is Monday(0)..Sunday(6),
+	# walk back to the prior Sunday. weekday(): Mon=0..Sun=6.
+	def _most_recent_sunday(d):
+		# Sunday == 6; subtract days so we land on Sunday at or before d.
+		return d - _timedelta(days=(d.weekday() + 1) % 7)
+
+	we_raw = (request.GET.get('week_end') or '').strip()
+	current_week_end = None
+	if we_raw:
+		try:
+			y, m, dd = we_raw.split('-')
+			current_week_end = _date(int(y), int(m), int(dd))
+		except Exception:
+			current_week_end = None
+	if current_week_end is None:
+		current_week_end = _most_recent_sunday(today)
+
+	current_week_start = current_week_end - _timedelta(days=6)
+	prior_week_end    = current_week_end - _timedelta(days=7)
+	prior_week_start  = prior_week_end - _timedelta(days=6)
+
+	# Generate the last ~52 weeks of options for the picker (Mon–Sun, week_end).
+	week_options = []
+	_w = _most_recent_sunday(today)
+	for _ in range(52):
+		week_options.append({
+			'value': _w.isoformat(),
+			'label': f"{(_w - _timedelta(days=6)).strftime('%b %d')} – {_w.strftime('%b %d, %Y')}",
+		})
+		_w = _w - _timedelta(days=7)
+
+	# ── Occupancy & Exposure (latest snapshot of exposure_drill_through_v2) ───
+	# Data is at-snapshot, not week-parameterized — Prior Week shown blank.
+	# Vacant = Ready + Not Ready; On Notice = NTV not yet moved out.
+	occupancy_pct = None
+	exposure_pct  = None
+	if selected_property and unit_count:
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					'''
+					WITH latest AS (
+						SELECT MAX(insert_date) AS d FROM web_ai.exposure_drill_through_v2
+						WHERE community_name = %s
+					)
+					SELECT
+					  COUNT(DISTINCT site_id_property_unit_number)
+					    FILTER (WHERE "Vacant Status" IN ('Ready','Not Ready')) AS vacant_phys,
+					  COUNT(DISTINCT site_id_property_unit_number)
+					    FILTER (WHERE "Vacant Status" = 'On Notice')           AS on_notice
+					FROM web_ai.exposure_drill_through_v2, latest
+					WHERE community_name = %s AND insert_date = latest.d
+					''',
+					[selected_property, selected_property],
+				)
+				_row = _cur.fetchone()
+				if _row:
+					_vac, _ntv = (_row[0] or 0), (_row[1] or 0)
+					occupancy_pct = round((unit_count - _vac) / unit_count * 100, 1)
+					exposure_pct  = round((_vac + _ntv) / unit_count * 100, 1)
+		except Exception as _e:
+			print(f'[MMR] occupancy/exposure lookup failed: {_e}')
+
+	# ── Date-range counts: move-ins / move-outs / NTVs (current & prior week) ─
+	# Source: web_ai.unit_lease_detail. Names for Traffic Detail come from
+	# the same source so counts always tie out.
+	move_ins = move_outs = ntvs = None
+	prior_move_ins = prior_move_outs = prior_ntvs = None
+	move_in_names = []
+	move_out_names = []
+	ntv_names = []
+
+	def _date_range_counts(start, end):
+		"""Returns (move_ins, move_outs, ntvs) for the [start, end] inclusive range."""
+		with connection.cursor() as _cur:
+			_cur.execute(
+				'''
+				SELECT
+				  COUNT(*) FILTER (WHERE move_in_date           BETWEEN %s AND %s) AS mi,
+				  COUNT(*) FILTER (WHERE actual_move_out_date   BETWEEN %s AND %s) AS mo,
+				  COUNT(*) FILTER (WHERE move_out_notice_date   BETWEEN %s AND %s) AS ntv
+				FROM web_ai.unit_lease_detail
+				WHERE property_name = %s
+				''',
+				[start, end, start, end, start, end, selected_property],
+			)
+			return _cur.fetchone() or (0, 0, 0)
+
+	def _date_range_names(start, end):
+		"""Returns dict of names lists for the [start, end] inclusive range.
+
+		For each event row, prefers unit_lease_detail.resident_name; falls back
+		to dim_contact_level_details.household_name joined on
+		(property, unit, lease_start_date) when the MV name is null (common for
+		freshly-signed leases that haven't backfilled yet).
+		"""
+		names = {'move_in': [], 'move_out': [], 'ntv': []}
+		with connection.cursor() as _cur:
+			_cur.execute(
+				'''
+				SELECT
+				  COALESCE(
+				    NULLIF(TRIM(uld.resident_name), ''),
+				    -- prefer the household where resident_since is populated
+				    -- (the actual mover, not a still-pending applicant)
+				    (SELECT MIN(dcl.household_name)
+				     FROM analytics.dim_contact_level_details dcl
+				     WHERE dcl.property_name      = uld.property_name
+				       AND dcl.unit_number        = uld.unit_number
+				       AND dcl.lease_start_date   = uld.lease_start_date
+				       AND dcl.lease_signer       = 'Yes'
+				       AND dcl.household_name IS NOT NULL
+				       AND dcl.resident_since IS NOT NULL),
+				    -- fall back to any signer if no resident_since populated
+				    (SELECT MIN(dcl.household_name)
+				     FROM analytics.dim_contact_level_details dcl
+				     WHERE dcl.property_name      = uld.property_name
+				       AND dcl.unit_number        = uld.unit_number
+				       AND dcl.lease_start_date   = uld.lease_start_date
+				       AND dcl.lease_signer       = 'Yes'
+				       AND dcl.household_name IS NOT NULL),
+				    '(no name)'
+				  ) AS name,
+				  uld.unit_number,
+				  uld.move_in_date, uld.actual_move_out_date, uld.move_out_notice_date
+				FROM web_ai.unit_lease_detail uld
+				WHERE uld.property_name = %s
+				  AND (
+				    uld.move_in_date          BETWEEN %s AND %s OR
+				    uld.actual_move_out_date  BETWEEN %s AND %s OR
+				    uld.move_out_notice_date  BETWEEN %s AND %s
+				  )
+				ORDER BY COALESCE(uld.actual_move_out_date, uld.move_out_notice_date, uld.move_in_date)
+				''',
+				[selected_property, start, end, start, end, start, end],
+			)
+			for nm, unit, mi_d, mo_d, ntv_d in _cur.fetchall():
+				label = f"{nm} (Unit {unit or '—'})"
+				if mi_d and start <= mi_d <= end:
+					names['move_in'].append(label)
+				if mo_d and start <= mo_d <= end:
+					names['move_out'].append(label)
+				if ntv_d and start <= ntv_d <= end:
+					names['ntv'].append(label)
+		return names
+
+	if selected_property:
+		try:
+			move_ins, move_outs, ntvs = _date_range_counts(current_week_start, current_week_end)
+			prior_move_ins, prior_move_outs, prior_ntvs = _date_range_counts(prior_week_start, prior_week_end)
+			_n = _date_range_names(current_week_start, current_week_end)
+			move_in_names  = _n['move_in']
+			move_out_names = _n['move_out']
+			ntv_names      = _n['ntv']
+		except Exception as _e:
+			print(f'[MMR] date-range counts failed: {_e}')
+
+	# ── Skips (move-out category Skip/Evict/ForcedMove) ──────────────────────
+	skips = None
+	prior_skips = None
+	skip_names = []
+	if selected_property:
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					'''
+					SELECT
+					  COUNT(*) FILTER (WHERE "Move-Out Date" BETWEEN %s AND %s) AS cur,
+					  COUNT(*) FILTER (WHERE "Move-Out Date" BETWEEN %s AND %s) AS pri
+					FROM web_ai.move_out_reasons_drill_through
+					WHERE community_name = %s
+					  AND "Move-Out Category" = 'Skip/Evict/ForcedMove'
+					''',
+					[current_week_start, current_week_end,
+					 prior_week_start,   prior_week_end,
+					 selected_property],
+				)
+				skips, prior_skips = _cur.fetchone() or (0, 0)
+
+				_cur.execute(
+					'''
+					SELECT unit, "Move-Out Reason"
+					FROM web_ai.move_out_reasons_drill_through
+					WHERE community_name = %s
+					  AND "Move-Out Category" = 'Skip/Evict/ForcedMove'
+					  AND "Move-Out Date" BETWEEN %s AND %s
+					ORDER BY "Move-Out Date"
+					''',
+					[selected_property, current_week_start, current_week_end],
+				)
+				skip_names = [f"Unit {u or '—'} — {(r or '').strip() or '—'}" for u, r in _cur.fetchall()]
+		except Exception as _e:
+			print(f'[MMR] skips lookup failed: {_e}')
+
+	# ── Knock activity: Leads / Tours / Gross Leases ──────────────────────────
+	# fact_knock_activity_feed_stage_weekly has rows per agent per week.
+	# Match weeks where the row overlaps the requested week.
+	leads = tours = gross_leases = None
+	prior_leads = prior_tours = prior_gross_leases = None
+	if selected_property:
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					'''
+					SELECT
+					  SUM("Leads")    FILTER (WHERE "StartDate" = %s) AS leads,
+					  SUM("Visits")   FILTER (WHERE "StartDate" = %s) AS tours,
+					  SUM("Leases")   FILTER (WHERE "StartDate" = %s) AS gross,
+					  SUM("Leads")    FILTER (WHERE "StartDate" = %s) AS pleads,
+					  SUM("Visits")   FILTER (WHERE "StartDate" = %s) AS ptours,
+					  SUM("Leases")   FILTER (WHERE "StartDate" = %s) AS pgross
+					FROM web_ai.fact_knock_activity_feed_stage_weekly
+					WHERE "Property" = %s
+					  AND "StartDate" IN (%s, %s)
+					''',
+					[current_week_start, current_week_start, current_week_start,
+					 prior_week_start,   prior_week_start,   prior_week_start,
+					 selected_property,
+					 current_week_start, prior_week_start],
+				)
+				_row = _cur.fetchone()
+				if _row:
+					leads, tours, gross_leases = _row[0], _row[1], _row[2]
+					prior_leads, prior_tours, prior_gross_leases = _row[3], _row[4], _row[5]
+		except Exception as _e:
+			print(f'[MMR] knock lookup failed: {_e}')
+
+	# ── Derived: Net Leases & Closing Ratio (Gross - Cancelled - Denied) ─────
+	# Cancelled & Denied have no clean DB source yet; treat as 0 so Net Leases
+	# falls back to Gross Leases. Closing Ratio = Net Leases / Tours.
+	net_leases = gross_leases if gross_leases is not None else None
+	closing_ratio_pct = None
+	if net_leases is not None and tours:
+		closing_ratio_pct = round(net_leases / tours * 100, 1)
+
+	# ── Community Overview: Avg Unit SF + Gross Rent + Gross Rent PSF ─────────
+	# Avg Unit SF averages sqft across the property's units (vw_bi_dim_unit).
+	# Gross Rent averages lease_rent across units with a non-zero lease
+	# (matches Excel's AVERAGEIFS(...,"<>"&0) convention).
+	# Gross Rent PSF is computed: Gross Rent / Avg Unit SF.
+	avg_unit_sf = None
+	gross_rent = None
+	gross_rent_psf = None
+	if selected_property:
+		try:
+			with connection.cursor() as _cur:
+				_cur.execute(
+					"SELECT "
+					"  AVG(NULLIF(d.sqft, 0))::numeric AS avg_sqft, "
+					"  AVG(NULLIF(f.lease_rent::numeric, 0)) AS avg_lease_rent "
+					"FROM web_ai.vw_bi_dim_unit d "
+					"LEFT JOIN web_ai.vw_fact_lease_all_units f "
+					"  USING (site_id_property_unit_number) "
+					"WHERE d.property_name = %s",
+					[selected_property],
+				)
+				_row = _cur.fetchone()
+				if _row:
+					_sf, _rent = _row
+					if _sf is not None:
+						try:
+							avg_unit_sf = round(float(_sf))
+						except (TypeError, ValueError):
+							avg_unit_sf = None
+					if _rent is not None:
+						try:
+							gross_rent = round(float(_rent))
+						except (TypeError, ValueError):
+							gross_rent = None
+					if avg_unit_sf and gross_rent:
+						gross_rent_psf = round(gross_rent / avg_unit_sf, 2)
+		except Exception as _e:
+			print(f'[MMR] community overview rent/SF lookup failed: {_e}')
+
+	context = {
+		'properties': properties,
+		'selected_property': selected_property,
+		'manager_name':       manager_name,
+		'unit_count':         unit_count,
+		'avg_unit_sf':        avg_unit_sf,
+		'gross_rent':         gross_rent,
+		'gross_rent_psf':     gross_rent_psf,
+		# Occupancy & Traffic — current week values (Prior column shown only
+		# for date-range metrics, since the snapshot-based ones can't be
+		# rewound to a historical week without time-travel data).
+		'occupancy_pct':      occupancy_pct,
+		'exposure_pct':       exposure_pct,
+		'move_ins':           move_ins,
+		'move_outs':          move_outs,
+		'ntvs':               ntvs,
+		'skips':              skips,
+		'leads':              leads,
+		'tours':              tours,
+		'gross_leases':       gross_leases,
+		'net_leases':         net_leases,
+		'closing_ratio_pct':  closing_ratio_pct,
+		'prior_move_ins':     prior_move_ins,
+		'prior_move_outs':    prior_move_outs,
+		'prior_ntvs':         prior_ntvs,
+		'prior_skips':        prior_skips,
+		'prior_leads':        prior_leads,
+		'prior_tours':        prior_tours,
+		'prior_gross_leases': prior_gross_leases,
+		'move_in_names':      move_in_names,
+		'move_out_names':     move_out_names,
+		'ntv_names':          ntv_names,
+		'skip_names':         skip_names,
+		'current_week_start': current_week_start,
+		'current_week_end':   current_week_end,
+		'prior_week_start':   prior_week_start,
+		'prior_week_end':     prior_week_end,
+		'week_options':       week_options,
+		'selected_week_end':  current_week_end.isoformat(),
+		'sso_profile':        getattr(request, 'sso_profile', {}),
+		'sso_group_names':    getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/mmr.html', context)
+
+
 @login_required
 def concession_gl_drillthrough(request):
 	"""Drill-through: each Concession GL contributing to a property's

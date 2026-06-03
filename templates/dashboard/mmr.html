@@ -1,0 +1,362 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block title %}MMR Weekly | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.mmr-container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+/* Header */
+.mmr-header {
+  background: linear-gradient(135deg, #0B3A3F 0%, #0E555A 55%, #2D9E8C 100%);
+  border-radius: 16px; padding: 28px 36px; margin-bottom: 22px;
+  color: #fff; box-shadow: 0 4px 20px rgba(14,85,90,.28);
+  display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;
+}
+.mmr-header h1 { margin:0 0 4px; font-size:24px; font-weight:700; font-family:"Playfair Display", Georgia, serif; }
+.mmr-header p  { margin:0; font-size:13px; opacity:.85; }
+.mmr-header .week-tag { text-align:right; }
+.mmr-header .week-tag .lbl { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.08em; opacity:.7; margin-bottom:4px; }
+.mmr-header .week-tag .val { font-size:18px; font-weight:700; line-height:1.2; }
+
+/* Filters */
+.mmr-filters {
+  background:#fff; border-radius:12px; padding:14px 22px; box-shadow:0 2px 8px rgba(0,0,0,.06);
+  margin-bottom:22px; display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end;
+}
+.mmr-filter-group { display:flex; flex-direction:column; gap:5px; }
+.mmr-filter-group label { font-size:12px; font-weight:600; color:#64748B; text-transform:uppercase; letter-spacing:.04em; }
+.mmr-filter-group select { padding:8px 12px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:13px; color:#1F3639; outline:none; min-width:220px; }
+.mmr-filter-group select:focus { border-color:#0E555A; }
+.mmr-filter-btn { padding:9px 24px; background:#0E555A; color:#fff; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; }
+.mmr-filter-btn:hover { background:#0a4246; }
+.mmr-filter-clear { padding:9px 16px; background:#F1F5F9; color:#475569; border:none; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-block; }
+
+/* Main grid card holding the cell-for-cell MMR template */
+.mmr-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; margin-bottom:22px; }
+
+/* Excel-style table */
+table.mmr-grid { width:100%; border-collapse:separate; border-spacing:0; font-size:13px; }
+table.mmr-grid colgroup col.c-lbl   { width:34%; }
+table.mmr-grid colgroup col.c-cur   { width:14%; }
+table.mmr-grid colgroup col.c-prior { width:14%; }
+table.mmr-grid colgroup col.c-notes { width:38%; }
+
+/* Section headers (e.g. "Occupancy & Traffic") */
+table.mmr-grid tr.section-hdr th {
+  background:#0B3A3F; color:#fff; padding:10px 14px; font-size:12px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.06em; text-align:left;
+  border-bottom:1px solid #0B3A3F;
+}
+/* "Current Week" / "Prior Week" subheader row */
+table.mmr-grid tr.col-hdr th {
+  background:#F1F5F9; color:#475569; padding:7px 14px; font-size:11px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.05em; text-align:center;
+  border-bottom:1px solid #E2E8F0;
+}
+table.mmr-grid tr.col-hdr th:first-child { text-align:left; }
+table.mmr-grid tr.col-hdr th:last-child  { text-align:left; }
+
+/* Data rows */
+table.mmr-grid tbody td { padding:8px 14px; border-bottom:1px solid #F1F5F9; vertical-align:top; }
+table.mmr-grid tbody td.lbl   { font-weight:600; color:#1F3639; }
+table.mmr-grid tbody td.val   { text-align:center; color:#1F3639; font-variant-numeric:tabular-nums; }
+table.mmr-grid tbody td.notes { color:#64748B; font-size:12px; font-style:italic; white-space:pre-wrap; }
+
+/* Indented sub-rows (e.g. star-rating breakdown) */
+table.mmr-grid tbody td.lbl.indent { padding-left:34px; font-weight:500; color:#475569; }
+
+/* Empty placeholder cell ("—") */
+.empty { color:#CBD5E1; font-weight:500; }
+
+/* Subtle row striping for readability */
+table.mmr-grid tbody tr:nth-child(even) td { background:#FAFBFC; }
+table.mmr-grid tbody tr:nth-child(even) td.notes { background:#FAFBFC; }
+
+/* Sub-tables for traffic detail (move-ins / move-outs / NTV / early term / skip) */
+.subtable-card { padding:18px 24px; border-top:1px solid #F1F5F9; background:#FCFDFE; }
+.subtable-card h3 { margin:0 0 10px; font-size:13px; font-weight:700; color:#0B3A3F; text-transform:uppercase; letter-spacing:.05em; }
+.subtable-grid { display:grid; grid-template-columns:repeat(5, 1fr); gap:14px; }
+.subtable-grid .col h4 { margin:0 0 6px; font-size:11px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.04em; }
+.subtable-grid .col .cell { padding:7px 10px; background:#fff; border:1px solid #E2E8F0; border-radius:6px; font-size:12px; color:#94A3B8; margin-bottom:5px; min-height:18px; }
+
+/* Help text shown when no property is selected */
+.empty-state { text-align:center; padding:64px 24px; color:#64748B; }
+.empty-state h2 { color:#1F3639; font-family:"Playfair Display", Georgia, serif; margin:0 0 8px; }
+
+/* Stub banner */
+.stub-banner {
+  background:#FEF3C7; border:1px solid #FCD34D; color:#92400E;
+  border-radius:10px; padding:12px 18px; font-size:13px; margin-bottom:18px;
+  display:flex; align-items:center; gap:12px;
+}
+.stub-banner strong { color:#78350F; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="mmr-container">
+
+  <!-- Banner -->
+  <div class="stub-banner">
+    <span style="font-size:18px;">🚧</span>
+    <div><strong>Stub page.</strong> Layout mirrors the &ldquo;Olympus Template&rdquo; tab of <code>Z:\MMR\Olympus MMR Template.xlsx</code>. Section data will be wired in section-by-section as we audit each Excel formula against existing DB resources.</div>
+  </div>
+
+  <!-- Header -->
+  <div class="mmr-header">
+    <div>
+      <h1>Weekly MMR &mdash; {{ selected_property|default:"Select a property" }}</h1>
+      <p>Cell-for-cell rendering of the Olympus MMR template, one property at a time.</p>
+    </div>
+    <div class="week-tag">
+      <div class="lbl">Reporting Week</div>
+      <div class="val">{{ current_week_start|date:"M j" }} &ndash; {{ current_week_end|date:"M j, Y" }}</div>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="mmr-filters">
+    <div class="mmr-filter-group">
+      <label>Property</label>
+      <select name="property">
+        {% for p in properties %}<option value="{{ p }}" {% if p == selected_property %}selected{% endif %}>{{ p }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="mmr-filter-group">
+      <label>Week (Sun)</label>
+      <select name="week_end">
+        {% for w in week_options %}<option value="{{ w.value }}" {% if w.value == selected_week_end %}selected{% endif %}>{{ w.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="mmr-filter-btn">Apply</button>
+    <a href="/revenue-management/mmr/" class="mmr-filter-clear">Clear</a>
+  </form>
+
+  <!-- Main MMR grid -->
+  <div class="mmr-card">
+    <table class="mmr-grid">
+      <colgroup>
+        <col class="c-lbl"><col class="c-cur"><col class="c-prior"><col class="c-notes">
+      </colgroup>
+
+      <!-- Weekly Update header -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Weekly Update</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">Week Start Date (Mon)</td><td class="val">{{ current_week_start|date:"m/d/y" }}</td><td class="val">{{ prior_week_start|date:"m/d/y" }}</td><td class="notes"></td></tr>
+        <tr><td class="lbl">Week End Date (Sun)</td><td class="val">{{ current_week_end|date:"m/d/y" }}</td><td class="val">{{ prior_week_end|date:"m/d/y" }}</td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Community Overview -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Community Overview</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">Property Name</td><td class="val">{{ selected_property|default:"—" }}</td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Manager Name</td><td class="val">{% if manager_name %}{{ manager_name }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Units</td><td class="val">{% if unit_count is not None %}{{ unit_count|intcomma }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Average Unit SF</td><td class="val">{% if avg_unit_sf %}{{ avg_unit_sf|intcomma }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Gross Rents PSF</td><td class="val">{% if gross_rent_psf %}${{ gross_rent_psf }}{% else %}<span class="empty">$ —</span>{% endif %}</td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Gross Rent</td><td class="val">{% if gross_rent %}${{ gross_rent|intcomma }}{% else %}<span class="empty">$ —</span>{% endif %}</td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Occupancy & Traffic -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Occupancy &amp; Traffic</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">Occupancy</td><td class="val">{% if occupancy_pct is not None %}{{ occupancy_pct }}%{% else %}<span class="empty">—%</span>{% endif %}</td><td class="val"><span class="empty">—%</span></td><td class="notes">Latest snapshot from exposure_drill_through_v2</td></tr>
+        <tr><td class="lbl">Olympus Standard Occupancy</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes">Manual input (no DB source)</td></tr>
+        <tr><td class="lbl">Budgeted Occupancy</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes">Manual input (no DB source)</td></tr>
+        <tr><td class="lbl">15-Day Trend</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes">Needs ProjOcc pipeline</td></tr>
+        <tr><td class="lbl">30-Day Trend</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes">Needs ProjOcc pipeline</td></tr>
+        <tr><td class="lbl">60-Day Trend</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes">Needs ProjOcc pipeline</td></tr>
+        <tr><td class="lbl">Exposure (ATR)</td><td class="val">{% if exposure_pct is not None %}{{ exposure_pct }}%{% else %}<span class="empty">—%</span>{% endif %}</td><td class="val"><span class="empty">—%</span></td><td class="notes">Vacant + On-Notice / Total Units (latest snapshot)</td></tr>
+        <tr><td class="lbl">Concessions Offered (New Lease)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes">Manual input (no DB source)</td></tr>
+        <tr><td class="lbl">Concessions Offered (Renewal)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes">Manual input (no DB source)</td></tr>
+        <tr><td class="lbl">Market Concessions (Hello Data)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes">Needs HelloData pipeline (external)</td></tr>
+        <tr><td class="lbl">Total # of Corporate Leases</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">No DB source identified yet</td></tr>
+        <tr><td class="lbl">Move-Ins</td><td class="val">{% if move_ins is not None %}{{ move_ins }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_move_ins is not None %}{{ prior_move_ins }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">unit_lease_detail.move_in_date in week</td></tr>
+        <tr><td class="lbl">Move-Outs</td><td class="val">{% if move_outs is not None %}{{ move_outs }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_move_outs is not None %}{{ prior_move_outs }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">unit_lease_detail.actual_move_out_date in week</td></tr>
+        <tr><td class="lbl">Notices to Vacate</td><td class="val">{% if ntvs is not None %}{{ ntvs }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_ntvs is not None %}{{ prior_ntvs }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">unit_lease_detail.move_out_notice_date in week</td></tr>
+        <tr><td class="lbl">Early Terminations</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">No clean Break vs Skip split in MV</td></tr>
+        <tr><td class="lbl">Skips</td><td class="val">{% if skips is not None %}{{ skips }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_skips is not None %}{{ prior_skips }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">Move-Out Category = Skip/Evict/ForcedMove (combined)</td></tr>
+        <tr><td class="lbl">Leads</td><td class="val">{% if leads is not None %}{{ leads }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_leads is not None %}{{ prior_leads }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">Knock weekly — SUM of Leads</td></tr>
+        <tr><td class="lbl">Tours</td><td class="val">{% if tours is not None %}{{ tours }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_tours is not None %}{{ prior_tours }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">Knock weekly — SUM of Visits</td></tr>
+        <tr><td class="lbl">Transfer Applications</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">No DB source identified yet</td></tr>
+        <tr><td class="lbl">Gross Leases</td><td class="val">{% if gross_leases is not None %}{{ gross_leases }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val">{% if prior_gross_leases is not None %}{{ prior_gross_leases }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="notes">Knock weekly — SUM of Leases</td></tr>
+        <tr><td class="lbl">Cancelled</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">lease_cancelled_date in DB is empty</td></tr>
+        <tr><td class="lbl">Denied</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">No application-denial DB source</td></tr>
+        <tr><td class="lbl">Net Leases</td><td class="val">{% if net_leases is not None %}{{ net_leases }}{% else %}<span class="empty">—</span>{% endif %}</td><td class="val"><span class="empty">—</span></td><td class="notes">Gross &minus; Cancelled &minus; Denied (= Gross while those are unavailable)</td></tr>
+        <tr><td class="lbl">Closing Ratio</td><td class="val">{% if closing_ratio_pct is not None %}{{ closing_ratio_pct }}%{% else %}<span class="empty">—%</span>{% endif %}</td><td class="val"><span class="empty">—%</span></td><td class="notes">Net Leases / Tours</td></tr>
+      </tbody>
+    </table>
+
+    <!-- Traffic-detail sub-tables — names tie out to counts above -->
+    <div class="subtable-card">
+      <h3>Traffic Detail &mdash; Names &amp; Notes (Current Week)</h3>
+      <div class="subtable-grid">
+        <div class="col">
+          <h4>Move-Ins {% if move_ins is not None %}<span style="color:#0E555A;">({{ move_ins }})</span>{% endif %}</h4>
+          {% for nm in move_in_names %}<div class="cell" style="color:#1F3639;">{{ nm }}</div>{% empty %}<div class="cell">—</div>{% endfor %}
+        </div>
+        <div class="col">
+          <h4>Move-Outs {% if move_outs is not None %}<span style="color:#0E555A;">({{ move_outs }})</span>{% endif %}</h4>
+          {% for nm in move_out_names %}<div class="cell" style="color:#1F3639;">{{ nm }}</div>{% empty %}<div class="cell">—</div>{% endfor %}
+        </div>
+        <div class="col">
+          <h4>Notice to Vacate {% if ntvs is not None %}<span style="color:#0E555A;">({{ ntvs }})</span>{% endif %}</h4>
+          {% for nm in ntv_names %}<div class="cell" style="color:#1F3639;">{{ nm }}</div>{% empty %}<div class="cell">—</div>{% endfor %}
+        </div>
+        <div class="col">
+          <h4>Early Terminations</h4>
+          <div class="cell">—</div>
+        </div>
+        <div class="col">
+          <h4>Skips {% if skips is not None %}<span style="color:#0E555A;">({{ skips }})</span>{% endif %}</h4>
+          {% for nm in skip_names %}<div class="cell" style="color:#1F3639;">{{ nm }}</div>{% empty %}<div class="cell">—</div>{% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <table class="mmr-grid">
+      <colgroup>
+        <col class="c-lbl"><col class="c-cur"><col class="c-prior"><col class="c-notes">
+      </colgroup>
+
+      <!-- Renewals — Current Month -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Renewals &mdash; Current Month</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes (Trade-Out)</th></tr>
+        <tr><td class="lbl">Total MTM</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Ineligible Renewal (Due to Balance)</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">% of MTM</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Expirations</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">Skip / Eviction / Transfer breakdown from LeaseDetailMoveOuts</td></tr>
+        <tr><td class="lbl">Notices / Move-Outs</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Renewals</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">Renewal Lease Count + Trade-Out $/%  via LTO</td></tr>
+        <tr><td class="lbl">Total Pending Signature</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Undecided</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">MTM</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Closing Ratio</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Renewals — Next Month -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Renewals &mdash; Next Month</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes (Trade-Out)</th></tr>
+        <tr><td class="lbl">Expirations</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Notices / Move-Outs</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Renewals</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Total Pending Signature</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Undecided</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">MTM</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Closing Ratio</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Renewals — 2 Months Future -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Renewals &mdash; 2 Months Future</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes (Trade-Out)</th></tr>
+        <tr><td class="lbl">Expirations</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Notices / Move-Outs</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Renewals</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Total Pending Signature</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Undecided</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">MTM</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Closing Ratio</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Delinquency -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Delinquency</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">0–30 Days</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">0–30 Days %</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">31–60 Days</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">61–90 Days</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">91+ Days</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Total Delinquency</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Units in Eviction</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Units with 31+ Days Del.</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Renovations -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Renovations</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">Renovations Vacant / Ready</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Renovations in Progress</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Renovations in Pipeline</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Make Ready -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Make Ready</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">Make Ready %</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Units Not Ready &gt; 7 Days</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Down Units</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Work Orders -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Work Orders</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl"># Complete</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># Open</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Rentable Items -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Rentable Items</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl"># of Garages</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Occupied Garages</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Garage Occupancy</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Garage Rent ($)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Carports</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Occupied Carports</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Carport Occupancy</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Carport Rent ($)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Uncovered Spaces</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Occupied Uncovered Spaces</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Uncovered Spaces Occupancy</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Uncovered Space Rent ($)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Storage Spaces</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl"># of Occupied Storage Spaces</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Storage Occupancy</td><td class="val"><span class="empty">—%</span></td><td class="val"><span class="empty">—%</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Storage Rent ($)</td><td class="val"><span class="empty">$ —</span></td><td class="val"><span class="empty">$ —</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Google Review Velocity -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Google Review Velocity</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl"># of Reviews Received</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl indent"># of 1-Star Reviews</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl indent"># of 2-Star Reviews</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl indent"># of 3-Star Reviews</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl indent"># of 4-Star Reviews</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl indent"># of 5-Star Reviews</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Current Google Score</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+        <tr><td class="lbl">Total # of Reviews</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+      </tbody>
+
+      <!-- Staffing -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">Staffing</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">List Open Positions</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes">Include recruiting efforts, # of applicants and interviews</td></tr>
+      </tbody>
+
+      <!-- CapEx -->
+      <tbody>
+        <tr class="section-hdr"><th colspan="4">CapEx</th></tr>
+        <tr class="col-hdr"><th>&nbsp;</th><th>Current Week</th><th>Prior Week</th><th>Notes</th></tr>
+        <tr><td class="lbl">CapEx Projects (New / Active)</td><td class="val"><span class="empty">—</span></td><td class="val"><span class="empty">—</span></td><td class="notes"></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+{% endblock %}

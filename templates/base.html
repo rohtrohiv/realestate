@@ -607,7 +607,7 @@
               {% endif %}
 
               <!-- 3b. Revenue Management -->
-              {% if nav_full_access or '/revenue-management/ops/' in nav_allowed_prefixes or '/revenue-management/rental-income/' in nav_allowed_prefixes or '/revenue-management/investor-kpis/' in nav_allowed_prefixes %}
+              {% if nav_full_access or '/revenue-management/ops/' in nav_allowed_prefixes or '/revenue-management/rental-income/' in nav_allowed_prefixes or '/revenue-management/investor-kpis/' in nav_allowed_prefixes or '/revenue-management/mmr/' in nav_allowed_prefixes %}
               <div class="nav-dropdown" id="g-revenue-mgmt">
                 <span class="topbar-link">Revenue Management <span class="dropdown-arrow"></span></span>
                 <div class="nav-dropdown-content">
@@ -615,6 +615,7 @@
                     {% if nav_full_access or '/revenue-management/ops/' in nav_allowed_prefixes %}<a href="/revenue-management/ops/">Ops</a>{% endif %}
                     {% if nav_full_access or '/revenue-management/rental-income/' in nav_allowed_prefixes %}<a href="/revenue-management/rental-income/">Monthly Rental Income</a>{% endif %}
                     {% if nav_full_access or '/revenue-management/investor-kpis/' in nav_allowed_prefixes %}<a href="/revenue-management/investor-kpis/">Investor KPIs (Rolling 13)</a>{% endif %}
+                    {% if nav_full_access or '/revenue-management/mmr/' in nav_allowed_prefixes %}<a href="/revenue-management/mmr/">MMR Weekly</a>{% endif %}
                   </div>
                 </div>
               </div>
