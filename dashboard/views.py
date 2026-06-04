@@ -20872,11 +20872,21 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				# historical/phantom code instead of their current active code.
 				_deli_disp_code = _name_to_sot_code.get(name.strip(), pcode)
 				_total = _prop_total_units.get(name, 0)
-				_exp_raw = float(r['exposure']) if r['exposure'] is not None else 0
+				# Theresa 2026-06-04: properties that are in SOT but haven't started
+				# reporting (Creekside Park, Woodlands) come back with r['exposure']
+				# = None. The coalesce-to-zero below conflates them with legitimate
+				# 0%-exposure properties (Ten Mile et al, 100%-leased). Flag the
+				# "no data" case at the source — same flag the fill-block uses,
+				# same JS filter at overview.html:2213 catches both paths.
+				_exp_is_no_data = (r['exposure'] is None)
+				_exp_raw = float(r['exposure']) if not _exp_is_no_data else 0
 				_exp_val = round(_exp_raw * 100, 2)
 				_exposed = round(_total * _exp_raw) if _total else 0
-				exp.append({'name': name, 'code': pcode, 'value': _exp_val,
-							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
+				_exp_row = {'name': name, 'code': pcode, 'value': _exp_val,
+							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0}
+				if _exp_is_no_data:
+					_exp_row['_no_data'] = True
+				exp.append(_exp_row)
 				if _deli_dollar_mode:
 					_deli_val = _deli_dollars_by_name.get((name or '').strip(), 0)
 					_deli_coll = _deli_coll_by_name.get((name or '').strip(), 0)
@@ -21755,7 +21765,12 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						'vacant': _pit['total'] - _pit['occupied'],
 					})
 				elif _sot['units'] > 0:
-					# No PIT data — show SOT unit count with 0 occupancy
+					# No PIT data — show SOT unit count with 0 occupancy.
+					# Theresa 2026-06-04: properties that hit this branch (Creekside
+					# Park, Woodlands) have planned units in SOT but no operational
+					# point-in-time data yet. Flag with _no_data so the JS filter at
+					# overview.html:2213 excludes them from Top/Bottom Performers.
+					# They still appear in the drillthrough body and footer Total.
 					occ_rows.append({
 						'name': _name,
 						'code': _sot['code'],
@@ -21763,6 +21778,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						'occupied': 0,
 						'total': _sot['units'],
 						'vacant': _sot['units'],
+						'_no_data': True,
 					})
 		snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
 	except Exception as _occ_exc:
