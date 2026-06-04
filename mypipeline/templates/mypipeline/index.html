@@ -1212,6 +1212,55 @@
     });
   });
 
+  // Force complete — I deployed this (tester_approved items only)
+  document.querySelectorAll('.mp-force-complete-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const slug = btn.dataset.slug;
+      document.getElementById('mp-force-complete-box-' + slug).style.display = 'block';
+      btn.style.display = 'none';
+    });
+  });
+  document.querySelectorAll('.mp-force-complete-cancel').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const slug = btn.dataset.slug;
+      document.getElementById('mp-force-complete-box-' + slug).style.display = 'none';
+      document.querySelector('.mp-force-complete-btn[data-slug="' + slug + '"]')
+        .style.display = '';
+    });
+  });
+  document.querySelectorAll('.mp-force-complete-submit').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const slug = btn.dataset.slug;
+      const box = document.getElementById('mp-force-complete-box-' + slug);
+      const reason = box.querySelector('.mp-force-complete-reason').value.trim();
+      if (!reason) { alert('Reason is required.'); return; }
+      const fcBtn = document.querySelector(
+        '.mp-force-complete-btn[data-slug="' + slug + '"]'
+      );
+      const url = fcBtn.dataset.forceCompleteUrl;
+      btn.disabled = true;
+      try {
+        const r = await fetch(url, {
+          method: 'POST', headers: JSON_HEAD(),
+          body: JSON.stringify({ reason }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (r.status === 202 && d.ok) {
+          window.location.reload();
+          return;
+        }
+        alert(d.error || ('Force-complete failed (HTTP ' + r.status + ')'));
+      } catch (err) {
+        alert('Force-complete failed: ' + err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
   document.querySelectorAll('.mp-delete-btn').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();

@@ -35,6 +35,7 @@ urlpatterns = [
     path("reject-after-qa/<str:slug>/", views.reject_after_qa, name="reject_after_qa"),
     path("resume-merge/<str:slug>/", views.resume_merge, name="resume_merge"),
     path("force-relaunch/<str:slug>/", views.force_relaunch, name="force_relaunch"),
+    path("force-complete/<str:slug>/", views.force_complete, name="force_complete"),
     path(
         "api/answer-question/<str:slug>/<str:question_id>/",
         views.answer_question,

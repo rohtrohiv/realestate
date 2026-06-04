@@ -211,6 +211,9 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "qa_merge_commit_sha":        ((data.get("qa") or {}).get("merge_commit_sha") or ""),
             "qa_rejected_reason":         ((data.get("qa") or {}).get("rejected_reason") or ""),
             "qa_rejected_from_status":    ((data.get("qa") or {}).get("rejected_from_status") or ""),
+            "qa_force_complete_reason":   ((data.get("qa") or {}).get("force_complete_reason") or ""),
+            "qa_force_complete_by":       ((data.get("qa") or {}).get("force_complete_by") or ""),
+            "qa_force_complete_ts":       ((data.get("qa") or {}).get("force_complete_ts") or ""),
             "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
             "revision_rounds":            len(((data.get("qa") or {}).get("revision_history") or [])),
             "tester_name":                ((data.get("tester") or {}).get("name") or ""),
@@ -1548,6 +1551,139 @@ def reject_after_qa(request, slug):
         "queued": "reject_to_research.py",
         "auto_relaunched": bool(relaunched),
     })
+
+
+def _find_merge_sha(slug: str, commit_refs: list[str] | None = None) -> str | None:
+    """Return a SHA on origin/feature/ui-improvements that indicates the
+    pipeline branch was merged, or None if no evidence found.
+
+    Three detection strategies in order — required because real merges take
+    several shapes that a single strategy will miss:
+
+      1. SUBJECT-PATTERN MATCH on base's recent merges.
+      2. BRANCH-TIP ANCESTRY (fast-forward merges).
+      3. COMMIT_REFS ANCESTRY (squash merges / deleted branches).
+    """
+    import subprocess
+    branch = f"pipeline/{slug}"
+    base = "origin/feature/ui-improvements"
+    repo = Path(_LAUNCH_REPO_PATH)
+    subprocess.run(["git", "-C", str(repo), "fetch", "origin", "--quiet"],
+                   capture_output=True, timeout=30)
+
+    # Strategy 1 — subject-pattern match.
+    r = subprocess.run(
+        ["git", "-C", str(repo), "log", "--format=%H",
+         "--grep", f"Merge.*pipeline/{slug}", "-100", base],
+        capture_output=True, text=True, timeout=15,
+    )
+    if r.returncode == 0 and (r.stdout or "").strip():
+        return (r.stdout or "").splitlines()[0].strip()
+
+    # Strategy 2 — branch tip is ancestor of base (FF merges).
+    chk = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", f"origin/{branch}"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if chk.returncode == 0:
+        branch_sha = (chk.stdout or "").strip()
+        anc = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor",
+             branch_sha, base],
+            capture_output=True, timeout=10,
+        )
+        if anc.returncode == 0:
+            return branch_sha
+
+    # Strategy 3 — committed SHAs from item.json (squash/deleted-branch).
+    for sha in (commit_refs or []):
+        if not sha:
+            continue
+        anc = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
+            capture_output=True, timeout=10,
+        )
+        if anc.returncode == 0:
+            return sha
+
+    return None
+
+
+def _commit_iso_ts(sha: str) -> str | None:
+    import subprocess
+    repo = Path(_LAUNCH_REPO_PATH)
+    r = subprocess.run(
+        ["git", "-C", str(repo), "show", "-s", "--format=%cI", sha],
+        capture_output=True, text=True, timeout=10,
+    )
+    if r.returncode != 0:
+        return None
+    return (r.stdout or "").strip() or None
+
+
+@login_required
+@require_http_methods(["POST"])
+def force_complete(request, slug):
+    """Mark an item as done when the operator has already deployed it to prod
+    out-of-band (manual deploy, or auto-merge runner failed). Requires the
+    pipeline branch to already be merged into feature/ui-improvements on origin
+    — refuses otherwise."""
+    _require_owner(request)
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    if data.get("status") != "tester_approved":
+        return JsonResponse(
+            {"error": f"force-complete requires status=tester_approved; "
+                      f"got {data.get('status')!r}"},
+            status=409,
+        )
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    reason = (body.get("reason") or "").strip()
+    if not reason:
+        return JsonResponse({"error": "reason is required"}, status=400)
+
+    # Pass commit_refs so Strategy 3 (squash-merge / deleted-branch case)
+    # has the original SHAs to check ancestry against.
+    commit_refs = (data.get("execution") or {}).get("commit_refs") or []
+    merge_sha = _find_merge_sha(slug, commit_refs=commit_refs)
+    if not merge_sha:
+        return JsonResponse(
+            {"error": f"pipeline/{slug} is not merged into "
+                      f"origin/feature/ui-improvements; run "
+                      f"merge_to_ui_improvements.py first."},
+            status=409,
+        )
+    merge_ts = _commit_iso_ts(merge_sha) or _now_iso()
+
+    by = getattr(request.user, "email", "") or "manual-button"
+    now = _now_iso()
+    qa = data.setdefault("qa", {})
+    qa["merge_to_ui_improvements_ts"] = merge_ts
+    qa["merge_commit_sha"] = merge_sha
+    qa["prod_confirmed_ts"] = now
+    qa["prod_confirmed_by"] = by
+    qa["force_complete_reason"] = reason
+    qa["force_complete_by"] = by
+    qa["force_complete_ts"] = now
+    data["status"] = "awaiting_prod_confirmation"  # transient — complete_item flips to done
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+
+    # Fire complete_item.py with --from-prod-confirm so it skips QA re-prompts.
+    _fire_workflow_subprocess(
+        "complete_item.py", slug, merge_sha, "--from-prod-confirm"
+    )
+
+    return JsonResponse(
+        {"ok": True, "slug": slug, "merge_sha": merge_sha, "moved_to": "done"},
+        status=202,
+    )
 
 
 @login_required
