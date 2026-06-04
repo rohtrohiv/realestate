@@ -2073,7 +2073,10 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     }
 
     // Filter by the toolbar dropdowns (RM, RVP, SVP, property) client-side
-    // against the already-loaded matrixRows — no server refetch.
+    // against the already-loaded matrixRows — no server refetch. Per Theresa
+    // 2026-05-30: "the properties and the calendar need to sort by the
+    // selection." Each matrixRow has nested role objects (rm, rvp, svp)
+    // each with a .name; we match against the selected dropdown value.
     const redOnlyEl = document.getElementById('matrixRedOnly');
     const redOnly = !!(redOnlyEl && redOnlyEl.checked);
     const rmFilter  = (document.getElementById('filterRM')  || {}).value || '';

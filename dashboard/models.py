@@ -2442,6 +2442,25 @@ class LoopTieHistory(models.Model):
         return f"{self.first_name} {self.last_name} @ {self.property_name} ({self.move_in_date})"
 
 
+class LoopTieEmailSettings(models.Model):
+    """Singleton (pk=1) holding the editable Send-to-Vendor email template
+    for the Move-In Gift Fulfillment page. Replaces hard-coded recipients +
+    body. Edited via the compose modal's "Save as default" button.
+    """
+    vendor_email = models.CharField(max_length=200)
+    cc_emails = models.TextField(blank=True, default='')
+    subject_template = models.CharField(max_length=255)
+    body_template_html = models.TextField()
+    updated_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."loop_tie_email_settings"'
+
+    def __str__(self):
+        return f"LoopTieEmailSettings(to={self.vendor_email}, updated_at={self.updated_at})"
+
+
 class SmsPhoneRegistry(models.Model):
     """Maps employee phone numbers to user accounts for SMS receipt uploads."""
     phone_digits = models.CharField(max_length=10, unique=True, db_index=True,

@@ -54916,6 +54916,15 @@ def move_in_gifts_page(request):
     # Recent batches for history tab
     recent_batches = list(LoopTieHistory.objects.exclude(batch_id='seed_from_csv').exclude(batch_date__isnull=True).values('batch_date', 'batch_id').distinct().order_by('-batch_date')[:20])
 
+    # Outlook directory for To/CC autocomplete in the Send-to-Vendor compose
+    # modal. Uses the same _olympus_directory() helper / 1hr cache that powers
+    # the Portfolio Digest subscriber typeahead. Silent failure -> empty list
+    # (typeahead just has no entries; manual email entry still works).
+    try:
+        _outlook_directory = _olympus_directory()
+    except Exception:
+        _outlook_directory = []
+
     context = {
         'residents': filtered,
         'residents_json': _json.dumps(filtered),
@@ -54932,6 +54941,8 @@ def move_in_gifts_page(request):
         'recent_batches_json': _json.dumps([{'date': str(b['batch_date']), 'id': b['batch_id']} for b in recent_batches]),
         'yardi_meta': yardi_meta,
         'all_active_properties_json': _json.dumps(all_active_property_names),
+        'outlook_directory': _outlook_directory,
+        'outlook_directory_json': _outlook_directory,
         'page_title': 'Move-In Gift Fulfillment',
     }
     return render(request, 'dashboard/move_in_gifts.html', context)
@@ -54941,9 +54952,21 @@ def move_in_gifts_page(request):
 def move_in_gifts_send_api(request):
     if request.method != 'POST':
         return JsonResponse({'error': 'POST required'}, status=405)
+    # Vendor-facing send: tightened from @login_required-only to staff/RM
+    # groups because the modal lets the caller override To/CC/Subject/Body
+    # and we don't want any authenticated dashboard user redirecting the
+    # PII-bearing CSV. See Approved README §4 for Theresa's explicit OK.
+    _allowed_groups = {'spcorporate', 'spdeveloper'}
+    if not (request.user.is_staff or (_get_user_group_slugs(request) & _allowed_groups)):
+        return JsonResponse({'error': 'Send to Vendor requires Revenue Management or developer access.'}, status=403)
     import json as _json
     from datetime import date, datetime
-    from dashboard.models import LoopTieHistory
+    from django.core.exceptions import ValidationError
+    from dashboard.models import LoopTieHistory, LoopTieEmailSettings
+    from dashboard._loop_tie_email_validation import (
+        SafeDict, validate_to_address, validate_cc_list, safe_subject,
+        coerce_body_to_html,
+    )
     try:
         body = _json.loads(request.body)
         residents = body.get('residents', [])
@@ -55006,32 +55029,60 @@ def move_in_gifts_send_api(request):
     csv_b64 = base64.b64encode(csv_bytes).decode('ascii')
     csv_filename = 'LoopAndTie_' + today.strftime('%Y%m%d') + '.csv'
 
+    # Resolve the editable settings (singleton) used as defaults when the
+    # client doesn't override To/CC/Subject/Body for this batch.
+    settings_row = _loop_tie_settings_singleton()
+
+    # Compute date-range placeholders. UI's From/To filter wins, else resident
+    # move-in min/max.
+    def _iso_to_us(s):
+        s = (s or '').strip()
+        if len(s) >= 10 and s[4] == '-' and s[7] == '-':
+            return s[5:7] + '/' + s[8:10] + '/' + s[0:4]
+        return s
+    if range_from and range_to:
+        earliest = _iso_to_us(range_from.isoformat())
+        latest   = _iso_to_us(range_to.isoformat())
+    else:
+        move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
+        earliest = _iso_to_us(min(move_in_dates) if move_in_dates else str(today))
+        latest   = _iso_to_us(max(move_in_dates) if move_in_dates else str(today))
+
+    # Resolve final To / CC / Subject / Body. Client overrides win; otherwise
+    # we fall back to the saved template, rendered with str.format_map(SafeDict)
+    # over a fixed 4-key dict (NEVER Django Template.render).
+    placeholders = SafeDict({
+        'from': earliest,
+        'to': latest,
+        'count': len(residents),
+        'sender': request.user.get_full_name() or request.user.username,
+    })
+    raw_to       = (body.get('to') if body.get('to') is not None else settings_row.vendor_email) or ''
+    raw_cc       = body.get('cc') if body.get('cc') is not None else settings_row.cc_emails
+    raw_subject  = body.get('subject') if body.get('subject') is not None else settings_row.subject_template.format_map(placeholders)
+    raw_body     = body.get('body_html') if body.get('body_html') is not None else settings_row.body_template_html.format_map(placeholders)
+    try:
+        to_addr  = validate_to_address(raw_to)
+        cc_list  = validate_cc_list(raw_cc)
+        subject  = safe_subject(raw_subject)
+    except ValidationError as ve:
+        return JsonResponse({'error': str(ve.message if hasattr(ve, 'message') else ve)}, status=400)
+
+    # If the body is plain text the textarea captured (no HTML tags), promote
+    # blank-line breaks to <p> and single newlines to <br> so Outlook doesn't
+    # collapse everything to one paragraph. Per Theresa's QA on 2026-05-27.
+    body_html = coerce_body_to_html(raw_body)
+
     # Send email with CSV attached
     email_sent = False
     try:
         from dashboard.graph_api import send_mail
         user_email = request.user.email or 'revenuemanagement@olympusproperty.com'
-        # Prefer the UI's From/To filter dates; fall back to resident move-in
-        # min/max only if the user didn't set the filter.
-        def _iso_to_us(s):
-            s = (s or '').strip()
-            if len(s) >= 10 and s[4] == '-' and s[7] == '-':
-                return s[5:7] + '/' + s[8:10] + '/' + s[0:4]
-            return s
-        if range_from and range_to:
-            earliest = _iso_to_us(range_from.isoformat())
-            latest   = _iso_to_us(range_to.isoformat())
-        else:
-            move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
-            earliest = _iso_to_us(min(move_in_dates) if move_in_dates else str(today))
-            latest   = _iso_to_us(max(move_in_dates) if move_in_dates else str(today))
-        subject = 'Loop & Tie Move-In Report (' + earliest + ' - ' + latest + ')'
-        body_html = '<p>Hello Chandler,</p><p>Please find the move-in report for ' + earliest + ' - ' + latest + ' attached. ' + str(len(residents)) + ' new residents.</p><p>Sent from Olympus AI by ' + (request.user.get_full_name() or request.user.username) + '.</p>'
         email_sent = send_mail(
             from_email=user_email,
-            to_emails=['chandler.chesnut@olympusproperty.com'],
+            to_emails=[to_addr],
             subject=subject, body_html=body_html,
-            cc_emails=['sarah.gencarella@olympusproperty.com', 'kaley.rafferty@olympusproperty.com', 'revenuemanagement@olympusproperty.com', 'Julia.Lawhorne@olympusproperty.com'],
+            cc_emails=cc_list,
             attachments=[{
                 'name': csv_filename,
                 'content': csv_b64,
@@ -55042,6 +55093,184 @@ def move_in_gifts_send_api(request):
         print('[LOOP_TIE] Email error: ' + str(e))
 
     return JsonResponse({'status': 'ok', 'saved': saved, 'batch_id': batch_id, 'email_sent': email_sent})
+
+
+# ---------------------------------------------------------------------------
+# Email-settings singleton + endpoints (Move-In Gift Fulfillment compose modal)
+# ---------------------------------------------------------------------------
+def _loop_tie_settings_defaults():
+    """Default seed values for the LoopTieEmailSettings singleton. Mirrors
+    the recipients + subject + body that were hard-coded in
+    move_in_gifts_send_api before the compose-modal feature shipped.
+    """
+    return {
+        'vendor_email': 'chandler.chesnut@olympusproperty.com',
+        'cc_emails': (
+            'sarah.gencarella@olympusproperty.com, '
+            'kaley.rafferty@olympusproperty.com, '
+            'revenuemanagement@olympusproperty.com, '
+            'Julia.Lawhorne@olympusproperty.com'
+        ),
+        'subject_template': 'Loop & Tie Move-In Report ({from} - {to})',
+        'body_template_html': (
+            '<p>Hello Chandler,</p>'
+            '<p>Please find the move-in report for {from} - {to} attached. '
+            '{count} new residents.</p>'
+            '<p>Sent from Olympus AI by {sender}.</p>'
+        ),
+    }
+
+
+def _loop_tie_settings_singleton():
+    """Return the LoopTieEmailSettings row (pk=1), creating it with the
+    seeded defaults on first access. Safe under concurrent first-loads
+    because get_or_create issues an upsert-like lookup.
+    """
+    from dashboard.models import LoopTieEmailSettings
+    row, _ = LoopTieEmailSettings.objects.get_or_create(pk=1, defaults=_loop_tie_settings_defaults())
+    return row
+
+
+@login_required
+@require_http_methods(['GET'])
+def move_in_gifts_email_settings_get(request):
+    _allowed_groups = {'spcorporate', 'spdeveloper'}
+    if not (request.user.is_staff or (_get_user_group_slugs(request) & _allowed_groups)):
+        return JsonResponse({'error': 'Email-settings access requires Revenue Management or developer access.'}, status=403)
+    row = _loop_tie_settings_singleton()
+    return JsonResponse({
+        'vendor_email': row.vendor_email,
+        'cc_emails': row.cc_emails,
+        'subject_template': row.subject_template,
+        'body_template_html': row.body_template_html,
+        'updated_at': row.updated_at.strftime('%m/%d/%Y %H:%M') if row.updated_at else '',
+        'updated_by': (row.updated_by.get_full_name() or row.updated_by.username) if row.updated_by else '',
+    })
+
+
+@login_required
+@require_http_methods(['POST'])
+def move_in_gifts_email_settings_save(request):
+    _allowed_groups = {'spcorporate', 'spdeveloper'}
+    if not (request.user.is_staff or (_get_user_group_slugs(request) & _allowed_groups)):
+        return JsonResponse({'error': 'Email-settings access requires Revenue Management or developer access.'}, status=403)
+    import json as _json
+    from django.core.exceptions import ValidationError
+    from dashboard.models import LoopTieEmailSettings
+    from dashboard._loop_tie_email_validation import (
+        validate_to_address, validate_cc_list, safe_subject,
+    )
+    try:
+        body = _json.loads(request.body)
+    except Exception:
+        return JsonResponse({'error': 'Invalid JSON.'}, status=400)
+    try:
+        vendor_email = validate_to_address(body.get('vendor_email', ''))
+        # Re-join the validated CC list so what we store is canonical.
+        cc_emails = ', '.join(validate_cc_list(body.get('cc_emails', '')))
+        subject_template = safe_subject(body.get('subject_template', ''))
+        body_template_html = body.get('body_template_html', '') or ''
+    except ValidationError as ve:
+        return JsonResponse({'error': str(ve.message if hasattr(ve, 'message') else ve)}, status=400)
+    if not subject_template.strip():
+        return JsonResponse({'error': 'Subject template cannot be empty.'}, status=400)
+    if not body_template_html.strip():
+        return JsonResponse({'error': 'Body template cannot be empty.'}, status=400)
+    LoopTieEmailSettings.objects.update_or_create(
+        pk=1,
+        defaults={
+            'vendor_email': vendor_email,
+            'cc_emails': cc_emails,
+            'subject_template': subject_template,
+            'body_template_html': body_template_html,
+            'updated_by': request.user,
+        },
+    )
+    return JsonResponse({'status': 'ok'})
+
+
+@login_required
+@require_http_methods(['POST'])
+def move_in_gifts_email_preview(request):
+    """Render the email exactly as it will be sent — same Subject + body-HTML
+    coercion + placeholder substitution as move_in_gifts_send_api, but does
+    NOT actually call graph_api.send_mail and does NOT write LoopTieHistory.
+
+    Per Theresa's 2026-05-27 QA: the modal needs a Preview button so the user
+    can verify what's about to leave the building before clicking Send.
+    """
+    _allowed_groups = {'spcorporate', 'spdeveloper'}
+    if not (request.user.is_staff or (_get_user_group_slugs(request) & _allowed_groups)):
+        return JsonResponse({'error': 'Preview access requires Revenue Management or developer access.'}, status=403)
+    import json as _json
+    from datetime import date, datetime
+    from django.core.exceptions import ValidationError
+    from dashboard._loop_tie_email_validation import (
+        SafeDict, validate_to_address, validate_cc_list, safe_subject,
+        coerce_body_to_html,
+    )
+    try:
+        body = _json.loads(request.body)
+    except Exception:
+        return JsonResponse({'error': 'Invalid JSON.'}, status=400)
+    residents = body.get('residents', []) or []
+
+    today = date.today()
+    date_from_str = (body.get('date_from') or '').strip()
+    date_to_str   = (body.get('date_to') or '').strip()
+    def _parse_iso(s):
+        try: return datetime.strptime(s, '%Y-%m-%d').date() if s else None
+        except Exception: return None
+    range_from = _parse_iso(date_from_str)
+    range_to   = _parse_iso(date_to_str)
+
+    settings_row = _loop_tie_settings_singleton()
+
+    def _iso_to_us(s):
+        s = (s or '').strip()
+        if len(s) >= 10 and s[4] == '-' and s[7] == '-':
+            return s[5:7] + '/' + s[8:10] + '/' + s[0:4]
+        return s
+    if range_from and range_to:
+        earliest = _iso_to_us(range_from.isoformat())
+        latest   = _iso_to_us(range_to.isoformat())
+    else:
+        move_in_dates = [r.get('move_in', '') for r in residents if r.get('move_in')]
+        earliest = _iso_to_us(min(move_in_dates) if move_in_dates else str(today))
+        latest   = _iso_to_us(max(move_in_dates) if move_in_dates else str(today))
+
+    placeholders = SafeDict({
+        'from': earliest,
+        'to': latest,
+        'count': len(residents),
+        'sender': request.user.get_full_name() or request.user.username,
+    })
+    raw_to      = (body.get('to') if body.get('to') is not None else settings_row.vendor_email) or ''
+    raw_cc      = body.get('cc') if body.get('cc') is not None else settings_row.cc_emails
+    raw_subject = body.get('subject') if body.get('subject') is not None else settings_row.subject_template.format_map(placeholders)
+    raw_body    = body.get('body_html') if body.get('body_html') is not None else settings_row.body_template_html.format_map(placeholders)
+    # Validate the recipient envelope so Preview fails the same way Send would.
+    try:
+        to_addr = validate_to_address(raw_to)
+        cc_list = validate_cc_list(raw_cc)
+        subject = safe_subject(raw_subject)
+    except ValidationError as ve:
+        return JsonResponse({'error': str(ve.message if hasattr(ve, 'message') else ve)}, status=400)
+    body_html = coerce_body_to_html(raw_body)
+
+    csv_filename = 'LoopAndTie_' + today.strftime('%Y%m%d') + '.csv'
+    user_email = request.user.email or 'revenuemanagement@olympusproperty.com'
+
+    return JsonResponse({
+        'status': 'ok',
+        'from_email': user_email,
+        'to': to_addr,
+        'cc': cc_list,
+        'subject': subject,
+        'body_html': body_html,
+        'attachment_name': csv_filename,
+        'resident_count': len(residents),
+    })
 
 
 @login_required
