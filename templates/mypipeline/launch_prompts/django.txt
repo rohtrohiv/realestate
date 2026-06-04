@@ -1,5 +1,23 @@
 {# Seeded prompt for a fresh Claude Code session that picks up a DJANGO pipeline item. #}
 {# Variables: slug, title, branch, readme_path, repo_path, deploy_script #}
+{# Rejection context (auto-relaunch): rejected_reason, rejected_by, revision_round, max_revision_rounds #}
+{% if rejected_reason %}
+**⚠️  Re-launch after QA rejection (retry {{ revision_round }} of {{ max_revision_rounds }} allowed).**
+
+The prior attempt was rejected by {{ rejected_by }} with this feedback:
+
+> {{ rejected_reason }}
+
+Read it carefully. Don't repeat the same approach — look at the prior commits
+on this branch with `git log origin/{{ branch }} --oneline -10` to see what
+was tried before. Address the specific bug called out above.
+
+If you can't tell what the right fix is from the README + rejection reason
+alone, STOP and ask via `python Z:\app\workflow\ask_theresa.py {{ slug }}
+"<your question>"` rather than guessing.
+
+---
+{% endif %}
 You are picking up a single approved pipeline item to execute end-to-end.
 
 **Item:** `{{ slug }}` — {{ title }}

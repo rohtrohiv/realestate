@@ -350,6 +350,31 @@ LOGGING = {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Pipeline Launch Fan-out — /my-pipeline/ click-driven parallel agent spawn
+# ─────────────────────────────────────────────────────────────────────────────
+# Feature flag for the /launch-agent/<slug>/ endpoint that spawns background
+# `claude -p` processes in isolated git worktrees. Default OFF — Theresa
+# flips PIPELINE_FANOUT_ENABLED=1 after the smoke test in README §6.
+PIPELINE_FANOUT_ENABLED = os.environ.get("PIPELINE_FANOUT_ENABLED", "0").strip() in ("1", "true", "True")
+PIPELINE_FANOUT_MAX_PARALLEL = int(os.environ.get("PIPELINE_FANOUT_MAX_PARALLEL", "3"))
+PIPELINE_FANOUT_WORKTREE_ROOT = Path(os.environ.get("PIPELINE_FANOUT_WORKTREE_ROOT", r"Z:\app\worktrees"))
+PIPELINE_FANOUT_AGENT_TIMEOUT_SEC = int(os.environ.get("PIPELINE_FANOUT_AGENT_TIMEOUT_SEC", str(8 * 60 * 60)))
+PIPELINE_FANOUT_DEPLOY_LOCK = Path(os.environ.get("PIPELINE_FANOUT_DEPLOY_LOCK", r"Z:\app\.deploy_test.lock"))
+
+# Auto-relaunch on QA reject — spawns a new agent when a tester rejects,
+# with the rejection reason injected into the prompt. Default OFF.
+PIPELINE_AUTO_RELAUNCH_ON_REJECT = os.environ.get(
+    "PIPELINE_AUTO_RELAUNCH_ON_REJECT", "0"
+).strip() in ("1", "true", "True")
+PIPELINE_MAX_REVISION_ROUNDS = int(
+    os.environ.get("PIPELINE_MAX_REVISION_ROUNDS", "3")
+)
+PIPELINE_NEEDS_HUMAN_REVIEW_EMAIL = os.environ.get(
+    "PIPELINE_NEEDS_HUMAN_REVIEW_EMAIL",
+    "theresa.morgan@olympusproperty.com",
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
 # HR Jobs Summary — what counts as an "official" open role
 # ─────────────────────────────────────────────────────────────────────────────
 # Mirrors the 'Open Role = x' flag HR maintains in the workbook's Mapped Data
