@@ -21574,6 +21574,13 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					})
 			# Fill in SOT-active properties genuinely absent from the drill-through
 			# (brand-new onboarded properties with no units in the live MV yet).
+			# Theresa 2026-06-04: this is the path Creekside Park (164, 360 units)
+			# and Woodlands (165, 292 units) hit — they're in SOT-active with
+			# planned units but have no row in the exposure drill-through. The
+			# filled row carries SOT's unit count in `total` (NOT zero) but the
+			# property has no real data behind it. Flag `_no_data: True` so the
+			# JS filter at overview.html:2213 excludes them from Top/Bottom
+			# Performers. Body + count behavior unchanged.
 			_exp_names_seen = set(r['name'] for r in exp_rows)
 			_fill_source = _snap_active.names if _snap_active else _name_to_code
 			if _fill_source:
@@ -21585,6 +21592,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						exp_rows.append({
 							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
 							'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': _fill_total,
+							'_no_data': True,
 						})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 	except Exception as _exp_exc:
@@ -23991,6 +23999,35 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			snap['_excluded_livcor'] = []
 	except Exception:
 		snap['_excluded_livcor'] = []
+
+	# ── Final post-process: flag rows whose property has NO data in KPI table ──
+	# Theresa 2026-06-04: properties in SOT-active without any row in the
+	# underlying KPI monthly table are "phantom" — they show 0% values not
+	# because they're 100% leased but because their underlying data tables
+	# are empty (Creekside Park 164, Woodlands 165 right now). The various
+	# code paths above produce rows for them via different mechanisms (SOT
+	# fill, drill-view aggregation, etc.) and not all paths set _no_data
+	# consistently. Compute the set of property codes WITH KPI data once
+	# here, then post-process every snap section and tag mismatches with
+	# `_no_data: True`. The JS filter at overview.html:2213 excludes them
+	# from Top/Bottom Performers. Body + count behavior unchanged.
+	try:
+		from dashboard.models import OlympusLeaseKpisTrendMonthly as _OLKT
+		_no_data_codes_with_kpi = set(
+			str(c) for c in _OLKT.objects
+				.values_list('property_number', flat=True).distinct()
+		)
+		for _section in ('occupancy', 'exposure'):
+			_sec = snap.get(_section) or {}
+			_rows = _sec.get('rows') or []
+			for _r in _rows:
+				if _r.get('_no_data'):
+					continue  # already flagged upstream
+				_code = str(_r.get('code') or '').strip()
+				if _code and _code not in _no_data_codes_with_kpi:
+					_r['_no_data'] = True
+	except Exception:
+		pass  # never block the response on the post-process
 
 	# Cache the result for 30 minutes (rankings data doesn't change frequently)
 	try:
