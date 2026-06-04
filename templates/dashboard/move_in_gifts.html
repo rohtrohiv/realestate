@@ -417,6 +417,28 @@ function _composeRenderTemplate(tpl, ctx) {
   });
 }
 
+// Convert HTML body template to readable plain text for the textarea.
+// The server stores body_template_html with <p>/<br> tags, but the textarea
+// should show human-readable text with line breaks. coerce_body_to_html on
+// the server converts plain text back to HTML at send/preview time.
+function _htmlToPlainText(html) {
+  if (!html) return '';
+  var s = String(html);
+  // </p> followed by <p> or end → double newline (paragraph break)
+  s = s.replace(/<\/p>\s*<p[^>]*>/gi, '\n\n');
+  // Leading <p> tag
+  s = s.replace(/^<p[^>]*>/i, '');
+  // Trailing </p> tag
+  s = s.replace(/<\/p>\s*$/i, '');
+  // <br> variants → single newline
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  // Strip any remaining HTML tags
+  s = s.replace(/<[^>]+>/g, '');
+  // Decode common HTML entities
+  s = s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
+  return s.trim();
+}
+
 // ---------------------------------------------------------------------------
 // To / CC typeahead — clones the Portfolio Digest subscriber pattern, which
 // works in every browser that supports vanilla ES5 (including the embedded
@@ -699,7 +721,10 @@ function sendToVendor() {
       document.getElementById('composeTo').value      = s.vendor_email || '';
       document.getElementById('composeCc').value      = s.cc_emails    || '';
       document.getElementById('composeSubject').value = _composeRenderTemplate(s.subject_template, ctx);
-      document.getElementById('composeBody').value    = _composeRenderTemplate(s.body_template_html, ctx);
+      // Convert HTML template to readable plain text so the textarea shows
+      // line-broken paragraphs, not raw <p> tags. coerce_body_to_html on the
+      // server converts plain text back to HTML at send/preview time.
+      document.getElementById('composeBody').value    = _htmlToPlainText(_composeRenderTemplate(s.body_template_html, ctx));
       var audit = '';
       if (s.updated_at) audit = 'Template last updated ' + s.updated_at + (s.updated_by ? ' by ' + s.updated_by : '') + '.';
       document.getElementById('composeAudit').textContent = audit;
