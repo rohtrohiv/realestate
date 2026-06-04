@@ -30,6 +30,8 @@ urlpatterns = [
     path("qa-approve/<str:slug>/", views.qa_approve, name="qa_approve"),
     path("qa-override/<str:slug>/", views.qa_override, name="qa_override"),
     path("qa-reject/<str:slug>/", views.qa_reject, name="qa_reject"),
+    # Interactive QA checklist page (linked from QA email body)
+    path("qa/<str:slug>/", views.qa_checklist, name="qa_checklist"),
     path("confirm-prod-deployed/<str:slug>/", views.confirm_prod_deployed,
          name="confirm_prod_deployed"),
     path("reject-after-qa/<str:slug>/", views.reject_after_qa, name="reject_after_qa"),
