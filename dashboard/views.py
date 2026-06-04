@@ -23808,6 +23808,30 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						_row.update({'count': 0, 'positive': 0})
 					rows.append(_row)
 
+	# ── Second-pass: catch existing data rows that come back all-zero ──
+	# Theresa 2026-06-03: the fill-block above catches properties COMPLETELY
+	# MISSING from the data tables. But Creekside Park (164) and Woodlands (165)
+	# have actual data rows that come back with `total=0` (they're in SOT with
+	# 360/292 planned units, but the operational data tables show zero units —
+	# they haven't started reporting yet). The fill-block path doesn't reach
+	# them because they ARE in `_seen`. Scan the rows AFTER the fill-block and
+	# flag any occupancy/exposure row where `total == 0` with _no_data: True
+	# so the same client-side filter at overview.html:2213 catches them too.
+	# Criterion is `total == 0` specifically — a property with total>0 and
+	# occupied=0 is legitimately 100%-vacant (real signal, not data gap).
+	for snap_key in defaults:
+		k = snap_key[0]
+		if k not in ('occupancy', 'exposure'):
+			continue
+		if k not in snap or not isinstance(snap[k], dict):
+			continue
+		for _r in snap[k].get('rows', []):
+			if _r.get('_no_data'):
+				continue  # already flagged by fill-block
+			_total = _r.get('total')
+			if _total in (0, None, ''):
+				_r['_no_data'] = True
+
 	# ── Data reference dates for gear icon "Data As Of" display ──
 	# Each metric has its own try/except so one failure cannot suppress others.
 	_snap_dates = {}
