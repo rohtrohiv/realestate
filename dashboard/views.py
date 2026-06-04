@@ -24050,6 +24050,67 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	except Exception:
 		pass  # never block the response on the post-process
 
+	# ── Upcoming acquisitions: surface them with _no_data flag ──
+	# Theresa 2026-06-04: properties with acquisition_date in the near future
+	# (e.g., Olympus Creekside Park 164 acquiring 2026-06-05, Olympus at the
+	# Woodlands 165 same date) should appear in the rankings card as "no data
+	# yet" so we can SEE the new property exists before its data starts
+	# flowing — confirms when reporting kicks in.
+	#
+	# The active universe filter at get_active_properties_for_period correctly
+	# excludes them (they're not yet acquired). Don't touch that filter — it
+	# feeds many other dashboards. Instead, query SOT directly for upcoming
+	# acquisitions and add synthesized rows here with _no_data=True. The JS
+	# at overview.html:2213 + :2287 then excludes them from Top/Bottom
+	# Performers AND renders the "N of M — K properties do not have data yet"
+	# count badge automatically.
+	try:
+		from datetime import timedelta as _td
+		from django.db import connection as _conn
+		_lookahead_days = 30
+		_ref = _as_of_date or _ddate.today()
+		with _conn.cursor() as _cur:
+			_cur.execute(
+				"""
+				SELECT property_code, community_name, unit_count, acquisition_date
+				FROM web_ai.vw_property_source_of_truth
+				WHERE is_current_flag = 'Y'
+				  AND COALESCE(type, '') <> 'Development'
+				  AND LOWER(COALESCE(equity_partner, '')) NOT LIKE '%%livcor%%'
+				  AND LOWER(COALESCE(equity_partner, '')) NOT IN ('bx')
+				  AND acquisition_date IS NOT NULL
+				  AND acquisition_date > %s
+				  AND acquisition_date <= %s
+				""",
+				[_ref, _ref + _td(days=_lookahead_days)],
+			)
+			_upcoming = list(_cur.fetchall())
+		_active_codes_set = set(_snap_active.codes) if _snap_active else set()
+		for _pcode, _cname, _units, _acq in _upcoming:
+			if not _pcode or not _cname:
+				continue
+			_code_int = int(_pcode)
+			if _code_int in _active_codes_set:
+				continue  # already in the universe — don't double-add
+			_code_str = str(_code_int)
+			_units_i = int(_units or 0)
+			# Occupancy row — value=0, all-zero counts, flagged _no_data
+			occ_sec = snap.setdefault('occupancy', {'label': 'Occupancy', 'unit': '%', 'rows': []})
+			occ_sec.setdefault('rows', []).append({
+				'name': _cname, 'code': _code_str, 'value': 0,
+				'occupied': 0, 'total': _units_i, 'vacant': _units_i,
+				'_no_data': True,
+			})
+			# Exposure row — value=0, all-zero counts, flagged _no_data
+			exp_sec = snap.setdefault('exposure', {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': []})
+			exp_sec.setdefault('rows', []).append({
+				'name': _cname, 'code': _code_str, 'value': 0.0,
+				'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': _units_i,
+				'_no_data': True,
+			})
+	except Exception as _upcoming_exc:
+		print(f'[SNAPSHOT] upcoming-acquisitions enrichment failed: {_upcoming_exc}')
+
 	# Cache the result for 30 minutes (rankings data doesn't change frequently)
 	try:
 		_snap_cache.set(_snap_cache_key, snap, 1800)
