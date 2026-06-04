@@ -49,6 +49,25 @@
   {% endif %}
   {% if it.status == "tester_approved" %}
     <div class="mp-qa-chip" style="margin-top:4px;padding:4px 8px;background:#DBEAFE;border-left:3px solid #1E40AF;color:#1E40AF;font-size:11px;line-height:1.35;border-radius:0 3px 3px 0;">⏳ Tester approved — auto-merge in progress…</div>
+    <div class="mp-actions-row">
+      <button type="button" class="mp-force-complete-btn"
+              data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+              data-force-complete-url="{% url 'mypipeline:force_complete' it.slug %}"
+              title="I already deployed this to prod manually — move to Done">
+        🚀 Force complete — I deployed this
+      </button>
+    </div>
+    <div class="mp-force-complete-box" id="mp-force-complete-box-{{ it.slug }}"
+         style="display:none;">
+      <textarea class="mp-force-complete-reason"
+                placeholder="Why bypass auto-merge? e.g., 'Auto-merge runner stuck, manually deployed to prod.' (required)"></textarea>
+      <div class="mp-force-complete-btns">
+        <button type="button" class="mp-force-complete-cancel"
+                data-slug="{{ it.slug }}">Cancel</button>
+        <button type="button" class="mp-force-complete-submit"
+                data-slug="{{ it.slug }}">Submit</button>
+      </div>
+    </div>
   {% endif %}
   {% if it.status == "awaiting_prod_confirmation" %}
     <div class="mp-qa-chip" style="margin-top:4px;padding:4px 8px;background:#DCFCE7;border-left:3px solid #166534;color:#166534;font-size:11px;line-height:1.35;border-radius:0 3px 3px 0;">✅ Tester signed off · Merged{% if it.qa_merge_commit_sha %} ({{ it.qa_merge_commit_sha|slice:":7" }}){% endif %} · Awaiting prod confirm</div>
