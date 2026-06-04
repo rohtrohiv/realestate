@@ -1259,7 +1259,16 @@ def qa_approve(request, slug):
     _save_item_json(item_path, data)
     _invalidate_stage_cache()
     log.info("mypipeline.qa_approve slug=%s by=%s", slug, qa["tester_approved_by"])
-    return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
+    # Fire the merge inline (not via cron) — the scheduler runs on a different
+    # host that doesn't have the Django repo, so process_tester_approved.py
+    # silently fails with `OSError: [WinError 267] The directory name is
+    # invalid`. By spawning here on the workstation we always have DJANGO_REPO
+    # accessible. _fire_workflow_subprocess is fire-and-forget so the click
+    # returns immediately; merge_to_ui_improvements.py handles its own logging,
+    # state writes, and email-to-Theresa on success/conflict.
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"],
+                         "merge_queued": True})
 
 
 @login_required
