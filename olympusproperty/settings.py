@@ -139,7 +139,7 @@ MIDDLEWARE = [
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True   # Cookie deleted when browser closes
 SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
 SESSION_SAVE_EVERY_REQUEST = False       # IdleTimeoutMiddleware explicitly sets session['last_activity'] when needed
-IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
+IDLE_SESSION_TIMEOUT = 3600             # 1-hour idle timeout (seconds)
 
 ROOT_URLCONF = 'olympusproperty.urls'
 
