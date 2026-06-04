@@ -33849,6 +33849,34 @@ def overview_page(request):
 			else:
 				_count_snap = current_snap
 			total_units = _count_snap.aggregate(tu=Sum('total_units'))['tu'] or 0
+	# Upcoming acquisitions: include in COMMUNITIES count
+	# Theresa 2026-06-04: card must show 80 (78 operational + 2 upcoming).
+	# Upcoming acquisitions are filtered out by get_active_properties_for_period
+	# (acquisition_date > today), so query SOT directly and bump count + units.
+	try:
+		from datetime import timedelta as _td_overview
+		_ref_overview = _selected_as_of or date.today()
+		with connection.cursor() as _up_cur:
+			_up_cur.execute(
+				"""
+				SELECT COUNT(*), COALESCE(SUM(unit_count::int), 0)
+				FROM web_ai.vw_property_source_of_truth
+				WHERE is_current_flag = 'Y'
+				  AND COALESCE(type, '') <> 'Development'
+				  AND LOWER(COALESCE(equity_partner, '')) NOT LIKE %s
+				  AND LOWER(COALESCE(equity_partner, '')) NOT IN ('bx')
+				  AND acquisition_date IS NOT NULL
+				  AND acquisition_date > %s
+				  AND acquisition_date <= %s
+				""",
+				['%livcor%', _ref_overview, _ref_overview + _td_overview(days=30)],
+			)
+			_up_row = _up_cur.fetchone()
+			if _up_row:
+				total_properties += int(_up_row[0] or 0)
+				total_units += int(_up_row[1] or 0)
+	except Exception as _up_exc:
+		print(f'[OVERVIEW] upcoming-acquisitions count failed: {_up_exc}')
 	_snap_prop_numbers = set(current_snap.values_list('property_number', flat=True))
 	# Occupancy: average of per-property percentage (exclude new/empty properties)
 	# Unit-weighted occupancy: occupied / total * 100 (matches Property Overview)
