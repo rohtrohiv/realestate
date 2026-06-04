@@ -24011,12 +24011,33 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 	# here, then post-process every snap section and tag mismatches with
 	# `_no_data: True`. The JS filter at overview.html:2213 excludes them
 	# from Top/Bottom Performers. Body + count behavior unchanged.
+	# CRITICAL: the KPI table stores rows under OLD property codes; the UI
+	# displays under NEW SOT codes (recap-remapped). E.g. Sundance Creek =
+	# 140 (new SOT) but its KPI history is under 131 (old). A naive "code
+	# not in KPI table" check false-positives every recap-remapped property
+	# (Coronado on Briarwood 139, Ocio Plaza Del Rio 369, Olympus Carrington
+	# 345, Olympus Falcon Landing 143, Olympus Fenwick 348, Sundance Creek
+	# 140 — all have data under their historical codes).
+	#
+	# Expand the "with data" set to include BOTH the old code AND its
+	# recap-mapped new code, so a row tagged with the new code that has
+	# data under the old code is NOT flagged.
 	try:
 		from dashboard.models import OlympusLeaseKpisTrendMonthly as _OLKT
-		_no_data_codes_with_kpi = set(
+		_kpi_old_codes = set(
 			str(c) for c in _OLKT.objects
-				.values_list('property_number', flat=True).distinct()
+				.values_list('property_number', flat=True).distinct() if c
 		)
+		# _snap_active.recap_map: old_code -> new_code. Add the mapped new
+		# codes to the with-data set so recap-remapped properties aren't
+		# falsely flagged.
+		_recap_map = (_snap_active.recap_map if _snap_active else {}) or {}
+		_codes_with_data = set(_kpi_old_codes)
+		for _old, _new in _recap_map.items():
+			if _old is None or _new is None:
+				continue
+			if str(_old) in _kpi_old_codes:
+				_codes_with_data.add(str(_new))
 		for _section in ('occupancy', 'exposure'):
 			_sec = snap.get(_section) or {}
 			_rows = _sec.get('rows') or []
@@ -24024,7 +24045,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				if _r.get('_no_data'):
 					continue  # already flagged upstream
 				_code = str(_r.get('code') or '').strip()
-				if _code and _code not in _no_data_codes_with_kpi:
+				if _code and _code not in _codes_with_data:
 					_r['_no_data'] = True
 	except Exception:
 		pass  # never block the response on the post-process
