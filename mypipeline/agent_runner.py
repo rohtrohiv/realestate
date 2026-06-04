@@ -275,8 +275,10 @@ def spawn_agent(slug: str, seeded_prompt: str, work_type: str) -> dict:
         # local checkout fast-forwards on the next pull. Crash retry (or
         # first-time launch) starts from the base branch.
         if is_qa_retry:
-            base_ref = f"origin/pipeline/{slug}"
-            # Fetch the pipeline branch so the worktree can branch from it.
+            # Try to continue from the prior failed commit so the tester's
+            # local checkout fast-forwards. But if reset_execution.py wiped
+            # the remote branch (or it never existed), fall back to base
+            # branch — the agent will redo the work from scratch.
             try:
                 subprocess.run(
                     ["git", "-C", str(DJANGO_REPO), "fetch", "origin",
@@ -285,6 +287,18 @@ def spawn_agent(slug: str, seeded_prompt: str, work_type: str) -> dict:
                 )
             except subprocess.TimeoutExpired:
                 log.warning("spawn_agent: fetch origin pipeline/%s timed out", slug)
+            chk = subprocess.run(
+                ["git", "-C", str(DJANGO_REPO), "rev-parse",
+                 f"origin/pipeline/{slug}"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if chk.returncode == 0:
+                base_ref = f"origin/pipeline/{slug}"
+            else:
+                log.warning("QA retry but origin/pipeline/%s gone; falling "
+                            "back to %s (agent will redo from scratch)",
+                            slug, base_branch)
+                base_ref = f"origin/{base_branch}"
         else:
             base_ref = f"origin/{base_branch}"
 
