@@ -20872,11 +20872,21 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 				# historical/phantom code instead of their current active code.
 				_deli_disp_code = _name_to_sot_code.get(name.strip(), pcode)
 				_total = _prop_total_units.get(name, 0)
-				_exp_raw = float(r['exposure']) if r['exposure'] is not None else 0
+				# Theresa 2026-06-04: properties that are in SOT but haven't started
+				# reporting (Creekside Park, Woodlands) come back with r['exposure']
+				# = None. The coalesce-to-zero below conflates them with legitimate
+				# 0%-exposure properties (Ten Mile et al, 100%-leased). Flag the
+				# "no data" case at the source — same flag the fill-block uses,
+				# same JS filter at overview.html:2213 catches both paths.
+				_exp_is_no_data = (r['exposure'] is None)
+				_exp_raw = float(r['exposure']) if not _exp_is_no_data else 0
 				_exp_val = round(_exp_raw * 100, 2)
 				_exposed = round(_total * _exp_raw) if _total else 0
-				exp.append({'name': name, 'code': pcode, 'value': _exp_val,
-							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0})
+				_exp_row = {'name': name, 'code': pcode, 'value': _exp_val,
+							'total': _total, 'vacant': _exposed, 'ntv': 0, 'expiring': 0}
+				if _exp_is_no_data:
+					_exp_row['_no_data'] = True
+				exp.append(_exp_row)
 				if _deli_dollar_mode:
 					_deli_val = _deli_dollars_by_name.get((name or '').strip(), 0)
 					_deli_coll = _deli_coll_by_name.get((name or '').strip(), 0)
@@ -21564,6 +21574,13 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					})
 			# Fill in SOT-active properties genuinely absent from the drill-through
 			# (brand-new onboarded properties with no units in the live MV yet).
+			# Theresa 2026-06-04: this is the path Creekside Park (164, 360 units)
+			# and Woodlands (165, 292 units) hit — they're in SOT-active with
+			# planned units but have no row in the exposure drill-through. The
+			# filled row carries SOT's unit count in `total` (NOT zero) but the
+			# property has no real data behind it. Flag `_no_data: True` so the
+			# JS filter at overview.html:2213 excludes them from Top/Bottom
+			# Performers. Body + count behavior unchanged.
 			_exp_names_seen = set(r['name'] for r in exp_rows)
 			_fill_source = _snap_active.names if _snap_active else _name_to_code
 			if _fill_source:
@@ -21575,6 +21592,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						exp_rows.append({
 							'name': _fill_name, 'code': str(_fill_code), 'value': 0.0,
 							'vacant': 0, 'ntv': 0, 'expiring': 0, 'total': _fill_total,
+							'_no_data': True,
 						})
 			snap['exposure'] = {'label': 'Exposure (8 wks)', 'unit': '%', 'rows': exp_rows}
 	except Exception as _exp_exc:
@@ -21755,7 +21773,12 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						'vacant': _pit['total'] - _pit['occupied'],
 					})
 				elif _sot['units'] > 0:
-					# No PIT data — show SOT unit count with 0 occupancy
+					# No PIT data — show SOT unit count with 0 occupancy.
+					# Theresa 2026-06-04: properties that hit this branch (Creekside
+					# Park, Woodlands) have planned units in SOT but no operational
+					# point-in-time data yet. Flag with _no_data so the JS filter at
+					# overview.html:2213 excludes them from Top/Bottom Performers.
+					# They still appear in the drillthrough body and footer Total.
 					occ_rows.append({
 						'name': _name,
 						'code': _sot['code'],
@@ -21763,6 +21786,7 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 						'occupied': 0,
 						'total': _sot['units'],
 						'vacant': _sot['units'],
+						'_no_data': True,
 					})
 		snap['occupancy'] = {'label': 'Occupancy', 'unit': '%', 'rows': occ_rows}
 	except Exception as _occ_exc:
@@ -23794,14 +23818,43 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 					elif k == 'delinquency':
 						_row.update({'d0_30': 0, 'd31_60': 0, 'd61_90': 0, 'd90_plus': 0})
 					elif k in ('occupancy',):
-						_row.update({'occupied': 0, 'total': 0})
+						# Theresa 2026-06-02: phantom rows MUST stay visible in the
+						# drillthrough body AND in the Total count, but MUST NOT appear
+						# in Top/Bottom Performers and MUST NOT be used in the Occ%
+						# calc. The _no_data flag carries this intent through to every
+						# client-side consumer in overview.html.
+						_row.update({'occupied': 0, 'total': 0, '_no_data': True})
 					elif k == 'exposure':
-						_row.update({'vacant': 0, 'ntv': 0, 'total': 0})
+						_row.update({'vacant': 0, 'ntv': 0, 'total': 0, '_no_data': True})
 					elif k == 'renewal_conversion':
 						_row.update({'expirations': 0, 'renewed': 0})
 					elif k == 'trade_out':
 						_row.update({'count': 0, 'positive': 0})
 					rows.append(_row)
+
+	# ── Second-pass: catch existing data rows that come back all-zero ──
+	# Theresa 2026-06-03: the fill-block above catches properties COMPLETELY
+	# MISSING from the data tables. But Creekside Park (164) and Woodlands (165)
+	# have actual data rows that come back with `total=0` (they're in SOT with
+	# 360/292 planned units, but the operational data tables show zero units —
+	# they haven't started reporting yet). The fill-block path doesn't reach
+	# them because they ARE in `_seen`. Scan the rows AFTER the fill-block and
+	# flag any occupancy/exposure row where `total == 0` with _no_data: True
+	# so the same client-side filter at overview.html:2213 catches them too.
+	# Criterion is `total == 0` specifically — a property with total>0 and
+	# occupied=0 is legitimately 100%-vacant (real signal, not data gap).
+	for snap_key in defaults:
+		k = snap_key[0]
+		if k not in ('occupancy', 'exposure'):
+			continue
+		if k not in snap or not isinstance(snap[k], dict):
+			continue
+		for _r in snap[k].get('rows', []):
+			if _r.get('_no_data'):
+				continue  # already flagged by fill-block
+			_total = _r.get('total')
+			if _total in (0, None, ''):
+				_r['_no_data'] = True
 
 	# ── Data reference dates for gear icon "Data As Of" display ──
 	# Each metric has its own try/except so one failure cannot suppress others.
@@ -23946,6 +23999,56 @@ def property_snapshots_api(request, _as_of_date=None, _only_sections=None):
 			snap['_excluded_livcor'] = []
 	except Exception:
 		snap['_excluded_livcor'] = []
+
+	# ── Final post-process: flag rows whose property has NO data in KPI table ──
+	# Theresa 2026-06-04: properties in SOT-active without any row in the
+	# underlying KPI monthly table are "phantom" — they show 0% values not
+	# because they're 100% leased but because their underlying data tables
+	# are empty (Creekside Park 164, Woodlands 165 right now). The various
+	# code paths above produce rows for them via different mechanisms (SOT
+	# fill, drill-view aggregation, etc.) and not all paths set _no_data
+	# consistently. Compute the set of property codes WITH KPI data once
+	# here, then post-process every snap section and tag mismatches with
+	# `_no_data: True`. The JS filter at overview.html:2213 excludes them
+	# from Top/Bottom Performers. Body + count behavior unchanged.
+	# CRITICAL: the KPI table stores rows under OLD property codes; the UI
+	# displays under NEW SOT codes (recap-remapped). E.g. Sundance Creek =
+	# 140 (new SOT) but its KPI history is under 131 (old). A naive "code
+	# not in KPI table" check false-positives every recap-remapped property
+	# (Coronado on Briarwood 139, Ocio Plaza Del Rio 369, Olympus Carrington
+	# 345, Olympus Falcon Landing 143, Olympus Fenwick 348, Sundance Creek
+	# 140 — all have data under their historical codes).
+	#
+	# Expand the "with data" set to include BOTH the old code AND its
+	# recap-mapped new code, so a row tagged with the new code that has
+	# data under the old code is NOT flagged.
+	try:
+		from dashboard.models import OlympusLeaseKpisTrendMonthly as _OLKT
+		_kpi_old_codes = set(
+			str(c) for c in _OLKT.objects
+				.values_list('property_number', flat=True).distinct() if c
+		)
+		# _snap_active.recap_map: old_code -> new_code. Add the mapped new
+		# codes to the with-data set so recap-remapped properties aren't
+		# falsely flagged.
+		_recap_map = (_snap_active.recap_map if _snap_active else {}) or {}
+		_codes_with_data = set(_kpi_old_codes)
+		for _old, _new in _recap_map.items():
+			if _old is None or _new is None:
+				continue
+			if str(_old) in _kpi_old_codes:
+				_codes_with_data.add(str(_new))
+		for _section in ('occupancy', 'exposure'):
+			_sec = snap.get(_section) or {}
+			_rows = _sec.get('rows') or []
+			for _r in _rows:
+				if _r.get('_no_data'):
+					continue  # already flagged upstream
+				_code = str(_r.get('code') or '').strip()
+				if _code and _code not in _codes_with_data:
+					_r['_no_data'] = True
+	except Exception:
+		pass  # never block the response on the post-process
 
 	# Cache the result for 30 minutes (rankings data doesn't change frequently)
 	try:
