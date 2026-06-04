@@ -421,10 +421,11 @@ def _aggregate_deals(cached_files):
 
 def _sync_deals_to_db(deals, cached_files):
     """Upsert pipeline deals into web_ai.acquisition_pipeline table."""
+    import psycopg2
+    from django.conf import settings
+    db = settings.DATABASES['default']
+    conn = None
     try:
-        import psycopg2
-        from django.conf import settings
-        db = settings.DATABASES['default']
         conn = psycopg2.connect(
             host=db['HOST'], database=db['NAME'],
             user=db['USER'], password=db['PASSWORD'],
@@ -473,8 +474,13 @@ def _sync_deals_to_db(deals, cached_files):
                 ', '.join(detail.get('source_files', [])),
             ))
 
-        conn.close()
         logger.info("Synced %d pipeline deals to web_ai.acquisition_pipeline", len(deals))
 
     except Exception as exc:
         logger.warning("Failed to sync pipeline deals to DB: %s", exc)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass

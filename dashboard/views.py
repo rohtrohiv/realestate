@@ -38497,6 +38497,15 @@ def _ai_chat_inner(request):
 							}, timeout=600)
 						except Exception as _dep_e:
 							_dep_cache.set(_dep_cache_key, {'status': 'error', 'error': str(_dep_e)}, timeout=600)
+						finally:
+							# Release this thread's DB connection so it does
+							# not sit idle until the worker recycles (per
+							# Muhammad's idle-connection report 2026-05-19).
+							try:
+								from django.db import connections as _dep_conns
+								_dep_conns.close_all()
+							except Exception:
+								pass
 					_dep_cache.set(_dep_cache_key, {'status': 'running', 'target': _dep_target}, timeout=600)
 					_dep_t.Thread(target=_dep_run, args=(_dep_target, _dep_branch), daemon=True).start()
 					_dep_label = 'PRODUCTION' if _dep_target == 'prod' else 'TEST'
@@ -57734,6 +57743,15 @@ def hr_jobs_dashboard(request):
 			scan_and_load()
 		except Exception:
 			logger.warning('hr_jobs_dashboard: background scan failed', exc_info=True)
+		finally:
+			# Close this thread's DB connection — Django opens one per thread
+			# and without an explicit close it sits idle until the worker
+			# restarts (per Muhammad's idle-connection report 2026-05-19).
+			try:
+				from django.db import connections as _conns
+				_conns.close_all()
+			except Exception:
+				pass
 	threading.Thread(target=_bg_scan, daemon=True).start()
 
 	latest_date = None
