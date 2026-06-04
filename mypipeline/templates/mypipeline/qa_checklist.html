@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}QA — {{ title }}{% endblock %}
+
+{% block content %}
+<style>
+  :root {
+    --navy: #1C2C4A;
+    --aqua: #59E6F6;
+    --bg: #FDFCFA;
+    --ink: #1E3A5F;
+    --muted: #6D6A63;
+    --pass: #16A34A;
+    --fail: #DC2626;
+    --skip: #9CA3AF;
+    --row-bg: #FAFAFA;
+    --row-border: #E5E7EB;
+  }
+  main.container { padding-top: 12px !important; max-width: 980px; }
+  .qa-wrap { font-family: 'DM Sans', 'Segoe UI', Roboto, sans-serif; color: var(--ink); padding: 8px 24px 120px; }
+  .qa-header { background: var(--navy); color: #fff; border-radius: 10px; padding: 18px 22px; margin-bottom: 18px; }
+  .qa-header h1 { margin: 0 0 6px 0; font-size: 22px; font-weight: 700; }
+  .qa-header .meta { font-size: 13px; opacity: 0.85; display: flex; gap: 16px; flex-wrap: wrap; }
+  .qa-header .meta span { display: inline-flex; align-items: center; gap: 6px; }
+  .qa-header code { background: rgba(255,255,255,0.15); padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+  .qa-intro { background: #fff; border: 1px solid var(--row-border); border-radius: 8px; padding: 14px 18px; margin-bottom: 22px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+  .qa-intro b { color: var(--ink); }
+  .qa-section { margin-bottom: 26px; }
+  .qa-section h2 { font-size: 16px; margin: 0 0 10px 0; padding-bottom: 6px; border-bottom: 2px solid var(--aqua); color: var(--navy); font-weight: 700; }
+  .qa-row { background: var(--row-bg); border: 1px solid var(--row-border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+  .qa-row.row-pass { background: #F0FDF4; border-color: #BBF7D0; }
+  .qa-row.row-fail { background: #FEF2F2; border-color: #FECACA; }
+  .qa-row.row-skip { background: #F9FAFB; border-color: #E5E7EB; }
+  .qa-row .text { font-size: 14px; line-height: 1.5; margin-bottom: 8px; color: var(--ink); }
+  .qa-row .text code { background: #EDE9FE; color: #5B21B6; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+  .qa-row .text b, .qa-row .text strong { color: var(--navy); }
+  .qa-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .verdict-group { display: inline-flex; gap: 4px; }
+  .verdict-btn { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border-radius: 16px; background: #fff; border: 1px solid #cfd8dc; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); user-select: none; transition: all .12s; }
+  .verdict-btn input { display: none; }
+  .verdict-btn:hover { border-color: var(--navy); }
+  .verdict-btn.pass-btn.checked { background: var(--pass); color: #fff; border-color: var(--pass); }
+  .verdict-btn.fail-btn.checked { background: var(--fail); color: #fff; border-color: var(--fail); }
+  .verdict-btn.skip-btn.checked { background: var(--skip); color: #fff; border-color: var(--skip); }
+  .note-input { width: 100%; margin-top: 8px; padding: 7px 10px; border: 1px solid var(--row-border); border-radius: 6px; font-family: inherit; font-size: 13px; box-sizing: border-box; resize: vertical; min-height: 32px; background: #fff; }
+  .note-input:focus { outline: 2px solid var(--aqua); border-color: var(--aqua); }
+  .note-input::placeholder { color: #BDB9B0; font-style: italic; }
+  .qa-footer { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 2px solid var(--row-border); padding: 12px 28px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 -4px 12px rgba(0,0,0,0.06); z-index: 100; }
+  .qa-summary { display: flex; gap: 14px; font-size: 13px; align-items: center; }
+  .qa-summary .chip { background: #F3F4F6; padding: 4px 12px; border-radius: 14px; font-weight: 600; color: var(--ink); }
+  .qa-summary .chip.pass { background: #DCFCE7; color: #166534; }
+  .qa-summary .chip.fail { background: #FEE2E2; color: #991B1B; }
+  .qa-summary .chip.skip { background: #F3F4F6; color: var(--muted); }
+  .qa-submit { background: var(--navy); color: #fff; border: 0; border-radius: 6px; padding: 12px 24px; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .qa-submit:hover { background: #2A4070; }
+  .qa-submit:disabled { background: #cfd8dc; cursor: not-allowed; color: #6D6A63; }
+  .qa-warning { color: var(--fail); font-size: 12px; font-style: italic; }
+</style>
+
+<div class="qa-wrap">
+  <div class="qa-header">
+    <h1>QA — {{ title }}</h1>
+    <div class="meta">
+      <span>Branch: <code>{{ branch }}</code></span>
+      {% if tester_email %}<span>Reviewing as: <code>{{ tester_email }}</code></span>{% endif %}
+      <span><a href="{% url 'mypipeline:item_detail' 'approved' slug %}" style="color: var(--aqua);">Open README →</a></span>
+    </div>
+  </div>
+
+  <div class="qa-intro">
+    Walk through every item below. Mark each one <b>Pass</b>, <b>Fail</b>, or <b>Skip</b>.
+    Use the note field to add observations, ideas, or repro details — notes are saved
+    whether the item passes or fails. When you hit <b>Submit results</b>:
+    <ul style="margin: 6px 0 0; padding-left: 22px;">
+      <li><b>All pass</b> → item auto-approves and merges to <code>feature/ui-improvements</code></li>
+      <li><b>Any fail</b> → item moves back to Research; a new follow-up item is auto-scaffolded with your failed-item notes</li>
+    </ul>
+  </div>
+
+  {% if items %}
+    <form method="post" action="{% url 'mypipeline:qa_checklist' slug %}" id="qa-form">
+      {% csrf_token %}
+      <input type="hidden" name="token" value="{{ token }}">
+
+      {% regroup items by section as section_groups %}
+      {% for group in section_groups %}
+        <div class="qa-section">
+          <h2>{{ group.grouper }}</h2>
+          {% for it in group.list %}
+            <div class="qa-row" data-row-key="{{ it.section }}__{{ it.idx }}" data-verdict="{{ it.verdict }}">
+              <div class="text">{{ it.text|safe }}</div>
+              <div class="qa-controls">
+                <div class="verdict-group">
+                  <label class="verdict-btn pass-btn {% if it.verdict == 'pass' %}checked{% endif %}">
+                    <input type="radio" name="verdict_{{ it.section }}_{{ it.idx }}" value="pass" {% if it.verdict == 'pass' %}checked{% endif %}>
+                    ✓ Pass
+                  </label>
+                  <label class="verdict-btn fail-btn {% if it.verdict == 'fail' %}checked{% endif %}">
+                    <input type="radio" name="verdict_{{ it.section }}_{{ it.idx }}" value="fail" {% if it.verdict == 'fail' %}checked{% endif %}>
+                    ✗ Fail
+                  </label>
+                  <label class="verdict-btn skip-btn {% if it.verdict == 'skip' %}checked{% endif %}">
+                    <input type="radio" name="verdict_{{ it.section }}_{{ it.idx }}" value="skip" {% if it.verdict == 'skip' %}checked{% endif %}>
+                    – Skip
+                  </label>
+                </div>
+              </div>
+              <textarea class="note-input" name="note_{{ it.section }}_{{ it.idx }}"
+                        rows="1" placeholder="Optional note — add details, ideas, repro steps…">{{ it.note }}</textarea>
+            </div>
+          {% endfor %}
+        </div>
+      {% endfor %}
+
+      <div class="qa-footer">
+        <div class="qa-summary" id="qa-summary">
+          <span class="chip pass" id="chip-pass">0 Pass</span>
+          <span class="chip fail" id="chip-fail">0 Fail</span>
+          <span class="chip skip" id="chip-skip">0 Skip</span>
+          <span class="qa-warning" id="qa-warning" style="display:none;">⚠ {{ item_count }} items total — mark each one</span>
+        </div>
+        <button type="submit" class="qa-submit" id="qa-submit" disabled>Submit results</button>
+      </div>
+    </form>
+  {% else %}
+    <div class="qa-intro" style="color: var(--fail);">
+      <b>No checklist items found.</b> The README §6 Verification plan is missing or empty.
+      Open the README via the link above to investigate.
+    </div>
+  {% endif %}
+</div>
+
+<script>
+(function() {
+  const form = document.getElementById('qa-form');
+  if (!form) return;
+  const total = {{ item_count }};
+  const chipPass = document.getElementById('chip-pass');
+  const chipFail = document.getElementById('chip-fail');
+  const chipSkip = document.getElementById('chip-skip');
+  const warn = document.getElementById('qa-warning');
+  const submitBtn = document.getElementById('qa-submit');
+
+  function recount() {
+    let p = 0, f = 0, s = 0, unset = 0;
+    form.querySelectorAll('.qa-row').forEach(row => {
+      const chosen = row.querySelector('input[type=radio]:checked');
+      if (!chosen) { unset++; row.classList.remove('row-pass', 'row-fail', 'row-skip'); return; }
+      row.classList.remove('row-pass', 'row-fail', 'row-skip');
+      row.classList.add('row-' + chosen.value);
+      // Update label checked state on the row
+      row.querySelectorAll('.verdict-btn').forEach(btn => {
+        const inp = btn.querySelector('input');
+        if (inp && inp.checked) btn.classList.add('checked');
+        else btn.classList.remove('checked');
+      });
+      if (chosen.value === 'pass') p++;
+      else if (chosen.value === 'fail') f++;
+      else s++;
+    });
+    chipPass.textContent = p + ' Pass';
+    chipFail.textContent = f + ' Fail';
+    chipSkip.textContent = s + ' Skip';
+    if (unset > 0) {
+      warn.style.display = 'inline';
+      warn.textContent = '⚠ ' + unset + ' item' + (unset === 1 ? '' : 's') + ' still unmarked';
+      submitBtn.disabled = true;
+    } else {
+      warn.style.display = 'none';
+      submitBtn.disabled = false;
+    }
+  }
+
+  form.addEventListener('change', recount);
+  recount();
+
+  form.addEventListener('submit', function(e) {
+    const failCount = parseInt((chipFail.textContent || '0').split(' ')[0], 10);
+    if (failCount > 0) {
+      const ok = confirm(
+        failCount + ' item' + (failCount === 1 ? '' : 's') + ' marked as failed. ' +
+        'Submitting will move this item back to Research and auto-scaffold a follow-up. Continue?'
+      );
+      if (!ok) e.preventDefault();
+    }
+  });
+})();
+</script>
+{% endblock %}

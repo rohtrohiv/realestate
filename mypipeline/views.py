@@ -1467,6 +1467,246 @@ def qa_reject(request, slug):
     })
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Interactive QA checklist (replaces wall-of-text QA email body)
+#
+# Tester clicks a link in the QA email → lands here → renders each §6 README
+# item as a Pass/Fail/Skip row with an optional note. Submit:
+#   - All Pass + no notes  → fires the same path as qa_approve()
+#   - Any Fail             → fires qa_reject() with failed-items as the reason,
+#                            then scaffolds a follow-up Research item with the
+#                            failed lines + tester notes pre-filled in §1
+#   - Pass + notes-present → still approves; notes go to qa.revision_history
+#                            for a future Research pass
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _parse_section_6_from_readme(item_dir: Path) -> list[dict]:
+    """Read the item's README.md and return parsed §6 items.
+
+    Delegates to Z:\\app\\workflow\\_common.parse_section_6_items. _common is
+    on a network-drive path, not a package — sys.path is patched on call.
+    """
+    readme = item_dir / "README.md"
+    if not readme.is_file():
+        return []
+    try:
+        text = readme.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    workflow_dir = str(WORKFLOW_ROOT / "workflow")
+    if workflow_dir not in _sys.path:
+        _sys.path.insert(0, workflow_dir)
+    from _common import parse_section_6_items  # type: ignore
+    return parse_section_6_items(text)
+
+
+@login_required
+def qa_checklist(request, slug):
+    """Render and accept the interactive QA checklist.
+
+    URL: /my-pipeline/qa/<slug>/?token=<email_token>
+
+    GET → renders qa_checklist.html with §6 items as Pass/Fail/Skip rows.
+    POST → persists checklist_results to item.json, then flips status via the
+           existing qa_approve / qa_reject logic.
+    """
+    if not SLUG_RE.match(slug):
+        raise Http404("invalid slug")
+
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        raise Http404("item not found")
+
+    token = (request.GET.get("token") or request.POST.get("token") or "").strip()
+    expected_token = ((data.get("qa") or {}).get("email_token") or "").strip()
+    if not token or not expected_token or token != expected_token:
+        raise Http404("invalid or missing token")
+
+    current = data.get("status") or ""
+    if current != "awaiting_qa":
+        messages.info(
+            request,
+            f"This item is no longer open for QA — status={current!r}.",
+        )
+        return redirect("mypipeline:index")
+
+    items = _parse_section_6_from_readme(item_dir)
+
+    if request.method == "POST":
+        return _qa_checklist_submit(request, slug, data, item_dir, item_path, items)
+
+    saved = (data.get("qa") or {}).get("checklist_results") or []
+    saved_by_key = {(r.get("section"), r.get("idx")): r for r in saved}
+    # Attach any previously-saved verdict/note so a re-open shows partial work
+    for it in items:
+        prev = saved_by_key.get((it["section"], it["idx"]))
+        it["verdict"] = (prev or {}).get("verdict", "")
+        it["note"] = (prev or {}).get("note", "")
+
+    context = {
+        "slug": slug,
+        "title": data.get("title", slug),
+        "branch": data.get("target_branch") or f"pipeline/{slug}",
+        "tester_email": (data.get("tester") or {}).get("email") or "",
+        "items": items,
+        "token": token,
+        "item_count": len(items),
+    }
+    return render(request, "mypipeline/qa_checklist.html", context)
+
+
+def _qa_checklist_submit(request, slug, data, item_dir, item_path, items):
+    """Persist checklist_results, then dispatch to approve or reject."""
+    results: list[dict] = []
+    fails: list[dict] = []
+    notes_present: list[dict] = []
+    for it in items:
+        key_v = f"verdict_{it['section']}_{it['idx']}"
+        key_n = f"note_{it['section']}_{it['idx']}"
+        verdict = (request.POST.get(key_v) or "").strip().lower()
+        if verdict not in ("pass", "fail", "skip"):
+            verdict = "skip"
+        note = (request.POST.get(key_n) or "").strip()
+        row = {
+            "section": it["section"],
+            "idx": it["idx"],
+            "text": it["text"],
+            "verdict": verdict,
+            "note": note,
+        }
+        results.append(row)
+        if verdict == "fail":
+            fails.append(row)
+        elif note:
+            notes_present.append(row)
+
+    qa = data.setdefault("qa", {})
+    qa["checklist_results"] = results
+    qa["checklist_submitted_ts"] = _now_iso()
+    qa["checklist_submitted_by"] = getattr(request.user, "email", "") or "anon"
+    _save_item_json(item_path, data)
+
+    user_email = qa["checklist_submitted_by"]
+
+    if fails:
+        reason_lines = ["Tester flagged the following checklist items as failed:"]
+        for row in fails:
+            reason_lines.append(f"- [{row['section']}] {row['text']}")
+            if row["note"]:
+                reason_lines.append(f"  Tester note: {row['note']}")
+        reason = "\n".join(reason_lines)
+
+        ok = _run_reject_sync(slug, reason, user_email)
+        _invalidate_stage_cache()
+        log.info("mypipeline.qa_checklist FAIL slug=%s by=%s n_fails=%d reject_ok=%s",
+                 slug, user_email, len(fails), ok)
+        if ok:
+            _scaffold_tester_followup(parent_slug=slug, fails=fails, tester_email=user_email)
+            _maybe_auto_relaunch(slug)
+        messages.warning(
+            request,
+            f"Recorded {len(fails)} failed item(s) for {slug}; item moved back to Research.",
+        )
+        return redirect("mypipeline:index")
+
+    # All pass — same path as qa_approve button
+    qa["tester_approved_ts"] = _now_iso()
+    qa["tester_approved_by"] = user_email
+    data["status"] = "tester_approved"
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+    log.info("mypipeline.qa_checklist PASS slug=%s by=%s n_notes=%d",
+             slug, user_email, len(notes_present))
+
+    if notes_present:
+        history = qa.setdefault("revision_history", [])
+        history.append({
+            "ts": _now_iso(),
+            "kind": "tester_notes_on_pass",
+            "by": user_email,
+            "notes": [{"section": r["section"], "text": r["text"], "note": r["note"]}
+                      for r in notes_present],
+        })
+        _save_item_json(item_path, data)
+
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    messages.success(
+        request,
+        f"QA passed for {slug}. Merge to feature/ui-improvements queued.",
+    )
+    return redirect("mypipeline:index")
+
+
+def _scaffold_tester_followup(parent_slug: str, fails: list[dict], tester_email: str) -> None:
+    """Spawn new_item.py + submit_for_review.py for a parent's failed-items.
+
+    Fire-and-forget. Failures are logged but don't bubble up to the QA submit.
+    """
+    if not fails:
+        return
+    import subprocess as _sp
+    from pathlib import Path as _P
+
+    short_uid = uuid.uuid4().hex[:8]
+    child_slug = f"{parent_slug}-issue-{short_uid}"
+    child_slug = child_slug[:80]  # SLUG_RE caps at 80 chars
+    title = f"Follow-up: tester flagged issues on {parent_slug}"
+
+    new_item = _P(r"Z:\app\workflow") / "new_item.py"
+    submit_for_review = _P(r"Z:\app\workflow") / "submit_for_review.py"
+    workflow_cwd = str(_P(r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app"))
+
+    try:
+        rc = _sp.run(
+            [_sys.executable, str(new_item), child_slug, title, "tester-feedback", "auto-scaffold"],
+            cwd=workflow_cwd, capture_output=True, text=True, timeout=30,
+        )
+        if rc.returncode != 0:
+            log.warning("scaffold_tester_followup: new_item.py rc=%d stderr=%s",
+                        rc.returncode, (rc.stderr or "")[:300])
+            return
+    except Exception as exc:
+        log.exception("scaffold_tester_followup: new_item.py spawn failed: %s", exc)
+        return
+
+    # Replace §1 of the new README with the parent context + failed items
+    child_readme = WORKFLOW_ROOT / "Research" / child_slug / "README.md"
+    if child_readme.is_file():
+        try:
+            body = child_readme.read_text(encoding="utf-8")
+            problem_block_lines = [
+                f"Tester ({tester_email}) flagged failed items on parent `{parent_slug}` "
+                f"during interactive QA. Verbatim quotes:",
+                "",
+            ]
+            for row in fails:
+                problem_block_lines.append(f"**[{row['section']}]** {row['text']}")
+                if row["note"]:
+                    problem_block_lines.append(f"> Tester note: {row['note']}")
+                problem_block_lines.append("")
+            problem_block = "\n".join(problem_block_lines)
+            # Replace the empty §1 placeholder with the populated block
+            new_body = re.sub(
+                r"(## 1\. Problem\s*\n)(<!--.*?-->)?\s*\n",
+                lambda m: m.group(1) + "\n" + problem_block + "\n",
+                body, count=1, flags=re.S,
+            )
+            child_readme.write_text(new_body, encoding="utf-8")
+        except OSError as exc:
+            log.warning("scaffold_tester_followup: README write failed: %s", exc)
+
+    # Auto-submit for review per the auto-submit rule
+    try:
+        _sp.Popen(
+            [_sys.executable, str(submit_for_review), child_slug],
+            cwd=workflow_cwd, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+        )
+        log.info("scaffold_tester_followup: created %s and submitted for review",
+                 child_slug)
+    except Exception as exc:
+        log.exception("scaffold_tester_followup: submit_for_review spawn failed: %s", exc)
+
+
 @login_required
 @require_http_methods(["POST"])
 def confirm_prod_deployed(request, slug):
