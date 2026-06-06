@@ -42803,6 +42803,28 @@ def acquisitions_dashboard(request):
 		except Exception:
 			pipeline_deals = []
 
+	# Active (in-process) disposition deals for the Disposition Pipeline Board.
+	# Closed sales (stage='sold') drop off the board; realized exits are sourced
+	# separately from the SOT (TS). Empty/missing table -> empty board.
+	disposition_deals = []
+	try:
+		from django.db import connection as _disp_conn
+		with _disp_conn.cursor() as _cur:
+			_cur.execute("""
+				SELECT name, city, state, units, price, stage, target, type, note, broker
+				FROM web_ai.disposition_pipeline
+				WHERE COALESCE(stage, '') != 'sold'
+				ORDER BY price DESC NULLS LAST
+			""")
+			_cols = [d[0] for d in _cur.description]
+			disposition_deals = [dict(zip(_cols, row)) for row in _cur.fetchall()]
+			for d in disposition_deals:
+				d['units'] = int(d['units']) if d['units'] else 0
+				d['price'] = int(d['price']) if d['price'] else 0
+	except Exception as _disp_ex:
+		logger.warning('Disposition pipeline query failed: %s', _disp_ex)
+		disposition_deals = []
+
 	# Auto-scan for new loan documents on page load
 	loan_scan_results = None
 	try:
@@ -42824,6 +42846,7 @@ def acquisitions_dashboard(request):
 		'TS_json': json.dumps(TS),
 		'fl_comps_json': json.dumps(fl_comps),
 		'pipeline_deals_json': json.dumps(pipeline_deals),
+		'disposition_deals_json': json.dumps(disposition_deals),
 		'loan_scan_json': json.dumps(loan_scan_results),
 	})
 

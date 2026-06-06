@@ -536,17 +536,28 @@ tr:hover td{background:var(--bg2)}
       <input type="text" id="loanSearch" placeholder="Search loans..." style="padding:7px 14px;border-radius:8px;border:1px solid var(--bdr2,#D5D3CD);font-size:12px;width:220px;outline:none;background:#fff;font-family:inherit;">
     </div>
     <div style="overflow:auto;max-height:60vh">
-      <table style="width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap;" id="loanTable">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap;table-layout:fixed;" id="loanTable">
+        <colgroup>
+          <col style="width:21%"><!-- Property -->
+          <col style="width:10%"><!-- Lender -->
+          <col style="width:13%"><!-- Balance -->
+          <col style="width:8%"><!-- Rate -->
+          <col style="width:9%"><!-- Type -->
+          <col style="width:12%"><!-- Maturity -->
+          <col style="width:8%"><!-- Term -->
+          <col style="width:8%"><!-- I/O -->
+          <col style="width:11%"><!-- Prepay -->
+        </colgroup>
         <thead>
           <tr style="background:var(--glass2,#fff);">
             <th style="padding:8px 10px;text-align:left;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3,#A8A49D);border-bottom:2px solid var(--bdr,#ECEAE5);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(0)">Property</th>
-            <th style="padding:8px 10px;text-align:left;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(1)">Lender</th>
+            <th style="padding:8px 10px;text-align:center;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(1)">Lender</th>
             <th style="padding:8px 10px;text-align:right;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(3)">Balance</th>
             <th style="padding:8px 10px;text-align:right;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(4)">Rate</th>
-            <th style="padding:8px 10px;text-align:left;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">Type</th>
-            <th style="padding:8px 10px;text-align:right;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(6)">Maturity</th>
-            <th style="padding:8px 10px;text-align:right;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">Term</th>
-            <th style="padding:8px 10px;text-align:right;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">I/O</th>
+            <th style="padding:8px 10px;text-align:center;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">Type</th>
+            <th style="padding:8px 10px;text-align:center;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;cursor:pointer;" onclick="sortLoans(6)">Maturity</th>
+            <th style="padding:8px 10px;text-align:center;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">Term</th>
+            <th style="padding:8px 10px;text-align:center;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">I/O</th>
             <th style="padding:8px 10px;text-align:left;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t3);border-bottom:2px solid var(--bdr);position:sticky;top:0;background:#fff;z-index:1;">Prepay</th>
           </tr>
         </thead>
@@ -604,6 +615,12 @@ tr:hover td{background:var(--bg2)}
       <div><div class="card-title" style="font-size:15px">Acquisition Pipeline Board</div><div class="card-sub">Active opportunities by stage</div></div>
     </div>
     <div id="pipelineBoard" class="pipeline-board"></div>
+  </div>
+  <div class="tbl-card" style="margin-bottom:14px">
+    <div class="tbl-header">
+      <div><div class="card-title" style="font-size:15px">Disposition Pipeline Board</div><div class="card-sub" id="dispBoardSummary">Active dispositions by stage</div></div>
+    </div>
+    <div id="dispBoard" class="pipeline-board"></div>
   </div>
   <div class="tbl-card">
     <div class="tbl-header">
@@ -1130,15 +1147,15 @@ function initDebtTab(){
       var matDate=r[6]?fDate(r[6]):'—';
       var agClass=r[1]==='Fannie'?'pill-blue':r[1]==='Freddie'?'pill-green':r[1]?'pill-muted':'';
       h+='<tr style="transition:background .1s;" onmouseenter="this.style.background=\'#F9F8F5\'" onmouseleave="this.style.background=\'transparent\'">';
-      h+='<td style="padding:7px 10px;font-weight:600;color:var(--t1,#1D1B18);border-bottom:1px solid #F3F2EE;">'+r[0]+'</td>';
-      h+='<td style="padding:7px 10px;border-bottom:1px solid #F3F2EE;"><span class="pill '+(agClass||'')+'">'+(r[1]||'—')+'</span></td>';
+      h+='<td title="'+r[0]+'" style="padding:7px 10px;font-weight:600;color:var(--t1,#1D1B18);border-bottom:1px solid #F3F2EE;overflow:hidden;text-overflow:ellipsis;">'+r[0]+'</td>';
+      h+='<td style="padding:7px 10px;text-align:center;border-bottom:1px solid #F3F2EE;"><span class="pill '+(agClass||'')+'">'+(r[1]||'—')+'</span></td>';
       h+='<td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px solid #F3F2EE;">'+f$(bal)+'</td>';
       h+='<td style="padding:7px 10px;text-align:right;font-variant-numeric:tabular-nums;border-bottom:1px solid #F3F2EE;font-weight:600;">'+rateDisplay+'</td>';
-      h+='<td style="padding:7px 10px;border-bottom:1px solid #F3F2EE;font-size:11px;color:var(--t3,#A8A49D);">'+(r[5]?'Float':'Fixed')+'</td>';
-      h+='<td style="padding:7px 10px;text-align:right;border-bottom:1px solid #F3F2EE;">'+matDate+'</td>';
-      h+='<td style="padding:7px 10px;text-align:right;border-bottom:1px solid #F3F2EE;color:var(--t3);">'+(r[7]?r[7]+'mo':'—')+'</td>';
-      h+='<td style="padding:7px 10px;text-align:right;border-bottom:1px solid #F3F2EE;color:var(--t3);">'+(r[8]?r[8]+'mo':'—')+'</td>';
-      h+='<td style="padding:7px 10px;border-bottom:1px solid #F3F2EE;font-size:11px;color:var(--t3);">'+(r[9]||'—')+'</td>';
+      h+='<td style="padding:7px 10px;text-align:center;border-bottom:1px solid #F3F2EE;font-size:11px;color:var(--t3,#A8A49D);">'+(r[5]?'Float':'Fixed')+'</td>';
+      h+='<td style="padding:7px 10px;text-align:center;border-bottom:1px solid #F3F2EE;">'+matDate+'</td>';
+      h+='<td style="padding:7px 10px;text-align:center;border-bottom:1px solid #F3F2EE;color:var(--t3);">'+(r[7]?r[7]+'mo':'—')+'</td>';
+      h+='<td style="padding:7px 10px;text-align:center;border-bottom:1px solid #F3F2EE;color:var(--t3);">'+(r[8]?r[8]+'mo':'—')+'</td>';
+      h+='<td title="'+(r[9]||'')+'" style="padding:7px 10px;border-bottom:1px solid #F3F2EE;font-size:11px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;">'+(r[9]||'—')+'</td>';
       h+='</tr>';
     });
     // Total row
@@ -1163,8 +1180,48 @@ function initDebtTab(){
 // ============================================================
 // DISPOSITIONS TAB (deferred)
 // ============================================================
+var DISP_STAGES=[
+  {id:'evaluating', label:'Evaluating',    color:'#6D6A63', bg:'rgba(109,106,99,.08)',  border:'rgba(109,106,99,.3)'},
+  {id:'broker',     label:'Broker / BOV',  color:'#3B7DD8', bg:'rgba(59,125,216,.08)',  border:'rgba(59,125,216,.3)'},
+  {id:'onmarket',   label:'Marketing & Offers', color:'#1A9A88', bg:'rgba(26,154,136,.08)',  border:'rgba(26,154,136,.3)'},
+  {id:'contract',   label:'Under Contract',color:'#D47820', bg:'rgba(212,120,32,.08)',  border:'rgba(212,120,32,.3)'},
+  {id:'diligence',  label:'Due Diligence', color:'#7B44C9', bg:'rgba(123,68,201,.08)',  border:'rgba(123,68,201,.3)'},
+  {id:'closing',    label:'Closing',       color:'#C69214', bg:'rgba(198,146,20,.08)',  border:'rgba(198,146,20,.3)'},
+];
+var DISPOSITION_DEALS={{ disposition_deals_json|default:'[]'|safe }};
+
+function renderDispBoard(){
+  var board=document.getElementById('dispBoard');
+  if(!board)return;
+  board.innerHTML=DISP_STAGES.map(function(st){
+    var deals=DISPOSITION_DEALS.filter(function(d){return d.stage===st.id});
+    var cards=deals.length
+      ? deals.map(function(d){
+          return '<div class="pipe-card">'+
+            '<div class="pipe-card-bar" style="background:'+st.color+'"></div>'+
+            '<div class="pipe-card-name">'+d.name+'</div>'+
+            '<div class="pipe-card-loc">'+d.city+', '+d.state+'</div>'+
+            '<div class="pipe-card-val">'+fM(d.price)+'</div>'+
+            '<div class="pipe-card-units">'+fN(d.units)+' units'+(d.target?' &nbsp;&middot;&nbsp; '+d.target:'')+'</div>'+
+            (d.broker?'<div class="pipe-card-units" style="opacity:.8">'+d.broker+'</div>':'')+
+            (d.type?'<div class="pipe-tag" style="background:'+st.bg+';color:'+st.color+';border:1px solid '+st.border+'">'+d.type+'</div>':'')+
+          '</div>';
+        }).join('')
+      : '<div class="pipe-empty">No active deals</div>';
+    var colVal=deals.reduce(function(s,d){return s+d.price},0);
+    return '<div class="pipe-col">'+
+      '<div class="pipe-col-header" style="background:'+st.bg+';border-color:'+st.color+'">'+
+        '<span class="pipe-col-title" style="color:'+st.color+'">'+st.label+'</span>'+
+        '<span class="pipe-col-count" style="color:'+st.color+'">'+deals.length+'</span>'+
+      '</div>'+
+      (deals.length?'<div style="font-size:9.5px;color:var(--t3);padding:4px 2px;font-weight:600">'+fM(colVal)+'</div>':'')+
+      cards+
+    '</div>';
+  }).join('');
+}
+
 function initDispTab(){
-  // KPIs
+  // KPIs (realized exits)
   document.getElementById('dispKpis').innerHTML=kpiHTML([
     {l:'Dispositions',v:K.sold_count.toString(),m:'Total properties sold',a:'#2E86C1',t:'Number of properties that have been sold/exited.'},
     {l:'Total Proceeds',v:fM(K.total_sale),m:'Gross sale price',a:'#E8B74A',t:'Total gross proceeds from all property dispositions.'},
@@ -1283,15 +1340,15 @@ function doSort(col){if(sC===col)sD*=-1;else{sC=col;sD=1}renderTable()}
 var PIPELINE_STAGES=[
   {id:'prospecting', label:'Prospecting',      color:'#6D6A63', bg:'rgba(109,106,99,.08)',  border:'rgba(109,106,99,.3)'},
   {id:'loi',         label:'LOI Submitted',    color:'#3B7DD8', bg:'rgba(59,125,216,.08)',  border:'rgba(59,125,216,.3)'},
-  {id:'contract',    label:'Under Contract',   color:'#D47820', bg:'rgba(212,120,32,.08)',  border:'rgba(212,120,32,.3)'},
   {id:'diligence',   label:'Due Diligence',    color:'#7B44C9', bg:'rgba(123,68,201,.08)',  border:'rgba(123,68,201,.3)'},
+  {id:'contract',    label:'Under Contract',   color:'#D47820', bg:'rgba(212,120,32,.08)',  border:'rgba(212,120,32,.3)'},
   {id:'financing',   label:'Financing',        color:'#1A9A88', bg:'rgba(26,154,136,.08)',  border:'rgba(26,154,136,.3)'},
   {id:'closing',     label:'Closing',          color:'#C69214', bg:'rgba(198,146,20,.08)',  border:'rgba(198,146,20,.3)'},
 ];
 
 var PIPELINE_DEALS={{ pipeline_deals_json|default:'[]'|safe }};
 
-var pipeFilter='all';
+var pipeFilter='acq';  // detail-table dataset: 'acq' | 'disp'
 
 function initPipelineTab(){
   // KPI Strip
@@ -1308,24 +1365,32 @@ function initPipelineTab(){
 
   renderPipelineBoard('all');
   renderPipelineFilters();
-  renderPipelineTable('all');
+  renderPipelineTable(pipeFilter);
+
+  // Disposition Pipeline Board (sell-side, sits beneath the acquisition board)
+  renderDispBoard();
+  var dispCount=DISPOSITION_DEALS.length;
+  var dispVal=DISPOSITION_DEALS.reduce(function(s,d){return s+d.price},0);
+  var dbh=document.getElementById('dispBoardSummary');
+  if(dbh)dbh.textContent=dispCount?(dispCount+' active · '+fM(dispVal)+' expected proceeds'):'No active dispositions';
 }
 
 function renderPipelineFilters(){
   var bar=document.getElementById('pipeFilters');
   if(!bar)return;
-  var stages=[{id:'all',label:'All Stages'}].concat(PIPELINE_STAGES.map(function(s){return{id:s.id,label:s.label}}));
-  bar.innerHTML=stages.map(function(s){
-    var cnt=s.id==='all'?PIPELINE_DEALS.length:PIPELINE_DEALS.filter(function(d){return d.stage===s.id}).length;
-    return '<button class="pipe-filter-btn'+(pipeFilter===s.id?' active':'')+'" onclick="setPipeFilter(\''+s.id+'\')">'+s.label+' <span style="opacity:.6;font-size:9px">('+cnt+')</span></button>';
+  var modes=[
+    {id:'acq', label:'Acquisitions', cnt:PIPELINE_DEALS.length},
+    {id:'disp',label:'Dispositions', cnt:DISPOSITION_DEALS.length},
+  ];
+  bar.innerHTML=modes.map(function(m){
+    return '<button class="pipe-filter-btn'+(pipeFilter===m.id?' active':'')+'" onclick="setPipeFilter(\''+m.id+'\')">'+m.label+' <span style="opacity:.6;font-size:9px">('+m.cnt+')</span></button>';
   }).join('');
 }
 
-function setPipeFilter(stage){
-  pipeFilter=stage;
+function setPipeFilter(mode){
+  pipeFilter=mode;
   renderPipelineFilters();
-  renderPipelineBoard(stage);
-  renderPipelineTable(stage);
+  renderPipelineTable(mode);  // boards above always show in full; toggle only drives the detail table
 }
 
 function renderPipelineBoard(filter){
@@ -1357,17 +1422,21 @@ function renderPipelineBoard(filter){
   }).join('');
 }
 
-function renderPipelineTable(filter){
-  var data=filter==='all'?PIPELINE_DEALS:PIPELINE_DEALS.filter(function(d){return d.stage===filter});
+function renderPipelineTable(mode){
+  var isDisp=mode==='disp';
+  var data=isDisp?DISPOSITION_DEALS:PIPELINE_DEALS;
+  var stages=isDisp?DISP_STAGES:PIPELINE_STAGES;
+  var thirdCol=isDisp?'Broker':'Type';
   var cnt=document.getElementById('pipeTblCount');
   if(cnt)cnt.textContent=data.length+' deal'+(data.length!==1?'s':'');
   var head=document.getElementById('pipeTblHead');
   var body=document.getElementById('pipeTblBody');
   if(!head||!body)return;
-  head.innerHTML='<tr>'+['Property','Location','Units','Price','PPU','Stage','Type','Target Close','Notes'].map(function(h){return '<th>'+h+'</th>'}).join('')+'</tr>';
-  body.innerHTML=data.map(function(d){
-    var st=PIPELINE_STAGES.find(function(s){return s.id===d.stage})||PIPELINE_STAGES[0];
-    var ppu=Math.round(d.price/d.units);
+  head.innerHTML='<tr>'+['Property','Location','Units','Price','PPU','Stage',thirdCol,'Target Close','Notes'].map(function(h){return '<th>'+h+'</th>'}).join('')+'</tr>';
+  body.innerHTML=data.length?data.map(function(d){
+    var st=stages.find(function(s){return s.id===d.stage})||stages[0];
+    var ppu=d.units?Math.round(d.price/d.units):0;
+    var thirdVal=isDisp?(d.broker||'—'):d.type;
     return '<tr>'+
       '<td class="td-name">'+d.name+'</td>'+
       '<td>'+d.city+', '+d.state+'</td>'+
@@ -1377,11 +1446,11 @@ function renderPipelineTable(filter){
       '<td><span class="stage-badge" style="background:'+st.bg+';color:'+st.color+';border:1px solid '+st.border+'">'+
         '<span style="width:5px;height:5px;border-radius:50%;background:'+st.color+';display:inline-block;flex-shrink:0"></span>'+
         st.label+'</span></td>'+
-      '<td><span class="pill pill-muted">'+d.type+'</span></td>'+
-      '<td>'+d.target+'</td>'+
-      '<td style="color:var(--t3);font-size:11px">'+d.note+'</td>'+
+      '<td><span class="pill pill-muted">'+thirdVal+'</span></td>'+
+      '<td>'+(d.target||'—')+'</td>'+
+      '<td style="color:var(--t3);font-size:11px">'+(d.note||'')+'</td>'+
     '</tr>';
-  }).join('');
+  }).join(''):'<tr><td colspan="9" style="padding:18px;text-align:center;color:var(--t3)">No '+(isDisp?'dispositions':'acquisitions')+' in pipeline</td></tr>';
 }
 
 // ============================================================
