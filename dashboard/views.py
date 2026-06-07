@@ -43718,13 +43718,13 @@ def critical_incidents(request):
 
     context = {}
 
-    # ── Auto-import: if Z: drive file is newer than last import, re-import ──
+    # ── Auto-import: if any Z: drive file is newer than last import, re-import all ──
     upload_message = ''
-    _incident_file = _find_incident_file()
-    if _incident_file:
+    _incident_files = _find_incident_file()
+    if _incident_files:
         import os
         from datetime import datetime as _dt
-        _file_mtime = os.path.getmtime(_incident_file)
+        _file_mtime = max(os.path.getmtime(f) for f in _incident_files)
         # Track last imported file mtime in a stamp file to avoid re-importing
         _stamp_file = os.path.join(INCIDENT_REPORT_DIR, '.last_import_stamp')
         _last_stamp = 0
@@ -43743,19 +43743,26 @@ def critical_incidents(request):
                 pass
             # Run import + AI assessment in a background thread so the page loads immediately
             import threading
-            def _bg_import(_file, _stamp, _mtime):
+            def _bg_import(_files, _stamp, _mtime):
                 from django.db import connections as _bgi_conns
                 # Drop any stale connection inherited by this thread.
                 _bgi_conns.close_all()
                 try:
-                    result = _import_incident_file(_file)
-                    if result.startswith('success:'):
+                    any_success = False
+                    for _f in _files:
+                        try:
+                            result = _import_incident_file(_f)
+                            if result.startswith('success:'):
+                                any_success = True
+                        except Exception:
+                            continue
+                    if any_success:
                         try:
                             _assess_incident_criticality()
                         except Exception:
                             pass
                 except Exception:
-                    # If import fails, remove stamp so it retries next time
+                    # If something catastrophic, remove stamp so it retries next time
                     try:
                         os.remove(_stamp)
                     except OSError:
@@ -43768,7 +43775,7 @@ def critical_incidents(request):
                         _bgi_conns.close_all()
                     except Exception:
                         pass
-            t = threading.Thread(target=_bg_import, args=(_incident_file, _stamp_file, _file_mtime), daemon=True)
+            t = threading.Thread(target=_bg_import, args=(_incident_files, _stamp_file, _file_mtime), daemon=True)
             t.start()
             upload_message = 'Import running in background...'
 
@@ -43916,8 +43923,10 @@ def critical_incidents(request):
     # ── Last import info (use Z: drive file mod time if available) ──
     last_import = None
     report_date_range = ''
-    if _incident_file:
-        _mtime = os.path.getmtime(_incident_file)
+    if _incident_files:
+        # Use the newest file (list is pre-sorted newest-first) for "last import" / date range header
+        _newest_file = _incident_files[0]
+        _mtime = os.path.getmtime(_newest_file)
         last_import = timezone.make_aware(_dt.fromtimestamp(_mtime), timezone=__import__('zoneinfo').ZoneInfo('America/Chicago'))
         # Read cached date range (written during import), or read from Excel
         _cache_file = os.path.join(INCIDENT_REPORT_DIR, '.date_range_cache')
@@ -43927,7 +43936,7 @@ def critical_incidents(request):
                     report_date_range = _cf.read().strip()
             else:
                 import openpyxl as _opx
-                _wb = _opx.load_workbook(_incident_file, read_only=True, data_only=True)
+                _wb = _opx.load_workbook(_newest_file, read_only=True, data_only=True)
                 _ws = _wb.worksheets[0]
                 # Date range is in row 2 (merged cell with Portfolio/Property/Dates)
                 _row2_val = _ws.cell(2, 1).value
@@ -44185,37 +44194,49 @@ def _assess_incident_criticality():
 
 
 def _find_incident_file():
-    """Find the most recent .xlsx file in the incident report folder."""
+    """Return all .xlsx/.xls files in the incident report folder, newest first.
+
+    There are two source spreadsheets (Olympus Account + LivCor Account); both
+    must be imported. Returning a single max-mtime file silently dropped one
+    whenever they shared an mtime (saved in the same minute).
+    """
     import os
     if not os.path.isdir(INCIDENT_REPORT_DIR):
-        return None
+        return []
     xlsx_files = [
         os.path.join(INCIDENT_REPORT_DIR, f)
         for f in os.listdir(INCIDENT_REPORT_DIR)
         if f.endswith(('.xlsx', '.xls'))
     ]
-    if not xlsx_files:
-        return None
-    return max(xlsx_files, key=os.path.getmtime)
+    return sorted(xlsx_files, key=os.path.getmtime, reverse=True)
 
 
 @login_required
 def critical_incidents_refresh(request):
     """AJAX endpoint: re-import the incident file from Z: drive."""
+    import os
     from django.http import JsonResponse
 
-    file_path = _find_incident_file()
-    if not file_path:
+    file_paths = _find_incident_file()
+    if not file_paths:
         return JsonResponse({
             'status': 'error',
             'message': 'No incident report file found in Z:\\Critical Incident Reporting',
         })
 
-    result = _import_incident_file(file_path)
-    if result.startswith('success:'):
-        return JsonResponse({'status': 'ok', 'message': result.replace('success:', '')})
+    results = []
+    any_success = False
+    for fp in file_paths:
+        result = _import_incident_file(fp)
+        if result.startswith('success:'):
+            any_success = True
+        results.append(f'{os.path.basename(fp)}: {result}')
+
+    combined = ' | '.join(results)
+    if any_success:
+        return JsonResponse({'status': 'ok', 'message': combined})
     else:
-        return JsonResponse({'status': 'error', 'message': result.replace('error:', '')})
+        return JsonResponse({'status': 'error', 'message': combined})
 
 
 @login_required
