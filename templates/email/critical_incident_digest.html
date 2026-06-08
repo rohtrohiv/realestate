@@ -1,0 +1,345 @@
+{% load humanize %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Critical Incidents — {{ week_range_display }}</title>
+<!--[if mso]>
+<style type="text/css">
+  table, td, div, h1, h2, h3, p, span, strong, a { font-family: 'Segoe UI', Arial, sans-serif !important; }
+</style>
+<xml>
+  <o:OfficeDocumentSettings>
+    <o:AllowPNG/>
+    <o:PixelsPerInch>96</o:PixelsPerInch>
+  </o:OfficeDocumentSettings>
+</xml>
+<![endif]-->
+</head>
+<body style="margin:0; padding:0; background:#FDFCFA; font-family:'Segoe UI',Arial,Helvetica,sans-serif; color:#1D1B18;">
+
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FDFCFA; padding:24px 0;">
+  <tr>
+    <td align="center">
+
+      <!--[if mso]>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="680" align="center"><tr><td>
+      <![endif]-->
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="680" style="max-width:680px; width:680px;">
+
+        <!-- ── Header bar ── -->
+        <tr>
+          <td style="background:#1C2C4A; padding:20px 28px; border-radius:8px 8px 0 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+              <tr>
+                <td style="color:#FDFCFA; font-size:18px; font-weight:700; letter-spacing:0.5px;">
+                  OLYMPUS PROPERTY
+                </td>
+                <td align="right" style="vertical-align:middle;">
+                  <div style="color:#59E6F6; font-size:11px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase;">
+                    Critical Incidents
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Title block ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:28px 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:22px; font-weight:700; color:#1C2C4A; line-height:1.2;">
+              Critical incident recap
+            </div>
+            <div style="font-size:13px; color:#6D6A63; margin-top:6px;">
+              Week of <strong style="color:#1D1B18;">{{ week_range_display }}</strong>
+              · {{ open_count|intcomma }} open · {{ open_critical_count|intcomma }} critical · {{ properties_affected|intcomma }} propert{{ properties_affected|pluralize:"y,ies" }}
+            </div>
+          </td>
+        </tr>
+
+        <!-- ── Executive summary ── -->
+        {% if exec_summary %}
+        <tr>
+          <td style="background:#FFFFFF; padding:4px 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#F4FBFC; border-left:3px solid #59E6F6; border-radius:4px;">
+              <tr>
+                <td style="padding:14px 16px; font-size:13px; color:#1D1B18; line-height:1.55;">
+                  {{ exec_summary|safe }}
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- ── KPI cards grid (2 columns) ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:8px 20px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+              {% for kpi in kpis %}
+              {% if forloop.counter0|divisibleby:2 %}<tr>{% endif %}
+                <td valign="top" width="50%" style="padding:6px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" height="96" style="background:#FBFAF6; border:1px solid #ECEAE5; border-radius:12px; height:96px;">
+                    <tr>
+                      <td valign="top" style="padding:12px 14px;">
+                        <div style="font-size:10px; color:#6D6A63; font-weight:700; letter-spacing:1.2px; text-transform:uppercase;">
+                          {{ kpi.label }}
+                        </div>
+                        <div style="font-size:22px; font-weight:700; margin-top:6px; line-height:1; {% if kpi.tone == 'bad' %}color:#D44040;{% elif kpi.tone == 'good' %}color:#22915A;{% else %}color:#1D1B18;{% endif %}">
+                          {{ kpi.value }}
+                        </div>
+                        {% if kpi.delta %}
+                          <div style="font-size:11px; margin-top:6px; font-weight:600; {% if kpi.delta.tone == 'good' %}color:#22915A;{% elif kpi.delta.tone == 'bad' %}color:#D44040;{% else %}color:#6D6A63;{% endif %}">{{ kpi.delta.arrow }} {{ kpi.delta.text }}</div>
+                        {% endif %}
+                        {% if kpi.sub %}
+                          <div style="font-size:11px; color:#6D6A63; margin-top:6px;">{{ kpi.sub }}</div>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              {% if forloop.counter|divisibleby:2 or forloop.last %}</tr>{% endif %}
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        {% if flagged_count %}
+        <!-- ── Flagged callout ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:8px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FBF1F1; border:1px solid #F0D6D6; border-radius:6px;">
+              <tr>
+                <td style="padding:14px 16px;">
+                  <div style="font-size:12px; font-weight:700; color:#D44040; letter-spacing:0.5px;">
+                    &#9873; {{ flagged_count }} critical incident{{ flagged_count|pluralize }} open over {{ aging_threshold }} days
+                  </div>
+                  <div style="font-size:11px; color:#6D6A63; margin-top:4px;">
+                    Aging critical items need an owner and a resolution date.
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- ── New This Week ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:20px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              New This Week
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Incidents reported {{ week_range_display }}</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Property</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">ST</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Issue</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Description</td>
+              </tr>
+              {% for r in new_rows %}
+              <tr>
+                <td valign="top" style="padding:7px 12px 7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED; white-space:nowrap;">
+                  {% if r.is_critical %}<span style="display:inline-block; background:#FBE3E3; color:#D44040; font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; margin-right:5px;">CRIT</span>{% endif %}{{ r.property }}
+                </td>
+                <td valign="top" style="padding:7px 12px 7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.state }}</td>
+                <td valign="top" style="padding:7px 12px 7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED; white-space:nowrap;">{{ r.issue }}</td>
+                <td valign="top" style="padding:7px 0; color:#6D6A63; line-height:1.45; border-bottom:1px solid #F4F2ED;">{{ r.desc }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" style="padding:14px 0; text-align:center; color:#6D6A63;">No new incidents reported this week.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Open Critical Incidents ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:20px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Open Critical Incidents
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Unresolved &amp; flagged critical — most overdue first</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Property</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">ST</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Issue</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Owner</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Days</td>
+              </tr>
+              {% for r in critical_rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.property }}</td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.state }}</td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.issue }}</td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.owner }}</td>
+                <td align="right" style="padding:7px 0; font-weight:700; border-bottom:1px solid #F4F2ED; {% if r.days > aging_threshold %}color:#D44040;{% else %}color:#1D1B18;{% endif %}">{{ r.days }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="5" style="padding:14px 0; text-align:center; color:#22915A;">No open critical incidents. &#10003;</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Oldest Open Incidents ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Oldest Open Incidents
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">The {{ aging_rows|length }} longest-pending unresolved items</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Property</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Incident Date</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Status</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Days</td>
+              </tr>
+              {% for r in aging_rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">
+                  {% if r.is_critical %}<span style="display:inline-block; background:#FBE3E3; color:#D44040; font-size:9px; font-weight:700; padding:1px 5px; border-radius:3px; margin-right:5px;">CRIT</span>{% endif %}{{ r.property }}
+                </td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED; white-space:nowrap;">{{ r.date }}</td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.status }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.days }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" style="padding:14px 0; text-align:center; color:#6D6A63;">No open incidents.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Pending by Status ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Pending by Status
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">What the open backlog is waiting on</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Status</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Open</td>
+              </tr>
+              {% for r in status_rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">{{ r.name }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.count }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="2" style="padding:14px 0; text-align:center; color:#6D6A63;">No open incidents.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── By Regional Manager ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              By Regional Manager
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Open incidents by RM — critical in red</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Regional Manager</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Open</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Critical</td>
+              </tr>
+              {% for r in rm_rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.rm }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">{{ r.total }}</td>
+                <td align="right" style="padding:7px 0; font-weight:600; border-bottom:1px solid #F4F2ED; {% if r.crit %}color:#D44040;{% else %}color:#6D6A63;{% endif %}">{{ r.crit }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="3" style="padding:14px 0; text-align:center; color:#6D6A63;">No open incidents.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── By State ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              By State
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Open incidents by state — critical in red</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">State</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Open</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Critical</td>
+              </tr>
+              {% for r in state_rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.state }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">{{ r.total }}</td>
+                <td align="right" style="padding:7px 0; font-weight:600; border-bottom:1px solid #F4F2ED; {% if r.crit %}color:#D44040;{% else %}color:#6D6A63;{% endif %}">{{ r.crit }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="3" style="padding:14px 0; text-align:center; color:#6D6A63;">No open incidents.</td></tr>
+              {% endfor %}
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── CTA ── -->
+        <tr>
+          <td align="center" style="background:#FFFFFF; padding:24px 28px 28px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <a href="{{ dashboard_url }}" style="display:inline-block; background:#1C2C4A; color:#FDFCFA; padding:12px 28px; text-decoration:none; font-size:13px; font-weight:600; border-radius:6px; letter-spacing:0.5px;">
+              Open Critical Incident Dashboard →
+            </a>
+          </td>
+        </tr>
+
+        <!-- ── Footer ── -->
+        <tr>
+          <td style="background:#1C2C4A; padding:16px 28px; border-radius:0 0 8px 8px; color:#FDFCFA; font-size:10px; text-align:center; letter-spacing:0.5px;">
+            Generated {{ generated_at }} · Weekly critical-incident digest from the Olympus Dashboard
+          </td>
+        </tr>
+
+      </table>
+      <!--[if mso]>
+      </td></tr></table>
+      <![endif]-->
+
+    </td>
+  </tr>
+</table>
+
+</body>
+</html>
