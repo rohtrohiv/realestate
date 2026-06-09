@@ -390,6 +390,12 @@ class Command(BaseCommand):
             else:
                 continue
 
+            # account_code column is varchar(30). Generated summary codes (e.g.
+            # "TOTAL_PARTNERSHIP_&_OTHER_EXPENSES" = 34) overflow the column and
+            # error on insert. Truncate to 30 to fit AND to match the values
+            # already stored / keyed on downstream (financial_data_builder.py).
+            account_code = account_code[:30]
+
             if is_summary:
                 if 'Income' in label or 'Revenue' in label:
                     cat = 'Income'
