@@ -8,27 +8,30 @@
 *,*::before,*::after{box-sizing:border-box}
 body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--t1);-webkit-font-smoothing:antialiased}
 
-.ci-wrap{padding:20px 32px 64px;max-width:2200px;margin:0 auto}
+/* Remove base.html's 96px container top padding so the header sits flush
+   under the fixed topbar (matches Portfolio Overview) */
+.container{max-width:none !important;padding:0 !important}
+.ci-wrap{padding:0 32px 64px;max-width:2200px;margin:0 auto}
 
-/* Page header — teal gradient banner */
-.page-hdr{background:linear-gradient(135deg,#1a3a4a 0%,#2d5f6e 50%,#1a3a4a 100%);padding:18px 32px;display:flex;justify-content:space-between;align-items:center;margin:-20px -32px 28px;position:sticky;top:0;z-index:50;border-bottom:none;box-shadow:0 2px 12px rgba(26,58,74,.18)}
+/* Page header — white sticky bar (matches Portfolio Overview) */
+.page-hdr{background:#fff;border-bottom:1px solid var(--bdr);padding:10px 32px;display:flex;justify-content:space-between;align-items:center;margin:0 -32px 28px;position:sticky;top:0;z-index:50}
 .page-hdr-left{display:flex;align-items:center;gap:10px}
-.page-title{font-size:13px;font-weight:700;color:#fff;letter-spacing:1.5px;text-transform:uppercase}
+.page-title{font-size:13px;font-weight:700;color:var(--accent-gold);letter-spacing:.06em;text-transform:uppercase}
 .page-hdr-right{display:flex;align-items:center;gap:12px}
-.last-import{font-size:11px;color:rgba(255,255,255,.6)}
+.last-import{font-size:11px;color:var(--t3)}
 
 /* View toggle bar (below header) */
 .toggle-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
 .view-toggle{display:flex;background:var(--bg2);border:1px solid var(--bdr);border-radius:10px;overflow:hidden}
 .view-toggle a{padding:8px 20px;font-size:12px;font-weight:600;text-decoration:none;color:var(--t2);transition:all .15s;letter-spacing:.02em}
 .view-toggle a:hover{background:var(--bg3);color:var(--t1)}
-.view-toggle a.active{background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff}
+.view-toggle a.active{background:linear-gradient(135deg,#273B56,#3D587A);color:#fff}
 
 /* Upload section */
 .upload-bar{display:flex;align-items:center;gap:14px;margin-bottom:20px}
 .upload-form{display:flex;align-items:center;gap:10px}
-.upload-btn{padding:7px 16px;border-radius:8px;border:1px solid #1a3a4a;background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff;font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit}
-.upload-btn:hover{background:#1a3a4a}
+.upload-btn{padding:7px 16px;border-radius:8px;border:1px solid #273B56;background:linear-gradient(135deg,#273B56,#3D587A);color:#fff;font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit}
+.upload-btn:hover{background:#273B56}
 .upload-file{font-size:12px;color:var(--t2)}
 .upload-msg{font-size:12px;padding:8px 14px;border-radius:8px;font-weight:500}
 .upload-msg.success{background:rgba(34,145,90,.08);color:var(--green);border:1px solid rgba(34,145,90,.15)}
@@ -38,31 +41,31 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 
 /* Metrics */
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
-.metric{background:#fff;border:1px solid var(--bdr);border-radius:14px;padding:18px 20px}
-.metric.accent{background:rgba(198,146,20,0.04);border-color:rgba(198,146,20,0.12)}
-.metric.danger{border-color:rgba(212,64,64,.2)}
-.m-label{font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:1.5px;color:var(--t3)}
-.m-val{font-size:25px;font-weight:750;color:#1a3a4a;margin-top:4px;line-height:1.1;letter-spacing:-.02em}
-.metric.accent .m-val{color:#2d5f6e}
+.metric{background:#fff;border:1px solid var(--bdr2);border-radius:14px;padding:18px 20px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.metric.accent{background:rgba(198,146,20,0.04);border-color:rgba(198,146,20,0.30)}
+.metric.danger{border-color:rgba(212,64,64,.40)}
+.m-label{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--t2)}
+.m-val{font-size:25px;font-weight:750;color:#273B56;margin-top:4px;line-height:1.1;letter-spacing:-.02em}
+.metric.accent .m-val{color:#3D587A}
 .metric.danger .m-val{color:var(--red)}
 .m-sub{font-size:11px;color:var(--t3);margin-top:4px;line-height:1.35}
 
 /* Filter bar */
 .filter-bar{background:#FFFFFF;border:1px solid var(--bdr);border-radius:var(--radius);padding:12px 18px;margin-bottom:20px;display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px}
-.filter-bar label{display:block;font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--t3);margin-bottom:5px}
+.filter-bar label{display:block;font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--t2);margin-bottom:5px}
 .filter-bar select{padding:7px 11px;border-radius:8px;border:1px solid var(--bdr);font-size:12.5px;color:var(--t1);background:var(--bg2);font-family:inherit;min-width:140px}
-.filter-bar select:focus{border-color:#2d5f6e;outline:none;box-shadow:0 0 0 3px rgba(45,95,110,.10);background:#fff}
+.filter-bar select:focus{border-color:#273B56;outline:none;box-shadow:0 0 0 3px rgba(39,59,86,.10);background:#fff}
 .filter-bar input[type="text"]{padding:7px 11px;border-radius:8px;border:1px solid var(--bdr);font-size:12.5px;color:var(--t1);background:var(--bg2);font-family:inherit;min-width:200px}
-.filter-bar input[type="text"]:focus{border-color:#2d5f6e;outline:none;box-shadow:0 0 0 3px rgba(45,95,110,.10);background:#fff}
+.filter-bar input[type="text"]:focus{border-color:#273B56;outline:none;box-shadow:0 0 0 3px rgba(39,59,86,.10);background:#fff}
 .filter-btns{display:flex;gap:8px;flex-wrap:wrap}
-.btn-apply{padding:7px 15px;border-radius:8px;border:1px solid transparent;font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit;background:linear-gradient(135deg,#1a3a4a,#2d5f6e);color:#fff;border-color:#1a3a4a}
-.btn-apply:hover{background:#1a3a4a}
+.btn-apply{padding:7px 15px;border-radius:8px;border:1px solid transparent;font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit;background:linear-gradient(135deg,#273B56,#3D587A);color:#fff;border-color:#273B56}
+.btn-apply:hover{background:#273B56}
 .btn-reset{padding:7px 15px;border-radius:8px;border:1px solid var(--bdr);font-weight:600;font-size:11.5px;cursor:pointer;transition:background .15s;font-family:inherit;background:var(--bg2);color:var(--t2);text-decoration:none}
 .btn-reset:hover{background:var(--bdr);color:var(--t1)}
 
 /* Section dividers */
 .sec{display:flex;align-items:center;gap:14px;margin:28px 0 14px}
-.sec-label{font-size:9px;font-weight:800;letter-spacing:3.5px;text-transform:uppercase;color:#2d5f6e;white-space:nowrap}
+.sec-label{font-size:9px;font-weight:800;letter-spacing:3.5px;text-transform:uppercase;color:#273B56;white-space:nowrap}
 .sec-line{flex:1;height:1px;background:linear-gradient(90deg,var(--bdr2),transparent)}
 
 /* Collapsible section */
@@ -77,9 +80,9 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 /* State summary (below map) */
 .summary-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:20px}
 .state-card{background:#fff;border:1px solid var(--bdr);border-radius:10px;padding:14px 16px;cursor:pointer;transition:all .15s;text-decoration:none;display:block;color:inherit}
-.state-card:hover{border-color:#2d5f6e;box-shadow:0 4px 12px rgba(45,95,110,.10);transform:translateY(-1px)}
-.state-card.active{border-color:#2d5f6e;background:rgba(45,95,110,.05)}
-.state-name{font-size:15px;font-weight:700;color:#1a3a4a;letter-spacing:.02em}
+.state-card:hover{border-color:#273B56;box-shadow:0 4px 12px rgba(39,59,86,.10);transform:translateY(-1px)}
+.state-card.active{border-color:#273B56;background:rgba(39,59,86,.05)}
+.state-name{font-size:15px;font-weight:700;color:#273B56;letter-spacing:.02em}
 .state-counts{display:flex;gap:16px;margin-top:6px}
 .state-counts span{font-size:11px;color:var(--t2)}
 .state-counts strong{font-weight:700;color:var(--t1)}
@@ -92,7 +95,7 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 /* Table */
 .tbl-card{background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);overflow:hidden;margin-bottom:14px}
 .tbl-head{padding:16px 20px 12px;border-bottom:1px solid var(--bdr);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
-.tbl-title{font-size:13.5px;font-weight:650;color:#1a3a4a;letter-spacing:.01em}
+.tbl-title{font-size:13.5px;font-weight:650;color:#273B56;letter-spacing:.01em}
 .tbl-meta{font-size:11px;color:var(--t3)}
 .tbl-scroll{overflow-x:auto;max-height:70vh;scrollbar-width:thin}
 table{width:100%;border-collapse:collapse}
@@ -103,6 +106,12 @@ tbody tr:hover td{background:var(--bg2)}
 tbody tr{cursor:pointer;transition:background .08s}
 td:first-child{color:var(--t1);font-weight:500}
 td.num{font-variant-numeric:tabular-nums;text-align:right}
+
+/* See More */
+.see-more-bar{display:flex;justify-content:center;padding:14px 20px;border-top:1px solid var(--bdr)}
+.see-more-btn{display:inline-flex;align-items:center;gap:8px;padding:9px 22px;border-radius:8px;border:1px solid var(--bdr2);background:var(--bg2);color:#273B56;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s}
+.see-more-btn:hover{border-color:#273B56;background:rgba(39,59,86,.05)}
+.see-more-count{font-weight:500;color:var(--t3)}
 
 /* Badges */
 .badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:10px;font-weight:600;letter-spacing:.04em}
@@ -127,7 +136,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
 .detail-drawer{position:fixed;right:0;top:0;bottom:0;width:600px;max-width:90vw;background:#fff;z-index:201;transform:translateX(100%);transition:transform .25s ease;overflow-y:auto;box-shadow:-4px 0 24px rgba(0,0,0,.12)}
 .detail-drawer.active{transform:translateX(0)}
 .drawer-head{padding:20px 24px;border-bottom:1px solid var(--bdr);display:flex;justify-content:space-between;align-items:flex-start;position:sticky;top:0;background:#fff;z-index:3}
-.drawer-head h3{font-size:16px;font-weight:700;color:#1a3a4a;margin:0}
+.drawer-head h3{font-size:16px;font-weight:700;color:#273B56;margin:0}
 .drawer-close{background:none;border:none;font-size:20px;cursor:pointer;color:var(--t3);padding:4px 8px;border-radius:6px}
 .drawer-close:hover{background:var(--bg2);color:var(--t1)}
 .drawer-body{padding:20px 24px}
@@ -186,10 +195,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
         {% if new_count %}<span style="position:absolute;top:2px;right:4px;width:7px;height:7px;background:var(--red);border-radius:50%"></span>{% endif %}
       </a>
     </div>
-  </div>
-
-  <div style="display:flex;align-items:center;gap:16px;margin-bottom:20px;">
-    <button type="button" onclick="generateCriticalEmail()" style="background:#1D4477;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
+    <button type="button" onclick="generateCriticalEmail()" style="background:#273B56;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 4L12 13 2 4"/></svg>
       Generate Email for Current View
     </button>
@@ -326,7 +332,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
         </thead>
         <tbody>
           {% for inc in incidents %}
-          <tr data-id="{{ inc.id }}" onclick="openDetail(this)">
+          <tr data-id="{{ inc.id }}" onclick="openDetail(this)"{% if forloop.counter > 50 %} class="ci-row-extra" style="display:none"{% endif %}>
             <td class="num">
               {% with days=inc.days_since_incident %}
                 {% if days != None %}
@@ -506,6 +512,15 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
         </tbody>
       </table>
     </div>
+    {% if total_count > 50 %}
+    <div class="see-more-bar" id="seeMoreBar">
+      <button type="button" class="see-more-btn" onclick="showAllIncidents()">
+        See More
+        <span class="see-more-count">(showing 50 of {{ total_count|intcomma }})</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+    {% endif %}
     {% else %}
       <div class="empty-state">No {{ view_mode }} incidents found matching your filters.</div>
     {% endif %}
@@ -521,6 +536,12 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
 
 {% block extra_scripts %}
 <script>
+
+function showAllIncidents() {
+  document.querySelectorAll('tr.ci-row-extra').forEach(function(r){ r.style.display = ''; });
+  var bar = document.getElementById('seeMoreBar');
+  if (bar) bar.style.display = 'none';
+}
 
 function openDetail(row) {
   var id = row.getAttribute('data-id');
