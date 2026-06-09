@@ -44,6 +44,41 @@ git push origin feature/ui-improvements
 - Always pull ui-improvements before merging
 - Check before pushing: `python manage.py makemigrations --check` and `python manage.py collectstatic --dry-run`
 
+### Switching branches with unfinished work (WIP commit pattern)
+
+When you need to leave the current feature branch temporarily and come back to it later — but your work isn't ready to commit cleanly — use a **WIP commit** instead of stash. Stash drops untracked files unless you remember `-u`, and new migrations / new modules are easy to lose that way.
+
+```bash
+# 1. Snapshot everything on the current branch (tracked + untracked)
+git add -A
+git commit -m "WIP: <slug> session <YYYY-MM-DD> (do not push)"
+
+# 2. Switch wherever you need to work
+git checkout <other-branch>
+# ...do the other work, commit normally on that branch...
+
+# 3. Come back when ready
+git checkout <wip-branch>
+# Your WIP commit is sitting at HEAD - keep working
+```
+
+When you're ready to finalize the branch (clean per-feature commits, push, deploy), un-commit the WIP without losing the changes:
+
+```bash
+git reset --soft HEAD~1   # un-commit, keep everything staged
+git reset                  # un-stage so you can pick what goes in each commit
+# now make proper per-feature commits
+```
+
+**Rules for WIP commits:**
+- Subject line MUST start with `WIP:` so it's never mistaken for a real commit.
+- Include the phrase `(do not push)` in the message.
+- Never run `deploy.py` (test or prod) while a WIP commit is at HEAD.
+- Never push a WIP commit upstream. If you must push to back it up, force-rename the message first.
+- Don't stack multiple WIP commits — `git commit --amend -a` to update the existing one instead.
+
+**When to use stash instead:** small, single-file, tracked-only edits you'll undo in <10 minutes. For anything multi-file, multi-day, or involving new files, prefer WIP commit.
+
 ## Project Structure
 
 - `olympusproperty/settings.py` - Django settings, middleware stack, auth backends
