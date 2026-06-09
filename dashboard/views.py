@@ -39944,6 +39944,54 @@ def expense_properties_api(request):
         result = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in props]
     return JsonResponse({'properties': result})
 
+# Sourced from "Expense - GL Code List.xlsx" (Linh Luu, Accounting, 2026-06-01).
+# Replace these tuples when Accounting publishes an updated sheet.
+EXPENSE_GL_CODES = [
+    ('4310', 'Rent Discount'),
+    ('5110', 'Due Diligence Costs'),
+    ('5130', 'Investor Relations'),
+    ('5615', 'Dues & Subscriptions'),
+    ('5620', 'Permits & Licenses'),
+    ('5635', 'Account number not listed - please indicate GL Code in Description'),
+    ('5640', 'Training'),
+    ('5640.01', '100 ONLY - Training - Leadership Conference'),
+    ('5640.04', '100 ONLY - Training - Ambassadors'),
+    ('5641', '100 ONLY - Registration and Conferences'),
+    ('5645', 'Travel Reimbursements'),
+    ('5646', 'Travel - Per Diem Allowance'),
+    ('5647', '100 ONLY - LivCor Operational Costs Non-Reimburseable to Properties'),
+    ('5650', 'Employee Relations'),
+    ('5650.01', '100 ONLY - Training - Holiday Party'),
+    ('5650.02', 'Employee Relations - Team Building'),
+    ('5650.03', '100 ONLY - Employee Relations - Regional Retreat'),
+    ('5655', 'Computer & Office Supplies/Equipment'),
+    ('5655.01', 'Software Subscriptions'),
+    ('5670', 'Postage'),
+    ('5695', 'Uniforms'),
+    ('5925', 'Promotions'),
+    ('5925.01', 'Prospect Refreshments'),
+    ('5925.01.01', 'Res Retention & Activities'),
+    ('5925.03', 'Model Expense'),
+    ('5935', 'Sign, Banners & Flags'),
+    ('6010', 'Cont Serv - Landscape'),
+    ('6019', 'Cont Serv - Gate Systems'),
+    ('6115', 'Appliance Supplies/Repair Services'),
+    ('6120', 'Cleaning Supplies'),
+    ('6150', 'Equipment Repair & Supplies'),
+    ('6160', 'Hardware Supplies'),
+    ('6190', 'Landscape Supplies'),
+    ('6925', 'Lease-up/Start-up Costs'),
+    ('6940', 'Other Partnership Expenses'),
+    ('8010', 'HVAC'),
+    ('8132', 'Cptl - Exterior Lighting (Other than Building)'),
+    ('8150', 'Cptl - Furniture/ Clubhouse'),
+    ('601012-00', 'LivCor ONLY - Corresponds to Olympus GL 5650 - Employee Relations'),
+    ('601025-00', 'LivCor ONLY - Corresponds to Olympus GL 5645 - Travel Reimbursements'),
+    ('612045-00', 'LivCor ONLY - Corresponds to Olympus GL 5925.01 - Prospect Refreshments'),
+    ('605017-01', 'LivCor ONLY - Corresponds to Olympus GL 6150 - Maintenance Supplies'),
+]
+
+
 @register_page('expenses', 'Expense Portal', url_prefix='/expenses/')
 @login_required
 def expense_portal(request):
@@ -40018,6 +40066,13 @@ def expense_portal(request):
                 'Marketing & Advertising', 'Maintenance & Repairs', 'Professional Services',
                 'Technology & Software', 'Other']
     context['expense_categories'] = cats
+
+    # GL codes — sourced from "Expense - GL Code List.xlsx" (Linh Luu, 2026-06-01).
+    # Keep here as a static list; if Accounting publishes a new sheet, replace
+    # these tuples. Each entry: (code_as_string, account_name).
+    context['expense_gl_codes'] = [
+        {'code': code, 'name': name} for code, name in EXPENSE_GL_CODES
+    ]
 
     return render(request, 'dashboard/expenses.html', context)
 
@@ -44839,6 +44894,316 @@ def report_detail_api(request, pk):
         rpt.purpose = data['purpose']
     rpt.save()
     return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_POST
+def report_unbundle_api(request, pk):
+    """Unbundle a draft report: detach its line items so they become standalone
+    draft expenses again, then delete the empty report shell.
+
+    Only the owner of a draft (or rejected) report can do this. Submitted /
+    approved / paid reports are off-limits because their line items have moved
+    past the editable lifecycle.
+    """
+    from .models import ExpenseReport, Expense, ExpenseAuditLog
+    role_obj = _get_expense_role(request.user)
+    qs = _scoped_report_qs(request.user, role_obj)
+    try:
+        rpt = qs.get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.submitted_by != request.user:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    if rpt.status not in ('draft', 'rejected'):
+        return JsonResponse({'error': 'Cannot unbundle a submitted report'}, status=400)
+
+    with transaction.atomic():
+        detached_pks = list(rpt.expenses.values_list('pk', flat=True))
+        Expense.objects.filter(report=rpt).update(report=None)
+        ExpenseAuditLog.objects.create(
+            expense=None, report=rpt, actor=request.user, action='unbundled',
+            note=f'Unbundled into {len(detached_pks)} draft expense(s)',
+        )
+        rpt.delete()
+    return JsonResponse({'status': 'unbundled', 'detached_pks': detached_pks})
+
+
+def _resolve_supervisor(emp):
+    """Resolve a supervisor by name → OllyEmployee → email → Django User.
+    Returns dict with name/email/user_pk/is_active. None lookups don't break
+    the response — best-effort enrichment.
+    """
+    from .models import OllyEmployee
+    from django.contrib.auth import get_user_model
+    out = {'name': '', 'email': '', 'user_pk': None, 'is_active_employee': None}
+    if not emp:
+        return out
+    name = (emp.supervisor_name or '').strip()
+    if not name:
+        return out
+    out['name'] = name
+    # Try to match supervisor by name. Some CSV exports use "First MI Last Suffix"
+    # so normalize roughly: pick the first OllyEmployee whose full_name matches.
+    sup = OllyEmployee.objects.filter(
+        first_name__iexact=name.split()[0],
+        last_name__iexact=name.split()[-1],
+    ).first()
+    if not sup:
+        # Looser fallback: anyone whose full_name matches as a substring (e.g.
+        # nicknames or middle initial differences).
+        sup = OllyEmployee.objects.filter(
+            employment_status='Active',
+            email__icontains=name.split()[0].lower(),
+        ).first()
+    if sup:
+        out['email'] = sup.email or ''
+        out['is_active_employee'] = sup.employment_status == 'Active'
+        if sup.email:
+            U = get_user_model()
+            duser = U.objects.filter(email__iexact=sup.email).first()
+            if duser:
+                out['user_pk'] = duser.pk
+    return out
+
+
+def _build_expense_profile(user, role):
+    """Build the merged profile payload: OllyEmployee read-only fields + the
+    ExpenseUserRole editable overrides. Used by GET /api/expense-profile/.
+    """
+    from .models import OllyEmployee
+    emp = OllyEmployee.objects.filter(email__iexact=user.email).first() if user.email else None
+    sup = _resolve_supervisor(emp)
+    return {
+        # Editable (stored on ExpenseUserRole)
+        'home_address': role.home_address or '',
+        'cell_phone': role.cell_phone or '',
+        # Derived from OllyEmployee (read-only on the client)
+        'employee_number': emp.employee_number if emp else '',
+        'full_name': emp.full_name if emp else (user.get_full_name() or ''),
+        'email': user.email or (emp.email if emp else ''),
+        'job_title': emp.job_title if emp else '',
+        'employment_status': emp.employment_status if emp else 'Unknown',
+        'is_active': bool(emp and emp.employment_status == 'Active'),
+        'hire_date': emp.hire_date.isoformat() if (emp and emp.hire_date) else '',
+        'property_code': emp.property_code if emp else '',
+        'property_name': emp.property_name if emp else '',
+        'supervisor': sup,  # {name, email, user_pk, is_active_employee}
+        'has_employee_record': bool(emp),
+    }
+
+
+@login_required
+@require_http_methods(['GET', 'PATCH'])
+def expense_profile_api(request):
+    """GET or PATCH the calling user's expense-portal profile. The payload
+    merges OllyEmployee (employee directory, refreshed daily) with the
+    ExpenseUserRole editable fields (home_address, cell_phone).
+    """
+    from .models import ExpenseUserRole
+    role, _created = ExpenseUserRole.objects.get_or_create(
+        user=request.user, defaults={'role': 'employee'}
+    )
+    if request.method == 'GET':
+        return JsonResponse(_build_expense_profile(request.user, role))
+    # PATCH — only the editable overrides are writable; everything else is
+    # derived from the OllyEmployee daily import and must be fixed in HR.
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    dirty = []
+    if 'home_address' in data:
+        role.home_address = str(data['home_address'] or '')[:255]
+        dirty.append('home_address')
+    if 'cell_phone' in data:
+        role.cell_phone = str(data['cell_phone'] or '')[:32]
+        dirty.append('cell_phone')
+    if dirty:
+        role.save(update_fields=dirty)
+    return JsonResponse(_build_expense_profile(request.user, role))
+
+
+@login_required
+@require_POST
+def expense_report_draft_text_api(request):
+    """Have Claude draft a report title + business purpose from three
+    short answers + a one-line summary of the line items. Used by the
+    Spend Smart "Start Here" wizard.
+
+    Request body: {where: str, who: str, purpose: str, line_items: [str]}
+    Response: {title: str, purpose: str}
+    """
+    import anthropic as _anthropic
+    from django.conf import settings as _settings
+
+    api_key = getattr(_settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'AI not configured'}, status=503)
+
+    try:
+        body = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    where = (body.get('where') or '').strip()
+    who = (body.get('who') or '').strip()
+    purpose = (body.get('purpose') or '').strip()
+    line_items = body.get('line_items') or []
+    if isinstance(line_items, list):
+        items_summary = '; '.join(str(li)[:120] for li in line_items[:12])
+    else:
+        items_summary = ''
+
+    if not (where or who or purpose):
+        return JsonResponse({'error': 'Need at least one of where/who/purpose'}, status=400)
+
+    user_prompt = (
+        f"WHERE: {where or '(not provided)'}\n"
+        f"WHO: {who or '(not provided)'}\n"
+        f"PURPOSE: {purpose or '(not provided)'}\n"
+        f"LINE ITEMS: {items_summary or '(none yet)'}\n\n"
+        "Return ONLY a JSON object with two keys: 'title' (5-8 words, no trailing "
+        "punctuation, no quotes) and 'purpose' (1-2 plain sentences explaining "
+        "the business reason). Do not include any other text."
+    )
+    system_prompt = (
+        "You help property managers at Olympus Property name and describe an "
+        "expense report they are about to submit. Keep titles concise and "
+        "specific. Keep business purpose factual and approval-ready. Avoid "
+        "first person; write in plain neutral tone."
+    )
+    try:
+        client = _anthropic.Anthropic(api_key=api_key)
+        resp = client.messages.create(
+            model='claude-haiku-4-5-20251001',
+            max_tokens=300,
+            system=system_prompt,
+            messages=[{'role': 'user', 'content': user_prompt}],
+        )
+        raw = (resp.content[0].text or '').strip()
+        # Tolerant JSON parse: strip code fences if Claude wrapped them.
+        if raw.startswith('```'):
+            raw = raw.strip('`')
+            if raw.lower().startswith('json'):
+                raw = raw[4:].strip()
+        parsed = json.loads(raw)
+        return JsonResponse({
+            'title': (parsed.get('title') or '').strip()[:120],
+            'purpose': (parsed.get('purpose') or '').strip()[:500],
+        })
+    except Exception as e:
+        return JsonResponse({'error': str(e)[:200]}, status=500)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_alloc_templates_api(request):
+    """List or create the calling user's saved allocation templates.
+
+    GET → {templates: [{id, name, allocations: [{property, pct}]}]}
+    POST {name, allocations} → 201 with the created row (or 409 on dupe name)
+    """
+    from .models import ExpenseAllocationTemplate
+    if request.method == 'GET':
+        rows = ExpenseAllocationTemplate.objects.filter(user=request.user)
+        return JsonResponse({'templates': [
+            {'id': r.pk, 'name': r.name, 'allocations': r.allocations}
+            for r in rows
+        ]})
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    name = (data.get('name') or '').strip()
+    allocations = data.get('allocations') or []
+    if not name:
+        return JsonResponse({'error': 'name required'}, status=400)
+    if not isinstance(allocations, list) or not allocations:
+        return JsonResponse({'error': 'allocations required'}, status=400)
+    # Normalize each allocation row: {property, pct}
+    norm = []
+    for a in allocations:
+        prop = str((a.get('property') if isinstance(a, dict) else '') or '').strip()
+        try:
+            pct = float(a.get('pct') or 0) if isinstance(a, dict) else 0
+        except (TypeError, ValueError):
+            pct = 0
+        if prop and pct > 0:
+            norm.append({'property': prop, 'pct': pct})
+    if not norm:
+        return JsonResponse({'error': 'no valid allocation rows'}, status=400)
+    try:
+        row = ExpenseAllocationTemplate.objects.create(
+            user=request.user, name=name[:100], allocations=norm,
+        )
+    except Exception as e:
+        # Likely the unique (user, name) constraint
+        return JsonResponse({'error': 'A template with that name already exists'}, status=409)
+    return JsonResponse({
+        'id': row.pk, 'name': row.name, 'allocations': row.allocations,
+    }, status=201)
+
+
+@login_required
+@require_http_methods(['DELETE'])
+def expense_alloc_template_detail_api(request, pk):
+    """Delete one of the calling user's allocation templates."""
+    from .models import ExpenseAllocationTemplate
+    try:
+        row = ExpenseAllocationTemplate.objects.get(pk=pk, user=request.user)
+    except ExpenseAllocationTemplate.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    row.delete()
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_GET
+def expense_mileage_distance_api(request):
+    """Compute one-way driving miles between two addresses via Google
+    Distance Matrix. Caller passes `origin` and `destination` as query
+    params. Returns `{ miles: <float> }` or 400 on error.
+
+    Used by the Mileage line item's "From home" toggle to figure out how
+    many miles the user drove beyond their normal home commute.
+    """
+    from django.conf import settings as _settings
+    import urllib.parse
+    import urllib.request
+
+    origin = (request.GET.get('origin') or '').strip()
+    destination = (request.GET.get('destination') or '').strip()
+    if not origin or not destination:
+        return JsonResponse({'error': 'origin and destination required'}, status=400)
+
+    api_key = getattr(_settings, 'GOOGLE_MAPS_API_KEY', '') or getattr(_settings, 'GOOGLE_MAPS_KEY', '')
+    if not api_key:
+        # Without an API key on the backend, the frontend can still
+        # ask the user to enter miles manually. Return a graceful 200.
+        return JsonResponse({'miles': None, 'error': 'maps_key_missing'})
+
+    qs = urllib.parse.urlencode({
+        'origins': origin,
+        'destinations': destination,
+        'units': 'imperial',
+        'key': api_key,
+    })
+    url = 'https://maps.googleapis.com/maps/api/distancematrix/json?' + qs
+    try:
+        with urllib.request.urlopen(url, timeout=8) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+        rows = data.get('rows') or []
+        if not rows:
+            return JsonResponse({'miles': None, 'error': 'no_route'}, status=200)
+        el = (rows[0].get('elements') or [{}])[0]
+        if el.get('status') != 'OK':
+            return JsonResponse({'miles': None, 'error': el.get('status', 'unknown')}, status=200)
+        meters = el['distance']['value']
+        miles = round(meters / 1609.344, 1)
+        return JsonResponse({'miles': miles})
+    except Exception as e:
+        return JsonResponse({'miles': None, 'error': str(e)[:200]}, status=200)
 
 
 @login_required

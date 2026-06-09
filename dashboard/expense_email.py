@@ -59,6 +59,37 @@ def _approver_emails_for_expense(expense):
     return emails
 
 
+def _supervisor_user_for(submitter):
+    """Resolve the submitter's direct supervisor as a Django User.
+
+    Path: submitter.email → OllyEmployee → supervisor_name → OllyEmployee
+    (by name) → email → Django User. Returns None on any miss.
+
+    Used by notify_submission to include the supervisor on every approval
+    email regardless of property scoping. Per Theresa/Linh 2026-06-08 call —
+    the direct supervisor should always be in the loop.
+    """
+    from .models import OllyEmployee
+    from django.contrib.auth import get_user_model
+    if not submitter or not submitter.email:
+        return None
+    emp = OllyEmployee.objects.filter(email__iexact=submitter.email).first()
+    if not emp or not (emp.supervisor_name or '').strip():
+        return None
+    name = emp.supervisor_name.strip()
+    parts = name.split()
+    if not parts:
+        return None
+    sup = OllyEmployee.objects.filter(
+        first_name__iexact=parts[0],
+        last_name__iexact=parts[-1],
+    ).first()
+    if not sup or not sup.email:
+        return None
+    U = get_user_model()
+    return U.objects.filter(email__iexact=sup.email).first()
+
+
 def _apply_delegations(approver_users):
     """Swap out any approver who has an active delegation for their delegate."""
     from .models import ExpenseDelegation
@@ -109,6 +140,13 @@ def notify_submission(expense_or_report):
                 approver_users.append(r.user)
             elif obj.property_number and obj.property_number in (r.scoped_property_numbers or []):
                 approver_users.append(r.user)
+
+    # Always include the submitter's direct supervisor (from OllyEmployee
+    # lookup) if not already in the property-scoped list. Direct supervisor
+    # is the canonical approver per Linh's 2026-06-08 framing.
+    supervisor = _supervisor_user_for(obj.submitted_by)
+    if supervisor and not any(u.id == supervisor.id for u in approver_users):
+        approver_users.append(supervisor)
 
     # Apply active delegations (swap out-of-office approvers for their delegates)
     approver_users = _apply_delegations(approver_users)

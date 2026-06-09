@@ -395,6 +395,7 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 {{ expense_properties|json_script:"expense-properties-data" }}
 {{ expense_property_locations|json_script:"expense-property-locations-data" }}
 {{ expense_categories|json_script:"expense-categories-data" }}
+{{ expense_gl_codes|json_script:"expense-gl-codes-data" }}
 <script>
 window.EXPENSE_USER = {
   name: "{{ user.get_full_name|default:user.username|escapejs }}",
@@ -415,6 +416,7 @@ const _readEmbedded=(id,fallback)=>{try{const el=document.getElementById(id);ret
 let PROPERTIES=_readEmbedded('expense-properties-data',['HQ / Corporate']);
 let PROPERTY_LOCATIONS=_readEmbedded('expense-property-locations-data',[]);
 let CATEGORIES=_readEmbedded('expense-categories-data',['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Other']);
+const GL_CODES=_readEmbedded('expense-gl-codes-data',[]);
 const USER_INFO=window.EXPENSE_USER||{name:'User',initials:'U',email:''};
 const IRS_RATES={2024:0.670,2025:0.700,2026:0.725};
 const CUR_YEAR=new Date().getFullYear();
@@ -504,6 +506,26 @@ const parseProperty=str=>{
 // helpers
 const fmt=n=>'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmtDate=d=>{try{return new Date(d+'T00:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})}catch{return d}};
+// Build a per-property breakdown for a list of line items / report rows.
+// Handles both shapes: rows with `splitMode + allocations` (in-memory Spend
+// Smart builder) and flat rows (saved report items — splits are stored as
+// separate Expense rows in the DB so allocations is empty here).
+// Returns [[propertyLabel, total], ...] sorted by total desc.
+const reportByProperty=(rows)=>{
+  const m=new Map();
+  const add=(prop,amt)=>{
+    const k=((prop||'').trim())||'No property';
+    m.set(k,(m.get(k)||0)+(parseFloat(amt)||0));
+  };
+  (rows||[]).forEach(r=>{
+    if(r.splitMode&&Array.isArray(r.allocations)&&r.allocations.length){
+      r.allocations.forEach(a=>add(a.property,a.amount));
+    }else{
+      add(r.property,r.amount);
+    }
+  });
+  return [...m.entries()].sort((a,b)=>b[1]-a[1]);
+};
 const fmtTime=s=>{try{const d=new Date(s);return d.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' '+d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}catch{return s}};
 const uid=()=>Math.random().toString(36).slice(2,8);
 const nowISO=()=>new Date().toISOString().slice(0,16);
@@ -769,10 +791,30 @@ const AllocEditor=({total,rows,setRows,templates,setTemplates,showToast,onExitSp
     return{...r,[f]:v};
   }));
   const apply=t=>{if(n<=0){showToast('Enter an amount first');return;}setRows(t.allocations.map(a=>({key:uid(),property:a.property,pct:a.pct,amount:parseFloat(((a.pct/100)*n).toFixed(2))})))};
-  const saveTpl=()=>{const nm=tplName.trim();if(!nm)return showToast('Enter a template name');if(!balanced)return showToast('Fully allocate before saving');setTemplates(p=>[...p,{id:'t'+uid(),name:nm,allocations:rows.map(r=>({property:r.property,pct:parseFloat(r.pct)||0}))}]);setTplName('');showToast('"'+nm+'" saved')};
+  const saveTpl=async()=>{
+    const nm=tplName.trim();
+    if(!nm)return showToast('Enter a template name');
+    if(!balanced)return showToast('Fully allocate before saving');
+    const payload={name:nm,allocations:rows.map(r=>({property:r.property,pct:parseFloat(r.pct)||0}))};
+    try{
+      const r=await fetch('/api/expense-alloc-templates/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
+      if(r.status===409){showToast('A template named "'+nm+'" already exists','error');return;}
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Save failed','error');return;}
+      setTemplates(p=>[...p,{id:d.id,name:d.name,allocations:d.allocations}]);
+      setTplName('');
+      showToast('"'+nm+'" saved');
+    }catch(e){showToast('Save failed: '+e.message,'error');}
+  };
+  const deleteTpl=async(id)=>{
+    try{
+      await fetch('/api/expense-alloc-templates/'+id+'/',{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      setTemplates(p=>p.filter(x=>x.id!==id));
+    }catch(e){showToast('Delete failed','error');}
+  };
   return(
     <div className="alloc-section">
-      {templates.length>0&&<div><div style={{fontSize:10,color:'#7A7A8E',fontWeight:500,textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:5}}>Templates</div><div className="tpl-row">{templates.map(t=><span key={t.id} className="tpl-chip" onClick={()=>apply(t)}>{t.name}<button className="tpl-del" onClick={e=>{e.stopPropagation();setTemplates(p=>p.filter(x=>x.id!==t.id))}}>&times;</button></span>)}</div></div>}
+      {templates.length>0&&<div><div style={{fontSize:10,color:'#7A7A8E',fontWeight:500,textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:5}}>Templates</div><div className="tpl-row">{templates.map(t=><span key={t.id} className="tpl-chip" onClick={()=>apply(t)}>{t.name}<button className="tpl-del" onClick={e=>{e.stopPropagation();deleteTpl(t.id);}}>&times;</button></span>)}</div></div>}
       <div className="alloc-header"><div className="alloc-col-label">Property</div><div className="alloc-col-label">Amount</div><div className="alloc-col-label">%</div><div/></div>
       {rows.map(r=>(
         <div key={r.key} className="alloc-row">
@@ -934,7 +976,20 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
                 <td style={{padding:'6px 8px',textAlign:'right',fontWeight:600,borderBottom:'1px solid #F3F2EE'}}>{fmt(li.amount)}</td>
               </tr>)}
             </tbody>
-            <tfoot><tr style={{background:'#F9F8F5'}}><td colSpan={5} style={{padding:'8px 8px',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>Total</td><td style={{padding:'8px 8px',textAlign:'right',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>{fmt(amt)}</td></tr></tfoot>
+            {(()=>{
+              const byProp=reportByProperty(item.items);
+              if(byProp.length<=1)return <tfoot><tr style={{background:'#F9F8F5'}}><td colSpan={5} style={{padding:'8px 8px',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>Total</td><td style={{padding:'8px 8px',textAlign:'right',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>{fmt(amt)}</td></tr></tfoot>;
+              return <tfoot>
+                {byProp.map(([prop,a],i)=><tr key={prop} style={{background:'#FAFAF8'}}>
+                  <td colSpan={5} style={{padding:'5px 8px',fontSize:11,color:'#1C2C4A',borderTop:i===0?'2px solid #ECEAE5':'1px solid #F3F2EE'}}>{prop}</td>
+                  <td style={{padding:'5px 8px',textAlign:'right',fontSize:11,fontWeight:600,color:'#1C2C4A',borderTop:i===0?'2px solid #ECEAE5':'1px solid #F3F2EE'}}>{fmt(a)}</td>
+                </tr>)}
+                <tr style={{background:'#F9F8F5'}}>
+                  <td colSpan={5} style={{padding:'8px 8px',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>Report total</td>
+                  <td style={{padding:'8px 8px',textAlign:'right',fontWeight:700,borderTop:'2px solid #ECEAE5'}}>{fmt(amt)}</td>
+                </tr>
+              </tfoot>;
+            })()}
           </table>
         </div>}
 
@@ -1028,8 +1083,325 @@ const AddressInput=({value,onChange,placeholder,className,onPropertyMatch})=>{
   );
 };
 
+// GL Code field — custom dropdown over accounting's "Expense - GL Code
+// List.xlsx". Rendered as a single-line popover ("5650 - Employee Relations")
+// because the native <datalist> stacks the code over the label in Chrome.
+// The stored value is the bare code so the backend stays clean.
+const GLCodeField=({value,onChange,className})=>{
+  const[open,setOpen]=useState(false);
+  const[query,setQuery]=useState('');
+  const wrapRef=useRef(null);
+  useEffect(()=>{
+    if(!open)return;
+    const onDown=(e)=>{if(wrapRef.current&&!wrapRef.current.contains(e.target))setOpen(false);};
+    document.addEventListener('mousedown',onDown);
+    return()=>document.removeEventListener('mousedown',onDown);
+  },[open]);
+  // When the input is focused, the user types to filter. The displayed text
+  // mirrors the stored value when the dropdown is closed; while open, it
+  // mirrors the live query so backspace + retype works naturally.
+  const display=open?query:(value||'');
+  const q=(query||'').trim().toLowerCase();
+  const filtered=!q?GL_CODES:GL_CODES.filter(g=>g.code.toLowerCase().includes(q)||g.name.toLowerCase().includes(q));
+  const pick=(code)=>{onChange(code);setOpen(false);setQuery('');};
+  return(
+    <div ref={wrapRef} style={{position:'relative'}}>
+      <input
+        className={className||'form-input'}
+        type="text"
+        placeholder="Type code or account name..."
+        value={display}
+        onFocus={()=>{setQuery(value||'');setOpen(true);}}
+        onChange={e=>{setQuery(e.target.value);setOpen(true);onChange(e.target.value);}}
+        onKeyDown={e=>{if(e.key==='Escape')setOpen(false);if(e.key==='Enter'&&filtered.length===1){e.preventDefault();pick(filtered[0].code);}}}
+      />
+      {open&&<div style={{position:'absolute',top:'calc(100% + 4px)',left:0,minWidth:'100%',width:'max-content',maxWidth:520,maxHeight:320,overflowY:'auto',background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 6px 22px rgba(0,0,0,0.08)',zIndex:40}}>
+        {filtered.length===0?
+          <div style={{padding:'10px 12px',fontSize:12.5,color:'#9A9AAE'}}>No matching GL codes</div>
+          :filtered.map(g=>
+            <div key={g.code} onMouseDown={e=>{e.preventDefault();pick(g.code);}} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',borderBottom:'1px solid #F4F3EF',display:'flex',gap:8,alignItems:'flex-start'}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} title={g.code+' - '+g.name}>
+              <strong style={{color:'#1A1A2E',whiteSpace:'nowrap',flexShrink:0,fontFamily:'monospace',minWidth:64}}>{g.code}</strong>
+              <span style={{color:'#5A5A6E',lineHeight:1.35}}>&mdash; {g.name}</span>
+            </div>
+          )}
+      </div>}
+    </div>
+  );
+};
+
+// Modal you can grab by its title bar and drag around the screen. The
+// title row gets a grip-dots icon + move cursor. The modal still starts
+// centered (via the standard .paid-modal-overlay) and the drag offset is
+// applied as a transform so we don't fight the centering CSS.
+const DraggableModal=({title,onClose,children,maxWidth=520,headerExtra})=>{
+  const[pos,setPos]=useState({x:0,y:0});
+  const[dragging,setDragging]=useState(false);
+  const startRef=useRef({x:0,y:0,px:0,py:0});
+  const onMouseDown=(e)=>{
+    // Don't start a drag on form controls inside the header (e.g. close X).
+    if(e.target.closest('button,input,select,textarea,a'))return;
+    setDragging(true);
+    startRef.current={x:e.clientX,y:e.clientY,px:pos.x,py:pos.y};
+    e.preventDefault();
+  };
+  useEffect(()=>{
+    if(!dragging)return;
+    const onMove=(e)=>{const s=startRef.current;setPos({x:s.px+(e.clientX-s.x),y:s.py+(e.clientY-s.y)});};
+    const onUp=()=>setDragging(false);
+    document.addEventListener('mousemove',onMove);
+    document.addEventListener('mouseup',onUp);
+    return()=>{document.removeEventListener('mousemove',onMove);document.removeEventListener('mouseup',onUp);};
+  },[dragging]);
+  return(
+    <div className="paid-modal-overlay" onClick={onClose}>
+      <div className="paid-modal" style={{maxWidth,width:'90%',transform:`translate(${pos.x}px, ${pos.y}px)`,transition:dragging?'none':'transform 0.05s'}} onClick={e=>e.stopPropagation()}>
+        <div className="paid-modal-title" onMouseDown={onMouseDown} style={{cursor:dragging?'grabbing':'grab',userSelect:'none',display:'flex',alignItems:'center',gap:10}} title="Drag to move">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9A9AAE" strokeWidth="2.4" strokeLinecap="round" style={{flexShrink:0}}><circle cx="9" cy="6" r=".5"/><circle cx="9" cy="12" r=".5"/><circle cx="9" cy="18" r=".5"/><circle cx="15" cy="6" r=".5"/><circle cx="15" cy="12" r=".5"/><circle cx="15" cy="18" r=".5"/></svg>
+          <span style={{flex:1}}>{title}</span>
+          {headerExtra}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+};
+
+// Input + mic button. Mic uses the browser's Web Speech API
+// (`webkitSpeechRecognition`). On unsupported browsers the mic alerts the
+// user; typing still works. Used by the Olly wizard below.
+const MicInput=({value,onChange,placeholder,onSubmit,rows})=>{
+  const[listening,setListening]=useState(false);
+  const recRef=useRef(null);
+  useEffect(()=>()=>{try{recRef.current?.stop();}catch(e){}},[]);
+  const toggleMic=()=>{
+    if(listening){try{recRef.current?.stop();}catch(e){}return;}
+    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){showToastOrAlert('Speech input is not supported in this browser. Please type your answer.');return;}
+    const r=new SR();r.continuous=false;r.interimResults=false;r.lang='en-US';
+    r.onresult=(e)=>{const t=e.results[0][0].transcript;onChange((value?value+' ':'')+t);};
+    r.onerror=()=>setListening(false);
+    r.onend=()=>{setListening(false);recRef.current=null;};
+    recRef.current=r;setListening(true);try{r.start();}catch(e){setListening(false);}
+  };
+  const showToastOrAlert=(m)=>{try{alert(m);}catch(e){console.log(m);}};
+  const Tag=rows&&rows>1?'textarea':'input';
+  const sharedProps={
+    className:'form-input',
+    value:value||'',
+    placeholder:placeholder||'',
+    onChange:e=>onChange(e.target.value),
+    onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!rows&&onSubmit){e.preventDefault();onSubmit();}},
+    style:{paddingRight:44,...(rows?{minHeight:rows*22+'px',resize:'vertical'}:{})}
+  };
+  return(
+    <div style={{position:'relative'}}>
+      {rows?<textarea {...sharedProps} rows={rows}/>:<input type="text" {...sharedProps}/>}
+      <button type="button" onClick={toggleMic} aria-label={listening?'Stop listening':'Speak your answer'} title={listening?'Stop listening':'Click and speak'} style={{position:'absolute',right:6,top:rows?10:'50%',transform:rows?'none':'translateY(-50%)',background:listening?'#59E6F6':'#fff',border:'1px solid '+(listening?'#1C2C4A':'#CFCFD8'),borderRadius:'50%',width:30,height:30,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer',boxShadow:listening?'0 0 0 4px rgba(89,230,246,0.25)':'none',transition:'box-shadow 0.2s'}}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={listening?'#1C2C4A':'#5A5A6E'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      </button>
+    </div>
+  );
+};
+
+// Olly wizard module — shown at the top of a new Untitled Report. Step 0
+// routes the user to a receipt source (upload OR pick from imports). Steps
+// 1-3 gather trip context. Step 4 asks Claude to draft a title + business
+// purpose. The user can accept, edit, or dismiss the wizard at any step.
+const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,onDismiss,showToast})=>{
+  const[step,setStep]=useState(0);
+  const[where,setWhere]=useState('');
+  const[who,setWho]=useState('');
+  const[purpose,setPurpose]=useState('');
+  const[drafting,setDrafting]=useState(false);
+  const[drafted,setDrafted]=useState(null);
+  const[err,setErr]=useState('');
+
+  // If the user already added receipts before opening the wizard, skip the
+  // receipt-source step.
+  useEffect(()=>{
+    if(step===0&&Array.isArray(rItems)&&rItems.some(i=>i.amount||i.vendor||i._from_draft_pk))setStep(1);
+  },[]);
+
+  const draftIt=async()=>{
+    setDrafting(true);setErr('');
+    try{
+      const summary=(rItems||[]).map(i=>{const v=i.vendor||'',a=i.amount?'$'+i.amount:'',d=i.description||'';return [v,a,d].filter(Boolean).join(' ');}).filter(Boolean).slice(0,12);
+      const r=await fetch('/api/expense-report-draft-text/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({where,who,purpose,line_items:summary})});
+      const d=await r.json();
+      if(!r.ok){setErr(d.error||'Olly could not draft this. Try again.');setDrafting(false);return;}
+      setDrafted({title:d.title||'',purpose:d.purpose||''});setStep(4);
+    }catch(e){setErr('Network error — try again.');}
+    setDrafting(false);
+  };
+  const accept=()=>{if(drafted){setRTitle(drafted.title);setRPurpose(drafted.purpose);showToast('Title and business purpose set by Olly');onDismiss();}};
+
+  const Header=({title,sub})=>(
+    <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:12}}>
+      <div style={{width:30,height:30,borderRadius:'50%',background:'#1C2C4A',display:'flex',alignItems:'center',justifyContent:'center',color:'#59E6F6',fontWeight:700}}>O</div>
+      <div style={{flex:1}}>
+        <div style={{fontSize:14,fontWeight:700,color:'#1C2C4A'}}>{title}</div>
+        {sub&&<div style={{fontSize:12,color:'#7A7A8E'}}>{sub}</div>}
+      </div>
+      <button type="button" className="btn btn-secondary btn-xs" onClick={onDismiss} title="Hide wizard">Skip</button>
+    </div>
+  );
+  const NavBar=({canBack,canNext,onBack,onNext,nextLabel})=>(
+    <div style={{display:'flex',justifyContent:'space-between',marginTop:14}}>
+      {canBack?<button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>Back</button>:<span/>}
+      <button type="button" className="btn btn-primary btn-sm" onClick={onNext} disabled={!canNext}>{nextLabel||'Next'}</button>
+    </div>
+  );
+
+  return(
+    <div style={{background:'#fff',border:'1px solid #C2D5EA',borderRadius:12,padding:'14px 18px',marginBottom:14,boxShadow:'0 2px 8px rgba(28,44,74,0.06)'}}>
+      {step===0&&<>
+        <Header title="Build this report with Olly" sub="Where are your receipts?"/>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}>
+          <button type="button" className="btn btn-secondary" style={{padding:'14px',display:'flex',flexDirection:'column',alignItems:'flex-start',gap:4,textAlign:'left'}} onClick={()=>{onUploadClick&&onUploadClick();setStep(1);}}>
+            <strong style={{color:'#1C2C4A'}}>Upload from computer</strong>
+            <span style={{fontSize:11.5,color:'#7A7A8E'}}>Drag images or PDFs into the drop-zone below.</span>
+          </button>
+          <button type="button" className="btn btn-secondary" style={{padding:'14px',display:'flex',flexDirection:'column',alignItems:'flex-start',gap:4,textAlign:'left'}} onClick={()=>{onBrowseImports&&onBrowseImports();}}>
+            <strong style={{color:'#1C2C4A'}}>Browse my imports</strong>
+            <span style={{fontSize:11.5,color:'#7A7A8E'}}>Pick from texted-in or previously uploaded receipts.</span>
+          </button>
+        </div>
+        <NavBar canBack={false} canNext={true} onNext={()=>setStep(1)} nextLabel="Skip — answer questions"/>
+      </>}
+      {step===1&&<>
+        <Header title="Step 1 of 3" sub="Where did you go?"/>
+        <MicInput value={where} onChange={setWhere} placeholder="e.g. Olympus Waterford and Olympus Town Center" onSubmit={()=>setStep(2)}/>
+        <NavBar canBack={true} onBack={()=>setStep(0)} canNext={true} onNext={()=>setStep(2)}/>
+      </>}
+      {step===2&&<>
+        <Header title="Step 2 of 3" sub="Who was with you?"/>
+        <MicInput value={who} onChange={setWho} placeholder="e.g. Takara, the Sedona team, and two new business managers" onSubmit={()=>setStep(3)}/>
+        <NavBar canBack={true} onBack={()=>setStep(1)} canNext={true} onNext={()=>setStep(3)}/>
+      </>}
+      {step===3&&<>
+        <Header title="Step 3 of 3" sub="What was the purpose?"/>
+        <MicInput value={purpose} onChange={setPurpose} placeholder="e.g. Team-building dinner with on-site staff" onSubmit={draftIt} rows={2}/>
+        {err&&<div style={{marginTop:6,fontSize:12,color:'#A32020'}}>{err}</div>}
+        <NavBar canBack={true} onBack={()=>setStep(2)} canNext={!drafting} onNext={draftIt} nextLabel={drafting?'Drafting…':'Draft it'}/>
+      </>}
+      {step===4&&drafted&&<>
+        <Header title="Olly drafted these" sub="Accept to fill the report header, or edit first."/>
+        <div style={{display:'flex',flexDirection:'column',gap:8}}>
+          <div>
+            <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:4}}>Title</div>
+            <input className="form-input" value={drafted.title} onChange={e=>setDrafted(d=>({...d,title:e.target.value}))}/>
+          </div>
+          <div>
+            <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:4}}>Business purpose</div>
+            <textarea className="form-input" rows={2} value={drafted.purpose} onChange={e=>setDrafted(d=>({...d,purpose:e.target.value}))} style={{resize:'vertical',minHeight:50}}/>
+          </div>
+        </div>
+        <div style={{display:'flex',justifyContent:'space-between',marginTop:14,gap:8}}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setStep(3)}>Back</button>
+          <div style={{display:'flex',gap:8}}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={draftIt} disabled={drafting}>Try again</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={accept}>Accept</button>
+          </div>
+        </div>
+      </>}
+    </div>
+  );
+};
+
+// Home-address strip shown above a Mileage line item.
+// - If no home address on profile: first-time inline prompt with split
+//   street/city/state/zip inputs. Typing a 5-digit zip auto-fills city+state
+//   via the free zippopotam.us API.
+// - If on file: shows the composed address with a "Trip starts at home"
+//   checkbox + an Edit pencil.
+// The stored value is a single composed string ("{street}, {city}, {state}
+// {zip}") so the existing Google Distance Matrix flow keeps working.
+const parseHomeAddress=(s)=>{
+  // Best-effort split of "Street, City, State Zip" or "Street, City, State, Zip"
+  const m=(s||'').match(/^(.+?),\s*([^,]+?),\s*([A-Za-z]{2})[, ]+(\d{5}(?:-\d{4})?)\s*$/);
+  if(m)return{street:m[1].trim(),city:m[2].trim(),state:m[3].toUpperCase(),zip:m[4]};
+  return{street:(s||'').trim(),city:'',state:'',zip:''};
+};
+const composeHomeAddress=({street,city,state,zip})=>{
+  const parts=[];
+  if(street)parts.push(street.trim());
+  const cityStateZip=[city&&city.trim(),(state||'').trim().toUpperCase(),zip&&zip.trim()].filter(Boolean).join(' ').replace(/^ /,'');
+  // Properly: "City, ST Zip"
+  const tail=[city&&city.trim(),[((state||'').trim().toUpperCase()),(zip||'').trim()].filter(Boolean).join(' ').trim()].filter(Boolean).join(', ');
+  if(tail)parts.push(tail);
+  return parts.join(', ');
+};
+const HomeAddressStrip=({homeAddr,checked,onSaveAddress,onToggleFromHome})=>{
+  const[editing,setEditing]=useState(!homeAddr);
+  const initial=parseHomeAddress(homeAddr);
+  const[street,setStreet]=useState(initial.street);
+  const[city,setCity]=useState(initial.city);
+  const[stateCode,setStateCode]=useState(initial.state);
+  const[zip,setZip]=useState(initial.zip);
+  const[lookingUp,setLookingUp]=useState(false);
+  useEffect(()=>{const p=parseHomeAddress(homeAddr);setStreet(p.street);setCity(p.city);setStateCode(p.state);setZip(p.zip);if(homeAddr)setEditing(false);},[homeAddr]);
+  // Zip-to-city/state lookup using zippopotam.us (free, no API key).
+  const lookupRef=useRef('');
+  useEffect(()=>{
+    const z=(zip||'').trim();
+    if(!/^\d{5}$/.test(z))return;
+    if(z===lookupRef.current)return;
+    lookupRef.current=z;
+    setLookingUp(true);
+    fetch(`https://api.zippopotam.us/us/${z}`)
+      .then(r=>r.ok?r.json():null)
+      .then(d=>{
+        if(d&&d.places&&d.places[0]){
+          const p=d.places[0];
+          if(!city)setCity(p['place name']||'');
+          if(!stateCode)setStateCode((p['state abbreviation']||'').toUpperCase());
+        }
+      }).catch(()=>{}).finally(()=>setLookingUp(false));
+  },[zip]);
+  const canSave=street.trim()&&zip.trim()&&city.trim()&&stateCode.trim();
+  const save=()=>{
+    if(!canSave)return;
+    const composed=composeHomeAddress({street,city,state:stateCode,zip});
+    onSaveAddress(composed);setEditing(false);
+  };
+  if(editing){
+    return(
+      <div style={{padding:'10px 12px',background:'#FDF8EE',border:'1px solid #ECD7A8',borderRadius:8,marginTop:6,marginBottom:8}}>
+        <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:8,fontSize:12,color:'#7A4500',fontWeight:600}}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 9 12 2l9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          Home address
+          {lookingUp&&<span style={{fontWeight:400,color:'#7A4500',fontSize:11}}>· looking up zip…</span>}
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'2.4fr 0.9fr 1.4fr 0.6fr auto auto',gap:8,alignItems:'flex-end'}}>
+          <div><label style={{fontSize:10,color:'#7A4500',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>Street</label>
+            <input className="form-input" type="text" placeholder="123 Main St" value={street} onChange={e=>setStreet(e.target.value)}/></div>
+          <div><label style={{fontSize:10,color:'#7A4500',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>Zip</label>
+            <input className="form-input" type="text" maxLength={10} placeholder="75201" value={zip} onChange={e=>setZip(e.target.value.replace(/[^\d-]/g,''))} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();save();}}}/></div>
+          <div><label style={{fontSize:10,color:'#7A4500',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>City</label>
+            <input className="form-input" type="text" placeholder="Dallas" value={city} onChange={e=>setCity(e.target.value)}/></div>
+          <div><label style={{fontSize:10,color:'#7A4500',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em'}}>State</label>
+            <input className="form-input" type="text" maxLength={2} placeholder="TX" value={stateCode} onChange={e=>setStateCode(e.target.value.toUpperCase().replace(/[^A-Z]/g,''))} style={{textTransform:'uppercase'}}/></div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={!canSave}>Save</button>
+          {homeAddr&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>{const p=parseHomeAddress(homeAddr);setStreet(p.street);setCity(p.city);setStateCode(p.state);setZip(p.zip);setEditing(false);}}>Cancel</button>}
+        </div>
+      </div>
+    );
+  }
+  return(
+    <div style={{display:'flex',gap:10,alignItems:'center',padding:'8px 12px',background:'#F4F8FA',border:'1px solid #C2D5EA',borderRadius:8,marginTop:6,marginBottom:8,fontSize:12.5,color:'#1C2C4A'}}>
+      <label style={{display:'inline-flex',alignItems:'center',gap:6,cursor:'pointer',fontWeight:500}}>
+        <input type="checkbox" checked={checked} onChange={e=>onToggleFromHome(e.target.checked)} style={{accentColor:'#1C2C4A',width:14,height:14,cursor:'pointer'}}/>
+        Trip starts at home
+      </label>
+      <span style={{color:'#5A5A6E'}}>{homeAddr}</span>
+      <div style={{flex:1}}/>
+      <button type="button" className="btn btn-secondary btn-xs" onClick={()=>setEditing(true)}>Edit</button>
+    </div>
+  );
+};
+
 // -- Line item for report builder --
-const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,showToast,allExpenses})=>{
+const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,setTemplates,showToast,allExpenses,expenseProfile,saveExpenseProfile})=>{
   const upd=(f,v)=>onUpdate(item.key,f,v);
   const setAlloc=fn=>{const next=typeof fn==='function'?fn(item.allocations):fn;onUpdate(item.key,'allocations',next)};
   const fileRef=useRef();
@@ -1097,7 +1469,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
     const s=new Date(start+'T00:00:00'),e=new Date(end+'T00:00:00');
     if(e<s)return grid;
     const n=Math.round((e-s)/864e5)+1;
-    for(let d=0;d<n;d++){const dt=new Date(s.getTime()+d*864e5);const ds=dt.toISOString().split('T')[0];grid[ds]=existing[ds]||{breakfast:true,lunch:true,dinner:true};}
+    for(let d=0;d<n;d++){const dt=new Date(s.getTime()+d*864e5);const ds=dt.toISOString().split('T')[0];grid[ds]=existing[ds]||{breakfast:true,lunch:true,dinner:true,wentHome:false};}
     return grid;
   };
   const extractCities=data=>[...new Set((data?.rates?.[0]?.rate||[]).map(r=>(r.city||'').trim()).filter(c=>c&&c!=='Standard Rate'))].sort();
@@ -1162,10 +1534,13 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
     const rate0=gd.rates[0];const cityRate=rate0.rate?.[0]||{};
     const mieRate=parseInt(cityRate.meals)||68;
     const grid=it.pdMealGrid||{};
-    let total=0;const exclN={breakfast:0,lunch:0,dinner:0};
+    let total=0;const exclN={breakfast:0,lunch:0,dinner:0};let nightsHome=0;
     for(let d=0;d<numDays;d++){
       const dt=new Date(s.getTime()+d*864e5);const ds=dt.toISOString().split('T')[0];
-      const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true};
+      const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true,wentHome:false};
+      // "Went home that night" = supervisor says no per diem for this day.
+      // Linh's rule from 2026-06-08 call: food allowance only when not home.
+      if(dm.wentHome){nightsHome++;continue;}
       let deductPct=0;
       if(!dm.breakfast){deductPct+=MEAL_PCT.breakfast;exclN.breakfast++;}
       if(!dm.lunch){deductPct+=MEAL_PCT.lunch;exclN.lunch++;}
@@ -1178,8 +1553,9 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
     const dest=(cityRate.city||it.pdCity)+', '+it.pdState;
     const ep=[];if(exclN.breakfast)ep.push(exclN.breakfast+'B');if(exclN.lunch)ep.push(exclN.lunch+'L');if(exclN.dinner)ep.push(exclN.dinner+'D');
     const mealNote=ep.length?' (excl. '+ep.join(', ')+')':'';
+    const homeNote=nightsHome?' - '+nightsHome+' night'+(nightsHome>1?'s':'')+' home':'';
     onUpdate(item.key,'amount',String(total));
-    onUpdate(item.key,'description','Per diem M&IE - '+dest+' ('+numDays+' days) - '+fmtDate(it.pdStartDate)+' to '+fmtDate(it.pdEndDate)+mealNote);
+    onUpdate(item.key,'description','Per diem M&IE - '+dest+' ('+numDays+' days) - '+fmtDate(it.pdStartDate)+' to '+fmtDate(it.pdEndDate)+mealNote+homeNote);
     onUpdate(item.key,'category','Per Diem');
   };
 
@@ -1239,7 +1615,13 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
             ))}
           </span>
         </span>
-        {canRemove&&<button className="li-remove-btn" onClick={()=>onRemove(item.key)}><IcoTrash/> Remove</button>}
+        <div style={{display:'flex',gap:6,alignItems:'center'}}>
+          {onCollapse&&<button type="button" className="li-remove-btn" onClick={onCollapse} title="Collapse this line item" style={{color:'#1C2C4A'}}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+            Close
+          </button>}
+          {canRemove&&<button className="li-remove-btn" onClick={()=>{if(confirm('Remove this line item?'))onRemove(item.key);}}><IcoTrash/> Remove</button>}
+        </div>
       </div>
 
       {/* === STANDARD EXPENSE === */}
@@ -1266,13 +1648,13 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
                 upd('splitMode',true);
               }}><IcoPlus/> Add Property to Split Expenses</button>
             </div>
-            <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+            <div className="form-group"><label className="form-label">GL Code *</label><GLCodeField value={item.glCode} onChange={v=>upd('glCode',v)}/></div>
             <div className="form-group"><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
           </div>
         )}
         {item.splitMode&&(<>
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
-            <div className="form-group"><label className="form-label">GL Code *</label><input className="form-input" type="text" placeholder="e.g. 6200" value={item.glCode||''} onChange={e=>upd('glCode',e.target.value)}/></div>
+            <div className="form-group"><label className="form-label">GL Code *</label><GLCodeField value={item.glCode} onChange={v=>upd('glCode',v)}/></div>
             <div className="form-group"><label className="form-label">Description *</label><input className={'form-input'+(item._err?.description?' err':'')} type="text" placeholder="Describe this expense..." value={item.description} onChange={e=>upd('description',e.target.value)}/></div>
           </div>
           <div style={{marginTop:10}}>
@@ -1347,8 +1729,9 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
           if(!gridDays.length)return null;
           const toggleCell=(ds,meal)=>{const ng={...grid,[ds]:{...grid[ds],[meal]:!grid[ds][meal]}};upd('pdMealGrid',ng);recalcPerDiem(null,{pdMealGrid:ng});};
           const colAll=meal=>gridDays.every(ds=>grid[ds]?.[meal]!==false);
-          const toggleCol=meal=>{const val=!colAll(meal);const ng={};gridDays.forEach(ds=>{ng[ds]={...(grid[ds]||{breakfast:true,lunch:true,dinner:true}),[meal]:val};});upd('pdMealGrid',ng);recalcPerDiem(null,{pdMealGrid:ng});};
-          const dayRate=(ds,idx)=>{const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true};let dp=0;if(!dm.breakfast)dp+=MEAL_PCT.breakfast;if(!dm.lunch)dp+=MEAL_PCT.lunch;if(!dm.dinner)dp+=MEAL_PCT.dinner;let r=mieRate-Math.round(mieRate*dp*100)/100;if(idx===0||idx===gridDays.length-1)r=Math.round(r*0.75*100)/100;return r;};
+          const toggleCol=meal=>{const val=!colAll(meal);const ng={};gridDays.forEach(ds=>{ng[ds]={...(grid[ds]||{breakfast:true,lunch:true,dinner:true,wentHome:false}),[meal]:val};});upd('pdMealGrid',ng);recalcPerDiem(null,{pdMealGrid:ng});};
+          const toggleHome=ds=>{const ng={...grid,[ds]:{...grid[ds],wentHome:!grid[ds]?.wentHome}};upd('pdMealGrid',ng);recalcPerDiem(null,{pdMealGrid:ng});};
+          const dayRate=(ds,idx)=>{const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true,wentHome:false};if(dm.wentHome)return 0;let dp=0;if(!dm.breakfast)dp+=MEAL_PCT.breakfast;if(!dm.lunch)dp+=MEAL_PCT.lunch;if(!dm.dinner)dp+=MEAL_PCT.dinner;let r=mieRate-Math.round(mieRate*dp*100)/100;if(idx===0||idx===gridDays.length-1)r=Math.round(r*0.75*100)/100;return r;};
           const shortDate=ds=>{const d=new Date(ds+'T00:00:00');return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});};
           return <>
           <div style={{marginTop:10}}>
@@ -1356,21 +1739,23 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
             <div style={{border:'1px solid #E5E3DA',borderRadius:8,overflow:'hidden',maxHeight:gridDays.length>10?280:'none',overflowY:gridDays.length>10?'auto':'visible'}}>
             <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
               <thead><tr style={{background:'#F8F7F3',borderBottom:'1px solid #E5E3DA'}}>
-                <th style={{textAlign:'left',padding:'7px 10px',fontWeight:600,color:'#4A4A5E',width:'30%'}}>Date</th>
+                <th style={{textAlign:'left',padding:'7px 10px',fontWeight:600,color:'#4A4A5E',width:'24%'}}>Date</th>
                 {[['breakfast','Breakfast'],['lunch','Lunch'],['dinner','Dinner']].map(([meal,label])=>(
-                  <th key={meal} style={{textAlign:'center',padding:'7px 8px',fontWeight:600,color:'#4A4A5E',width:'18%'}}><label style={{cursor:'pointer',display:'inline-flex',alignItems:'center',gap:5}}>
+                  <th key={meal} style={{textAlign:'center',padding:'7px 8px',fontWeight:600,color:'#4A4A5E',width:'14%'}}><label style={{cursor:'pointer',display:'inline-flex',alignItems:'center',gap:5}}>
                     <input type="checkbox" checked={colAll(meal)} onChange={()=>toggleCol(meal)} style={{accentColor:'#22915A',width:14,height:14}}/>{label}
                   </label></th>
                 ))}
-                <th style={{textAlign:'right',padding:'7px 10px',fontWeight:500,color:'#7A7A8E',width:'15%'}}>Rate</th>
+                <th style={{textAlign:'center',padding:'7px 8px',fontWeight:600,color:'#4A4A5E',width:'14%'}} title="If checked, this day is excluded from per diem (you went home, not eligible).">Went home</th>
+                <th style={{textAlign:'right',padding:'7px 10px',fontWeight:500,color:'#7A7A8E',width:'12%'}}>Rate</th>
               </tr></thead>
-              <tbody>{gridDays.map((ds,idx)=>{const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true};const isFL=idx===0||idx===gridDays.length-1;return(
-                <tr key={ds} style={{borderBottom:idx<gridDays.length-1?'1px solid #F0EFE9':'none',background:idx%2===0?'#fff':'#FCFCFA'}}>
-                  <td style={{padding:'5px 10px',color:'#4A4A5E',fontWeight:500}}>{shortDate(ds)}{isFL&&<span style={{fontSize:10,fontWeight:600,color:'#92600A',marginLeft:6,background:'#FDF5E8',padding:'1px 5px',borderRadius:4}}>75%</span>}</td>
+              <tbody>{gridDays.map((ds,idx)=>{const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true,wentHome:false};const isFL=idx===0||idx===gridDays.length-1;const home=!!dm.wentHome;return(
+                <tr key={ds} style={{borderBottom:idx<gridDays.length-1?'1px solid #F0EFE9':'none',background:home?'#FAFAF8':(idx%2===0?'#fff':'#FCFCFA'),opacity:home?0.55:1}}>
+                  <td style={{padding:'5px 10px',color:'#4A4A5E',fontWeight:500}}>{shortDate(ds)}{isFL&&!home&&<span style={{fontSize:10,fontWeight:600,color:'#92600A',marginLeft:6,background:'#FDF5E8',padding:'1px 5px',borderRadius:4}}>75%</span>}</td>
                   {['breakfast','lunch','dinner'].map(meal=>(
-                    <td key={meal} style={{textAlign:'center',padding:'5px 6px'}}><input type="checkbox" checked={dm[meal]!==false} onChange={()=>toggleCell(ds,meal)} style={{accentColor:'#22915A',width:14,height:14,cursor:'pointer'}}/></td>
+                    <td key={meal} style={{textAlign:'center',padding:'5px 6px'}}><input type="checkbox" checked={dm[meal]!==false&&!home} disabled={home} onChange={()=>toggleCell(ds,meal)} style={{accentColor:'#22915A',width:14,height:14,cursor:home?'not-allowed':'pointer'}}/></td>
                   ))}
-                  <td style={{textAlign:'right',padding:'5px 10px',fontSize:11,color:isFL?'#92600A':'#5A5A6E',fontWeight:isFL?600:400}}>{fmt(dayRate(ds,idx))}</td>
+                  <td style={{textAlign:'center',padding:'5px 6px'}}><input type="checkbox" checked={home} onChange={()=>toggleHome(ds)} style={{accentColor:'#92600A',width:14,height:14,cursor:'pointer'}} title="Check if you went home this night"/></td>
+                  <td style={{textAlign:'right',padding:'5px 10px',fontSize:11,color:home?'#9A9AAE':(isFL?'#92600A':'#5A5A6E'),fontWeight:isFL&&!home?600:400,textDecoration:home?'line-through':'none'}}>{fmt(dayRate(ds,idx))}</td>
                 </tr>
               );})}</tbody>
             </table></div>
@@ -1393,7 +1778,24 @@ const LineItemRow=({item,idx,onUpdate,onRemove,canRemove,templates,setTemplates,
           const rt=(roundTrip!==undefined?roundTrip:item.mlRoundTrip)?' (round trip)':'';
           return'Mileage'+(route?' - '+route:'')+rt+': '+(parseFloat(miles)||0).toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi';
         };
+        const homeAddr=(expenseProfile?.home_address||'').trim();
         return(<>
+        {/* Home-address strip: first-time prompt if blank, otherwise the
+            "Trip starts at home" toggle. Theresa's 2026-06-08 rule: collect
+            address here (no admin pre-population) and verify against
+            canonical employee data later. */}
+        <HomeAddressStrip
+          homeAddr={homeAddr}
+          checked={!!item._fromHome}
+          onSaveAddress={async(addr)=>{const d=await saveExpenseProfile({home_address:addr});if(d){showToast('Home address saved');}}}
+          onToggleFromHome={(checked)=>{
+            upd('_fromHome',checked);
+            if(checked&&homeAddr){
+              upd('mlOrigin',homeAddr);
+              upd('description',buildMileageDesc(homeAddr,item.mlDestination,item.mlMiles));
+            }
+          }}
+        />
         <div style={{display:'grid',gridTemplateColumns:'1fr 1.4fr 1.4fr 0.8fr',gap:10,marginTop:6}}>
           <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
           <div className="form-group"><label className="form-label">From *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>{upd('mlOrigin',v);upd('description',buildMileageDesc(v,item.mlDestination,item.mlMiles));}} onPropertyMatch={label=>{
@@ -1487,9 +1889,27 @@ const App=()=>{
   // Pre-staged receipts queued from the drop-zone picker — an array so users
   // can multi-select. Each entry is a full unassigned-receipt object.
   const[prestageBatch,setPrestageBatch]=useState([]);
+  // When true, the Unassigned Receipts grid renders with checkboxes + a sticky
+  // "Add selected to report" bar. Set when the user clicks "Browse my unassigned
+  // receipts" from inside Spend Smart; cleared on confirm or cancel.
+  const[pickReceiptsMode,setPickReceiptsMode]=useState(false);
   // Latest list of unassigned receipts (loaded by MyExpView mount + picker
   // refresh). Kept at App level so both views see the same count.
   const[unassignedReceipts,setUnassignedReceipts]=useState([]);
+  // User's expense-portal profile (home_address, cell_phone). Loaded once
+  // on mount from /api/expense-profile/. The Mileage line item reads
+  // home_address for the "Trip starts at home" toggle (P2.5 + P3.7).
+  const[expenseProfile,setExpenseProfile]=useState({home_address:'',cell_phone:''});
+  useEffect(()=>{
+    fetch('/api/expense-profile/').then(r=>r.ok?r.json():null).then(d=>{if(d)setExpenseProfile(d);}).catch(()=>{});
+  },[]);
+  const saveExpenseProfile=async(patch)=>{
+    try{
+      const r=await fetch('/api/expense-profile/',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(patch)});
+      if(r.ok){const d=await r.json();setExpenseProfile(d);return d;}
+    }catch(e){}
+    return null;
+  };
   const[navDropdownOpen,setNavDropdownOpen]=useState(false);
   const navDropRef=useRef();
   useEffect(()=>{
@@ -1507,7 +1927,12 @@ const App=()=>{
   const[rptPage,setRptPage]=useState(1);
   const[loadingMore,setLoadingMore]=useState(false);
   const PAGE_SIZE=50;
+  // Saved allocation templates — loaded from /api/expense-alloc-templates/ on
+  // mount and updated by AllocEditor when the user saves / deletes one.
   const[templates,setTemplates]=useState([]);
+  useEffect(()=>{
+    fetch('/api/expense-alloc-templates/').then(r=>r.ok?r.json():null).then(d=>{if(d&&Array.isArray(d.templates))setTemplates(d.templates);}).catch(()=>{});
+  },[]);
   const[filterStatus,setFilterStatus]=useState('all');
   const[searchQ,setSearchQ]=useState('');
   const[dateFrom,setDateFrom]=useState('');
@@ -1520,7 +1945,9 @@ const App=()=>{
   const[draftReportId,setDraftReportId]=useState(null); // report PK from "Create Report" in My Expenses
   const[rTitle,setRTitle]=useState('');
   const[rPurpose,setRPurpose]=useState('');
-  const[rItems,setRItems]=useState([newLineItem()]);
+  // Start empty — no stub row. Users add lines explicitly via the drop-zone,
+  // "Browse my imports", or the Add line item button.
+  const[rItems,setRItems]=useState([]);
   const[rErrors,setRErrors]=useState({});
   const[policy,setPolicy]=useState({require_receipt_above:75,auto_approve_limit:0});
   const[dupWarn,setDupWarn]=useState(null);
@@ -1599,11 +2026,12 @@ const App=()=>{
   const totalPending=pendingExps.length+pendingRpts.length;
 
 
-  const clearReport=()=>{setRTitle('');setRPurpose('');setRItems([newLineItem()]);setRErrors({});clearDraft('report');setRDraftInfo(null)};
+  const clearReport=()=>{setRTitle('');setRPurpose('');setRItems([]);setRErrors({});clearDraft('report');setRDraftInfo(null)};
 
   const addAuditEntry=(isReport,id,action,note='')=>{/* audit trail is server-side */};
 
   const doSubmitReport=async(forceSubmit=false)=>{
+    if(!rItems.length){showToast('Add at least one line item before saving.','error');return;}
     const errs={};
     if(!rTitle.trim())errs.title=1;
     if(!rPurpose.trim())errs.purpose=1;
@@ -1666,21 +2094,29 @@ const App=()=>{
         }else if(type==='mileage'){
           Object.assign(basePayload,{expense_type:'mileage',mileage_miles:parseFloat(item.mlMiles)||0,mileage_rate:IRS_RATE,mileage_origin:item.mlOrigin||'',mileage_destination:item.mlDestination||''});
         }
+        // If this line item came from an existing draft (picked via "Browse my
+        // drafts"), PATCH the draft with the (possibly edited) field values
+        // and reuse its PK. Otherwise POST a new Expense. Either way the PK
+        // ends up in expIds and gets linked to the report below.
+        const upsertExpense=async(payload)=>{
+          if(item._from_draft_pk){
+            const r=await fetch(`/api/expenses/${item._from_draft_pk}/`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
+            return r.json();
+          }
+          const r=await apiPost('/api/expenses/',payload);
+          return r.json();
+        };
         if(item.splitMode&&item.allocations){
           for(const alloc of item.allocations){
             const {property_number:aN,property_name:aP}=parseProperty(alloc.property);
-            const res=await apiPost('/api/expenses/',{...basePayload,amount:parseFloat(alloc.amount),property_name:aP,property_number:aN});
-            const d=await res.json();
+            const d=await upsertExpense({...basePayload,amount:parseFloat(alloc.amount),property_name:aP,property_number:aN});
             if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
-            if(item._prestaged_receipt_pk)await claimReceipt(item._prestaged_receipt_pk,d.expense.id);
             expIds.push(d.expense.id);
           }
         }else{
           const {property_number:pNum,property_name:pName}=parseProperty(item.property);
-          const res=await apiPost('/api/expenses/',{...basePayload,amount:parseFloat(item.amount),property_name:pName,property_number:pNum});
-          const d=await res.json();
+          const d=await upsertExpense({...basePayload,amount:parseFloat(item.amount),property_name:pName,property_number:pNum});
           if(item.receiptFile)await uploadFile(d.expense.id,item.receiptFile);
-          if(item._prestaged_receipt_pk)await claimReceipt(item._prestaged_receipt_pk,d.expense.id);
           expIds.push(d.expense.id);
         }
       }
@@ -1772,8 +2208,11 @@ const App=()=>{
 
   const printReport=(rpt)=>{
     const total=rpt.items.reduce((s,i)=>s+i.amount,0);
+    const byProp=reportByProperty(rpt.items);
+    const showSplit=byProp.length>1;
+    const propRows=showSplit?byProp.map(([prop,amt])=>'<tr class="prop-row"><td colspan="5" style="text-align:right;padding:6px 10px">'+prop+'</td><td class="amt" style="padding:6px 10px">'+fmt(amt)+'</td></tr>').join(''):'';
     const w=window.open('','_blank','width=800,height=700');
-    w.document.write('<!DOCTYPE html><html><head><title>'+rpt.title+'</title><style>body{font-family:sans-serif;font-size:13px;color:#1A1A2E;padding:32px;max-width:720px;margin:0 auto}h1{font-size:20px;margin-bottom:4px}.meta{color:#7A7A8E;font-size:12px;margin-bottom:24px}table{width:100%;border-collapse:collapse;margin-top:16px}th{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7A7A8E;padding:6px 10px;border-bottom:2px solid #1A1A2E;text-align:left}td{padding:8px 10px;border-bottom:1px solid #E5E3DA;font-size:12.5px}.amt{text-align:right;font-weight:500}.total-row{font-weight:600;font-size:14px;border-top:2px solid #1A1A2E}.footer{margin-top:24px;font-size:11px;color:#9A9AAE;border-top:1px solid #E5E3DA;padding-top:12px}</style></head><body><h1>'+rpt.title+'</h1><div class="meta">Submitted by '+rpt.submittedBy+' - '+fmtDate(rpt.submittedAt)+(rpt.purpose?' - '+rpt.purpose:'')+' - Status: '+rpt.status+'</div><table><thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th style="text-align:right">Amount</th></tr></thead><tbody>'+rpt.items.map((item,i)=>'<tr><td>'+(i+1)+'</td><td>'+fmtDate(item.date)+'</td><td>'+item.category+'</td><td>'+item.property+'</td><td>'+item.description+'</td><td class="amt">'+fmt(item.amount)+'</td></tr>').join('')+'<tr class="total-row"><td colspan="5" style="text-align:right;padding:10px">Total</td><td class="amt" style="padding:10px">'+fmt(total)+'</td></tr></tbody></table><div class="footer">Olympus Property Group - Expense Report - Printed '+new Date().toLocaleDateString()+'</div></body></html>');
+    w.document.write('<!DOCTYPE html><html><head><title>'+rpt.title+'</title><style>body{font-family:sans-serif;font-size:13px;color:#1A1A2E;padding:32px;max-width:720px;margin:0 auto}h1{font-size:20px;margin-bottom:4px}.meta{color:#7A7A8E;font-size:12px;margin-bottom:24px}table{width:100%;border-collapse:collapse;margin-top:16px}th{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:#7A7A8E;padding:6px 10px;border-bottom:2px solid #1A1A2E;text-align:left}td{padding:8px 10px;border-bottom:1px solid #E5E3DA;font-size:12.5px}.amt{text-align:right;font-weight:500}.prop-row{background:#FAFAF8;font-size:12px;color:#1C2C4A}.prop-row td{border-bottom:1px solid #F3F2EE}.total-row{font-weight:700;font-size:14px;border-top:2px solid #1A1A2E;background:#F9F8F5}.footer{margin-top:24px;font-size:11px;color:#9A9AAE;border-top:1px solid #E5E3DA;padding-top:12px}</style></head><body><h1>'+rpt.title+'</h1><div class="meta">Submitted by '+rpt.submittedBy+' - '+fmtDate(rpt.submittedAt)+(rpt.purpose?' - '+rpt.purpose:'')+' - Status: '+rpt.status+'</div><table><thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th style="text-align:right">Amount</th></tr></thead><tbody>'+rpt.items.map((item,i)=>'<tr><td>'+(i+1)+'</td><td>'+fmtDate(item.date)+'</td><td>'+item.category+'</td><td>'+item.property+'</td><td>'+item.description+'</td><td class="amt">'+fmt(item.amount)+'</td></tr>').join('')+propRows+'<tr class="total-row"><td colspan="5" style="text-align:right;padding:10px">Report total</td><td class="amt" style="padding:10px">'+fmt(total)+'</td></tr></tbody></table><div class="footer">Olympus Property Group - Expense Report - Printed '+new Date().toLocaleDateString()+'</div></body></html>');
     w.document.close();w.focus();setTimeout(()=>w.print(),400);
   };
 
@@ -1792,6 +2231,7 @@ const App=()=>{
   const mainNavs=[
     {id:'my-expenses',label:role==='admin'?'All Expenses':'My Expenses',icon:<IcoList/>,badge:draftCount||0},
     {id:'submit-drafts',label:'Drafts',icon:<IcoReport/>,badge:draftReportCount||0},
+    {id:'profile',label:'My Profile',icon:<IcoUsers/>},
     ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
     ...(role==='admin'?[{id:'accounting-review',label:'Accounting Review',icon:<IcoDollar/>,badge:approvedCount}]:[]),
     ...(role==='admin'?[{id:'dashboard',label:'Dashboard',icon:<IcoChart/>}]:[]),
@@ -1847,8 +2287,8 @@ const App=()=>{
             </div>
           </div>
         )}
-        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned}/>}
-        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onUseReceipt={(r)=>{setPrestageReceipt(r);setView('submit');}}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onBrowseInbox={()=>{setPickReceiptsMode(true);setFilterStatus('draft');setView('my-expenses');}} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile}/>}
+        {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{if(isRpt&&item.status==='draft'){setDraftReportId(item.pk);setView('submit-drafts');return;}setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onUseReceipt={(r)=>{setPrestageReceipt(r);setView('submit');}} pickReceiptsMode={pickReceiptsMode} onConfirmPicks={(receipts)=>{setPrestageBatch(receipts);setPickReceiptsMode(false);setView('submit');}} onCancelPicks={()=>{setPickReceiptsMode(false);setView('submit');}}/>}
         {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} allExpenses={expenses} allReports={reports} role={role}/>}
         {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
@@ -1858,6 +2298,7 @@ const App=()=>{
         {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast}/>}
         {!dataLoading&&view==='admin-config'&&<AccountingConfigView showToast={showToast}/>}
         {!dataLoading&&view==='admin-workflow'&&<ApprovalSettingsView showToast={showToast}/>}
+        {!dataLoading&&view==='profile'&&<ProfileView expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} templates={templates} setTemplates={setTemplates} showToast={showToast}/>}
         {detailItem&&<ExpenseDetailModal
           item={detailItem} isReport={detailIsReport}
           onClose={()=>setDetailItem(null)}
@@ -1942,11 +2383,21 @@ const UnassignedReceiptPicker=({receipts,onClose,onAdd})=>{
 };
 
 // -- Submit View (Report-only) --
-const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy,prestageReceipt,setPrestageReceipt,prestageBatch,setPrestageBatch,unassignedReceipts,reloadUnassigned})=>{
+const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy,prestageReceipt,setPrestageReceipt,prestageBatch,setPrestageBatch,unassignedReceipts,reloadUnassigned,onBrowseInbox,expenseProfile,saveExpenseProfile})=>{
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
-  const removeItem=key=>{setRItems(items=>{const next=items.filter(i=>i.key!==key);if(next.length>0)setActiveKey(next[next.length-1].key);return next;})};
+  const removeItem=key=>{setRItems(items=>items.filter(i=>i.key!==key));setActiveKey(prev=>prev===key?null:prev);};
+  // A line item is "empty" if the user hasn't entered anything meaningful.
+  // Used to auto-discard a freshly-added line that the user closes without
+  // touching. Drafts picked from imports + OCR-dropped receipts always have
+  // some field populated, so they won't get caught by this.
+  const isEmptyLineItem=(i)=>!i||(!i.amount&&!(i.vendor||'').trim()&&!(i.description||'').trim()&&!(i.property||'').trim()&&!(i.glCode||'').trim()&&!i.receiptName&&!i._from_draft_pk&&!i._prestaged_receipt_pk&&!i.mlMiles&&!i.pdCity&&!i.pdStartDate);
   const reportTotal=rItems.reduce((s,i)=>s+(parseFloat(i.amount)||0),0);
-  const[activeKey,setActiveKey]=useState(rItems[0]?.key||null);
+  // All rows collapsed by default per Theresa's 2026-06-08 ask. User clicks
+  // a row to expand and edit; clicking the active row again collapses it.
+  const[activeKey,setActiveKey]=useState(null);
+  // Type for the next line added via the "Add line item" button. User picks
+  // Standard / Per Diem / Mileage from the segmented control next to it.
+  const[nextLineType,setNextLineType]=useState('standard');
   const[dropHover,setDropHover]=useState(false);
   const[bulkScanning,setBulkScanning]=useState(0);
   const[browseMenu,setBrowseMenu]=useState(false);
@@ -1970,24 +2421,27 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     inp.onchange=e=>handleReceiptDrop(e.target.files);
     inp.click();
   };
-  // Build a line item from an unassigned-receipt and append (or replace the
-  // first empty one). Tags it with _prestaged_receipt_pk so the submit
-  // pipeline knows to call the claim API after creating the Expense.
-  const stageReceipts=(receipts)=>{
-    if(!receipts||!receipts.length)return;
-    const stagedItems=receipts.map(r=>({
+  // Build line items from existing draft Expenses picked on My Expenses, and
+  // append (or replace the first empty placeholder). Each item is tagged with
+  // _from_draft_pk so the submit pipeline PATCHes the existing draft instead
+  // of creating a duplicate.
+  const stageReceipts=(drafts)=>{
+    if(!drafts||!drafts.length)return;
+    const stagedItems=drafts.map(d=>({
       ...newLineItem(),
-      category:r.category||'other',
-      amount:r.amount?String(r.amount):'',
-      date:r.expense_date||todayStr(),
-      description:r.description||'',
-      vendor:r.vendor||'',
-      receiptName:r.filename,
-      _prestaged_receipt_pk:r.pk,
-      _prestaged_receipt_name:r.filename,
+      category:d.category||'',
+      amount:d.amount?String(d.amount):'',
+      date:d.date||todayStr(),
+      description:d.description||'',
+      vendor:d.vendor||'',
+      glCode:d.glCode||'',
+      property:d.property||'',
+      receiptName:d.receiptName||'',
+      _from_draft_pk:d.pk,
+      _from_draft_id:d.id,
     }));
     setRItems(prev=>{
-      const isFirstEmpty=prev.length===1&&!prev[0].amount&&!prev[0].description&&!prev[0].vendor&&!prev[0].category&&!prev[0]._prestaged_receipt_pk;
+      const isFirstEmpty=prev.length===1&&!prev[0].amount&&!prev[0].description&&!prev[0].vendor&&!prev[0].category&&!prev[0]._from_draft_pk;
       return isFirstEmpty?stagedItems:[...prev,...stagedItems];
     });
   };
@@ -2000,6 +2454,14 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     stageReceipts([prestageReceipt]);
     if(typeof setPrestageReceipt==='function')setPrestageReceipt(null);
   },[prestageReceipt]);
+  // Batch prestage handler — multi-receipt path from My Expenses → Unassigned
+  // Receipts pick-mode. stageReceipts already appends or replaces-when-empty.
+  useEffect(()=>{
+    if(!prestageBatch||!prestageBatch.length)return;
+    stageReceipts(prestageBatch);
+    if(typeof setPrestageBatch==='function')setPrestageBatch([]);
+    showToast(prestageBatch.length+' draft'+(prestageBatch.length!==1?'s':'')+' added as line items. Fill in property + GL, then submit.');
+  },[prestageBatch]);
 
   const handleReceiptDrop=async(files)=>{
     if(!files||!files.length)return;
@@ -2032,9 +2494,10 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     setBulkScanning(0);
     showToast(created+' receipt'+(created!==1?'s':'')+' scanned and added');
   };
-  // Auto-expand newly added items
+  // Keep length ref in sync (kept for any future heuristics). We no longer
+  // auto-expand new rows — Theresa wants every line collapsed by default.
   const prevLen=useRef(rItems.length);
-  useEffect(()=>{if(rItems.length>prevLen.current)setActiveKey(rItems[rItems.length-1].key);prevLen.current=rItems.length;},[rItems.length]);
+  useEffect(()=>{prevLen.current=rItems.length;},[rItems.length]);
 
   const CollapsedRow=({item,idx})=>{
     const type=item.expenseType||'standard';
@@ -2043,28 +2506,77 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     const amt=parseFloat(item.amount)||0;
     const hasErr=item._err&&Object.keys(item._err).length>0;
     const typeIcon=type==='perdiem'?'P':type==='mileage'?'M':'S';
+    const filledChip={fontSize:11,color:'#1C2C4A',background:'#EEF3FB',padding:'2px 8px',borderRadius:4,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'};
+    const missingChip={fontSize:11,color:'#CC3D3D',background:'#FDEDED',padding:'2px 8px',borderRadius:4,fontStyle:'italic',fontWeight:500,whiteSpace:'nowrap'};
+    // Per Diem and Mileage line items don't carry a separate GL code (their
+    // GL is implied by type). Skip the GL chip for those.
+    const showGl=type==='standard';
+    // Short date for the inline display, e.g. "Mar 15"
+    const dShort=item.date?(()=>{try{return new Date(item.date+'T00:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});}catch{return item.date;}})():'';
+    const hasReceipt=!!(item.receiptName||item._prestaged_receipt_name||item._from_draft_id);
     return(
-      <div className={'line-item-collapsed'+(hasErr?' has-err':'')} onClick={()=>setActiveKey(item.key)}>
+      <div className={'line-item-collapsed'+(hasErr?' has-err':'')} onClick={()=>setActiveKey(k=>k===item.key?null:item.key)} style={{gap:8}}>
         <span className="li-col-num">{idx+1}</span>
-        <span className="li-col-type">
+        <span className="li-col-type" style={{minWidth:88}}>
           <span style={{display:'inline-flex',alignItems:'center',gap:6}}>
             <span style={{fontSize:9,fontWeight:700,color:'#9A9AAE',background:'#F0EEE6',padding:'2px 6px',borderRadius:4,letterSpacing:'0.03em'}}>{typeIcon}</span>
             {label}
           </span>
         </span>
-        <span className="li-col-desc">{desc||'—'}</span>
-        <span className="li-col-amt" style={{fontVariantNumeric:'tabular-nums'}}>{amt>0?fmt(amt):'—'}</span>
+        <span style={{fontSize:11.5,color:dShort?'#5A5A6E':'#CC3D3D',background:dShort?'transparent':'#FDEDED',padding:dShort?'0':'2px 6px',borderRadius:4,minWidth:54,whiteSpace:'nowrap',fontStyle:dShort?'normal':'italic'}}>{dShort||'date: null'}</span>
+        <span style={{fontSize:11.5,color:item.vendor?'#1A1A2E':'#9A9AAE',fontWeight:item.vendor?500:400,maxWidth:140,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={item.vendor||''}>{item.vendor||'—'}</span>
+        {/* Property chip(s). If this line is split across multiple properties,
+            render one chip per allocation showing "code - name (pct%)". */}
+        {item.splitMode&&Array.isArray(item.allocations)&&item.allocations.filter(a=>a.property).length>0?
+          <span style={{display:'inline-flex',flexWrap:'wrap',gap:4}}>
+            {item.allocations.filter(a=>a.property).map((a,i)=>{
+              const pct=(a.pct||'').toString().trim();
+              const amt=parseFloat(a.amount)||0;
+              const suffix=pct?` (${pct}%)`:(amt?` (${fmt(amt)})`:'');
+              return <span key={a.key||i} style={filledChip} title={a.property+suffix}>{a.property}{suffix}</span>;
+            })}
+          </span>
+          :
+          <span style={{...item.property?filledChip:missingChip,maxWidth:200}} title={item.property?item.property:'No property set — click to add'}>{item.property||'property: null'}</span>
+        }
+        {showGl&&<span style={{...item.glCode?filledChip:missingChip,maxWidth:120}} title={item.glCode?'GL '+item.glCode:'No GL code set — click to add'}>{item.glCode?'GL '+item.glCode:'GL: null'}</span>}
+        <span className="li-col-desc" style={{flex:1,minWidth:80}}>{desc||'—'}</span>
+        {hasReceipt&&<span title="Receipt attached" style={{flexShrink:0,color:'#2D5A9E',display:'inline-flex',alignItems:'center'}}><IcoClip/></span>}
+        <span className="li-col-amt" style={{fontVariantNumeric:'tabular-nums'}}>{amt>0?fmt(amt):<span style={{color:'#CC3D3D',fontStyle:'italic',fontSize:11}}>amount: null</span>}</span>
+        <button type="button" title="Remove this line item" onClick={e=>{e.stopPropagation();if(confirm('Remove this line item?'))removeItem(item.key);}} style={{flexShrink:0,background:'transparent',border:'none',padding:4,cursor:'pointer',color:'#9A9AAE',display:'inline-flex',alignItems:'center',borderRadius:4}} onMouseOver={e=>{e.currentTarget.style.color='#A32020';e.currentTarget.style.background='#FFF5F5';}} onMouseOut={e=>{e.currentTarget.style.color='#9A9AAE';e.currentTarget.style.background='transparent';}}><IcoTrash/></button>
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" style={{flexShrink:0,transition:'transform 0.15s'}}><path d="M5 3L9 7L5 11" stroke="#9A9AAE" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
       </div>
     );
   };
 
+  // Olly wizard visibility: shown for a fresh untitled report, dismissed once
+  // the user accepts the draft, types their own title, or clicks Skip.
+  const[showWizard,setShowWizard]=useState(true);
+  useEffect(()=>{if(rTitle&&rTitle.length>2)setShowWizard(false);},[]);
+
   return(
-    <div style={{maxWidth:1100}}>
+    <div style={{maxWidth:'100%'}}>
+      {/* Employment-status soft warning. Banner only — doesn't block the
+          submit API. Terminated users shouldn't be submitting, but rather
+          than break a real edge case (mid-day status change, payroll lag),
+          we flag it and let supervisors handle it. */}
+      {expenseProfile&&expenseProfile.has_employee_record&&!expenseProfile.is_active&&<div style={{background:'#FDEDED',border:'1px solid #F4B8B8',borderRadius:8,padding:'10px 16px',fontSize:13,color:'#A32020',marginBottom:14}}>
+        <strong>Your employment status is {expenseProfile.employment_status||'Unknown'}.</strong>
+        <span style={{marginLeft:6}}>Spend Smart will still let you submit, but your supervisor and Accounting will be notified. If this is wrong, contact HR.</span>
+      </div>}
       {rejectedCount>0&&<div style={{background:'#FDEDED',border:'1px solid #F4B8B8',borderRadius:8,padding:'10px 16px',fontSize:13,color:'#A32020',display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:16,maxWidth:700}}>
         <span><IcoWarn/> You have <strong>{rejectedCount}</strong> rejected item{rejectedCount!==1?'s':''} that need{rejectedCount===1?'s':''} attention.</span>
         <button className="btn btn-xs btn-reject" onClick={onGoToRejected}>View rejected</button>
       </div>}
+      {showWizard&&<OllyWizard
+        rItems={rItems}
+        setRTitle={setRTitle}
+        setRPurpose={setRPurpose}
+        onUploadClick={()=>{openFileInput();}}
+        onBrowseImports={()=>{setShowWizard(false);if(typeof onBrowseInbox==='function')onBrowseInbox();}}
+        onDismiss={()=>setShowWizard(false)}
+        showToast={showToast}
+      />}
       <div className="page-header-enhanced">
         <div className="page-title-row" style={{alignItems:'flex-start'}}>
           <div className="page-icon" style={{marginTop:4}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></div>
@@ -2092,7 +2604,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
             <span>Draft saved {fmtTime(rDraftInfo)}</span>
             <span className="draft-pill-sep"/>
             <button className="draft-pill-btn" onClick={onLoadReportDraft}>Restore</button>
-            <button className="draft-pill-btn discard" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([newLineItem()]);}}>Discard</button>
+            <button className="draft-pill-btn discard" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([]);}}>Discard</button>
           </div>}
         </div>
       </div>
@@ -2122,7 +2634,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
               <button type="button" className="receipt-drop-cta" style={{cursor:'pointer',background:'transparent',border:'none',font:'inherit',color:'inherit'}} onClick={()=>setBrowseMenu(v=>!v)}>Browse &#9662;</button>
               {browseMenu&&<div style={{position:'absolute',top:'calc(100% + 6px)',right:0,minWidth:240,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 6px 22px rgba(0,0,0,0.08)',zIndex:30,padding:6}}>
                 <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={openFileInput}>Upload from computer</button>
-                <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={()=>{setBrowseMenu(false);if(typeof reloadUnassigned==='function')reloadUnassigned();setShowReceiptPicker(true);}}>Browse my unassigned receipts ({(unassignedReceipts||[]).length})</button>
+                <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={()=>{setBrowseMenu(false);if(typeof onBrowseInbox==='function')onBrowseInbox();}}>Browse my imports</button>
               </div>}
             </div>
           </>
@@ -2137,15 +2649,49 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         <div className="report-items-header"><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
           item.key===activeKey
-            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={rItems.length>1} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses}/>
+            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile}/>
             :<CollapsedRow key={item.key} item={item} idx={idx}/>
         )}
-        <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6'}}><button className="add-line-btn" onClick={()=>setRItems(p=>[...p,newLineItem()])}><IcoPlus/> Add line item</button></div>
+        <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6',display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
+          <span className="type-segmented">
+            {['standard','perdiem','mileage'].map(t=>(
+              <button key={t} type="button" className={'type-seg-btn'+(nextLineType===t?' active':'')} onClick={()=>setNextLineType(t)}>{t==='standard'?'Standard':t==='perdiem'?'Per Diem':'Mileage'}</button>
+            ))}
+          </span>
+          <button className="add-line-btn" onClick={()=>{
+            // If the currently-active row is empty, discard it before adding
+            // the new one (avoids leaving a "property: null / GL: null" stub
+            // behind when the user clicks Add multiple times).
+            setRItems(prev=>{
+              const trimmed=activeKey?prev.filter(i=>!(i.key===activeKey&&isEmptyLineItem(i))):prev;
+              const nl=newLineItem(nextLineType);
+              setActiveKey(nl.key);
+              return [...trimmed,nl];
+            });
+          }}><IcoPlus/> Add line item</button>
+        </div>
       </div>
-      <div className="report-total-bar">
-        <div><div className="report-total-label">Report total</div><div className="report-total-count">{rItems.length} line item{rItems.length!==1?'s':''}</div></div>
-        <div className="report-total-amount">{fmt(reportTotal)}</div>
-      </div>
+      {(()=>{
+        const byProp=reportByProperty(rItems);
+        const showSplit=byProp.length>1;
+        return(
+          <div className="report-total-bar" style={{flexDirection:'column',alignItems:'stretch',gap:0}}>
+            {showSplit&&<div style={{padding:'2px 0 10px',borderBottom:'1px solid #E5E3DA',marginBottom:10}}>
+              <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>By property</div>
+              {byProp.map(([prop,amt])=>
+                <div key={prop} style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'3px 0',color:'#1C2C4A'}}>
+                  <span>{prop}</span>
+                  <span style={{fontVariantNumeric:'tabular-nums'}}>{fmt(amt)}</span>
+                </div>
+              )}
+            </div>}
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <div><div className="report-total-label">Report total</div><div className="report-total-count">{rItems.length} line item{rItems.length!==1?'s':''}</div></div>
+              <div className="report-total-amount">{fmt(reportTotal)}</div>
+            </div>
+          </div>
+        );
+      })()}
       <div className="report-actions">
         <button className="btn btn-secondary" onClick={onClearReport}>Clear report</button>
         <button className="btn btn-primary" onClick={()=>onSubmitReport()}><IcoSave/> Save Report Draft</button>
@@ -2155,6 +2701,106 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
 };
 
 // -- Draft Report Review View --
+// "My Profile" view — read-only employee record from OllyEmployee (refreshed
+// daily from Z:\BI_Employees\EmployeeListing.csv) plus the editable
+// ExpenseUserRole fields (home address + cell phone). Also shows the user's
+// saved allocation templates with a way to delete them.
+const ProfileView=({expenseProfile,saveExpenseProfile,templates,setTemplates,showToast})=>{
+  const p=expenseProfile||{};
+  const sup=p.supervisor||{};
+  const[cellDraft,setCellDraft]=useState(p.cell_phone||'');
+  const[cellEditing,setCellEditing]=useState(false);
+  useEffect(()=>{setCellDraft(p.cell_phone||'');},[p.cell_phone]);
+  const saveCell=async()=>{const v=(cellDraft||'').trim();await saveExpenseProfile({cell_phone:v});setCellEditing(false);showToast('Cell phone saved');};
+  const deleteTpl=async(id,name)=>{
+    if(!confirm('Remove template "'+name+'"?'))return;
+    try{
+      await fetch('/api/expense-alloc-templates/'+id+'/',{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      setTemplates(prev=>prev.filter(t=>t.id!==id));
+      showToast('Template removed');
+    }catch{showToast('Delete failed','error');}
+  };
+  const statusColor=p.is_active?'#1E6B3E':(p.employment_status==='Leave of absence'?'#92600A':'#A32020');
+  const statusBg=p.is_active?'#E5F4EC':(p.employment_status==='Leave of absence'?'#FDF5E8':'#FDEDED');
+  return(
+    <div style={{maxWidth:880}}>
+      <div className="page-header"><div><div className="page-title">My Profile</div><div className="page-subtitle">Employee record + Spend Smart preferences</div></div></div>
+
+      {!p.has_employee_record&&<div style={{display:'flex',gap:10,padding:'10px 14px',background:'#FDEDED',border:'1px solid #F4B8B8',borderRadius:8,marginBottom:14,fontSize:13,color:'#A32020'}}>
+        <strong>No employee record found</strong>
+        <span>· We couldn't match {p.email||'your email'} to an entry in the employee directory. Contact HR to add or correct your record.</span>
+      </div>}
+
+      <div className="card" style={{padding:18,marginBottom:14}}>
+        <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:14}}>
+          <div style={{width:48,height:48,borderRadius:'50%',background:'#1C2C4A',color:'#59E6F6',display:'flex',alignItems:'center',justifyContent:'center',fontSize:18,fontWeight:700}}>{(p.full_name||'').split(' ').map(s=>s[0]).join('').slice(0,2).toUpperCase()||'?'}</div>
+          <div style={{flex:1}}>
+            <div style={{fontSize:16,fontWeight:700,color:'#1A1A2E'}}>{p.full_name||'(unknown)'}</div>
+            <div style={{fontSize:12.5,color:'#7A7A8E'}}>{p.job_title||''}</div>
+          </div>
+          <span style={{padding:'4px 12px',background:statusBg,color:statusColor,border:'1px solid '+statusColor,borderRadius:14,fontSize:12,fontWeight:600}}>{p.employment_status||'Unknown'}</span>
+        </div>
+
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))',gap:16,fontSize:13}}>
+          <div><div style={{fontSize:10,color:'#9A9AAE',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',marginBottom:3}}>Email</div><div>{p.email||'—'}</div></div>
+          <div><div style={{fontSize:10,color:'#9A9AAE',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',marginBottom:3}}>Employee #</div><div>{p.employee_number||'—'}</div></div>
+          <div><div style={{fontSize:10,color:'#9A9AAE',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',marginBottom:3}}>Hire date</div><div>{p.hire_date||'—'}</div></div>
+          <div><div style={{fontSize:10,color:'#9A9AAE',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',marginBottom:3}}>Home property</div><div>{p.property_code?p.property_code+' — '+p.property_name:'—'}</div></div>
+          <div><div style={{fontSize:10,color:'#9A9AAE',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',marginBottom:3}}>Supervisor</div><div>{sup.name||'—'}{sup.email?<span style={{color:'#7A7A8E',marginLeft:6}}>· {sup.email}</span>:null}{sup.name&&sup.is_active_employee===false&&<span style={{color:'#A32020',marginLeft:6}}>· terminated</span>}</div></div>
+        </div>
+
+        <div style={{marginTop:12,fontSize:11.5,color:'#7A7A8E'}}>
+          Read from the employee directory (refreshed daily). Something wrong? Email HR.
+        </div>
+      </div>
+
+      <div className="card" style={{padding:18,marginBottom:14}}>
+        <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E',marginBottom:10}}>Contact + travel</div>
+        <div style={{display:'flex',gap:14,flexWrap:'wrap',alignItems:'flex-start'}}>
+          <div style={{flex:'1 1 320px'}}>
+            <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Home address</div>
+            <HomeAddressStrip homeAddr={p.home_address||''} checked={false} onSaveAddress={async(addr)=>{await saveExpenseProfile({home_address:addr});showToast('Home address saved');}} onToggleFromHome={()=>{}}/>
+          </div>
+          <div style={{flex:'0 0 240px'}}>
+            <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Cell phone</div>
+            {cellEditing?
+              <div style={{display:'flex',gap:6}}>
+                <input className="form-input" type="tel" placeholder="+15555551234" value={cellDraft} onChange={e=>setCellDraft(e.target.value)}/>
+                <button className="btn btn-primary btn-sm" onClick={saveCell}>Save</button>
+              </div>
+              :
+              <div style={{display:'flex',gap:8,alignItems:'center',padding:'8px 12px',background:'#F4F8FA',border:'1px solid #C2D5EA',borderRadius:8,fontSize:13.5}}>
+                <span style={{flex:1,color:p.cell_phone?'#1A1A2E':'#9A9AAE'}}>{p.cell_phone||'(not set — captured from your first SMS receipt)'}</span>
+                <button className="btn btn-secondary btn-xs" onClick={()=>setCellEditing(true)}>Edit</button>
+              </div>
+            }
+          </div>
+        </div>
+      </div>
+
+      <div className="card" style={{padding:18}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+          <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E'}}>Saved split templates</div>
+          <span style={{fontSize:11.5,color:'#7A7A8E'}}>{(templates||[]).length} saved</span>
+        </div>
+        {(templates||[]).length===0?
+          <div style={{padding:'14px 0',fontSize:12.5,color:'#7A7A8E'}}>No saved templates yet. When you split a line across multiple properties and save it as a template (e.g. "Mirador / Stovall 50/50"), it'll show up here for quick re-use on future reports.</div>
+          :
+          <div style={{display:'flex',flexDirection:'column',gap:6}}>
+            {templates.map(t=>(
+              <div key={t.id} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 12px',background:'#FAFAF8',border:'1px solid #ECEAE5',borderRadius:8,fontSize:13}}>
+                <span style={{fontWeight:600,color:'#1C2C4A',minWidth:160}}>{t.name}</span>
+                <span style={{flex:1,color:'#5A5A6E',fontSize:12}}>{(t.allocations||[]).map(a=>a.property+' ('+a.pct+'%)').join(' · ')}</span>
+                <button className="btn btn-reject btn-xs" onClick={()=>deleteTpl(t.id,t.name)}><IcoTrash/></button>
+              </div>
+            ))}
+          </div>
+        }
+      </div>
+    </div>
+  );
+};
+
 const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,showToast})=>{
   const[editItem,setEditItem]=useState(null);
   const[editForm,setEditForm]=useState({});
@@ -2229,6 +2875,23 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
       await reloadAll();
       showToast('Expense updated','success');setEditItem(null);
     }catch(err){showToast('Save failed','error');}
+    setSubmitting(false);
+  };
+
+  // Unbundle a draft report: detach the line items so they become standalone
+  // drafts again, then drop the empty report shell. Reversible: she can
+  // re-bundle them at any time via My Expenses → Create Report.
+  const unbundleReport=async(rptPk)=>{
+    if(!confirm('Unbundle this report? The line items return to your Drafts list and this report shell is removed.'))return;
+    setSubmitting(true);
+    try{
+      const r=await fetch(`/api/expense-reports/${rptPk}/unbundle/`,{method:'POST',headers:{'X-CSRFToken':CSRF}});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Unbundle failed','error');setSubmitting(false);return;}
+      setReports(p=>p.filter(r=>(r.pk!==rptPk&&r.id!==rptPk)));
+      showToast((d.detached_pks?.length||0)+' line item'+(d.detached_pks?.length!==1?'s':'')+' returned to Drafts');
+      setDraftReportId(null);
+    }catch(err){showToast('Unbundle failed','error');}
     setSubmitting(false);
   };
 
@@ -2381,6 +3044,9 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
             </div>
             <div style={{display:'flex',gap:8}}>
               <button className="btn btn-secondary btn-sm" onClick={()=>setDraftReportId(null)}>Back</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>unbundleReport(activeReport.pk||activeReport.id)} disabled={submitting} title="Detach line items so they become standalone drafts again, then delete this report shell">
+                Unbundle
+              </button>
               <button className="btn btn-primary" onClick={()=>submitReport(activeReport.pk||activeReport.id)} disabled={submitting||!canSubmitAll}>
                 {submitting?'Submitting...':'Submit Report'}
               </button>
@@ -2414,57 +3080,76 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
                 })}
               </tbody>
             </table>
-            <div style={{display:'flex',justifyContent:'space-between',padding:'12px 16px',borderTop:'2px solid #E5E3DA',background:'#FAFAF8'}}>
-              <span style={{fontSize:12,color:'#7A7A8E'}}>{items.length} item{items.length!==1?'s':''}</span>
-              <span style={{fontSize:15,fontWeight:600}}>Total: {fmt(total)}</span>
-            </div>
+            {(()=>{
+              const byProp=reportByProperty(items);
+              const showSplit=byProp.length>1;
+              return(
+                <div style={{borderTop:'2px solid #E5E3DA',background:'#FAFAF8'}}>
+                  {showSplit&&<div style={{padding:'12px 16px 8px'}}>
+                    <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>By property</div>
+                    {byProp.map(([prop,amt])=>
+                      <div key={prop} style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'3px 0',color:'#1C2C4A'}}>
+                        <span>{prop}</span>
+                        <span style={{fontVariantNumeric:'tabular-nums'}}>{fmt(amt)}</span>
+                      </div>
+                    )}
+                  </div>}
+                  <div style={{display:'flex',justifyContent:'space-between',padding:'12px 16px',borderTop:showSplit?'1px solid #E5E3DA':'none'}}>
+                    <span style={{fontSize:12,color:'#7A7A8E'}}>{items.length} item{items.length!==1?'s':''}</span>
+                    <span style={{fontSize:15,fontWeight:600}}>Report total: {fmt(total)}</span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>;
       })()}
 
       {/* Edit modal */}
-      {editItem&&<div className="paid-modal-overlay" onClick={()=>setEditItem(null)}>
-        <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
-          <div className="paid-modal-title">Edit Expense — {editItem.id}</div>
-          <div className="form-grid" style={{gap:12}}>
-            <div className="form-group"><label className="form-label">Amount ($) *</label>
-              <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
-            </div>
-            <div className="form-group"><label className="form-label">Date *</label>
-              <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
-            </div>
-            <div className="form-group"><label className="form-label">Property *</label>
-              <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
-            </div>
-            <div className="form-group"><label className="form-label">GL Code</label>
-              <input className="form-input" value={editForm.glCode} onChange={e=>upd('glCode',e.target.value)} placeholder="e.g. 6200-Marketing"/>
-            </div>
-            <div className="form-group"><label className="form-label">Vendor</label>
-              <input className="form-input" value={editForm.vendor} onChange={e=>upd('vendor',e.target.value)}/>
-            </div>
-            <div className="form-group full"><label className="form-label">Description</label>
-              <textarea className="form-textarea" value={editForm.description} onChange={e=>upd('description',e.target.value)} rows={2}/>
-            </div>
+      {editItem&&<DraggableModal title={'Edit Expense — '+editItem.id} onClose={()=>setEditItem(null)} maxWidth={560}>
+        <div className="form-grid" style={{gap:12}}>
+          <div className="form-group"><label className="form-label">Amount ($) *</label>
+            <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
           </div>
-          <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:16}}>
-            <button className="btn btn-secondary btn-sm" onClick={()=>setEditItem(null)}>Cancel</button>
-            <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={submitting}>{submitting?'Saving...':'Save'}</button>
+          <div className="form-group"><label className="form-label">Date *</label>
+            <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
+          </div>
+          <div className="form-group"><label className="form-label">Property *</label>
+            <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
+          </div>
+          <div className="form-group"><label className="form-label">GL Code</label>
+            <GLCodeField value={editForm.glCode} onChange={v=>upd('glCode',v)}/>
+          </div>
+          <div className="form-group"><label className="form-label">Vendor</label>
+            <input className="form-input" value={editForm.vendor} onChange={e=>upd('vendor',e.target.value)}/>
+          </div>
+          <div className="form-group full"><label className="form-label">Description</label>
+            <textarea className="form-textarea" value={editForm.description} onChange={e=>upd('description',e.target.value)} rows={2}/>
           </div>
         </div>
-      </div>}
+        <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:16}}>
+          <button className="btn btn-secondary btn-sm" onClick={()=>setEditItem(null)}>Cancel</button>
+          <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={submitting}>{submitting?'Saving...':'Save'}</button>
+        </div>
+      </DraggableModal>}
     </>
   );
 };
 
 // -- Unassigned receipts grid (used in My Expenses when filter='unassigned') --
-const UnassignedReceiptGrid=({receipts,onUse,onDelete})=>{
-  if(!receipts.length)return(
-    <div className="card" style={{padding:'40px 20px',textAlign:'center'}}>
-      <div style={{fontSize:30,marginBottom:8}}>&#128242;</div>
-      <div className="empty-msg">No receipts in your inbox yet</div>
-      <div className="empty-sub">Text a photo to 817-546-5043 and it'll show up here.</div>
-    </div>
-  );
+// In pickMode the grid renders cards as click-to-select with checkboxes and
+// shows a sticky action bar; user confirms or cancels selection back to the
+// Spend Smart report-builder.
+const UnassignedReceiptGrid=({receipts,onUse,onDelete,pickMode,onConfirmPicks,onCancelPicks})=>{
+  const[picked,setPicked]=useState(new Set());
+  // Drop selections that point at receipts no longer in the list (e.g. after a
+  // reload). Avoids stale pks lingering across deletes.
+  useEffect(()=>{
+    if(!pickMode){if(picked.size)setPicked(new Set());return;}
+    const ids=new Set(receipts.map(r=>r.pk));
+    setPicked(prev=>{const next=new Set([...prev].filter(pk=>ids.has(pk)));return next.size===prev.size?prev:next;});
+  },[pickMode,receipts]);
+  const togglePick=(pk)=>setPicked(prev=>{const next=new Set(prev);next.has(pk)?next.delete(pk):next.add(pk);return next;});
   const isImage=(r)=>(r.content_type||'').startsWith('image/');
   const fmtRelative=(iso)=>{
     if(!iso)return '';
@@ -2477,37 +3162,68 @@ const UnassignedReceiptGrid=({receipts,onUse,onDelete})=>{
       return Math.floor(dt/86400)+' d ago';
     }catch(e){return '';}
   };
-  return(
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(240px,1fr))',gap:14}}>
-      {receipts.map(r=>
-        <div key={r.pk} className="card" style={{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'}}>
-          <div style={{background:'#F4F3EF',height:140,display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
-            {isImage(r)?<img src={r.file_url} alt={r.filename} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>:
-              <div style={{color:'#9A9AAE',fontSize:12,padding:'0 16px',textAlign:'center'}}>
-                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                <div style={{marginTop:6,wordBreak:'break-all'}}>{r.filename||'Receipt'}</div>
-              </div>}
-          </div>
-          <div style={{padding:'10px 12px',fontSize:13,flex:1}}>
-            <div style={{fontWeight:600,color:'#1A1A2E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.vendor||<span style={{color:'#9A9AAE',fontStyle:'italic'}}>Unknown vendor</span>}</div>
-            <div style={{fontSize:12,color:'#7A7A8E',marginTop:2}}>
-              {r.amount?'$'+Number(r.amount).toFixed(2):'No amount'}{r.expense_date?' · '+r.expense_date:''}
-            </div>
-            {r.description&&<div style={{fontSize:11.5,color:'#9A9AAE',marginTop:4,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={r.description}>{r.description}</div>}
-            <div style={{fontSize:11,color:'#9A9AAE',marginTop:6}}>{r.source==='sms'?'Received via text':'Uploaded'} {fmtRelative(r.received_at)}</div>
-          </div>
-          <div style={{display:'flex',gap:6,padding:'8px 10px',borderTop:'1px solid #F0EEE6',background:'#FAFAF8'}}>
-            <button className="btn btn-primary btn-xs" style={{flex:1}} onClick={()=>onUse&&onUse(r)}>Use in new line item</button>
-            <button className="btn btn-reject btn-xs" onClick={()=>{if(confirm('Delete this receipt?'))onDelete&&onDelete(r.pk);}}><IcoTrash/></button>
-          </div>
+  if(!receipts.length){
+    return(
+      <>
+        {pickMode&&<div style={{display:'flex',gap:10,alignItems:'center',padding:'10px 14px',marginBottom:14,background:'#EAF7FA',border:'1px solid #B6E4EC',borderRadius:8}}>
+          <strong style={{color:'#1C2C4A'}}>Pick receipts for your report</strong>
+          <div style={{flex:1}}/>
+          <button className="btn btn-secondary btn-sm" onClick={()=>onCancelPicks&&onCancelPicks()}>Back to report</button>
+        </div>}
+        <div className="card" style={{padding:'40px 20px',textAlign:'center'}}>
+          <div style={{fontSize:30,marginBottom:8}}>&#128242;</div>
+          <div className="empty-msg">No receipts in your inbox yet</div>
+          <div className="empty-sub">Text a photo to 817-546-5043 and it'll show up here.</div>
         </div>
-      )}
-    </div>
+      </>
+    );
+  }
+  return(
+    <>
+      {pickMode&&<div style={{position:'sticky',top:0,zIndex:5,display:'flex',gap:10,alignItems:'center',padding:'10px 14px',marginBottom:14,background:'#EAF7FA',border:'1px solid #B6E4EC',borderRadius:8}}>
+        <strong style={{color:'#1C2C4A'}}>Pick receipts for your report</strong>
+        <span style={{color:'#1C2C4A',fontSize:13}}>&middot; {picked.size} selected</span>
+        <div style={{flex:1}}/>
+        <button className="btn btn-secondary btn-sm" onClick={()=>onCancelPicks&&onCancelPicks()}>Cancel</button>
+        <button className="btn btn-primary btn-sm" disabled={!picked.size} onClick={()=>{
+          const chosen=receipts.filter(r=>picked.has(r.pk));
+          onConfirmPicks&&onConfirmPicks(chosen);
+        }}>Add {picked.size||''} to report</button>
+      </div>}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(240px,1fr))',gap:14}}>
+        {receipts.map(r=>{
+          const isPicked=pickMode&&picked.has(r.pk);
+          return(
+          <div key={r.pk} className="card" style={{padding:0,overflow:'hidden',display:'flex',flexDirection:'column',cursor:pickMode?'pointer':'default',outline:isPicked?'2px solid #59E6F6':'none',outlineOffset:isPicked?'-2px':0,position:'relative'}} onClick={pickMode?()=>togglePick(r.pk):undefined}>
+            {pickMode&&<div style={{position:'absolute',top:8,left:8,zIndex:1,background:isPicked?'#1C2C4A':'rgba(255,255,255,0.9)',color:isPicked?'#59E6F6':'#7A7A8E',width:24,height:24,borderRadius:4,display:'flex',alignItems:'center',justifyContent:'center',fontSize:14,fontWeight:700,border:'1px solid '+(isPicked?'#1C2C4A':'#CFCFD8'),pointerEvents:'none'}}>{isPicked?'✓':''}</div>}
+            <div style={{background:'#F4F3EF',height:140,display:'flex',alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
+              {isImage(r)?<img src={r.file_url} alt={r.filename} style={{maxWidth:'100%',maxHeight:'100%',objectFit:'contain'}}/>:
+                <div style={{color:'#9A9AAE',fontSize:12,padding:'0 16px',textAlign:'center'}}>
+                  <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  <div style={{marginTop:6,wordBreak:'break-all'}}>{r.filename||'Receipt'}</div>
+                </div>}
+            </div>
+            <div style={{padding:'10px 12px',fontSize:13,flex:1}}>
+              <div style={{fontWeight:600,color:'#1A1A2E',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.vendor||<span style={{color:'#9A9AAE',fontStyle:'italic'}}>Unknown vendor</span>}</div>
+              <div style={{fontSize:12,color:'#7A7A8E',marginTop:2}}>
+                {r.amount?'$'+Number(r.amount).toFixed(2):'No amount'}{r.expense_date?' · '+r.expense_date:''}
+              </div>
+              {r.description&&<div style={{fontSize:11.5,color:'#9A9AAE',marginTop:4,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title={r.description}>{r.description}</div>}
+              <div style={{fontSize:11,color:'#9A9AAE',marginTop:6}}>{r.source==='sms'?'Received via text':'Uploaded'} {fmtRelative(r.received_at)}</div>
+            </div>
+            {!pickMode&&<div style={{display:'flex',gap:6,padding:'8px 10px',borderTop:'1px solid #F0EEE6',background:'#FAFAF8'}}>
+              <button className="btn btn-primary btn-xs" style={{flex:1}} onClick={()=>onUse&&onUse(r)}>Use in new line item</button>
+              <button className="btn btn-reject btn-xs" onClick={()=>{if(confirm('Delete this receipt?'))onDelete&&onDelete(r.pk);}}><IcoTrash/></button>
+            </div>}
+          </div>
+        );})}
+      </div>
+    </>
   );
 };
 
 // -- My Expenses View --
-const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports,reloadAll,hasMore,loadingMore,onLoadMore,unassignedReceipts,reloadUnassigned,onUseReceipt})=>{
+const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDateFrom,dateTo,setDateTo,onResubmit,onWithdraw,onWithdrawRpt,user,onAddComment,isAdmin,onExport,role,onMarkPaid,onOpenDetail,showToast,setExpenses,onReportCreated,setReports,reloadAll,hasMore,loadingMore,onLoadMore,unassignedReceipts,reloadUnassigned,onUseReceipt,pickReceiptsMode,onConfirmPicks,onCancelPicks})=>{
   const[expanded,setExpanded]=useState(null);
   const[submitterQ,setSubmitterQ]=useState('');
   const[selected,setSelected]=useState(new Set());
@@ -2552,14 +3268,17 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
   const selectedDrafts=exps.filter(e=>selected.has(e.pk));
   const selectedTotal=selectedDrafts.reduce((s,e)=>s+e.amount,0);
 
-  // Check if expense has required fields for submission
+  // Field gates.
+  // - canSubmit: single-expense quick-submit-for-approval gate. Property + GL
+  //   ARE required here since this flips the draft straight to pending.
+  // - missingFields: what we badge on a draft in the table / Create Report
+  //   modal. A receipt doesn't carry property or GL — those get filled in
+  //   when the draft is bundled into a report. So only category/amount show.
   const canSubmit=(e)=>e.category&&e.amount>0&&(e.property||e.propertyNumber)&&e.glCode;
   const missingFields=(e)=>{
     const m=[];
     if(!e.category)m.push('category');
     if(!e.amount||e.amount<=0)m.push('amount');
-    if(!e.property&&!e.propertyNumber)m.push('property');
-    if(!e.glCode)m.push('GL code');
     return m;
   };
 
@@ -2582,8 +3301,8 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
   // Create report from selected drafts
   const createReport=async()=>{
     if(!reportTitle.trim()){showToast('Report title is required','error');return;}
-    const incompletePks=selectedDrafts.filter(e=>!canSubmit(e));
-    if(incompletePks.length>0){showToast(`${incompletePks.length} expense(s) missing required fields — edit them first`,'error');return;}
+    // Property + GL aren't required at the draft stage; they'll be filled in
+    // on the report's line items before the report is submitted for approval.
     setSubmitting(true);
     try{
       const body={title:reportTitle,expense_ids:[...selected]};
@@ -2680,27 +3399,13 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
     <>
       <div className="page-header"><div><div className="page-title">{isAdmin?'All Expenses':'My Expenses'}</div><div className="page-subtitle">Single expenses and expense reports</div></div>{isAdmin&&<button className="btn btn-gold" onClick={onExport}><IcoDL/> Export CSV</button>}</div>
 
-      {/* SMS-receipt banner: pitches the 817-546-5043 number with an inline help modal. */}
-      <div style={{display:'flex',alignItems:'center',gap:10,padding:'9px 14px',background:'#EAF7FA',border:'1px solid #B8DDE5',borderRadius:8,marginBottom:12,fontSize:13.5,color:'#1C2C4A'}}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2D7A8A" strokeWidth="2" strokeLinecap="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
-        <span><strong>Text receipts to 817-546-5043</strong> &mdash; they land in your Unassigned Receipts inbox below.</span>
-        <button onClick={()=>setShowSmsHelp(true)} aria-label="How to use SMS receipts" style={{marginLeft:'auto',background:'transparent',border:'none',cursor:'pointer',color:'#2D7A8A',padding:4,display:'inline-flex',alignItems:'center'}}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-        </button>
-      </div>
-
-      {showSmsHelp&&<div className="paid-modal-overlay" onClick={()=>setShowSmsHelp(false)}>
-        <div className="paid-modal" onClick={e=>e.stopPropagation()} style={{maxWidth:520}}>
-          <div className="paid-modal-title">How to text in a receipt</div>
-          <ol style={{margin:'8px 0 16px 0',padding:'0 0 0 22px',fontSize:13.5,color:'#1C2C4A',lineHeight:1.55}}>
-            <li style={{marginBottom:10}}><strong>First-time setup.</strong> From your phone, text your <code>@olympusproperty.com</code> email address to <strong>817-546-5043</strong>. You'll get a confirmation reply.</li>
-            <li style={{marginBottom:10}}><strong>Send receipts.</strong> Once registered, text a photo of any receipt to the same number. It'll appear in <strong>Unassigned Receipts</strong> within ~30 seconds, with the vendor/amount/date auto-filled.</li>
-            <li><strong>Use them.</strong> Click <em>Use in new line item</em> on any receipt below to drop it into a new Spend Smart line item.</li>
-          </ol>
-          <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
-            <button className="btn btn-primary btn-sm" onClick={()=>setShowSmsHelp(false)}>Got it</button>
-          </div>
-        </div>
+      {/* Pick-mode banner: came from Spend Smart → Browse my drafts; selections
+          will be bundled back as line items on the in-progress report. */}
+      {pickReceiptsMode&&<div style={{display:'flex',alignItems:'center',gap:12,padding:'10px 14px',marginBottom:12,background:'#EAF7FA',border:'1px solid #B6E4EC',borderRadius:8,fontSize:13.5,color:'#1C2C4A'}}>
+        <strong>Pick drafts for your report</strong>
+        <span style={{color:'#1C2C4A'}}>&middot; check the receipts you want, then click <em>Add to report</em>.</span>
+        <div style={{flex:1}}/>
+        <button className="btn btn-secondary btn-sm" onClick={()=>onCancelPicks&&onCancelPicks()}>Cancel</button>
       </div>}
 
       {/* Selection action bar */}
@@ -2708,17 +3413,21 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
         <span style={{fontSize:13,fontWeight:600,color:'#1C2C4A'}}>{selected.size} expense{selected.size>1?'s':''} selected</span>
         <span style={{fontSize:12,color:'#7A7A8E'}}>({fmt(selectedTotal)})</span>
         <div style={{flex:1}}/>
+        {pickReceiptsMode?<>
+          <button className="btn btn-primary btn-sm" disabled={submitting||!selected.size} onClick={()=>{onConfirmPicks&&onConfirmPicks(selectedDrafts);setSelected(new Set());}}>Add {selected.size} to report</button>
+          <button className="btn btn-secondary btn-sm" onClick={clearSelection}>Clear</button>
+        </>:<>
         {selected.size===1&&<button className="btn btn-primary btn-sm" onClick={()=>quickSubmit([...selected][0])} disabled={submitting||!canSubmit(selectedDrafts[0])}>Quick Submit</button>}
         <button className="btn btn-secondary btn-sm" onClick={()=>setReportModal(true)} disabled={submitting}>Create Report ({selected.size})</button>
         <button className="btn btn-reject btn-sm" onClick={bulkDelete} disabled={submitting}><IcoTrash/> Delete ({selected.size})</button>
         <button className="btn btn-secondary btn-sm" onClick={clearSelection}>Clear</button>
+        </>}
       </div>}
 
       <div className="filter-bar">
         {['all','pending','approved','rejected'].map(s=><button key={s} className={'filter-tab'+(filter===s?' active':'')} onClick={()=>setFilter(s)}>{s[0].toUpperCase()+s.slice(1)} ({counts[s]})</button>)}
         {counts.draft>0&&<button className={'filter-tab'+(filter==='draft'?' active':'')} onClick={()=>setFilter('draft')}>Draft ({counts.draft})</button>}
         {counts.paid>0&&<button className={'filter-tab'+(filter==='paid'?' active':'')} onClick={()=>setFilter('paid')}>Paid ({counts.paid})</button>}
-        {unassignedCount>0&&<button className={'filter-tab'+(filter==='unassigned'?' active':'')} onClick={()=>setFilter('unassigned')}>Unassigned Receipts ({unassignedCount})</button>}
         <div style={{flex:1}}/>
         <input className="search-input" type="text" placeholder="Search..." value={searchQ} onChange={e=>setSearchQ(e.target.value)}/>
         {isAdmin&&<input className="search-input" style={{minWidth:140}} type="text" placeholder="Filter by submitter..." value={submitterQ} onChange={e=>setSubmitterQ(e.target.value)}/>}
@@ -2726,7 +3435,6 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
         <input className="date-filter" type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} title="To date"/>
         {(dateFrom||dateTo)&&<button className="btn btn-secondary btn-xs" onClick={()=>{setDateFrom('');setDateTo('')}}>Clear dates</button>}
       </div>
-      {filter==='unassigned'?<UnassignedReceiptGrid receipts={unassignedReceipts||[]} onUse={onUseReceipt} onDelete={deleteUnassigned}/>:
       <div className="card" style={{padding:0}}>
         <div className="table-wrap">
           <table className="exp-table">
@@ -2777,42 +3485,39 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
             </tbody>
           </table>
         </div>
-      </div>}
+      </div>
 
-      {filter!=='unassigned'&&hasMore&&<div style={{textAlign:'center',padding:'16px 0'}}>
+      {hasMore&&<div style={{textAlign:'center',padding:'16px 0'}}>
         <button className="btn btn-secondary" onClick={onLoadMore} disabled={loadingMore}>{loadingMore?'Loading...':'Load More'}</button>
       </div>}
 
       {/* Edit Draft Modal */}
-      {editItem&&<div className="paid-modal-overlay" onClick={()=>setEditItem(null)}>
-        <div className="paid-modal" style={{maxWidth:520,width:'90%'}} onClick={e=>e.stopPropagation()}>
-          <div className="paid-modal-title">Edit Expense — {editItem.id}</div>
-          <div className="form-grid" style={{gap:12}}>
-            <div className="form-group"><label className="form-label">Amount ($) *</label>
-              <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
-            </div>
-            <div className="form-group"><label className="form-label">Date *</label>
-              <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
-            </div>
-            <div className="form-group"><label className="form-label">Property *</label>
-              <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
-            </div>
-            <div className="form-group"><label className="form-label">GL Code *</label>
-              <input className="form-input" value={editForm.glCode} onChange={e=>upd('glCode',e.target.value)} placeholder="e.g. 6200-Marketing"/>
-            </div>
-            <div className="form-group"><label className="form-label">Vendor</label>
-              <input className="form-input" value={editForm.vendor} onChange={e=>upd('vendor',e.target.value)}/>
-            </div>
-            <div className="form-group full"><label className="form-label">Description</label>
-              <textarea className="form-textarea" value={editForm.description} onChange={e=>upd('description',e.target.value)} rows={2}/>
-            </div>
+      {editItem&&<DraggableModal title={'Edit Expense — '+editItem.id} onClose={()=>setEditItem(null)} maxWidth={560}>
+        <div className="form-grid" style={{gap:12}}>
+          <div className="form-group"><label className="form-label">Amount ($) *</label>
+            <input className="form-input" type="number" step="0.01" value={editForm.amount} onChange={e=>upd('amount',e.target.value)}/>
           </div>
-          <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:16}}>
-            <button className="btn btn-secondary btn-sm" onClick={()=>setEditItem(null)}>Cancel</button>
-            <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={submitting}>{submitting?'Saving...':'Save'}</button>
+          <div className="form-group"><label className="form-label">Date *</label>
+            <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
+          </div>
+          <div className="form-group"><label className="form-label">Property *</label>
+            <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
+          </div>
+          <div className="form-group"><label className="form-label">GL Code *</label>
+            <GLCodeField value={editForm.glCode} onChange={v=>upd('glCode',v)}/>
+          </div>
+          <div className="form-group"><label className="form-label">Vendor</label>
+            <input className="form-input" value={editForm.vendor} onChange={e=>upd('vendor',e.target.value)}/>
+          </div>
+          <div className="form-group full"><label className="form-label">Description</label>
+            <textarea className="form-textarea" value={editForm.description} onChange={e=>upd('description',e.target.value)} rows={2}/>
           </div>
         </div>
-      </div>}
+        <div style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:16}}>
+          <button className="btn btn-secondary btn-sm" onClick={()=>setEditItem(null)}>Cancel</button>
+          <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={submitting}>{submitting?'Saving...':'Save'}</button>
+        </div>
+      </DraggableModal>}
 
       {/* Create Report Modal */}
       {reportModal&&<div className="paid-modal-overlay" onClick={()=>setReportModal(false)}>

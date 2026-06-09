@@ -1485,6 +1485,14 @@ class ExpenseUserRole(models.Model):
     scoped_property_numbers = models.JSONField(default=list, blank=True)
     # If True, manager/admin sees ALL properties (always True for finance_admin)
     all_properties = models.BooleanField(default=False)
+    # Self-service profile fields collected via Spend Smart.
+    # home_address: free-form mailing address, used to subtract commute miles
+    # on a Mileage line item. Populated by the first-time Mileage prompt
+    # (see P2.5 / P3.7 in spend-smart-linh-alignment plan).
+    # cell_phone: E.164 / Twilio-format. Captured silently by the SMS
+    # handler the first time a user texts in.
+    home_address = models.CharField(max_length=255, blank=True, default='')
+    cell_phone = models.CharField(max_length=32, blank=True, default='')
     added_by = models.EmailField(blank=True, default='')
     added_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1499,6 +1507,32 @@ class ExpenseUserRole(models.Model):
         if self.all_properties or self.role == 'finance_admin':
             return True
         return int(property_number) in (self.scoped_property_numbers or [])
+
+
+class ExpenseAllocationTemplate(models.Model):
+    """A named property-allocation template the user can re-apply when
+    splitting a line item. Replaces the prior in-memory useState templates
+    so saved splits persist across sessions and devices.
+
+    Each template stores a list of {property, pct} entries. The property
+    string is the same "code - name" format the UI uses everywhere.
+    """
+    user = models.ForeignKey('auth.User', on_delete=models.CASCADE, related_name='alloc_templates')
+    name = models.CharField(max_length=100)
+    # allocations: list of {"property": "124 - 75 West", "pct": 50}
+    allocations = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_alloc_template"'
+        ordering = ['name']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'name'], name='uniq_user_template_name'),
+        ]
+
+    def __str__(self):
+        return f"{self.user.email}: {self.name}"
 
 
 class ExpenseReport(models.Model):

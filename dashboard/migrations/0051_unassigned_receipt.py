@@ -42,16 +42,12 @@ class Migration(migrations.Migration):
                 'ordering': ['-received_at'],
             },
         ),
-        # Grant CRUD back to the schema-admin role (so the Django app, which
-        # connects as olympus_ai → SET ROLE web_ai_schema_admins for writes,
-        # can read/write the row), and to web_ai_app (Olly / API role).
-        # Grant SELECT to olympus_ai and developers so analysts/devs can query.
+        # Grant CRUD to the schema-admin role and to olympus_ai (the Django app's
+        # connecting user). Grant SELECT to developers so analysts/devs can query.
         migrations.RunSQL(
             sql=(
                 'GRANT SELECT, INSERT, UPDATE, DELETE ON '
                 '"web_ai"."unassigned_receipt" TO web_ai_schema_admins; '
-                'GRANT SELECT, INSERT, UPDATE, DELETE ON '
-                '"web_ai"."unassigned_receipt" TO web_ai_app; '
                 'GRANT SELECT, INSERT, UPDATE, DELETE ON '
                 '"web_ai"."unassigned_receipt" TO olympus_ai; '
                 'GRANT SELECT ON "web_ai"."unassigned_receipt" TO developers;'
