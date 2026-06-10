@@ -1173,6 +1173,45 @@ const GLCodeField=({value,onChange,className})=>{
   );
 };
 
+// Render one admin-defined custom field as an input. Type-dispatches into
+// text / number / date / list (dropdown). Used by CustomFieldsBlock below.
+const CustomFieldInput=({field,value,onChange})=>{
+  const v=value==null?'':String(value);
+  const common={className:'form-input',value:v,onChange:e=>onChange(e.target.value)};
+  if(field.field_type==='list'){
+    return(
+      <select {...common}>
+        <option value="">— pick —</option>
+        {(field.allowed_values||[]).map(av=><option key={av} value={av}>{av}</option>)}
+      </select>
+    );
+  }
+  if(field.field_type==='number') return <input type="number" step="any" {...common}/>;
+  if(field.field_type==='date') return <input type="date" {...common}/>;
+  return <input type="text" {...common}/>;
+};
+
+// Render all custom fields that apply at a given scope (`expense_line` or
+// `report`), with values pulled from / written to the parent's `values`
+// object. The parent owns the value-state and is responsible for POSTing
+// to /api/expense-custom-field-values/ at save time.
+const CustomFieldsBlock=({fields,scope,values,setValues,columns=2})=>{
+  const applicable=(fields||[]).filter(f=>f.applies_to===scope&&f.is_active);
+  if(applicable.length===0)return null;
+  const upd=(key,val)=>setValues(prev=>({...(prev||{}),[key]:val}));
+  return(
+    <div style={{display:'grid',gridTemplateColumns:`repeat(${columns},1fr)`,gap:10,marginTop:10}}>
+      {applicable.map(f=>(
+        <div key={f.id} className="form-group">
+          <label className="form-label">{f.label}{f.is_required?' *':''}</label>
+          <CustomFieldInput field={f} value={(values||{})[f.key]||''} onChange={v=>upd(f.key,v)}/>
+          {f.help_text&&<div style={{fontSize:10.5,color:'#9A9AAE',marginTop:3}}>{f.help_text}</div>}
+        </div>
+      ))}
+    </div>
+  );
+};
+
 // Modal you can grab by its title bar and drag around the screen. The
 // title row gets a grip-dots icon + move cursor. The modal still starts
 // centered (via the standard .paid-modal-overlay) and the drag offset is
@@ -1985,6 +2024,13 @@ const App=()=>{
     try{const r=await fetch('/api/expense-trips/');if(r.ok){const d=await r.json();if(Array.isArray(d.trips))setExpenseTrips(d.trips);}}catch(e){}
   };
   useEffect(()=>{reloadTrips();},[]);
+  // Custom fields (P2.D): admin-defined fields rendered inline on report
+  // headers (applies_to=report) and on each line item (applies_to=expense_line).
+  // Only ACTIVE fields are loaded for submitters; the admin view loads all.
+  const[customFields,setCustomFields]=useState([]);
+  useEffect(()=>{
+    fetch('/api/expense-custom-fields/?active_only=1').then(r=>r.ok?r.json():null).then(d=>{if(d&&Array.isArray(d.fields))setCustomFields(d.fields);}).catch(()=>{});
+  },[]);
   const[filterStatus,setFilterStatus]=useState('all');
   const[searchQ,setSearchQ]=useState('');
   const[dateFrom,setDateFrom]=useState('');
@@ -2000,6 +2046,10 @@ const App=()=>{
   // Start empty — no stub row. Users add lines explicitly via the drop-zone,
   // "Browse my imports", or the Add line item button.
   const[rItems,setRItems]=useState([]);
+  // Report-level custom-field values (P2.D). {field_key: value}. Persisted
+  // alongside the report POST in doSubmitReport. Cleared when the report
+  // is cleared / discarded.
+  const[rCustomValues,setRCustomValues]=useState({});
   const[rErrors,setRErrors]=useState({});
   const[policy,setPolicy]=useState({require_receipt_above:75,auto_approve_limit:0});
   const[dupWarn,setDupWarn]=useState(null);
@@ -2078,12 +2128,16 @@ const App=()=>{
   const totalPending=pendingExps.length+pendingRpts.length;
 
 
-  const clearReport=()=>{setRTitle('');setRPurpose('');setRItems([]);setRErrors({});clearDraft('report');setRDraftInfo(null)};
+  const clearReport=()=>{setRTitle('');setRPurpose('');setRItems([]);setRCustomValues({});setRErrors({});clearDraft('report');setRDraftInfo(null)};
 
   const addAuditEntry=(isReport,id,action,note='')=>{/* audit trail is server-side */};
 
   const doSubmitReport=async(forceSubmit=false)=>{
     if(!rItems.length){showToast('Add at least one line item before saving.','error');return;}
+    // Required-custom-field gate (P2.D): block save if any required report-
+    // level custom field is empty.
+    const missingReq=(customFields||[]).filter(f=>f.applies_to==='report'&&f.is_active&&f.is_required&&!String((rCustomValues||{})[f.key]||'').trim());
+    if(missingReq.length>0){showToast('Missing required field'+(missingReq.length>1?'s':'')+': '+missingReq.map(f=>f.label).join(', '),'error');return;}
     const errs={};
     if(!rTitle.trim())errs.title=1;
     if(!rPurpose.trim())errs.purpose=1;
@@ -2179,6 +2233,12 @@ const App=()=>{
       // Create report and attach expenses
       const rr=await apiPost('/api/expense-reports/',{title:rTitle.trim(),purpose:rPurpose.trim(),expense_ids:expIds});
       const rd=await rr.json();
+      // Persist any report-level custom-field values now that the report has a PK.
+      if(rCustomValues&&Object.keys(rCustomValues).length>0){
+        try{
+          await apiPost('/api/expense-custom-field-values/',{report_pk:rd.report.id,values:rCustomValues});
+        }catch(e){console.error('Custom field value save failed',e);}
+      }
       // Reload data
       await reloadAll();
       clearReport();
@@ -2341,7 +2401,7 @@ const App=()=>{
             </div>
           </div>
         )}
-        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onBrowseInbox={()=>{setPickReceiptsMode(true);setFilterStatus('draft');setView('my-expenses');}} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onBrowseInbox={()=>{setPickReceiptsMode(true);setFilterStatus('draft');setView('my-expenses');}} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} customFields={customFields} rCustomValues={rCustomValues} setRCustomValues={setRCustomValues}/>}
         {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{if(isRpt&&item.status==='draft'){setDraftReportId(item.pk);setView('submit-drafts');return;}setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onUseReceipt={(r)=>{setPrestageReceipt(r);setView('submit');}} pickReceiptsMode={pickReceiptsMode} onConfirmPicks={(receipts)=>{setPrestageBatch(receipts);setPickReceiptsMode(false);setView('submit');}} onCancelPicks={()=>{setPickReceiptsMode(false);setView('submit');}}/>}
         {!dataLoading&&view==='approvals'&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} allExpenses={expenses} allReports={reports} role={role}/>}
         {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
@@ -2441,7 +2501,7 @@ const UnassignedReceiptPicker=({receipts,onClose,onAdd})=>{
 };
 
 // -- Submit View (Report-only) --
-const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy,prestageReceipt,setPrestageReceipt,prestageBatch,setPrestageBatch,unassignedReceipts,reloadUnassigned,onBrowseInbox,expenseProfile,saveExpenseProfile})=>{
+const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy,prestageReceipt,setPrestageReceipt,prestageBatch,setPrestageBatch,unassignedReceipts,reloadUnassigned,onBrowseInbox,expenseProfile,saveExpenseProfile,customFields,rCustomValues,setRCustomValues})=>{
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
   const removeItem=key=>{setRItems(items=>items.filter(i=>i.key!==key));setActiveKey(prev=>prev===key?null:prev);};
   // A line item is "empty" if the user hasn't entered anything meaningful.
@@ -2662,10 +2722,15 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
             <span>Draft saved {fmtTime(rDraftInfo)}</span>
             <span className="draft-pill-sep"/>
             <button className="draft-pill-btn" onClick={onLoadReportDraft}>Restore</button>
-            <button className="draft-pill-btn discard" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([]);}}>Discard</button>
+            <button className="draft-pill-btn discard" onClick={()=>{clearDraft('report');setRTitle('');setRPurpose('');setRItems([]);if(typeof setRCustomValues==='function')setRCustomValues({});}}>Discard</button>
           </div>}
         </div>
       </div>
+      {/* Report-level custom fields defined by Accounting (P2.D). */}
+      {(customFields||[]).filter(f=>f.applies_to==='report'&&f.is_active).length>0&&<div className="card" style={{padding:'14px 18px',marginBottom:12}}>
+        <div style={{fontSize:11.5,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:8}}>Report details</div>
+        <CustomFieldsBlock fields={customFields} scope="report" values={rCustomValues||{}} setValues={setRCustomValues} columns={2}/>
+      </div>}
       {/* Drag & Drop Receipt Zone */}
       <div ref={dropRef}
         className={'receipt-drop-zone'+(dropHover?' active':'')}
