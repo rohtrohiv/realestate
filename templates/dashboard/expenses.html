@@ -478,12 +478,14 @@ const adaptExp=e=>({
   auditLog:(e.audit_log||[]).map(a=>({action:a.action,by:a.by,at:a.at,note:a.note||''})),
 });
 const adaptRpt=r=>({
-  pk:r.id,id:r.report_number,submittedBy:r.submitted_by,title:r.title,purpose:'',
+  pk:r.id,id:r.report_number,submittedBy:r.submitted_by,title:r.title,purpose:r.purpose||'',
   status:r.status,approverNote:r.approver_note||'',
   submittedAt:r.submitted_at?r.submitted_at.slice(0,10):(r.created_at?r.created_at.slice(0,10):''),
   date:r.created_at?r.created_at.slice(0,10):'',
   paidDate:r.paid_date||null,
   paidReference:r.paid_reference||'',
+  tripId:r.trip_id||null,
+  tripName:r.trip_name||'',
   comments:(r.comments||[]).map(c=>({author:c.author,initials:initials2(c.author),text:c.text,at:c.created_at})),
   auditLog:(r.audit_log||[]).map(a=>({action:a.action,by:a.by,at:a.at,note:a.note||''})),
   items:(r.expenses||[]).map(e=>({key:String(e.id),pk:e.id,id:e.expense_number,date:e.expense_date||'',category:e.category,
@@ -1975,6 +1977,14 @@ const App=()=>{
   useEffect(()=>{
     fetch('/api/expense-alloc-templates/').then(r=>r.ok?r.json():null).then(d=>{if(d&&Array.isArray(d.templates))setTemplates(d.templates);}).catch(()=>{});
   },[]);
+  // Trips (P2.C): user-owned containers grouping multiple ExpenseReports
+  // tied to the same journey. Loaded on mount, refreshed after each
+  // create/edit/assign action.
+  const[expenseTrips,setExpenseTrips]=useState([]);
+  const reloadTrips=async()=>{
+    try{const r=await fetch('/api/expense-trips/');if(r.ok){const d=await r.json();if(Array.isArray(d.trips))setExpenseTrips(d.trips);}}catch(e){}
+  };
+  useEffect(()=>{reloadTrips();},[]);
   const[filterStatus,setFilterStatus]=useState('all');
   const[searchQ,setSearchQ]=useState('');
   const[dateFrom,setDateFrom]=useState('');
@@ -2273,6 +2283,7 @@ const App=()=>{
   const mainNavs=[
     {id:'my-expenses',label:role==='admin'?'All Expenses':'My Expenses',icon:<IcoList/>,badge:draftCount||0},
     {id:'submit-drafts',label:'Drafts',icon:<IcoReport/>,badge:draftReportCount||0},
+    {id:'trips',label:'Trips',icon:<IcoChart/>},
     {id:'profile',label:'My Profile',icon:<IcoUsers/>},
     ...(['manager','admin'].includes(role)?[{id:'approvals',label:'Approvals',icon:<IcoCheck/>}]:[]),
     ...(role==='admin'?[{id:'accounting-review',label:'Accounting Review',icon:<IcoDollar/>,badge:approvedCount}]:[]),
@@ -2335,12 +2346,13 @@ const App=()=>{
         {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
         {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
-        {!dataLoading&&view==='submit-drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast}/>}
+        {!dataLoading&&view==='submit-drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast} expenseTrips={expenseTrips} reloadTrips={reloadTrips}/>}
         {!dataLoading&&view==='roles'&&<RoleManageView showToast={showToast}/>}
         {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast}/>}
         {!dataLoading&&view==='admin-config'&&<AccountingConfigView showToast={showToast}/>}
         {!dataLoading&&view==='admin-workflow'&&<ApprovalSettingsView showToast={showToast}/>}
         {!dataLoading&&view==='profile'&&<ProfileView expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} templates={templates} setTemplates={setTemplates} showToast={showToast}/>}
+        {!dataLoading&&view==='trips'&&<TripsView trips={expenseTrips} reloadTrips={reloadTrips} reports={reports} showToast={showToast} onOpenReport={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}}/>}
         {detailItem&&<ExpenseDetailModal
           item={detailItem} isReport={detailIsReport}
           onClose={()=>setDetailItem(null)}
@@ -2749,6 +2761,114 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
 // daily from Z:\BI_Employees\EmployeeListing.csv) plus the editable
 // ExpenseUserRole fields (home address + cell phone). Also shows the user's
 // saved allocation templates with a way to delete them.
+// Trips view (P2.C): list + create user-owned ExpenseTrip containers.
+// A trip groups multiple ExpenseReports tied to the same journey
+// (mileage + lodging + per-diem reports all bind to one Trip). Reports
+// are the unit of approval; Trips are the unit of organization.
+const TripsView=({trips,reloadTrips,reports,showToast,onOpenReport})=>{
+  const[name,setName]=useState('');
+  const[destination,setDestination]=useState('');
+  const[startDate,setStartDate]=useState('');
+  const[endDate,setEndDate]=useState('');
+  const[purpose,setPurpose]=useState('');
+  const[saving,setSaving]=useState(false);
+  const[expanded,setExpanded]=useState(null);
+  const create=async()=>{
+    const n=name.trim();
+    if(!n){showToast('Trip name required','error');return;}
+    setSaving(true);
+    try{
+      const r=await fetch('/api/expense-trips/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({name:n,destination:destination.trim(),start_date:startDate||null,end_date:endDate||null,purpose:purpose.trim()})});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Could not create trip','error');setSaving(false);return;}
+      setName('');setDestination('');setStartDate('');setEndDate('');setPurpose('');
+      await reloadTrips();
+      showToast('Trip "'+n+'" created');
+    }catch(e){showToast('Save failed','error');}
+    setSaving(false);
+  };
+  const deleteTrip=async(id,n)=>{
+    if(!confirm('Delete trip "'+n+'"? Reports stay; they just lose the trip tag.'))return;
+    try{
+      await fetch('/api/expense-trips/'+id+'/',{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      await reloadTrips();showToast('Trip removed');
+    }catch{showToast('Delete failed','error');}
+  };
+  return(
+    <div style={{maxWidth:980}}>
+      <div className="page-header"><div><div className="page-title">Trips</div><div className="page-subtitle">Group reports for one journey — mileage, lodging, meals, per-diem all bundled under a trip.</div></div></div>
+
+      <div className="card" style={{padding:18,marginBottom:14}}>
+        <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E',marginBottom:10}}>New trip</div>
+        <div style={{display:'grid',gridTemplateColumns:'2fr 1.4fr 1fr 1fr auto',gap:8,alignItems:'flex-end'}}>
+          <div><label className="form-label" style={{fontSize:11}}>Name *</label><input className="form-input" placeholder="Austin property visit Jun 2026" value={name} onChange={e=>setName(e.target.value)}/></div>
+          <div><label className="form-label" style={{fontSize:11}}>Destination</label><input className="form-input" placeholder="Austin, TX" value={destination} onChange={e=>setDestination(e.target.value)}/></div>
+          <div><label className="form-label" style={{fontSize:11}}>Start</label><input className="form-input" type="date" value={startDate} onChange={e=>setStartDate(e.target.value)}/></div>
+          <div><label className="form-label" style={{fontSize:11}}>End</label><input className="form-input" type="date" value={endDate} onChange={e=>setEndDate(e.target.value)}/></div>
+          <button className="btn btn-primary btn-sm" onClick={create} disabled={saving||!name.trim()}>{saving?'Saving…':'Create trip'}</button>
+        </div>
+        <div style={{marginTop:8}}>
+          <label className="form-label" style={{fontSize:11}}>Purpose (optional)</label>
+          <input className="form-input" placeholder="What was the trip for?" value={purpose} onChange={e=>setPurpose(e.target.value)}/>
+        </div>
+      </div>
+
+      <div className="card" style={{padding:18}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+          <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E'}}>Your trips</div>
+          <span style={{fontSize:11.5,color:'#7A7A8E'}}>{(trips||[]).length} total</span>
+        </div>
+        {(trips||[]).length===0?
+          <div style={{padding:'14px 0',fontSize:12.5,color:'#7A7A8E'}}>No trips yet. Create one above — then assign reports to it from the Drafts editor (the "Trip" dropdown on each report).</div>
+          :
+          <div style={{display:'flex',flexDirection:'column',gap:6}}>
+            {trips.map(t=>{
+              const open=expanded===t.id;
+              const tripReports=(reports||[]).filter(r=>r.tripId===t.id||r.trip_id===t.id);
+              return(
+                <div key={t.id} style={{background:'#FAFAF8',border:'1px solid #ECEAE5',borderRadius:8}}>
+                  <div style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',cursor:'pointer'}} onClick={()=>setExpanded(open?null:t.id)}>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:14,fontWeight:600,color:'#1C2C4A'}}>{t.name}</div>
+                      <div style={{fontSize:11.5,color:'#7A7A8E',marginTop:2}}>
+                        {t.destination?t.destination+' · ':''}
+                        {t.start_date&&t.end_date?fmtDate(t.start_date)+' – '+fmtDate(t.end_date):(t.start_date||t.end_date||'no dates')}
+                      </div>
+                    </div>
+                    <div style={{textAlign:'right',fontSize:12.5,color:'#5A5A6E'}}>
+                      <div><strong>{t.report_count||0}</strong> report{t.report_count!==1?'s':''}</div>
+                      <div style={{fontVariantNumeric:'tabular-nums',fontWeight:600,color:'#1A1A2E'}}>{fmt(t.report_total||0)}</div>
+                    </div>
+                    <button className="btn btn-reject btn-xs" onClick={e=>{e.stopPropagation();deleteTrip(t.id,t.name);}}><IcoTrash/></button>
+                  </div>
+                  {open&&<div style={{padding:'0 14px 12px',borderTop:'1px solid #ECEAE5'}}>
+                    {t.purpose&&<div style={{fontSize:12.5,color:'#5A5A6E',padding:'8px 0',fontStyle:'italic'}}>{t.purpose}</div>}
+                    {tripReports.length===0?
+                      <div style={{fontSize:12,color:'#9A9AAE',padding:'8px 0'}}>No reports assigned. Open a draft report and pick this trip from the "Trip" dropdown to bind it here.</div>
+                      :
+                      <div style={{display:'flex',flexDirection:'column',gap:4,paddingTop:6}}>
+                        {tripReports.map(r=>(
+                          <div key={r.id} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 8px',background:'#fff',border:'1px solid #ECEAE5',borderRadius:6,fontSize:13}}>
+                            <span style={{fontWeight:600,color:'#1C2C4A',minWidth:90}}>{r.id}</span>
+                            <span style={{flex:1,color:'#5A5A6E'}}>{r.title}</span>
+                            <StatusBadge s={r.status}/>
+                            <span style={{fontVariantNumeric:'tabular-nums',fontWeight:600,minWidth:90,textAlign:'right'}}>{fmt(r.items?r.items.reduce((s,i)=>s+i.amount,0):0)}</span>
+                            <button className="btn btn-secondary btn-xs" onClick={()=>onOpenReport(r.pk)}>Open</button>
+                          </div>
+                        ))}
+                      </div>
+                    }
+                  </div>}
+                </div>
+              );
+            })}
+          </div>
+        }
+      </div>
+    </div>
+  );
+};
+
 const ProfileView=({expenseProfile,saveExpenseProfile,templates,setTemplates,showToast})=>{
   const p=expenseProfile||{};
   const sup=p.supervisor||{};
@@ -2900,7 +3020,7 @@ const ProfileView=({expenseProfile,saveExpenseProfile,templates,setTemplates,sho
   );
 };
 
-const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,showToast})=>{
+const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,showToast,expenseTrips,reloadTrips})=>{
   const[editItem,setEditItem]=useState(null);
   const[editForm,setEditForm]=useState({});
   const[submitting,setSubmitting]=useState(false);
@@ -3135,13 +3255,31 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
         const canSubmitAll=items.length>0&&items.every(i=>i.category&&i.amount>0&&(i.property||i.propertyNumber));
         const missingItems=items.filter(i=>!i.category||!i.amount||(!i.property&&!i.propertyNumber));
 
+        const assignTrip=async(tripId)=>{
+          try{
+            const r=await fetch('/api/expense-reports/'+(activeReport.pk||activeReport.id)+'/assign-trip/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({trip_id:tripId||null})});
+            const d=await r.json();
+            if(!r.ok){showToast(d.error||'Could not assign trip','error');return;}
+            // Reflect new trip on the in-memory report.
+            setReports(prev=>prev.map(rp=>(rp.pk===activeReport.pk||rp.id===activeReport.id)?adaptRpt(d):rp));
+            if(typeof reloadTrips==='function')reloadTrips();
+            showToast(tripId?'Report assigned to trip':'Report removed from trip');
+          }catch(e){showToast('Save failed','error');}
+        };
         return <div style={{display:'flex',flexDirection:'column',gap:14}}>
           <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
             <div>
               <div style={{fontSize:16,fontWeight:700,color:'#1C2C4A'}}>{activeReport.title}</div>
               <div style={{fontSize:12,color:'#7A7A8E'}}>{activeReport.id} · {items.length} expense{items.length!==1?'s':''} · {fmt(total)}</div>
             </div>
-            <div style={{display:'flex',gap:8}}>
+            <div style={{display:'flex',gap:8,alignItems:'center'}}>
+              <label style={{display:'flex',alignItems:'center',gap:5,fontSize:11.5,color:'#5A5A6E'}}>
+                Trip:
+                <select className="form-input" style={{padding:'4px 8px',fontSize:12,minWidth:160}} value={activeReport.tripId||''} onChange={e=>assignTrip(e.target.value)}>
+                  <option value="">— none —</option>
+                  {(expenseTrips||[]).map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </label>
               <button className="btn btn-secondary btn-sm" onClick={()=>setDraftReportId(null)}>Back</button>
               <button className="btn btn-secondary btn-sm" onClick={()=>unbundleReport(activeReport.pk||activeReport.id)} disabled={submitting} title="Detach line items so they become standalone drafts again, then delete this report shell">
                 Unbundle

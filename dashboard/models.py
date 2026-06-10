@@ -1544,6 +1544,35 @@ class ExpenseAllocationTemplate(models.Model):
         return f"{self.user.email}: {self.name}"
 
 
+class ExpenseTrip(models.Model):
+    """A user-owned container that groups multiple ExpenseReports tied to
+    the same trip (e.g. "Austin property visit Jun 1-7, 2026"). Per Linh's
+    2026-06-08 call: "I should group all of my expenses related to the
+    Texas trip together — meals, gas, hotel, mileage all on one trip."
+
+    A Trip can hold zero or more ExpenseReports (mileage report + meals
+    report + lodging receipts all bind to one Trip). Reports are the unit
+    of approval; Trips are the unit of organization.
+    """
+    submitted_by = models.ForeignKey(
+        'auth.User', on_delete=models.PROTECT, related_name='expense_trips'
+    )
+    name = models.CharField(max_length=200)
+    purpose = models.TextField(blank=True, default='')
+    destination = models.CharField(max_length=255, blank=True, default='')
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_trip"'
+        ordering = ['-start_date', '-created_at']
+
+    def __str__(self):
+        return f'{self.name} ({self.start_date}–{self.end_date})'
+
+
 class ExpenseReport(models.Model):
     """Groups multiple expense line items into a single submission."""
     STATUS_CHOICES = [
@@ -1559,6 +1588,13 @@ class ExpenseReport(models.Model):
     report_number = models.CharField(max_length=20, unique=True, db_index=True)
     submitted_by = models.ForeignKey(
         'auth.User', on_delete=models.PROTECT, related_name='expense_reports'
+    )
+    # Optional: this report belongs to a multi-report Trip container.
+    # When set, the Trip groups all reports for one journey (mileage report
+    # + lodging report + per-diem report) into one logical bundle.
+    trip = models.ForeignKey(
+        ExpenseTrip, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='reports',
     )
     title = models.CharField(max_length=255)
     purpose = models.TextField(blank=True, default='')

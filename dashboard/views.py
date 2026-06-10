@@ -44292,6 +44292,9 @@ def _serialize_report(rpt, user=None):
         'paid_date': rpt.paid_date.isoformat() if rpt.paid_date else None,
         'paid_reference': rpt.paid_reference or '',
         'created_at': rpt.created_at.isoformat(),
+        # P2.C: optional Trip the report belongs to.
+        'trip_id': rpt.trip_id,
+        'trip_name': rpt.trip.name if rpt.trip_id else '',
         'expenses': expenses,
         'comments': comments,
         'audit_log': [
@@ -45121,6 +45124,143 @@ def expense_report_draft_text_api(request):
         })
     except Exception as e:
         return JsonResponse({'error': str(e)[:200]}, status=500)
+
+
+def _serialize_trip(t):
+    return {
+        'id': t.pk,
+        'name': t.name,
+        'purpose': t.purpose or '',
+        'destination': t.destination or '',
+        'start_date': t.start_date.isoformat() if t.start_date else '',
+        'end_date': t.end_date.isoformat() if t.end_date else '',
+        'created_at': t.created_at.isoformat() if t.created_at else '',
+        # Lightweight roll-up for the UI: how many reports + total $ across them.
+        'report_count': t.reports.count(),
+        'report_total': float(sum((r.total_amount or 0) for r in t.reports.all())),
+    }
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_trips_api(request):
+    """List or create the calling user's expense trips.
+
+    GET → {trips: [{id, name, purpose, destination, start_date, end_date,
+                    report_count, report_total}]}
+    POST {name, purpose, destination, start_date, end_date} → 201 with row.
+    """
+    from .models import ExpenseTrip
+    if request.method == 'GET':
+        rows = ExpenseTrip.objects.filter(submitted_by=request.user).prefetch_related('reports')
+        return JsonResponse({'trips': [_serialize_trip(t) for t in rows]})
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    name = (data.get('name') or '').strip()
+    if not name:
+        return JsonResponse({'error': 'name required'}, status=400)
+    def _parse_date(s):
+        if not s:
+            return None
+        try:
+            from datetime import date as _date
+            return _date.fromisoformat(s[:10])
+        except (TypeError, ValueError):
+            return None
+    trip = ExpenseTrip.objects.create(
+        submitted_by=request.user,
+        name=name[:200],
+        purpose=(data.get('purpose') or '')[:2000],
+        destination=(data.get('destination') or '')[:255],
+        start_date=_parse_date(data.get('start_date')),
+        end_date=_parse_date(data.get('end_date')),
+    )
+    return JsonResponse(_serialize_trip(trip), status=201)
+
+
+@login_required
+@require_http_methods(['GET', 'PATCH', 'DELETE'])
+def expense_trip_detail_api(request, pk):
+    """GET, PATCH (edit), or DELETE an expense trip the user owns.
+    DELETE just unlinks the FK — reports remain intact."""
+    from .models import ExpenseTrip
+    try:
+        trip = ExpenseTrip.objects.get(pk=pk, submitted_by=request.user)
+    except ExpenseTrip.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if request.method == 'GET':
+        out = _serialize_trip(trip)
+        out['reports'] = [
+            {'id': r.pk, 'report_number': r.report_number, 'title': r.title,
+             'status': r.status, 'total_amount': float(r.total_amount or 0)}
+            for r in trip.reports.all()
+        ]
+        return JsonResponse(out)
+    if request.method == 'DELETE':
+        trip.delete()
+        return JsonResponse({'ok': True})
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    dirty = []
+    if 'name' in data:
+        trip.name = str(data['name'] or '').strip()[:200]
+        dirty.append('name')
+    if 'purpose' in data:
+        trip.purpose = str(data['purpose'] or '')[:2000]
+        dirty.append('purpose')
+    if 'destination' in data:
+        trip.destination = str(data['destination'] or '')[:255]
+        dirty.append('destination')
+    if 'start_date' in data:
+        from datetime import date as _date
+        try:
+            trip.start_date = _date.fromisoformat(data['start_date'][:10]) if data['start_date'] else None
+        except (TypeError, ValueError):
+            trip.start_date = None
+        dirty.append('start_date')
+    if 'end_date' in data:
+        from datetime import date as _date
+        try:
+            trip.end_date = _date.fromisoformat(data['end_date'][:10]) if data['end_date'] else None
+        except (TypeError, ValueError):
+            trip.end_date = None
+        dirty.append('end_date')
+    if dirty:
+        trip.save(update_fields=dirty)
+    return JsonResponse(_serialize_trip(trip))
+
+
+@login_required
+@require_POST
+def expense_report_assign_trip_api(request, pk):
+    """Attach an existing report to a trip (or detach with trip_id=null)."""
+    from .models import ExpenseReport, ExpenseTrip, ExpenseAuditLog
+    try:
+        rpt = ExpenseReport.objects.get(pk=pk, submitted_by=request.user)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    trip_id = data.get('trip_id')
+    if trip_id is None or trip_id == '':
+        rpt.trip = None
+        action_note = 'Detached from trip'
+    else:
+        try:
+            trip = ExpenseTrip.objects.get(pk=int(trip_id), submitted_by=request.user)
+        except (ExpenseTrip.DoesNotExist, ValueError, TypeError):
+            return JsonResponse({'error': 'Trip not found or not yours'}, status=404)
+        rpt.trip = trip
+        action_note = f'Attached to trip "{trip.name}"'
+    rpt.save(update_fields=['trip'])
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='trip_assigned', note=action_note)
+    return JsonResponse(_serialize_report(rpt))
 
 
 @login_required
