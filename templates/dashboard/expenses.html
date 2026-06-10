@@ -74,6 +74,8 @@
 .badge-split{background:#EEF3FB;color:#2D5A9E;border:1px solid #C5D9F5}
 .badge-report{background:#F2EEFB;color:#5B2D9E;border:1px solid #C9B8F0}
 .badge-paid{background:#E8EEF7;color:#1C2C4A;border:1px solid #9EB3D0}
+.badge-info{background:#EAF7FA;color:#1C2C4A;border:1px solid #B6E4EC}
+.badge-receipt{background:#FDF8EE;color:#7A4500;border:1px solid #ECD7A8}
 .paid-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:500;display:flex;align-items:center;justify-content:center}
 .paid-modal{background:#fff;border-radius:10px;padding:24px;width:380px;box-shadow:0 8px 32px rgba(0,0,0,0.18)}
 .paid-modal-title{font-size:15px;font-weight:600;color:#1A1A2E;margin-bottom:16px}
@@ -692,8 +694,9 @@ const PropertySplitInput=({splits,setSplits,total,errors})=>{
   );
 };
 
-const STATUS_COLORS={draft:'draft',pending:'pending',approved:'approved',rejected:'rejected',withdrawn:'draft',paid:'paid'};
-const StatusBadge=({s})=><span className={'badge badge-'+(STATUS_COLORS[s]||'draft')}><span className="badge-dot"/>{s[0].toUpperCase()+s.slice(1)}</span>;
+const STATUS_COLORS={draft:'draft',pending:'pending',approved:'approved',rejected:'rejected',withdrawn:'draft',paid:'paid',info_requested:'info',awaiting_receipt:'receipt'};
+const STATUS_LABELS={info_requested:'Info requested',awaiting_receipt:'Awaiting receipt'};
+const StatusBadge=({s})=><span className={'badge badge-'+(STATUS_COLORS[s]||'draft')}><span className="badge-dot"/>{STATUS_LABELS[s]||(s[0].toUpperCase()+s.slice(1))}</span>;
 
 // -- Approval Timeline Stepper --
 const TIMELINE_STEPS=[
@@ -865,10 +868,16 @@ const CommentThread=({comments,onAdd,userName,initials})=>{
 
 // -- Policy warnings inline --
 // -- Expense Detail Modal --
-const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprove,onReject,onWithdraw,onResubmit,onMarkPaid})=>{
+const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprove,onReject,onWithdraw,onResubmit,onMarkPaid,reloadAll,showToast})=>{
   const[note,setNote]=useState('');
   const[rejectNote,setRejectNote]=useState('');
   const[showReject,setShowReject]=useState(false);
+  // P2.B: Info-requested + awaiting-receipt approver actions, and the
+  // resubmit-to-pending action for the submitter to bounce back.
+  const[showInfoReq,setShowInfoReq]=useState(false);
+  const[infoNote,setInfoNote]=useState('');
+  const[showAwaitRec,setShowAwaitRec]=useState(false);
+  const[recNote,setRecNote]=useState('');
   if(!item)return null;
   const isRpt=isReport;
   const amt=isRpt?item.items.reduce((s,i)=>s+i.amount,0):item.amount;
@@ -876,8 +885,22 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
   const isDraft=item.status==='draft';
   const isRejected=item.status==='rejected';
   const isApproved=item.status==='approved';
+  const isInfoReq=item.status==='info_requested';
+  const isAwaitRec=item.status==='awaiting_receipt';
+  const isOwnReport=isRpt&&item.submittedBy===user.name;
   const isAdmin=role==='admin';
-  const canApprove=isAdmin&&isPending;
+  const canApprove=isAdmin&&(isPending||isInfoReq||isAwaitRec);
+  const canBounceBack=isAdmin&&(isPending||isInfoReq||isAwaitRec);
+  const apiPostRpt=async(path,body)=>{
+    const r=await fetch(`/api/expense-reports/${item.pk}/${path}/`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(body||{})});
+    const d=await r.json();
+    if(!r.ok){showToast&&showToast(d.error||'Action failed','error');return null;}
+    if(typeof reloadAll==='function')await reloadAll();
+    return d;
+  };
+  const doRequestInfo=async()=>{const r=await apiPostRpt('request-info',{note:infoNote});if(r){showToast&&showToast('Info request sent to submitter');onClose();}};
+  const doAwaitingReceipt=async()=>{const r=await apiPostRpt('awaiting-receipt',{note:recNote});if(r){showToast&&showToast('Submitter notified — awaiting receipt');onClose();}};
+  const doResubmit=async()=>{const r=await apiPostRpt('resubmit-to-pending');if(r){showToast&&showToast('Resubmitted for review');onClose();}};
 
   const DetailRow=({label,value,highlight})=>value?(<div style={{display:'flex',borderBottom:'1px solid #F3F2EE',padding:'8px 0'}}>
     <div style={{width:140,flexShrink:0,fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em'}}>{label}</div>
@@ -1006,19 +1029,38 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
       </div>
 
       {/* Action bar */}
-      <div style={{padding:'14px 24px',borderTop:'1px solid #ECEAE5',display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0,background:'#FAFAF8',borderRadius:'0 0 16px 16px'}}>
-        <div style={{display:'flex',gap:8}}>
+      <div style={{padding:'14px 24px',borderTop:'1px solid #ECEAE5',display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0,background:'#FAFAF8',borderRadius:'0 0 16px 16px',flexWrap:'wrap',gap:8}}>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
           {isDraft&&onResubmit&&<button className="btn btn-warn btn-sm" onClick={()=>{onClose();onResubmit(item);}}>Edit & Submit</button>}
           {isPending&&onWithdraw&&<button className="btn btn-secondary btn-sm" onClick={()=>{onWithdraw(isRpt?item.id:item.id);onClose();}}>Withdraw</button>}
           {isRejected&&onResubmit&&<button className="btn btn-warn btn-sm" onClick={()=>{onClose();onResubmit(item);}}>Edit & Resubmit</button>}
+          {/* Submitter bounce-back when approver returned the report for info/receipt */}
+          {isRpt&&isOwnReport&&(isInfoReq||isAwaitRec)&&<>
+            {onResubmit&&<button className="btn btn-warn btn-sm" onClick={()=>{onClose();onResubmit(item);}}>Edit & resubmit</button>}
+            <button className="btn btn-primary btn-sm" onClick={doResubmit} title="Re-send for approval as-is">Resubmit for review</button>
+          </>}
         </div>
-        <div style={{display:'flex',gap:8}}>
-          {canApprove&&!showReject&&<button className="btn btn-sm" style={{background:'#22915A',color:'#fff',border:'none',padding:'8px 20px',fontWeight:600}} onClick={()=>{onApprove(isRpt,item,note);onClose();}}>Approve</button>}
-          {canApprove&&!showReject&&<button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none',padding:'8px 20px',fontWeight:600}} onClick={()=>setShowReject(true)}>Reject</button>}
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          {canApprove&&!showReject&&!showInfoReq&&!showAwaitRec&&<>
+            <button className="btn btn-sm" style={{background:'#22915A',color:'#fff',border:'none',padding:'8px 20px',fontWeight:600}} onClick={()=>{onApprove(isRpt,item,note);onClose();}}>Approve</button>
+            {isRpt&&canBounceBack&&<button className="btn btn-secondary btn-sm" onClick={()=>setShowInfoReq(true)} title="Ask the submitter for clarification">Request info</button>}
+            {isRpt&&canBounceBack&&<button className="btn btn-secondary btn-sm" onClick={()=>setShowAwaitRec(true)} title="Flag missing receipt(s) and bounce back">Flag missing receipt</button>}
+            <button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none',padding:'8px 20px',fontWeight:600}} onClick={()=>setShowReject(true)}>Reject</button>
+          </>}
           {showReject&&<>
             <input value={rejectNote} onChange={e=>setRejectNote(e.target.value)} placeholder="Reason for rejection (required)" style={{padding:'7px 12px',borderRadius:6,border:'1px solid #ECEAE5',fontSize:12,width:260,fontFamily:'inherit'}}/>
             <button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} disabled={!rejectNote.trim()} onClick={()=>{onReject(isRpt,item,rejectNote);onClose();}}>Confirm Reject</button>
             <button className="btn btn-secondary btn-sm" onClick={()=>setShowReject(false)}>Cancel</button>
+          </>}
+          {showInfoReq&&<>
+            <input value={infoNote} onChange={e=>setInfoNote(e.target.value)} placeholder="What info is needed? (required)" style={{padding:'7px 12px',borderRadius:6,border:'1px solid #ECEAE5',fontSize:12,width:280,fontFamily:'inherit'}}/>
+            <button className="btn btn-sm" style={{background:'#1C2C4A',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} disabled={!infoNote.trim()} onClick={doRequestInfo}>Send to submitter</button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setShowInfoReq(false)}>Cancel</button>
+          </>}
+          {showAwaitRec&&<>
+            <input value={recNote} onChange={e=>setRecNote(e.target.value)} placeholder="Which receipts are missing? (optional)" style={{padding:'7px 12px',borderRadius:6,border:'1px solid #ECEAE5',fontSize:12,width:280,fontFamily:'inherit'}}/>
+            <button className="btn btn-sm" style={{background:'#92600A',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} onClick={doAwaitingReceipt}>Flag &amp; notify</button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setShowAwaitRec(false)}>Cancel</button>
           </>}
           {isAdmin&&isApproved&&<button className="btn btn-sm" style={{background:'#273B56',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} onClick={()=>{onMarkPaid(isRpt?'rpt':'exp',item.id,item.pk);onClose();}}>Mark Paid</button>}
         </div>
@@ -2310,6 +2352,8 @@ const App=()=>{
           onWithdraw={id=>{withdrawExp(id);}}
           onResubmit={item=>{openResubmit(item);}}
           onMarkPaid={(type,id,pk)=>{openMarkPaid(type,id,pk);}}
+          reloadAll={reloadAll}
+          showToast={showToast}
         />}
         {paidModal&&(
           <div className="paid-modal-overlay" onClick={()=>setPaidModal(null)}>
@@ -3303,7 +3347,7 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
 
   const allItems=[...exps,...rpts];
   const byStatus=s=>s==='all'?allItems:allItems.filter(i=>i.status===s);
-  const counts={all:allItems.length,pending:allItems.filter(i=>i.status==='pending').length,approved:allItems.filter(i=>i.status==='approved').length,rejected:allItems.filter(i=>i.status==='rejected').length,draft:allItems.filter(i=>i.status==='draft').length,paid:allItems.filter(i=>i.status==='paid').length};
+  const counts={all:allItems.length,pending:allItems.filter(i=>i.status==='pending').length,approved:allItems.filter(i=>i.status==='approved').length,rejected:allItems.filter(i=>i.status==='rejected').length,draft:allItems.filter(i=>i.status==='draft').length,paid:allItems.filter(i=>i.status==='paid').length,info_requested:allItems.filter(i=>i.status==='info_requested').length,awaiting_receipt:allItems.filter(i=>i.status==='awaiting_receipt').length};
   const filtered=byStatus(filter).filter(item=>{
     const isRpt=!!item.items;
     const text=(isRpt?item.title+item.purpose+item.submittedBy:item.description+item.property+item.category+item.submittedBy).toLowerCase();
@@ -3481,6 +3525,8 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
 
       <div className="filter-bar">
         {['all','pending','approved','rejected'].map(s=><button key={s} className={'filter-tab'+(filter===s?' active':'')} onClick={()=>setFilter(s)}>{s[0].toUpperCase()+s.slice(1)} ({counts[s]})</button>)}
+        {counts.info_requested>0&&<button className={'filter-tab'+(filter==='info_requested'?' active':'')} onClick={()=>setFilter('info_requested')}>Info requested ({counts.info_requested})</button>}
+        {counts.awaiting_receipt>0&&<button className={'filter-tab'+(filter==='awaiting_receipt'?' active':'')} onClick={()=>setFilter('awaiting_receipt')}>Awaiting receipt ({counts.awaiting_receipt})</button>}
         {counts.draft>0&&<button className={'filter-tab'+(filter==='draft'?' active':'')} onClick={()=>setFilter('draft')}>Draft ({counts.draft})</button>}
         {counts.paid>0&&<button className={'filter-tab'+(filter==='paid'?' active':'')} onClick={()=>setFilter('paid')}>Paid ({counts.paid})</button>}
         <div style={{flex:1}}/>

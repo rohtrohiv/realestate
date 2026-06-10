@@ -1549,6 +1549,8 @@ class ExpenseReport(models.Model):
     STATUS_CHOICES = [
         ('draft', 'Draft'),
         ('pending', 'Pending Approval'),
+        ('info_requested', 'Info Requested'),    # approver asked submitter for more info
+        ('awaiting_receipt', 'Awaiting Receipt'),  # approver flagged missing receipt(s)
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
         ('withdrawn', 'Withdrawn'),
@@ -1590,6 +1592,8 @@ class Expense(models.Model):
     STATUS_CHOICES = [
         ('draft', 'Draft'),
         ('pending', 'Pending Approval'),
+        ('info_requested', 'Info Requested'),
+        ('awaiting_receipt', 'Awaiting Receipt'),
         ('approved', 'Approved'),
         ('rejected', 'Rejected'),
         ('withdrawn', 'Withdrawn'),

@@ -45360,6 +45360,106 @@ def report_reject_api(request, pk):
 
 
 @login_required
+@require_POST
+def report_request_info_api(request, pk):
+    """Approver flags a pending report as needing more info from the
+    submitter. Sets status to 'info_requested', stores the approver's
+    question in approver_note, audits, and notifies the submitter.
+    """
+    from .models import ExpenseReport, ExpenseAuditLog, ExpenseComment
+    from .expense_email import notify_comment
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        rpt = _scoped_report_qs(request.user).get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status not in ('pending', 'info_requested', 'awaiting_receipt'):
+        return JsonResponse({'error': 'Report is not in a state that can be moved to info_requested'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    note = (data.get('note') or '').strip()
+    if not note:
+        return JsonResponse({'error': 'A note explaining what info is needed is required'}, status=400)
+    rpt.status = 'info_requested'
+    rpt.reviewed_by = request.user
+    rpt.reviewed_at = timezone.now()
+    rpt.approver_note = note
+    rpt.save()
+    # Also drop a comment so it shows up in the thread the submitter sees.
+    comment = ExpenseComment.objects.create(report=rpt, author=request.user, text=f'[Info requested] {note}')
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='info_requested', note=note[:200])
+    notify_comment(rpt, comment)
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_POST
+def report_awaiting_receipt_api(request, pk):
+    """Approver flags a pending report as needing missing receipts. Same
+    shape as request-info, but a distinct state so the submitter knows
+    exactly what's missing.
+    """
+    from .models import ExpenseReport, ExpenseAuditLog, ExpenseComment
+    from .expense_email import notify_comment
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin'):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    try:
+        rpt = _scoped_report_qs(request.user).get(pk=pk)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status not in ('pending', 'info_requested', 'awaiting_receipt'):
+        return JsonResponse({'error': 'Report is not in a state that can be moved to awaiting_receipt'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    note = (data.get('note') or '').strip() or 'Missing receipt(s) — please attach and resubmit.'
+    rpt.status = 'awaiting_receipt'
+    rpt.reviewed_by = request.user
+    rpt.reviewed_at = timezone.now()
+    rpt.approver_note = note
+    rpt.save()
+    comment = ExpenseComment.objects.create(report=rpt, author=request.user, text=f'[Awaiting receipt] {note}')
+    ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='awaiting_receipt', note=note[:200])
+    notify_comment(rpt, comment)
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_POST
+def report_resubmit_to_pending_api(request, pk):
+    """Submitter resubmits a report that was returned in info_requested or
+    awaiting_receipt status. Moves it back to 'pending' for the approver to
+    re-review.
+    """
+    from .models import ExpenseReport, ExpenseAuditLog
+    try:
+        rpt = ExpenseReport.objects.get(pk=pk, submitted_by=request.user)
+    except ExpenseReport.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if rpt.status not in ('info_requested', 'awaiting_receipt'):
+        return JsonResponse({'error': f'Cannot resubmit a report in status {rpt.status}'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    rpt.status = 'pending'
+    rpt.submitted_at = timezone.now()
+    rpt.approver_note = ''
+    rpt.save()
+    ExpenseAuditLog.objects.create(
+        report=rpt, actor=request.user, action='resubmitted',
+        note=(data.get('note') or '')[:200],
+    )
+    return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
 @require_http_methods(['POST'])
 def report_comment_api(request, pk):
     from .models import ExpenseReport, ExpenseComment, ExpenseAuditLog
