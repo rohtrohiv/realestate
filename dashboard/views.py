@@ -44974,10 +44974,21 @@ def _build_expense_profile(user, role):
     from .models import OllyEmployee
     emp = OllyEmployee.objects.filter(email__iexact=user.email).first() if user.email else None
     sup = _resolve_supervisor(emp)
+    # Resolve the approver override (FK to auth.User) into a dict the
+    # frontend can render alongside the derived supervisor.
+    override_obj = None
+    if role.approver_override_id:
+        ov = role.approver_override
+        override_obj = {
+            'user_pk': ov.pk,
+            'name': ov.get_full_name() or ov.email,
+            'email': ov.email,
+        }
     return {
         # Editable (stored on ExpenseUserRole)
         'home_address': role.home_address or '',
         'cell_phone': role.cell_phone or '',
+        'approver_override': override_obj,
         # Derived from OllyEmployee (read-only on the client)
         'employee_number': emp.employee_number if emp else '',
         'full_name': emp.full_name if emp else (user.get_full_name() or ''),
@@ -45019,6 +45030,22 @@ def expense_profile_api(request):
     if 'cell_phone' in data:
         role.cell_phone = str(data['cell_phone'] or '')[:32]
         dirty.append('cell_phone')
+    if 'approver_override_email' in data:
+        # Resolve an email to a Django User; clear the override on empty/None.
+        from django.contrib.auth import get_user_model
+        email = str(data.get('approver_override_email') or '').strip()
+        if not email:
+            role.approver_override = None
+            dirty.append('approver_override')
+        else:
+            U = get_user_model()
+            target = U.objects.filter(email__iexact=email).first()
+            if not target:
+                return JsonResponse({'error': f'No user with email {email}'}, status=400)
+            if target.pk == request.user.pk:
+                return JsonResponse({'error': 'You cannot set yourself as your own approver'}, status=400)
+            role.approver_override = target
+            dirty.append('approver_override')
     if dirty:
         role.save(update_fields=dirty)
     return JsonResponse(_build_expense_profile(request.user, role))

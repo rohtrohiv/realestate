@@ -1493,6 +1493,15 @@ class ExpenseUserRole(models.Model):
     # handler the first time a user texts in.
     home_address = models.CharField(max_length=255, blank=True, default='')
     cell_phone = models.CharField(max_length=32, blank=True, default='')
+    # Approver override: if set, this user explicitly takes the place of the
+    # auto-derived direct supervisor (from OllyEmployee.supervisor_name).
+    # Used when the supervisor is on extended leave, the report is project-
+    # specific, or HR data is stale. Falls back to supervisor lookup if blank.
+    approver_override = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='approver_for',
+    )
     added_by = models.EmailField(blank=True, default='')
     added_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -60,19 +60,26 @@ def _approver_emails_for_expense(expense):
 
 
 def _supervisor_user_for(submitter):
-    """Resolve the submitter's direct supervisor as a Django User.
+    """Resolve the submitter's approver as a Django User.
 
-    Path: submitter.email → OllyEmployee → supervisor_name → OllyEmployee
-    (by name) → email → Django User. Returns None on any miss.
+    Priority (highest first):
+      1. ExpenseUserRole.approver_override (explicit per-user override —
+         set on the Profile page for out-of-office or project handoffs)
+      2. OllyEmployee.supervisor_name → OllyEmployee (by name) → email → User
 
-    Used by notify_submission to include the supervisor on every approval
-    email regardless of property scoping. Per Theresa/Linh 2026-06-08 call —
-    the direct supervisor should always be in the loop.
+    Returns None if neither path resolves. Used by notify_submission to
+    include the approver on every approval email regardless of property
+    scoping.
     """
-    from .models import OllyEmployee
+    from .models import OllyEmployee, ExpenseUserRole
     from django.contrib.auth import get_user_model
     if not submitter or not submitter.email:
         return None
+    # 1. Explicit override on the submitter's ExpenseUserRole.
+    role = ExpenseUserRole.objects.filter(user=submitter).select_related('approver_override').first()
+    if role and role.approver_override:
+        return role.approver_override
+    # 2. Derived supervisor from OllyEmployee.
     emp = OllyEmployee.objects.filter(email__iexact=submitter.email).first()
     if not emp or not (emp.supervisor_name or '').strip():
         return None

@@ -2708,10 +2708,27 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
 const ProfileView=({expenseProfile,saveExpenseProfile,templates,setTemplates,showToast})=>{
   const p=expenseProfile||{};
   const sup=p.supervisor||{};
+  const ov=p.approver_override||null;
   const[cellDraft,setCellDraft]=useState(p.cell_phone||'');
   const[cellEditing,setCellEditing]=useState(false);
+  const[ovEditing,setOvEditing]=useState(false);
+  const[ovDraft,setOvDraft]=useState(ov?ov.email:'');
   useEffect(()=>{setCellDraft(p.cell_phone||'');},[p.cell_phone]);
+  useEffect(()=>{setOvDraft(ov?ov.email:'');},[ov&&ov.email]);
   const saveCell=async()=>{const v=(cellDraft||'').trim();await saveExpenseProfile({cell_phone:v});setCellEditing(false);showToast('Cell phone saved');};
+  const saveOverride=async(clear=false)=>{
+    const email=clear?'':(ovDraft||'').trim();
+    try{
+      const r=await fetch('/api/expense-profile/',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({approver_override_email:email})});
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Could not set approver','error');return;}
+      // The PATCH returns the freshly-merged profile. Push it into the
+      // App-level state via saveExpenseProfile's no-op refresh.
+      await saveExpenseProfile({});
+      setOvEditing(false);
+      showToast(clear?'Approver override cleared':'Approver override saved');
+    }catch(e){showToast('Save failed','error');}
+  };
   const deleteTpl=async(id,name)=>{
     if(!confirm('Remove template "'+name+'"?'))return;
     try{
@@ -2775,6 +2792,44 @@ const ProfileView=({expenseProfile,saveExpenseProfile,templates,setTemplates,sho
               </div>
             }
           </div>
+        </div>
+      </div>
+
+      <div className="card" style={{padding:18,marginBottom:14}}>
+        <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E',marginBottom:10}}>Who approves my expenses?</div>
+        <div style={{display:'flex',gap:14,flexWrap:'wrap',alignItems:'flex-start'}}>
+          <div style={{flex:'1 1 320px'}}>
+            <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Direct supervisor (from HR)</div>
+            <div style={{padding:'8px 12px',background:'#F4F8FA',border:'1px solid #C2D5EA',borderRadius:8,fontSize:13.5,color:'#1C2C4A'}}>
+              {sup.name||'—'}
+              {sup.email?<span style={{color:'#7A7A8E',marginLeft:6}}>· {sup.email}</span>:null}
+              {sup.name&&sup.is_active_employee===false&&<span style={{color:'#A32020',marginLeft:6}}>· terminated</span>}
+            </div>
+          </div>
+          <div style={{flex:'1 1 320px'}}>
+            <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6,display:'flex',alignItems:'center',gap:6}}>
+              Approver override
+              {ov?<span style={{color:'#92600A',background:'#FDF5E8',padding:'1px 6px',borderRadius:4,fontWeight:500,fontSize:10}}>ACTIVE</span>:null}
+            </div>
+            {ovEditing?
+              <div style={{display:'flex',gap:6}}>
+                <input className="form-input" type="email" placeholder="approver@olympusproperty.com" value={ovDraft} onChange={e=>setOvDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveOverride();}}}/>
+                <button className="btn btn-primary btn-sm" onClick={()=>saveOverride()} disabled={!ovDraft.trim()}>Save</button>
+                <button className="btn btn-secondary btn-sm" onClick={()=>{setOvDraft(ov?ov.email:'');setOvEditing(false);}}>Cancel</button>
+              </div>
+              :
+              <div style={{display:'flex',gap:8,alignItems:'center',padding:'8px 12px',background:ov?'#FDF5E8':'#FAFAF8',border:'1px solid '+(ov?'#ECD7A8':'#ECEAE5'),borderRadius:8,fontSize:13.5}}>
+                <span style={{flex:1,color:ov?'#1A1A2E':'#9A9AAE'}}>
+                  {ov?<><strong>{ov.name}</strong> <span style={{color:'#7A7A8E'}}>· {ov.email}</span></>:'(none — supervisor is used)'}
+                </span>
+                <button className="btn btn-secondary btn-xs" onClick={()=>setOvEditing(true)}>{ov?'Edit':'Set'}</button>
+                {ov&&<button className="btn btn-reject btn-xs" onClick={()=>{if(confirm('Clear approver override and revert to supervisor?'))saveOverride(true);}}>Clear</button>}
+              </div>
+            }
+          </div>
+        </div>
+        <div style={{marginTop:10,fontSize:11.5,color:'#7A7A8E'}}>
+          Approver override takes precedence over your direct supervisor when set. Use this only if your supervisor is on extended leave or the work is project-specific.
         </div>
       </div>
 
