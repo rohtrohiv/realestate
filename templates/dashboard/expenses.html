@@ -1159,13 +1159,13 @@ const GLCodeField=({value,onChange,className})=>{
         onChange={e=>{setQuery(e.target.value);setOpen(true);onChange(e.target.value);}}
         onKeyDown={e=>{if(e.key==='Escape')setOpen(false);if(e.key==='Enter'&&filtered.length===1){e.preventDefault();pick(filtered[0].code);}}}
       />
-      {open&&<div style={{position:'absolute',top:'calc(100% + 4px)',left:0,minWidth:'100%',width:'max-content',maxWidth:520,maxHeight:320,overflowY:'auto',background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 6px 22px rgba(0,0,0,0.08)',zIndex:40}}>
+      {open&&<div style={{position:'absolute',top:'calc(100% + 4px)',left:0,minWidth:'100%',width:'max-content',maxWidth:'min(820px, 96vw)',maxHeight:320,overflowY:'auto',background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 6px 22px rgba(0,0,0,0.08)',zIndex:40}}>
         {filtered.length===0?
           <div style={{padding:'10px 12px',fontSize:12.5,color:'#9A9AAE'}}>No matching GL codes</div>
           :filtered.map(g=>
-            <div key={g.code} onMouseDown={e=>{e.preventDefault();pick(g.code);}} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',borderBottom:'1px solid #F4F3EF',display:'flex',gap:8,alignItems:'flex-start'}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} title={g.code+' - '+g.name}>
-              <strong style={{color:'#1A1A2E',whiteSpace:'nowrap',flexShrink:0,fontFamily:'monospace',minWidth:64}}>{g.code}</strong>
-              <span style={{color:'#5A5A6E',lineHeight:1.35}}>&mdash; {g.name}</span>
+            <div key={g.code} onMouseDown={e=>{e.preventDefault();pick(g.code);}} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',borderBottom:'1px solid #F4F3EF',display:'flex',gap:8,alignItems:'center'}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} title={g.code+' - '+g.name}>
+              <strong style={{color:'#1A1A2E',whiteSpace:'nowrap',flexShrink:0,fontFamily:'monospace',minWidth:74}}>{g.code}</strong>
+              <span style={{color:'#5A5A6E',lineHeight:1.35,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',flex:1}}>&mdash; {g.name}</span>
             </div>
           )}
       </div>}
@@ -1286,11 +1286,14 @@ const MicInput=({value,onChange,placeholder,onSubmit,rows})=>{
   );
 };
 
-// Olly wizard module — shown at the top of a new Untitled Report. Step 0
-// routes the user to a receipt source (upload OR pick from imports). Steps
-// 1-3 gather trip context. Step 4 asks Claude to draft a title + business
-// purpose. The user can accept, edit, or dismiss the wizard at any step.
-const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,onDismiss,showToast})=>{
+// Olly wizard module — shown at the top of a new Untitled Report.
+// Step 0: receipt source (upload OR pick from imports)
+// Steps 1-3: trip context (where / who / purpose)
+// Step 4: NEW — Olly walks each line item and fills the gaps (property,
+//         GL code, business reason). One question per gap, with a
+//         pre-filled suggestion the user can Accept or override.
+// Step 5: draft title + business purpose with Claude.
+const OllyWizard=({rItems,setRItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,onDismiss,showToast})=>{
   const[step,setStep]=useState(0);
   const[where,setWhere]=useState('');
   const[who,setWho]=useState('');
@@ -1298,12 +1301,64 @@ const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,on
   const[drafting,setDrafting]=useState(false);
   const[drafted,setDrafted]=useState(null);
   const[err,setErr]=useState('');
+  // Step 4 state — Olly's per-line questions
+  const[reviewing,setReviewing]=useState(false);
+  const[reviewQs,setReviewQs]=useState([]);   // [{line_index,field,question,suggested_value,...}]
+  const[reviewAnswers,setReviewAnswers]=useState({}); // {idx: value} keyed by question position
+  const[reviewSummary,setReviewSummary]=useState('');
 
   // If the user already added receipts before opening the wizard, skip the
   // receipt-source step.
   useEffect(()=>{
     if(step===0&&Array.isArray(rItems)&&rItems.some(i=>i.amount||i.vendor||i._from_draft_pk))setStep(1);
   },[]);
+
+  // After "purpose" is answered, call the review endpoint and route into
+  // step 4 (line review) if Olly found gaps. Otherwise jump straight to
+  // the draft step.
+  const reviewLines=async()=>{
+    setReviewing(true);setErr('');
+    try{
+      const items=(rItems||[]).map(i=>({
+        date:i.date||'', vendor:i.vendor||'', amount:i.amount||0,
+        description:i.description||'', property:i.property||'',
+        glCode:i.glCode||'', category:i.category||'',
+        expenseType:i.expenseType||'standard',
+      }));
+      const r=await fetch('/api/expense-olly-review-lines/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({where,who,purpose,line_items:items,properties:PROPERTIES})});
+      const d=await r.json();
+      if(!r.ok){setErr(d.error||'Olly could not review lines.');setReviewing(false);return;}
+      setReviewSummary(d.summary||'');
+      const qs=d.questions||[];
+      // Seed each question's answer with the suggested value so "Accept all"
+      // becomes a one-click action.
+      const seeded={};
+      qs.forEach((q,i)=>{seeded[i]=q.suggested_value||'';});
+      setReviewQs(qs);setReviewAnswers(seeded);
+      setReviewing(false);
+      if(qs.length===0){
+        // No gaps — straight to draft.
+        showToast&&showToast('Olly reviewed your line items — looks complete.');
+        await draftIt();
+      }else{
+        setStep(4);
+      }
+    }catch(e){setErr('Network error — try again.');setReviewing(false);}
+  };
+  // Apply the user's confirmed review answers back onto rItems.
+  const applyReview=()=>{
+    if(!Array.isArray(rItems)||!setRItems){draftIt();return;}
+    const next=rItems.map(x=>({...x}));
+    reviewQs.forEach((q,i)=>{
+      const val=(reviewAnswers[i]||'').trim();
+      if(!val)return;
+      const idx=q.line_index;
+      if(idx==null||!next[idx])return;
+      next[idx][q.field]=val;
+    });
+    setRItems(next);
+    draftIt();
+  };
 
   const draftIt=async()=>{
     setDrafting(true);setErr('');
@@ -1312,7 +1367,7 @@ const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,on
       const r=await fetch('/api/expense-report-draft-text/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({where,who,purpose,line_items:summary})});
       const d=await r.json();
       if(!r.ok){setErr(d.error||'Olly could not draft this. Try again.');setDrafting(false);return;}
-      setDrafted({title:d.title||'',purpose:d.purpose||''});setStep(4);
+      setDrafted({title:d.title||'',purpose:d.purpose||''});setStep(5);
     }catch(e){setErr('Network error — try again.');}
     setDrafting(false);
   };
@@ -1349,7 +1404,7 @@ const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,on
             <span style={{fontSize:11.5,color:'#7A7A8E'}}>Pick from texted-in or previously uploaded receipts.</span>
           </button>
         </div>
-        <NavBar canBack={false} canNext={true} onNext={()=>setStep(1)} nextLabel="Skip — answer questions"/>
+        <NavBar canBack={false} canNext={true} onNext={()=>setStep(1)} nextLabel="Let's start this Expense Report"/>
       </>}
       {step===1&&<>
         <Header title="Step 1 of 3" sub="Where did you go?"/>
@@ -1363,11 +1418,45 @@ const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,on
       </>}
       {step===3&&<>
         <Header title="Step 3 of 3" sub="What was the purpose?"/>
-        <MicInput value={purpose} onChange={setPurpose} placeholder="e.g. Team-building dinner with on-site staff" onSubmit={draftIt} rows={2}/>
+        <MicInput value={purpose} onChange={setPurpose} placeholder="e.g. Team-building dinner with on-site staff" onSubmit={reviewLines} rows={2}/>
         {err&&<div style={{marginTop:6,fontSize:12,color:'#A32020'}}>{err}</div>}
-        <NavBar canBack={true} onBack={()=>setStep(2)} canNext={!drafting} onNext={draftIt} nextLabel={drafting?'Drafting…':'Draft it'}/>
+        <NavBar canBack={true} onBack={()=>setStep(2)} canNext={!reviewing&&!drafting} onNext={reviewLines} nextLabel={reviewing?'Checking lines…':(drafting?'Drafting…':'Review my lines')}/>
       </>}
-      {step===4&&drafted&&<>
+      {step===4&&<>
+        <Header title="Olly checked your line items" sub={reviewSummary||'A few questions to clean up the report.'}/>
+        <div style={{display:'flex',flexDirection:'column',gap:10,maxHeight:380,overflowY:'auto',paddingRight:4}}>
+          {reviewQs.map((q,i)=>{
+            const val=reviewAnswers[i]==null?'':reviewAnswers[i];
+            const set=(v)=>setReviewAnswers(prev=>({...prev,[i]:v}));
+            return(
+              <div key={i} style={{border:'1px solid #E5E3DA',borderRadius:8,padding:'10px 12px',background:'#FBFBF8'}}>
+                <div style={{fontSize:11,color:'#7A7A8E',fontWeight:600,textTransform:'uppercase',letterSpacing:'.04em',marginBottom:3}}>{q.line_label||('Line '+((q.line_index||0)+1))}</div>
+                <div style={{fontSize:13,color:'#1C2C4A',fontWeight:600,marginBottom:2}}>{q.question}</div>
+                {q.reasoning&&<div style={{fontSize:11.5,color:'#7A7A8E',marginBottom:6,fontStyle:'italic'}}>Olly: {q.reasoning}</div>}
+                {q.input_type==='property'?
+                  <select className="form-input" value={val} onChange={e=>set(e.target.value)}>
+                    <option value="">— pick a property —</option>
+                    {PROPERTIES.map(p=><option key={p} value={p}>{p}</option>)}
+                  </select>
+                : q.input_type==='gl'?
+                  <GLCodeField value={val} onChange={set}/>
+                : <input className="form-input" type="text" value={val} onChange={e=>set(e.target.value)} placeholder={q.suggested_value||''}/>
+                }
+                {q.suggested_label&&q.input_type==='gl'&&val===q.suggested_value&&val&&<div style={{fontSize:11,color:'#3B8C4C',marginTop:4}}>✓ Using Olly's suggestion: {q.suggested_label}</div>}
+              </div>
+            );
+          })}
+        </div>
+        {err&&<div style={{marginTop:6,fontSize:12,color:'#A32020'}}>{err}</div>}
+        <div style={{display:'flex',justifyContent:'space-between',marginTop:14,gap:8,alignItems:'center'}}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setStep(3)}>Back</button>
+          <div style={{display:'flex',gap:8,alignItems:'center'}}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setReviewQs([]);setReviewAnswers({});draftIt();}} disabled={drafting}>Skip review</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={applyReview} disabled={drafting}>{drafting?'Drafting…':'Apply & draft header'}</button>
+          </div>
+        </div>
+      </>}
+      {step===5&&drafted&&<>
         <Header title="Olly drafted these" sub="Accept to fill the report header, or edit first."/>
         <div style={{display:'flex',flexDirection:'column',gap:8}}>
           <div>
@@ -1380,7 +1469,7 @@ const OllyWizard=({rItems,setRTitle,setRPurpose,onUploadClick,onBrowseImports,on
           </div>
         </div>
         <div style={{display:'flex',justifyContent:'space-between',marginTop:14,gap:8}}>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setStep(3)}>Back</button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setStep(reviewQs.length>0?4:3)}>Back</button>
           <div style={{display:'flex',gap:8}}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={draftIt} disabled={drafting}>Try again</button>
             <button type="button" className="btn btn-primary btn-sm" onClick={accept}>Accept</button>
@@ -2688,6 +2777,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
       </div>}
       {showWizard&&<OllyWizard
         rItems={rItems}
+        setRItems={setRItems}
         setRTitle={setRTitle}
         setRPurpose={setRPurpose}
         onUploadClick={()=>{openFileInput();}}

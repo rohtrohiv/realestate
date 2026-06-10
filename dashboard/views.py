@@ -45126,6 +45126,210 @@ def expense_report_draft_text_api(request):
         return JsonResponse({'error': str(e)[:200]}, status=500)
 
 
+@login_required
+@require_POST
+def expense_olly_review_lines_api(request):
+    """Olly walks each staged line item and produces a list of targeted
+    questions to fill the gaps (property, GL, description) BEFORE the user
+    submits. Most suggestions are deterministic (vendor->GL map, property
+    name match against trip context); Claude is reserved for the harder
+    description rewrites and unusual-amount sanity checks.
+
+    Request body: {
+      where, who, purpose: trip context strings
+      line_items: [ { date, vendor, amount, description, property, glCode,
+                      category, expenseType, ... }, ... ]
+      properties: ["100 - Home Office", "120 - Olympus Town Center", ...]
+    }
+    Response: {
+      questions: [
+        { line_index, field, line_label, question, input_type,
+          suggested_value, suggested_label, reasoning }, ...
+      ],
+      summary: "Olly checked N lines, found M gaps."
+    }
+    """
+    from .expense_gl_vendor_map import suggest_gl_for_vendor
+
+    try:
+        body = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    where = (body.get('where') or '').strip().lower()
+    who_text = (body.get('who') or '').strip()
+    purpose = (body.get('purpose') or '').strip()
+    line_items = body.get('line_items') or []
+    properties = body.get('properties') or []
+
+    # Build a (lower-name -> full label) map for quick property suggestions
+    # from the "where" answer. Property labels look like "120 - Olympus
+    # Town Center", so we match on the bit after " - ".
+    prop_by_name = {}
+    for p in properties:
+        s = str(p)
+        if ' - ' in s:
+            _, name = s.split(' - ', 1)
+            if name.strip():
+                prop_by_name[name.strip().lower()] = s
+
+    def suggest_property_from_where(text):
+        """If 'where' mentions a property name, return its full label."""
+        if not text:
+            return ''
+        for nm, label in prop_by_name.items():
+            if nm and nm in text:
+                return label
+        return ''
+
+    questions = []
+    gaps = 0
+    skipped = 0
+
+    for idx, item in enumerate(line_items):
+        line_type = (item.get('expenseType') or 'standard').lower()
+        prop = (item.get('property') or '').strip()
+        gl = (item.get('glCode') or '').strip()
+        desc = (item.get('description') or '').strip()
+        vendor = (item.get('vendor') or '').strip()
+        amount_raw = item.get('amount') or 0
+        try:
+            amount = float(amount_raw)
+        except (TypeError, ValueError):
+            amount = 0.0
+        date = item.get('date') or ''
+
+        # Skip empty rows the user hasn't filled in yet
+        if not (vendor or desc or amount):
+            continue
+
+        # Per Diem + Mileage have their own dedicated UI flows (overnight
+        # checkboxes, home-address strip). Don't double up here.
+        if line_type in ('perdiem', 'mileage'):
+            skipped += 1
+            continue
+
+        line_label = ' · '.join(filter(None, [
+            vendor or 'Line',
+            ('$%.2f' % amount) if amount else '',
+            date,
+        ]))
+
+        # 1. Missing property
+        if not prop:
+            gaps += 1
+            suggested = suggest_property_from_where(where)
+            questions.append({
+                'line_index': idx,
+                'field': 'property',
+                'line_label': line_label,
+                'question': 'Which property should this be charged to?',
+                'input_type': 'property',
+                'suggested_value': suggested,
+                'suggested_label': suggested,
+                'reasoning': (
+                    f"You said you went to '{where}' — that looks like {suggested}."
+                    if suggested else
+                    "Pick from the property list. Use the split feature if it covers more than one."
+                ),
+            })
+
+        # 2. Missing GL code (Standard lines only)
+        if not gl and line_type == 'standard':
+            gaps += 1
+            sug = suggest_gl_for_vendor(vendor) if vendor else None
+            sug_code = sug[0] if sug else ''
+            sug_name = sug[1] if sug else ''
+            if sug:
+                reasoning = (
+                    f"{vendor} usually maps to GL {sug_code} - {sug_name}. "
+                    f"Accept if that fits, or pick a different code."
+                )
+            elif vendor:
+                reasoning = (
+                    f"No clean vendor match for '{vendor}'. "
+                    f"Pick the GL that best matches what was purchased."
+                )
+            else:
+                reasoning = 'Pick the GL that best matches this expense.'
+            questions.append({
+                'line_index': idx,
+                'field': 'glCode',
+                'line_label': line_label,
+                'question': 'Which GL code?',
+                'input_type': 'gl',
+                'suggested_value': sug_code,
+                'suggested_label': (f"{sug_code} - {sug_name}" if sug_code else ''),
+                'reasoning': reasoning,
+            })
+
+        # 3. Thin / missing description (under 8 chars and we have trip context)
+        if len(desc) < 8 and (where or who_text or purpose):
+            gaps += 1
+            cat = (item.get('category') or '').lower()
+            v_lower = vendor.lower()
+            is_meal = (
+                'meal' in cat or 'restaurant' in cat or
+                any(w in v_lower for w in (
+                    'chuy', 'restaurant', 'grill', 'cafe', 'bistro', 'diner',
+                    'pizzeria', 'steakhouse', 'bbq', 'olive garden', 'applebee',
+                    'chili', 'outback', 'panera', 'chipotle', 'starbucks',
+                ))
+            )
+            is_fuel = any(w in v_lower for w in (
+                'shell', 'exxon', 'chevron', 'valero', 'circle k',
+                'buc-ee', 'qt ', 'quiktrip', 'race trac', 'wawa', 'pilot',
+            ))
+            if is_meal:
+                base = f"Team meal at {vendor}" if vendor else 'Team meal'
+                if who_text:
+                    base += f" with {who_text}"
+                sugg = base
+            elif is_fuel:
+                sugg = f"Fuel for property visit{f' ({purpose})' if purpose else ''}"
+            elif vendor and purpose:
+                sugg = f"{vendor} - {purpose}"
+            elif vendor:
+                sugg = f"{vendor} purchase for property"
+            else:
+                sugg = purpose or 'Business expense'
+            questions.append({
+                'line_index': idx,
+                'field': 'description',
+                'line_label': line_label,
+                'question': 'Add a short business reason.',
+                'input_type': 'text',
+                'suggested_value': sugg[:200],
+                'suggested_label': '',
+                'reasoning': "Linh's approval needs at least a one-sentence reason for each line.",
+            })
+
+        # 4. Big-ticket sanity flag (amount > $300 and description is generic)
+        if amount > 300 and desc and len(desc) >= 8:
+            generic_keywords = ('purchase', 'misc', 'business expense', 'supplies')
+            if any(k in desc.lower() for k in generic_keywords) and len(desc) < 30:
+                gaps += 1
+                questions.append({
+                    'line_index': idx,
+                    'field': 'description',
+                    'line_label': line_label,
+                    'question': f"This is a ${amount:.0f} charge — can you add more detail about what it was for?",
+                    'input_type': 'text',
+                    'suggested_value': desc,
+                    'suggested_label': '',
+                    'reasoning': "Larger amounts usually need more than a generic description for approval.",
+                })
+
+    return JsonResponse({
+        'questions': questions,
+        'summary': (
+            f"Olly checked {len(line_items)} line{'s' if len(line_items) != 1 else ''}, "
+            f"found {gaps} gap{'s' if gaps != 1 else ''}."
+        ),
+        'gap_count': gaps,
+    })
+
+
 def _serialize_custom_field(f):
     return {
         'id': f.pk,

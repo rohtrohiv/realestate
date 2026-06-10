@@ -169,6 +169,7 @@ urlpatterns = [
     path('api/expense-custom-field-values/', views.expense_custom_field_values_api, name='expense_custom_field_values_api'),
     path('api/expense-mileage-distance/', views.expense_mileage_distance_api, name='expense_mileage_distance_api'),
     path('api/expense-report-draft-text/', views.expense_report_draft_text_api, name='expense_report_draft_text_api'),
+    path('api/expense-olly-review-lines/', views.expense_olly_review_lines_api, name='expense_olly_review_lines_api'),
     path('api/expense-reports/<int:pk>/withdraw/', views.report_withdraw_api, name='report_withdraw_api'),
     path('api/expense-reports/<int:pk>/approve/', views.report_approve_api, name='report_approve_api'),
     path('api/expense-reports/<int:pk>/reject/', views.report_reject_api, name='report_reject_api'),
