@@ -45126,6 +45126,183 @@ def expense_report_draft_text_api(request):
         return JsonResponse({'error': str(e)[:200]}, status=500)
 
 
+def _serialize_custom_field(f):
+    return {
+        'id': f.pk,
+        'key': f.key,
+        'label': f.label,
+        'field_type': f.field_type,
+        'applies_to': f.applies_to,
+        'is_required': f.is_required,
+        'is_active': f.is_active,
+        'sort_order': f.sort_order,
+        'allowed_values': f.allowed_values or [],
+        'erp_mapping': f.erp_mapping or '',
+        'help_text': f.help_text or '',
+    }
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_custom_fields_api(request):
+    """List or create admin-defined custom fields.
+
+    GET → {fields: [...]} (any logged-in user; needed by the submitter UI)
+    POST {key, label, field_type, applies_to, ...} → finance_admin only
+    """
+    from .models import ExpenseCustomField
+    if request.method == 'GET':
+        only_active = (request.GET.get('active_only') or '').lower() in ('1', 'true', 'yes')
+        qs = ExpenseCustomField.objects.all()
+        if only_active:
+            qs = qs.filter(is_active=True)
+        return JsonResponse({'fields': [_serialize_custom_field(f) for f in qs]})
+    # POST — admin-only
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden — finance admins only'}, status=403)
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    key = (data.get('key') or '').strip().lower().replace(' ', '_')
+    label = (data.get('label') or '').strip()
+    if not key or not label:
+        return JsonResponse({'error': 'key and label are required'}, status=400)
+    ft = (data.get('field_type') or 'text').strip()
+    if ft not in ('text', 'list', 'number', 'date'):
+        return JsonResponse({'error': 'invalid field_type'}, status=400)
+    applies = (data.get('applies_to') or 'expense_line').strip()
+    if applies not in ('expense_line', 'report'):
+        return JsonResponse({'error': 'invalid applies_to'}, status=400)
+    allowed = data.get('allowed_values') or []
+    if not isinstance(allowed, list):
+        allowed = []
+    allowed = [str(x).strip() for x in allowed if str(x).strip()]
+    try:
+        f = ExpenseCustomField.objects.create(
+            key=key[:64],
+            label=label[:120],
+            field_type=ft,
+            applies_to=applies,
+            is_required=bool(data.get('is_required')),
+            is_active=bool(data.get('is_active', True)),
+            sort_order=int(data.get('sort_order') or 100),
+            allowed_values=allowed,
+            erp_mapping=(data.get('erp_mapping') or '')[:120],
+            help_text=(data.get('help_text') or '')[:255],
+        )
+    except Exception as e:
+        return JsonResponse({'error': str(e)[:200]}, status=400)
+    return JsonResponse(_serialize_custom_field(f), status=201)
+
+
+@login_required
+@require_http_methods(['PATCH', 'DELETE'])
+def expense_custom_field_detail_api(request, pk):
+    """Edit or remove an admin-defined custom field. Finance admin only."""
+    from .models import ExpenseCustomField
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden — finance admins only'}, status=403)
+    try:
+        f = ExpenseCustomField.objects.get(pk=pk)
+    except ExpenseCustomField.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if request.method == 'DELETE':
+        # Soft-delete: flip is_active to False so existing values aren't
+        # orphaned. Use ?hard=1 to actually delete (cascades to values).
+        if (request.GET.get('hard') or '').lower() in ('1', 'true', 'yes'):
+            f.delete()
+            return JsonResponse({'ok': True, 'deleted': True})
+        f.is_active = False
+        f.save(update_fields=['is_active'])
+        return JsonResponse(_serialize_custom_field(f))
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    dirty = []
+    for fld in ('label', 'field_type', 'applies_to', 'erp_mapping', 'help_text'):
+        if fld in data:
+            v = (data.get(fld) or '')
+            setattr(f, fld, v if isinstance(v, str) else str(v))
+            dirty.append(fld)
+    if 'is_required' in data:
+        f.is_required = bool(data['is_required']); dirty.append('is_required')
+    if 'is_active' in data:
+        f.is_active = bool(data['is_active']); dirty.append('is_active')
+    if 'sort_order' in data:
+        try:
+            f.sort_order = int(data['sort_order'] or 100)
+            dirty.append('sort_order')
+        except (TypeError, ValueError):
+            pass
+    if 'allowed_values' in data and isinstance(data['allowed_values'], list):
+        f.allowed_values = [str(x).strip() for x in data['allowed_values'] if str(x).strip()]
+        dirty.append('allowed_values')
+    if dirty:
+        f.save(update_fields=dirty)
+    return JsonResponse(_serialize_custom_field(f))
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def expense_custom_field_values_api(request):
+    """Read or write custom-field values for one expense or one report.
+
+    GET ?expense_pk=N or ?report_pk=N → {values: {<field_key>: <value>}}
+    POST {expense_pk OR report_pk, values: {<field_key>: <value>}} → upsert
+    """
+    from .models import ExpenseCustomField, ExpenseCustomFieldValue, Expense, ExpenseReport
+    if request.method == 'GET':
+        exp_pk = request.GET.get('expense_pk')
+        rpt_pk = request.GET.get('report_pk')
+        if not (exp_pk or rpt_pk):
+            return JsonResponse({'error': 'expense_pk or report_pk required'}, status=400)
+        qs = ExpenseCustomFieldValue.objects.select_related('field')
+        if exp_pk:
+            qs = qs.filter(expense_id=int(exp_pk))
+        else:
+            qs = qs.filter(report_id=int(rpt_pk))
+        return JsonResponse({'values': {v.field.key: v.value for v in qs}})
+    # POST — upsert
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    exp_pk = data.get('expense_pk')
+    rpt_pk = data.get('report_pk')
+    values = data.get('values') or {}
+    if not isinstance(values, dict):
+        return JsonResponse({'error': 'values must be an object'}, status=400)
+    if not (exp_pk or rpt_pk):
+        return JsonResponse({'error': 'expense_pk or report_pk required'}, status=400)
+    expense = None
+    report = None
+    if exp_pk:
+        try:
+            expense = Expense.objects.get(pk=int(exp_pk), submitted_by=request.user)
+        except Expense.DoesNotExist:
+            return JsonResponse({'error': 'Expense not found or forbidden'}, status=404)
+    if rpt_pk:
+        try:
+            report = ExpenseReport.objects.get(pk=int(rpt_pk), submitted_by=request.user)
+        except ExpenseReport.DoesNotExist:
+            return JsonResponse({'error': 'Report not found or forbidden'}, status=404)
+    fields_by_key = {f.key: f for f in ExpenseCustomField.objects.filter(is_active=True)}
+    saved = {}
+    for key, val in values.items():
+        f = fields_by_key.get(key)
+        if not f:
+            continue  # unknown field — skip silently
+        sval = '' if val is None else str(val)
+        v, _ = ExpenseCustomFieldValue.objects.update_or_create(
+            field=f, expense=expense, report=report,
+            defaults={'value': sval},
+        )
+        saved[key] = v.value
+    return JsonResponse({'values': saved})
+
+
 def _serialize_trip(t):
     return {
         'id': t.pk,

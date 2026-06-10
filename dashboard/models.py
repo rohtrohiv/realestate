@@ -1544,6 +1544,86 @@ class ExpenseAllocationTemplate(models.Model):
         return f"{self.user.email}: {self.name}"
 
 
+class ExpenseCustomField(models.Model):
+    """Admin-defined custom field that can be required/optional on expense
+    line items or full reports. Modeled on Navan's "Fields" system. Allows
+    Accounting to add fields (e.g. Trip Purpose, Bill to Client, Project)
+    without code changes.
+
+    Field values are stored in ExpenseCustomFieldValue, keyed by either an
+    Expense or an ExpenseReport. The `erp_mapping` field is metadata for
+    downstream ERP sync — not used in-app today.
+    """
+    FIELD_TYPES = [
+        ('text', 'Free text'),
+        ('list', 'Dropdown (allowed values)'),
+        ('number', 'Number'),
+        ('date', 'Date'),
+    ]
+    APPLIES_TO = [
+        ('expense_line', 'Each expense line item'),
+        ('report', 'The expense report as a whole'),
+    ]
+    key = models.SlugField(max_length=64, unique=True)
+    label = models.CharField(max_length=120)
+    field_type = models.CharField(max_length=16, choices=FIELD_TYPES, default='text')
+    applies_to = models.CharField(max_length=20, choices=APPLIES_TO, default='expense_line')
+    is_required = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    sort_order = models.IntegerField(default=100)
+    # For field_type='list', the list of allowed string values.
+    allowed_values = models.JSONField(default=list, blank=True)
+    # Optional: name of the corresponding ERP field for downstream sync.
+    erp_mapping = models.CharField(max_length=120, blank=True, default='')
+    help_text = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_custom_field"'
+        ordering = ['sort_order', 'label']
+
+    def __str__(self):
+        return f'{self.label} ({self.key})'
+
+
+class ExpenseCustomFieldValue(models.Model):
+    """A user-entered value for one ExpenseCustomField on one entity.
+    Exactly one of (expense, report) is non-null per row; uniqueness is
+    enforced by (field, expense) and (field, report).
+    """
+    field = models.ForeignKey(ExpenseCustomField, on_delete=models.CASCADE, related_name='values')
+    expense = models.ForeignKey(
+        'Expense', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='custom_field_values',
+    )
+    report = models.ForeignKey(
+        'ExpenseReport', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='custom_field_values',
+    )
+    value = models.TextField(blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_custom_field_value"'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['field', 'expense'],
+                condition=models.Q(expense__isnull=False),
+                name='uniq_field_expense',
+            ),
+            models.UniqueConstraint(
+                fields=['field', 'report'],
+                condition=models.Q(report__isnull=False),
+                name='uniq_field_report',
+            ),
+        ]
+
+    def __str__(self):
+        target = f'expense {self.expense_id}' if self.expense_id else f'report {self.report_id}'
+        return f'{self.field.key}={self.value!r} on {target}'
+
+
 class ExpenseTrip(models.Model):
     """A user-owned container that groups multiple ExpenseReports tied to
     the same trip (e.g. "Austin property visit Jun 1-7, 2026"). Per Linh's

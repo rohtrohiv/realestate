@@ -2294,6 +2294,7 @@ const App=()=>{
     {id:'roles',label:'Manage Roles',icon:<IcoUsers/>},
     {id:'admin-workflow',label:'Approval Rules',icon:<IcoAudit/>},
     {id:'admin-config',label:'Accounting Config',icon:<IcoDollar/>},
+    {id:'admin-custom-fields',label:'Custom Fields',icon:<IcoEdit/>},
   ]:[];
 
   return(
@@ -2351,6 +2352,7 @@ const App=()=>{
         {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast}/>}
         {!dataLoading&&view==='admin-config'&&<AccountingConfigView showToast={showToast}/>}
         {!dataLoading&&view==='admin-workflow'&&<ApprovalSettingsView showToast={showToast}/>}
+        {!dataLoading&&view==='admin-custom-fields'&&<CustomFieldsAdminView showToast={showToast}/>}
         {!dataLoading&&view==='profile'&&<ProfileView expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} templates={templates} setTemplates={setTemplates} showToast={showToast}/>}
         {!dataLoading&&view==='trips'&&<TripsView trips={expenseTrips} reloadTrips={reloadTrips} reports={reports} showToast={showToast} onOpenReport={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}}/>}
         {detailItem&&<ExpenseDetailModal
@@ -2761,6 +2763,153 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
 // daily from Z:\BI_Employees\EmployeeListing.csv) plus the editable
 // ExpenseUserRole fields (home address + cell phone). Also shows the user's
 // saved allocation templates with a way to delete them.
+// Custom Fields admin view (P2.D): finance-admin defines new fields that
+// will appear on the submitter's expense forms. Each field gets a key,
+// label, type (text/list/number/date), applies-to (line item or report),
+// optional allowed-values list, and an optional ERP mapping name.
+const CustomFieldsAdminView=({showToast})=>{
+  const[fields,setFields]=useState([]);
+  const[loading,setLoading]=useState(true);
+  const[draft,setDraft]=useState({key:'',label:'',field_type:'text',applies_to:'expense_line',is_required:false,allowed_values:'',erp_mapping:'',help_text:''});
+  const[editingId,setEditingId]=useState(null);
+  const load=async()=>{
+    setLoading(true);
+    try{const r=await fetch('/api/expense-custom-fields/');if(r.ok){const d=await r.json();setFields(d.fields||[]);}}catch(e){}
+    setLoading(false);
+  };
+  useEffect(()=>{load();},[]);
+  const slugify=(s)=>(s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,64);
+  const save=async()=>{
+    const label=draft.label.trim();
+    if(!label){showToast('Label required','error');return;}
+    const key=(draft.key||slugify(label)).trim();
+    const payload={
+      key, label,
+      field_type:draft.field_type,
+      applies_to:draft.applies_to,
+      is_required:!!draft.is_required,
+      allowed_values:draft.field_type==='list'?draft.allowed_values.split('\n').map(s=>s.trim()).filter(Boolean):[],
+      erp_mapping:draft.erp_mapping.trim(),
+      help_text:draft.help_text.trim(),
+    };
+    try{
+      let r;
+      if(editingId){
+        r=await fetch('/api/expense-custom-fields/'+editingId+'/',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
+      }else{
+        r=await fetch('/api/expense-custom-fields/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
+      }
+      const d=await r.json();
+      if(!r.ok){showToast(d.error||'Save failed','error');return;}
+      setDraft({key:'',label:'',field_type:'text',applies_to:'expense_line',is_required:false,allowed_values:'',erp_mapping:'',help_text:''});
+      setEditingId(null);
+      await load();
+      showToast(editingId?'Field updated':'Field created');
+    }catch(e){showToast('Save failed','error');}
+  };
+  const startEdit=(f)=>{
+    setEditingId(f.id);
+    setDraft({
+      key:f.key,label:f.label,field_type:f.field_type,applies_to:f.applies_to,
+      is_required:f.is_required,
+      allowed_values:(f.allowed_values||[]).join('\n'),
+      erp_mapping:f.erp_mapping||'',help_text:f.help_text||'',
+    });
+  };
+  const toggleActive=async(f)=>{
+    try{
+      const r=await fetch('/api/expense-custom-fields/'+f.id+'/',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({is_active:!f.is_active})});
+      if(r.ok){await load();showToast(f.is_active?'Field disabled':'Field re-enabled');}
+    }catch(e){showToast('Toggle failed','error');}
+  };
+  const hardDelete=async(f)=>{
+    if(!confirm('Permanently delete "'+f.label+'" and ALL values previously entered for it?\\n\\nThis cannot be undone. To keep history, use Disable instead.'))return;
+    try{
+      const r=await fetch('/api/expense-custom-fields/'+f.id+'/?hard=1',{method:'DELETE',headers:{'X-CSRFToken':CSRF}});
+      if(r.ok){await load();showToast('Field deleted');}
+    }catch(e){showToast('Delete failed','error');}
+  };
+  return(
+    <div style={{maxWidth:1100}}>
+      <div className="page-header"><div><div className="page-title">Custom Fields</div><div className="page-subtitle">Define fields that appear on expense forms — e.g. Project, Bill to Client, Trip Purpose. Each field can be required or optional.</div></div></div>
+
+      <div className="card" style={{padding:18,marginBottom:14}}>
+        <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E',marginBottom:10}}>{editingId?'Edit field':'New field'}</div>
+        <div style={{display:'grid',gridTemplateColumns:'1.4fr 1fr 1.2fr 1.2fr',gap:10}}>
+          <div><label className="form-label" style={{fontSize:11}}>Label *</label><input className="form-input" placeholder="Project number" value={draft.label} onChange={e=>setDraft(d=>({...d,label:e.target.value,key:editingId?d.key:slugify(e.target.value)}))}/></div>
+          <div><label className="form-label" style={{fontSize:11}}>Key (slug)</label><input className="form-input" placeholder="project_number" value={draft.key} onChange={e=>setDraft(d=>({...d,key:slugify(e.target.value)}))} disabled={!!editingId}/></div>
+          <div><label className="form-label" style={{fontSize:11}}>Field type</label>
+            <select className="form-input" value={draft.field_type} onChange={e=>setDraft(d=>({...d,field_type:e.target.value}))}>
+              <option value="text">Free text</option>
+              <option value="list">Dropdown</option>
+              <option value="number">Number</option>
+              <option value="date">Date</option>
+            </select>
+          </div>
+          <div><label className="form-label" style={{fontSize:11}}>Applies to</label>
+            <select className="form-input" value={draft.applies_to} onChange={e=>setDraft(d=>({...d,applies_to:e.target.value}))}>
+              <option value="expense_line">Each line item</option>
+              <option value="report">The whole report</option>
+            </select>
+          </div>
+        </div>
+        {draft.field_type==='list'&&<div style={{marginTop:10}}>
+          <label className="form-label" style={{fontSize:11}}>Allowed values (one per line)</label>
+          <textarea className="form-input" rows={4} placeholder={'Acquisition\\nDisposition\\nOperations'} value={draft.allowed_values} onChange={e=>setDraft(d=>({...d,allowed_values:e.target.value}))} style={{resize:'vertical',minHeight:80}}/>
+        </div>}
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginTop:10}}>
+          <div><label className="form-label" style={{fontSize:11}}>ERP mapping (optional)</label><input className="form-input" placeholder="JE_PROJECT_CODE" value={draft.erp_mapping} onChange={e=>setDraft(d=>({...d,erp_mapping:e.target.value}))}/></div>
+          <div><label className="form-label" style={{fontSize:11}}>Help text (optional)</label><input className="form-input" placeholder="Enter the 6-digit project code from PMR" value={draft.help_text} onChange={e=>setDraft(d=>({...d,help_text:e.target.value}))}/></div>
+        </div>
+        <div style={{display:'flex',alignItems:'center',gap:14,marginTop:12}}>
+          <label style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:13,cursor:'pointer'}}>
+            <input type="checkbox" checked={!!draft.is_required} onChange={e=>setDraft(d=>({...d,is_required:e.target.checked}))} style={{accentColor:'#1C2C4A',width:14,height:14}}/>
+            Required
+          </label>
+          <div style={{flex:1}}/>
+          {editingId&&<button className="btn btn-secondary btn-sm" onClick={()=>{setEditingId(null);setDraft({key:'',label:'',field_type:'text',applies_to:'expense_line',is_required:false,allowed_values:'',erp_mapping:'',help_text:''});}}>Cancel edit</button>}
+          <button className="btn btn-primary btn-sm" onClick={save}>{editingId?'Update field':'Create field'}</button>
+        </div>
+      </div>
+
+      <div className="card" style={{padding:18}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+          <div style={{fontSize:14,fontWeight:700,color:'#1A1A2E'}}>Existing fields</div>
+          <span style={{fontSize:11.5,color:'#7A7A8E'}}>{fields.length} defined · {fields.filter(f=>f.is_active).length} active</span>
+        </div>
+        {loading?<div style={{padding:'14px 0',fontSize:12.5,color:'#7A7A8E'}}>Loading…</div>:
+          fields.length===0?
+            <div style={{padding:'14px 0',fontSize:12.5,color:'#7A7A8E'}}>No custom fields yet. Define one above (e.g. "Project", "Bill to client", "Trip Purpose").</div>
+            :
+            <div style={{overflowX:'auto'}}>
+              <table className="exp-table" style={{width:'100%',fontSize:13}}>
+                <thead><tr><th>Label</th><th>Key</th><th>Type</th><th>Applies to</th><th>Required</th><th>Status</th><th>ERP mapping</th><th></th></tr></thead>
+                <tbody>
+                  {fields.map(f=>(
+                    <tr key={f.id} style={{opacity:f.is_active?1:0.55}}>
+                      <td><strong>{f.label}</strong>{f.help_text&&<div style={{fontSize:11,color:'#9A9AAE'}}>{f.help_text}</div>}</td>
+                      <td style={{fontFamily:'monospace',fontSize:11.5,color:'#5A5A6E'}}>{f.key}</td>
+                      <td>{f.field_type}{f.field_type==='list'&&f.allowed_values.length>0?<div style={{fontSize:10.5,color:'#9A9AAE'}}>{f.allowed_values.length} value{f.allowed_values.length!==1?'s':''}</div>:null}</td>
+                      <td>{f.applies_to==='report'?'Whole report':'Each line'}</td>
+                      <td>{f.is_required?<span style={{color:'#A32020',fontWeight:600}}>Required</span>:'Optional'}</td>
+                      <td><span className={'badge badge-'+(f.is_active?'approved':'draft')}><span className="badge-dot"/>{f.is_active?'Active':'Disabled'}</span></td>
+                      <td style={{fontFamily:'monospace',fontSize:11,color:'#5A5A6E'}}>{f.erp_mapping||'—'}</td>
+                      <td style={{whiteSpace:'nowrap'}}>
+                        <button className="btn btn-secondary btn-xs" onClick={()=>startEdit(f)}>Edit</button>{' '}
+                        <button className="btn btn-secondary btn-xs" onClick={()=>toggleActive(f)}>{f.is_active?'Disable':'Enable'}</button>{' '}
+                        <button className="btn btn-reject btn-xs" onClick={()=>hardDelete(f)}><IcoTrash/></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+        }
+      </div>
+    </div>
+  );
+};
+
 // Trips view (P2.C): list + create user-owned ExpenseTrip containers.
 // A trip groups multiple ExpenseReports tied to the same journey
 // (mileage + lodging + per-diem reports all bind to one Trip). Reports
