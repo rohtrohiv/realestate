@@ -31,17 +31,20 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .filter-bar input[type="date"]:focus{border-color:var(--gold);outline:none;box-shadow:0 0 0 3px rgba(39,59,86,.08);background:#fff}
 .filter-bar select{padding:7px 11px;border-radius:8px;border:1px solid var(--bdr);font-size:12.5px;color:var(--t1);background:var(--bg2);font-family:inherit;min-width:180px}
 .filter-bar select:focus{border-color:var(--gold);outline:none;box-shadow:0 0 0 3px rgba(39,59,86,.08);background:#fff}
-.filter-pills{display:flex;gap:6px;align-items:center;padding-top:2px}
-.filter-pills-label{font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--t3);margin-right:4px}
+.filter-pills{display:flex;gap:10px;align-items:center;padding-top:2px}
+.filter-pills-label{font-size:9px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--t3)}
 .filter-btns{display:flex;gap:8px;flex-wrap:wrap}
 .filter-btns button{padding:7px 15px;border-radius:8px;border:1px solid transparent;font-weight:600;font-size:11.5px;letter-spacing:.03em;cursor:pointer;transition:background .15s;font-family:inherit}
 .btn-apply{background:var(--gold);color:#fff;border-color:var(--gold)}
 .btn-apply:hover{background:var(--gold3)}
-.btn-range{background:var(--bg2);color:var(--t2);border-color:var(--bdr);padding:5px 14px;border-radius:20px;font-weight:600;font-size:11px;letter-spacing:.03em;cursor:pointer;transition:all .15s;font-family:inherit;display:inline-flex;align-items:center;justify-content:center}
-.btn-range:hover{background:var(--bdr);color:var(--t1)}
-.btn-range.active{background:var(--gold);color:#fff;border-color:var(--gold)}
-.btn-range.active:hover{background:var(--gold3)}
-.range-label{display:none}
+
+/* ── Segmented preset control ── */
+.seg{display:inline-flex;background:var(--bg2);border:1px solid var(--bdr);border-radius:9px;padding:2px;gap:2px}
+.seg-btn{appearance:none;background:transparent;border:none;color:var(--t2);font-family:inherit;font-size:11.5px;font-weight:600;letter-spacing:.01em;padding:6px 13px;border-radius:7px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s,box-shadow .15s}
+.seg-btn:hover{color:var(--t1);background:rgba(39,59,86,.05)}
+.seg-btn.active{background:#fff;color:var(--gold);box-shadow:0 1px 2px rgba(28,44,74,.12);font-weight:700}
+.seg-reset{font-size:11px;font-weight:600;color:var(--t3);text-decoration:none;padding:6px 4px;letter-spacing:.02em;transition:color .15s}
+.seg-reset:hover{color:var(--red)}
 
 /* ── KPI cards (Overview-style) ── */
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:20px}
@@ -73,6 +76,15 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 /* ── Grids ── */
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:14px}
+
+/* ── Variance card (4th trend card — compact table) ── */
+.var-card{display:flex;flex-direction:column}
+.var-scroll{max-height:300px;overflow-y:auto;margin:0 -8px}
+.var-tbl{font-size:11px}
+.var-tbl th{padding:6px 6px;font-size:8.5px;letter-spacing:.6px;position:sticky;top:0;z-index:1}
+.var-tbl td{padding:6px 6px;font-size:11px;white-space:nowrap}
+.var-tbl td:first-child{max-width:84px;overflow:hidden;text-overflow:ellipsis}
 
 /* ── Chart boxes ── */
 .chart-box{position:relative;height:280px}
@@ -101,6 +113,10 @@ td.num{font-variant-numeric:tabular-nums}
 .flagged-meta strong{color:var(--t2)}
 .flagged-card th{background:rgba(212,64,64,.03)}
 .flagged-card tbody tr:hover td{background:rgba(212,64,64,.02)}
+.flagged-more{display:flex;justify-content:center;padding:12px;border-top:1px solid rgba(212,64,64,.1)}
+.flagged-more-btn{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--bdr);color:var(--t1);font-family:inherit;font-size:12px;font-weight:600;letter-spacing:.02em;padding:8px 18px;border-radius:8px;cursor:pointer;transition:background .15s,border-color .15s}
+.flagged-more-btn:hover{background:var(--bg2);border-color:var(--bdr2)}
+.flagged-more-count{font-size:11px;font-weight:500;color:var(--t3)}
 
 /* ── Badges ── */
 .badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:10px;font-weight:600;letter-spacing:.02em}
@@ -113,7 +129,38 @@ td.num{font-variant-numeric:tabular-nums}
 .badge-weekend{background:rgba(123,68,201,.1);color:var(--violet)}
 .flag-pills{display:flex;flex-wrap:wrap;gap:4px}
 
-@media(max-width:768px){.spend-wrap{padding:16px 12px 48px}.g2,.g3{grid-template-columns:1fr}.filter-bar input[type="date"]{width:100%}.filter-btns{width:100%}.filter-btns button{flex:1}}
+/* ── Clickable rows ── */
+tr.clickable{cursor:pointer}
+tr.clickable:hover td{background:var(--bg2)}
+.flagged-card tr.clickable:hover td{background:rgba(212,64,64,.04)}
+
+/* ── "View all" table button ── */
+.view-all{appearance:none;background:var(--bg2);border:1px solid var(--bdr);color:var(--t2);font-family:inherit;font-size:10.5px;font-weight:600;letter-spacing:.02em;padding:5px 11px;border-radius:7px;cursor:pointer;transition:background .15s,color .15s,border-color .15s;white-space:nowrap}
+.view-all:hover{background:#fff;color:var(--gold);border-color:var(--bdr2)}
+
+/* ── Modal ── */
+.modal-ov{position:fixed;inset:0;background:rgba(20,28,44,.5);backdrop-filter:blur(2px);display:none;align-items:flex-start;justify-content:center;z-index:1000;padding:48px 20px;overflow-y:auto}
+.modal-ov.open{display:flex}
+.modal{background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(20,28,44,.32);width:100%;max-width:640px;max-height:calc(100vh - 96px);display:flex;flex-direction:column;animation:modalIn .16s ease-out}
+.modal.wide{max-width:920px}
+@keyframes modalIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 24px 16px;border-bottom:1px solid var(--bdr)}
+.modal-title{font-size:15px;font-weight:700;color:var(--t1);letter-spacing:.01em}
+.modal-sub{font-size:12px;color:var(--t3);margin-top:3px}
+.modal-x{appearance:none;background:transparent;border:none;color:var(--t3);font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px;transition:background .15s,color .15s}
+.modal-x:hover{background:var(--bg2);color:var(--t1)}
+.modal-body{padding:18px 24px 24px;overflow-y:auto}
+/* detail definition list */
+.dl{display:grid;grid-template-columns:140px 1fr;gap:0}
+.dl dt{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--t3);padding:9px 0;border-bottom:1px solid #F3F2EE;align-self:center}
+.dl dd{font-size:13px;color:var(--t1);padding:9px 0;border-bottom:1px solid #F3F2EE;text-align:right;font-variant-numeric:tabular-nums}
+.dl dt:last-of-type,.dl dd:last-of-type{border-bottom:none}
+.dl .big{font-size:20px;font-weight:700}
+.modal-body table{width:100%}
+.modal-note{font-size:11px;color:var(--t3);margin-top:12px;text-align:center}
+
+@media(max-width:1100px){.g4{grid-template-columns:1fr 1fr}}
+@media(max-width:768px){.spend-wrap{padding:16px 12px 48px}.g2,.g3,.g4{grid-template-columns:1fr}.filter-bar input[type="date"]{width:100%}.filter-btns{width:100%}.filter-btns button{flex:1}.dl{grid-template-columns:1fr;gap:0}.dl dd{text-align:left;padding-top:0}.dl dt{border-bottom:none;padding-bottom:0}}
 </style>
 {% endblock %}
 
@@ -153,13 +200,15 @@ td.num{font-variant-numeric:tabular-nums}
     </div>
     <div class="filter-pills">
       <span class="filter-pills-label">Quick range</span>
-      <button type="button" class="btn-range" data-range="30">30 days</button>
-      <button type="button" class="btn-range" data-range="90">90 days</button>
-      <button type="button" class="btn-range" data-range="180">6 months</button>
-      <button type="button" class="btn-range" data-range="365">1 year</button>
-      <a href="/card-transactions/" class="btn-range" style="text-decoration:none">Reset</a>
+      <div class="seg" id="presetSeg">
+        <button type="button" class="seg-btn" data-preset="this-month">This Month</button>
+        <button type="button" class="seg-btn" data-preset="last-month">Last Month</button>
+        <button type="button" class="seg-btn" data-preset="this-quarter">This Quarter</button>
+        <button type="button" class="seg-btn" data-preset="ytd">YTD</button>
+        <button type="button" class="seg-btn" data-preset="last-12">Last 12 Mo</button>
+      </div>
+      <a href="/card-transactions/" class="seg-reset">Reset</a>
     </div>
-    <span class="range-label" id="rangeLabel"></span>
   </form>
 
   <!-- Metric cards -->
@@ -254,9 +303,9 @@ td.num{font-variant-numeric:tabular-nums}
           <th>Reason(s)</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="flaggedBody">
         {% for txn in flagged_transactions %}
-        <tr>
+        <tr class="clickable{% if forloop.counter > 15 %} flag-extra{% endif %}" data-key="{{ txn.row_key }}"{% if forloop.counter > 15 %} hidden{% endif %}>
           <td>{{ txn.effective_date|date:"M j, Y" }}</td>
           <td>{{ txn.cardholder|default:"-" }}</td>
           <td>{{ txn.merchant_name|default:"-" }}</td>
@@ -268,7 +317,6 @@ td.num{font-variant-numeric:tabular-nums}
                 {% if flag == "Disputed" %}<span class="badge badge-disputed">{{ flag }}</span>
                 {% elif flag == "Pending Approval" %}<span class="badge badge-pending">{{ flag }}</span>
                 {% elif flag == "High Value" %}<span class="badge badge-highval">{{ flag }}</span>
-                {% elif flag == "Weekend" %}<span class="badge badge-weekend">{{ flag }}</span>
                 {% else %}<span class="badge badge-intl">{{ flag }}</span>
                 {% endif %}
               {% endfor %}
@@ -280,6 +328,14 @@ td.num{font-variant-numeric:tabular-nums}
         {% endfor %}
       </tbody>
     </table>
+    {% if flagged_transactions|length > 15 %}
+    <div class="flagged-more">
+      <button type="button" id="flaggedToggle" class="flagged-more-btn">
+        See more
+        <span class="flagged-more-count">{{ flagged_transactions|length|add:"-15" }} more{% if flagged_count > flagged_transactions|length %} of {{ flagged_count }}{% endif %}</span>
+      </button>
+    </div>
+    {% endif %}
   </div>
   {% endif %}
 
@@ -287,20 +343,75 @@ td.num{font-variant-numeric:tabular-nums}
   <div class="sec"><span class="sec-label">Trends</span><span class="sec-line"></span></div>
 
   <div class="g3">
+    {% if not is_single_month %}
     <div class="card">
       <div class="card-head">
         <div>
-          {% if is_single_month %}
-          <div class="card-title">Spend by Cardholder</div>
-          <div class="card-sub">{{ start_date|slice:":7"|date:"N Y" }} vs prior month — top 10</div>
-          {% else %}
           <div class="card-title">Monthly Spend Trend</div>
           <div class="card-sub">Total spend by month</div>
-          {% endif %}
         </div>
       </div>
-      <div class="chart-box" {% if is_single_month %}style="height:320px"{% endif %}><canvas id="monthlyChart"></canvas></div>
+      <div class="chart-box"><canvas id="monthlyChart"></canvas></div>
     </div>
+    {% endif %}
+
+    {% if is_single_month and cardholder_variance %}
+    <div class="card var-card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Cardholder Variance</div>
+          <div class="card-sub">{{ start_date|slice:":7"|date:"N Y" }} vs prior month — top 10</div>
+        </div>
+      </div>
+      <div class="var-scroll">
+      <table class="var-tbl">
+      <thead>
+        <tr>
+          <th>Cardholder</th>
+          <th style="text-align:right">Curr</th>
+          <th style="text-align:right">Prior</th>
+          <th style="text-align:right">Chg</th>
+          <th style="text-align:right">%</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in cardholder_variance %}
+        {% if v.variance < 0 %}
+          {% with color="#22915A" arrow="▼" %}
+          <tr>
+            <td>{{ v.name }}</td>
+            <td class="num" style="text-align:right">${{ v.current|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{{ arrow }} ${{ v.variance|floatformat:0|intcomma|cut:"-" }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{% if v.pct != None %}{{ v.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+          </tr>
+          {% endwith %}
+        {% elif v.variance > 0 %}
+          {% with color="#D44040" arrow="▲" %}
+          <tr>
+            <td>{{ v.name }}</td>
+            <td class="num" style="text-align:right">${{ v.current|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{{ arrow }} ${{ v.variance|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{% if v.pct != None %}+{{ v.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+          </tr>
+          {% endwith %}
+        {% else %}
+          <tr>
+            <td>{{ v.name }}</td>
+            <td class="num" style="text-align:right">${{ v.current|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0|intcomma }}</td>
+            <td class="num" style="text-align:right;color:var(--t3)">—</td>
+            <td class="num" style="text-align:right;color:var(--t3)">0.0%</td>
+          </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+      </table>
+      </div>
+    </div>
+    {% endif %}
+
     <div class="card">
       <div class="card-head">
         <div>
@@ -321,59 +432,6 @@ td.num{font-variant-numeric:tabular-nums}
     </div>
   </div>
 
-  {% if is_single_month and cardholder_variance %}
-  <div class="tbl-card" style="margin-bottom:14px;">
-    <div class="tbl-head">
-      <div class="tbl-title">Cardholder Variance — Current vs Prior Month</div>
-      <div class="tbl-meta">Green = spend decreased &nbsp;·&nbsp; Red = spend increased</div>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th>Cardholder</th>
-          <th style="text-align:right">Current Month</th>
-          <th style="text-align:right">Prior Month</th>
-          <th style="text-align:right">Change</th>
-          <th style="text-align:right">% Change</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for v in cardholder_variance %}
-        {% if v.variance < 0 %}
-          {% with color="#22915A" arrow="▼" %}
-          <tr>
-            <td>{{ v.name }}</td>
-            <td class="num" style="text-align:right">${{ v.current|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{{ arrow }} ${{ v.variance|floatformat:0|cut:"-" }}</td>
-            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{% if v.pct != None %}{{ v.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
-          </tr>
-          {% endwith %}
-        {% elif v.variance > 0 %}
-          {% with color="#D44040" arrow="▲" %}
-          <tr>
-            <td>{{ v.name }}</td>
-            <td class="num" style="text-align:right">${{ v.current|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{{ arrow }} ${{ v.variance|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:{{ color }};font-weight:600">{% if v.pct != None %}+{{ v.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
-          </tr>
-          {% endwith %}
-        {% else %}
-          <tr>
-            <td>{{ v.name }}</td>
-            <td class="num" style="text-align:right">${{ v.current|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:var(--t3)">${{ v.prior|floatformat:0 }}</td>
-            <td class="num" style="text-align:right;color:var(--t3)">—</td>
-            <td class="num" style="text-align:right;color:var(--t3)">0.0%</td>
-          </tr>
-        {% endif %}
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
-
   <!-- ─── SECTION 3: Breakdowns ─────────────────────── -->
   <div class="sec"><span class="sec-label">Breakdowns</span><span class="sec-line"></span></div>
 
@@ -381,6 +439,7 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="tbl-card">
       <div class="tbl-head">
         <div class="tbl-title">Top Merchants</div>
+        {% if merchants_full|length > top_merchants|length %}<button type="button" class="view-all" data-table="tbl-merchants-full" data-modal-title="Top Merchants" data-modal-sub="ranked by total spend" data-count-label="merchants">View all</button>{% endif %}
       </div>
       <table>
         <thead><tr><th>Merchant</th><th>Spend</th><th>Share</th><th>Txns</th></tr></thead>
@@ -395,10 +454,21 @@ td.num{font-variant-numeric:tabular-nums}
           {% empty %}<tr><td colspan="4" style="color:var(--t3)">No data</td></tr>{% endfor %}
         </tbody>
       </table>
+      <div class="full-src" hidden>
+        <table id="tbl-merchants-full">
+          <thead><tr><th>Merchant</th><th>Spend</th><th>Share</th><th>Txns</th></tr></thead>
+          <tbody>
+            {% for m in merchants_full %}
+            <tr><td>{{ m.name }}</td><td class="num">${{ m.total_spend|floatformat:0|intcomma }}</td><td>{{ m.share|floatformat:1 }}%</td><td>{{ m.txn_count }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
     <div class="tbl-card">
       <div class="tbl-head">
         <div class="tbl-title">Top Cardholders</div>
+        {% if cardholders_full|length > top_cardholders|length %}<button type="button" class="view-all" data-table="tbl-cardholders-full" data-modal-title="Top Cardholders" data-modal-sub="ranked by total spend" data-count-label="cardholders">View all</button>{% endif %}
       </div>
       <table>
         <thead><tr><th>Cardholder</th><th>Spend</th><th>Share</th><th>Txns</th></tr></thead>
@@ -413,10 +483,21 @@ td.num{font-variant-numeric:tabular-nums}
           {% empty %}<tr><td colspan="4" style="color:var(--t3)">No data</td></tr>{% endfor %}
         </tbody>
       </table>
+      <div class="full-src" hidden>
+        <table id="tbl-cardholders-full">
+          <thead><tr><th>Cardholder</th><th>Spend</th><th>Share</th><th>Txns</th></tr></thead>
+          <tbody>
+            {% for h in cardholders_full %}
+            <tr><td>{{ h.name }}</td><td class="num">${{ h.total_spend|floatformat:0|intcomma }}</td><td>{{ h.share|floatformat:1 }}%</td><td>{{ h.txn_count }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
     <div class="tbl-card">
       <div class="tbl-head">
         <div class="tbl-title">Spend by State</div>
+        {% if state_spend_full|length > state_spend|length %}<button type="button" class="view-all" data-table="tbl-state-full" data-modal-title="Spend by State" data-modal-sub="ranked by total spend" data-count-label="states">View all</button>{% endif %}
       </div>
       <table>
         <thead><tr><th>State</th><th>Total Spend</th></tr></thead>
@@ -429,6 +510,16 @@ td.num{font-variant-numeric:tabular-nums}
           {% empty %}<tr><td colspan="2" style="color:var(--t3)">No data</td></tr>{% endfor %}
         </tbody>
       </table>
+      <div class="full-src" hidden>
+        <table id="tbl-state-full">
+          <thead><tr><th>State</th><th>Total Spend</th></tr></thead>
+          <tbody>
+            {% for s in state_spend_full %}
+            <tr><td>{{ s.state }}</td><td class="num">${{ s.total_spend|floatformat:0|intcomma }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -439,9 +530,9 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="tbl-card">
       <div class="tbl-head">
         <div class="tbl-title">Recent Transactions</div>
-        <div class="tbl-meta">Latest 25 by date</div>
+        <button type="button" class="view-all" data-table="tbl-recent" data-modal-title="Recent Transactions" data-modal-sub="Latest 25 by date">View all</button>
       </div>
-      <table>
+      <table id="tbl-recent">
         <thead>
           <tr>
             <th>Date</th>
@@ -453,7 +544,7 @@ td.num{font-variant-numeric:tabular-nums}
         </thead>
         <tbody>
           {% for txn in transactions_table %}
-          <tr>
+          <tr class="clickable" data-key="{{ txn.row_key }}">
             <td>{{ txn.effective_date|date:"M j, Y" }}</td>
             <td>{{ txn.merchant_name|default:"-" }}</td>
             <td class="num">${{ txn.transaction_amount|floatformat:2|intcomma }}</td>
@@ -472,9 +563,9 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="tbl-card">
       <div class="tbl-head">
         <div class="tbl-title">High-Value Transactions</div>
-        <div class="tbl-meta">Top 25 by amount</div>
+        <button type="button" class="view-all" data-table="tbl-highval" data-modal-title="High-Value Transactions" data-modal-sub="Top 25 by amount">View all</button>
       </div>
-      <table>
+      <table id="tbl-highval">
         <thead>
           <tr>
             <th>Date</th>
@@ -486,7 +577,7 @@ td.num{font-variant-numeric:tabular-nums}
         </thead>
         <tbody>
           {% for txn in high_value_table %}
-          <tr>
+          <tr class="clickable" data-key="{{ txn.row_key }}">
             <td>{{ txn.effective_date|date:"M j, Y" }}</td>
             <td>{{ txn.merchant_name|default:"-" }}</td>
             <td class="num">${{ txn.transaction_amount|floatformat:2|intcomma }}</td>
@@ -503,6 +594,22 @@ td.num{font-variant-numeric:tabular-nums}
     </div>
   </div>
 
+  <!-- ─── Modal (shared) ───────────────────────────── -->
+  <div class="modal-ov" id="modalOv">
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="modalTitle"></div>
+          <div class="modal-sub" id="modalSub"></div>
+        </div>
+        <button type="button" class="modal-x" id="modalClose" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <script id="txnDetailData" type="application/json">{{ txn_detail_json|safe }}</script>
+
 </div>
 {% endblock %}
 
@@ -511,8 +618,6 @@ td.num{font-variant-numeric:tabular-nums}
 <script>
   const PAL = ['#273B56','#C69214','#22915A','#3B7DD8','#D47820','#7B44C9','#D44040','#1A9A88'];
 
-  const isSingleMonth   = {{ is_single_month|yesno:"true,false" }};
-  const cardholderData  = JSON.parse('{{ cardholder_chart_json|escapejs }}');
   const monthlyData     = JSON.parse('{{ monthly_chart_json|escapejs }}');
   const merchantData    = JSON.parse('{{ merchant_chart_json|escapejs }}');
   const categoryData    = JSON.parse('{{ category_chart_json|escapejs }}');
@@ -531,31 +636,11 @@ td.num{font-variant-numeric:tabular-nums}
     }
   };
 
-  const BASE_GROUPED = {
-    responsive:true, maintainAspectRatio:false,
-    plugins:{
-      legend:{ display:true, position:'top', labels:{ font:{ size:10, family:"'DM Sans',sans-serif" }, color:'#6D6A63', padding:14, usePointStyle:true, pointStyle:'circle' } },
-      tooltip:{
-        callbacks:{
-          label: ctx => ' $' + ctx.parsed.y.toLocaleString('en-US', {minimumFractionDigits:0, maximumFractionDigits:0}),
-        }
-      }
-    },
-    scales:{
-      y:{ beginAtZero:true, grid:{ color:'#F3F2EE' }, border:{ color:'transparent' }, ticks:{ font:{ size:10, family:"'DM Sans',sans-serif" }, color:'#A8A49D', callback:yTickFmt, maxTicksLimit:6 } },
-      x:{ grid:{ display:false }, border:{ color:'#ECEAE5' }, ticks:{ font:{ size:9, family:"'DM Sans',sans-serif" }, color:'#A8A49D', maxRotation:35, minRotation:20 } }
-    }
-  };
-
-  if (isSingleMonth && cardholderData) {
-    // Grouped bar: current month = dark, prior month = light
-    cardholderData.datasets[0].backgroundColor = '#273B56';
-    cardholderData.datasets[0].borderRadius = 4;
-    cardholderData.datasets[1].backgroundColor = '#D4D1CB';
-    cardholderData.datasets[1].borderRadius = 4;
-    new Chart(document.getElementById('monthlyChart'), { type:'bar', data:cardholderData, options:{ ...BASE_GROUPED } });
-  } else {
-    new Chart(document.getElementById('monthlyChart'), { type:'line', data:monthlyData, options:{ ...BASE } });
+  // Monthly trend line chart — single-month view shows the Cardholder Variance
+  // table in this slot instead, so the canvas only exists in multi-month mode.
+  const monthlyCanvas = document.getElementById('monthlyChart');
+  if (monthlyCanvas) {
+    new Chart(monthlyCanvas, { type:'line', data:monthlyData, options:{ ...BASE } });
   }
   new Chart(document.getElementById('merchantChart'), { type:'bar',      data:merchantData, options:{ ...BASE } });
   new Chart(document.getElementById('categoryChart'), { type:'doughnut', data:categoryData, options:{
@@ -567,37 +652,129 @@ td.num{font-variant-numeric:tabular-nums}
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   window.scrollTo(0, 0);
 
-  // Quick range buttons — highlight active, show label, persist via ?range=
-  const RANGE_LABELS = { 30: 'Last 30 days', 90: 'Last 90 days', 180: 'Last 180 days', 365: 'Last 1 year' };
-  const activeRange = parseInt(new URLSearchParams(window.location.search).get('range'), 10) || 0;
-  const rangeLabel  = document.getElementById('rangeLabel');
+  // Preset ranges — each returns {start, end} as local Date objects.
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const PRESETS = {
+    'this-month':  () => { const n=new Date(); return { start:new Date(n.getFullYear(),n.getMonth(),1),     end:n }; },
+    'last-month':  () => { const n=new Date(); return { start:new Date(n.getFullYear(),n.getMonth()-1,1),   end:new Date(n.getFullYear(),n.getMonth(),0) }; },
+    'this-quarter':() => { const n=new Date(), q=Math.floor(n.getMonth()/3); return { start:new Date(n.getFullYear(),q*3,1), end:n }; },
+    'ytd':         () => { const n=new Date(); return { start:new Date(n.getFullYear(),0,1),                end:n }; },
+    'last-12':     () => { const n=new Date(); return { start:new Date(n.getFullYear(),n.getMonth()-11,1),  end:n }; },
+  };
 
-  document.querySelectorAll('.btn-range').forEach(btn => {
-    const days = parseInt(btn.dataset.range, 10);
-    if (days === activeRange) {
-      btn.classList.add('active');
-      if (rangeLabel) rangeLabel.textContent = RANGE_LABELS[days] || '';
-    }
+  // Highlight the preset matching the currently-applied dates (if any).
+  const curStart = '{{ start_date }}', curEnd = '{{ end_date }}';
+  document.querySelectorAll('.seg-btn').forEach(btn => {
+    const r = PRESETS[btn.dataset.preset]();
+    if (iso(r.start) === curStart && iso(r.end) === curEnd) btn.classList.add('active');
     btn.addEventListener('click', () => {
-      const end = new Date(), start = new Date();
-      start.setDate(end.getDate() - (days - 1));
-      const iso = d => d.toISOString().slice(0,10);
-      document.getElementById('start').value = iso(start);
-      document.getElementById('end').value   = iso(end);
-      document.getElementById('rangeInput').value = days;
+      const range = PRESETS[btn.dataset.preset]();
+      document.getElementById('start').value = iso(range.start);
+      document.getElementById('end').value   = iso(range.end);
+      document.getElementById('rangeInput').value = '';
       document.getElementById('filterForm').submit();
     });
   });
 
-  // Clear range param when dates are manually changed then Apply is clicked
-  document.getElementById('start').addEventListener('change', () => { document.getElementById('rangeInput').value = ''; });
-  document.getElementById('end').addEventListener('change',   () => { document.getElementById('rangeInput').value = ''; });
+  // Manual date edits clear any preset selection.
+  const clearPresets = () => document.querySelectorAll('.seg-btn.active').forEach(b => b.classList.remove('active'));
+  document.getElementById('start').addEventListener('change', () => { document.getElementById('rangeInput').value=''; clearPresets(); });
+  document.getElementById('end').addEventListener('change',   () => { document.getElementById('rangeInput').value=''; clearPresets(); });
 
-  // If range param is absent (manual Apply), show custom range label
-  if (!activeRange && rangeLabel) {
-    const s = '{{ start_date }}', e = '{{ end_date }}';
-    if (s && e) rangeLabel.textContent = '';
+  // Flagged transactions — expand/collapse rows past the first 15.
+  const flaggedToggle = document.getElementById('flaggedToggle');
+  if (flaggedToggle) {
+    const extras = document.querySelectorAll('#flaggedBody .flag-extra');
+    const countEl = flaggedToggle.querySelector('.flagged-more-count');
+    const moreLabel = countEl ? countEl.textContent : '';
+    flaggedToggle.addEventListener('click', () => {
+      const expanded = flaggedToggle.classList.toggle('expanded');
+      extras.forEach(tr => tr.hidden = !expanded);
+      flaggedToggle.childNodes[0].nodeValue = expanded ? 'See less ' : 'See more ';
+      if (countEl) countEl.textContent = expanded ? 'showing all' : moreLabel;
+    });
   }
+</script>
+
+<!-- Modal lives in its own <script> so a failure in the charts/filters script
+     above cannot prevent the click handlers from attaching. -->
+<script>
+  // ── Modal: transaction detail (row click) + full-table (View all) ──
+  // Uses event delegation on document so dynamically-cloned rows work too.
+  (function initModal() {
+    var dataEl = document.getElementById('txnDetailData');
+    var ov = document.getElementById('modalOv');
+    if (!dataEl || !ov) return;
+    var TXN = {};
+    try { TXN = JSON.parse(dataEl.textContent || '{}'); } catch (e) { TXN = {}; }
+    var modal = document.getElementById('modal');
+    var modalTitle = document.getElementById('modalTitle');
+    var modalSub = document.getElementById('modalSub');
+    var modalBody = document.getElementById('modalBody');
+
+    var usd = function (n) { return n == null ? '—' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}); };
+    var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+
+    function openModal(title, sub, bodyHTML, wide) {
+      modalTitle.textContent = title;
+      modalSub.textContent = sub || '';
+      modalSub.style.display = sub ? '' : 'none';
+      modalBody.innerHTML = bodyHTML;
+      modal.classList.toggle('wide', !!wide);
+      ov.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    }
+    function closeModal() {
+      ov.classList.remove('open');
+      document.body.style.overflow = '';
+    }
+    function openDetail(d) {
+      openModal('Transaction Detail', d.merchant && d.merchant !== '—' ? d.merchant : d.date, detailHTML(d), false);
+    }
+    function detailHTML(d) {
+      var loc = [d.city, d.state].filter(function (x) { return x && x !== '—'; }).join(', ') || '—';
+      var rows = [
+        ['Amount', '<span class="big">' + usd(d.amount) + '</span>'],
+        ['Date', esc(d.date)],
+        ['Cardholder', esc(d.cardholder)],
+        ['Merchant', esc(d.merchant)],
+        ['Location', esc(loc) + (d.country && d.country !== '—' && d.country.toUpperCase() !== 'US' ? ' · ' + esc(d.country) : '')],
+        ['Category (MCC)', esc(d.category)],
+        ['Sales Tax', usd(d.sales_tax)],
+        ['Type', esc(d.type)],
+        ['Approval Status', esc(d.approval)],
+        ['Dispute', esc(d.dispute)],
+        ['Transaction ID', esc(d.transaction_id)],
+      ];
+      if (d.flags) rows.push(['Flags', esc(d.flags)]);
+      return '<dl class="dl">' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
+    }
+
+    // Delegated click: any clickable row (incl. cloned rows inside the modal).
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest('.view-all');
+      if (btn) {
+        var src = document.getElementById(btn.dataset.table);
+        if (!src) return;
+        var clone = src.cloneNode(true);
+        clone.removeAttribute('id');
+        var count = clone.querySelectorAll('tbody tr').length;
+        var label = btn.dataset.countLabel || 'transactions';
+        openModal(btn.dataset.modalTitle || 'All rows',
+                  count + ' ' + label + ' · ' + (btn.dataset.modalSub || ''), '', true);
+        modalBody.appendChild(clone);
+        return;
+      }
+      var row = e.target.closest('tr.clickable');
+      if (row && row.dataset.key && TXN[row.dataset.key]) {
+        openDetail(TXN[row.dataset.key]);
+      }
+    });
+
+    document.getElementById('modalClose').addEventListener('click', closeModal);
+    ov.addEventListener('click', function (e) { if (e.target === ov) closeModal(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ov.classList.contains('open')) closeModal(); });
+  })();
 </script>
 {% endblock %}
 {% block ai_widget %}{% endblock %}

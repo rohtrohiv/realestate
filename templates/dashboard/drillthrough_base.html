@@ -84,7 +84,7 @@
 .filter-reset-btn:hover { background:rgba(255,255,255,.08); color:#CBD5E1; }
 
 /* Pane Filter Body */
-.pane-filter-body { padding:16px; flex:1; overflow-y:auto; }
+.pane-filter-body { padding:16px; flex:1; overflow-y:auto; overscroll-behavior:contain; }
 .pane-filter-group { margin-bottom:20px; }
 .pane-filter-group > label {
   display:block; font-size:10px; font-weight:700; color:#6D6A63;
@@ -127,7 +127,7 @@
 }
 .ms-search::placeholder { color:#6D6A63; }
 .ms-search:focus { outline:none; border-color:#59E6F6; }
-.ms-options-list { max-height:200px; overflow-y:auto; padding:4px 0; }
+.ms-options-list { max-height:200px; overflow-y:auto; overscroll-behavior:contain; padding:4px 0; }
 .ms-option {
   display:flex; align-items:center; gap:9px;
   padding:8px 12px; font-size:13px; color:#F1F5F9 !important;
@@ -323,6 +323,11 @@
 }
 .column-dropdown label:hover { background:#F1F5F9; }
 .column-dropdown input[type="checkbox"] { accent-color:#273B56; width:15px; height:15px; cursor:pointer; }
+.column-dropdown-select-all {
+  position:sticky; top:0; z-index:1;
+  background:#fff; font-weight:600; color:#1C2C4A;
+  border-bottom:1px solid #ECEAE5;
+}
 /* Column hidden */
 .col-hidden { display:none !important; }
 /* Drag reorder */

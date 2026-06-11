@@ -1,0 +1,35 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Access denied — Olympus Property</title>
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}"/>
+  <meta name="robots" content="noindex,nofollow"/>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body{margin:0;padding:0;font-family:'DM Sans',system-ui,sans-serif;background:#FDFCFA;color:#1D1B18;min-height:100vh;display:flex;align-items:center;justify-content:center}
+    .wrap{max-width:560px;padding:48px 32px;text-align:center}
+    .logo{font-size:11px;font-weight:700;letter-spacing:1.5px;color:#6D6A63;text-transform:uppercase;margin-bottom:24px}
+    .icon{width:72px;height:72px;border-radius:50%;background:#FDECEC;display:flex;align-items:center;justify-content:center;margin:0 auto 18px;font-size:32px;color:#A83232}
+    h1{font-size:22px;font-weight:700;color:#1C2C4A;margin:0 0 14px}
+    p{font-size:14px;color:#3a3a3a;line-height:1.55;margin:0 0 10px}
+    .meta{margin-top:18px;padding:14px 18px;background:#F6F5F2;border:1px solid #ECEAE5;border-radius:6px;text-align:left;font-size:13px;color:#1D1B18}
+    .meta strong{color:#1C2C4A}
+    .hint{margin-top:24px;font-size:12px;color:#6D6A63}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo">Olympus Property</div>
+  <div class="icon">⛔</div>
+  <h1>This link was issued for a different recipient.</h1>
+  <p>For security, the "Manage subscribers" button is tied to the email it was originally sent to. Forwarding the email does not transfer access.</p>
+  <div class="meta">
+    <div>Link issued for: <strong>{{ token_email }}</strong></div>
+    <div>You're signed in as: <strong>{{ sso_email|default:"(not signed in)" }}</strong></div>
+  </div>
+  <p class="hint">If you need to be added to the daily Portfolio Overview email, contact <strong>{{ token_email }}</strong> or any current subscriber.</p>
+</div>
+</body>
+</html>

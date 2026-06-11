@@ -1969,13 +1969,49 @@ class DashboardPageService:
         # Cache key bumped to v2 (2026-04-27): manager list now excludes RMs
         # whose properties are entirely LivCor / Blackstone-LivCor. Old v1
         # cached entries are stale and would still surface the excluded RMs.
-        cache_key = f'dashboard_filter_options_v2_{self._rls_hash()}'
+        #
+        # v3 (2026-05-26): the dropdowns (and the investor/manager→community
+        # cascade map built from these maps) are now scoped to the selected
+        # period's active properties when the caller supplies
+        # active_property_codes. Without scoping, every dropdown listed every
+        # property that EVER appeared in the lease-trend table (all-time, ~118)
+        # instead of those active in the selected month (~78). Because the
+        # scoped result depends on the active-code set, it must be part of the
+        # cache key.
+        import hashlib as _hashlib, json as _json
+        _apc = self.active_property_codes
+        _apc_digest = (
+            _hashlib.md5(_json.dumps(sorted(_apc)).encode()).hexdigest()[:10]
+            if _apc is not None else 'all'
+        )
+        cache_key = f'dashboard_filter_options_v3_{self._rls_hash()}_{_apc_digest}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
 
         base_qs = OlympusLeaseTrendAnalysis.objects.all()
         base_qs = self._filter_queryset(base_qs)
+        if _apc is not None:
+            if not _apc:
+                base_qs = base_qs.none()
+            else:
+                # Fan out to recap alias (old) codes. Recapped properties carry
+                # their current-month lease-trend rows under the NEW code but
+                # historical rows under the OLD code; active_property_codes holds
+                # only NEW codes. Without the alias fan-out the 6 recapped Olympus
+                # communities (Sundance, Coronado, Fenwick, Carrington, Ocio,
+                # Falcon) get dropped here (78 → 72). Names are recap-invariant, so
+                # including the alias rows surfaces those communities correctly.
+                allowed = set(_apc)
+                try:
+                    from .property_utils import _load_recap_map
+                    _rmap, _, _ = _load_recap_map()  # alias(old) -> current(new)
+                    for _old, _new in _rmap.items():
+                        if _new in allowed:
+                            allowed.add(_old)
+                except Exception:
+                    pass
+                base_qs = base_qs.filter(property_number__in=allowed)
         distinct_rows = list(
             base_qs.values('investor', 'regional_area_manager', 'property_name').distinct()
         )

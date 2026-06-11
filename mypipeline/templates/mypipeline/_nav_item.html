@@ -18,7 +18,7 @@
           data-status="{{ it.status }}"
           data-delete-url="{% url 'mypipeline:delete_item' stage_url it.slug %}">✕</button>
   {% comment %}Hold/resume button — visible on every active working row, including approved (so external-blocker holds are possible). NOT shown on backlog (different concept — backlog is parked-for-later, not blocked) or closed.{% endcomment %}
-  {% if it.status == "research" or it.status == "on_hold" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" or it.status == "approved" or it.status == "validated" %}
+  {% if it.status == "research" or it.status == "on_hold" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" or it.status == "approved" or it.status == "validated" or it.status == "needs_human_review" %}
     <button type="button" class="mp-hold-btn"
             data-slug="{{ it.slug }}" data-title="{{ it.title }}"
             data-status="{{ it.status }}"
@@ -26,7 +26,7 @@
             title="{% if it.status == 'on_hold' %}Resume research{% else %}Put on hold{% endif %}">{% if it.status == 'on_hold' %}▶ Resume{% else %}⏸ Hold{% endif %}</button>
   {% endif %}
   {% comment %}Backlog/active button — same row as Hold. Park items you want to keep but not work on yet.{% endcomment %}
-  {% if it.status == "research" or it.status == "on_hold" or it.status == "backlog" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" %}
+  {% if it.status == "research" or it.status == "on_hold" or it.status == "backlog" or it.status == "needs_revision" or it.status == "validating" or it.status == "pending_gpt" or it.status == "pending_claude" or it.status == "rejected" or it.status == "needs_human_review" %}
     <button type="button" class="mp-backlog-btn"
             data-slug="{{ it.slug }}" data-title="{{ it.title }}"
             data-status="{{ it.status }}"
@@ -49,6 +49,25 @@
   {% endif %}
   {% if it.status == "tester_approved" %}
     <div class="mp-qa-chip" style="margin-top:4px;padding:4px 8px;background:#DBEAFE;border-left:3px solid #1E40AF;color:#1E40AF;font-size:11px;line-height:1.35;border-radius:0 3px 3px 0;">⏳ Tester approved — auto-merge in progress…</div>
+    <div class="mp-actions-row">
+      <button type="button" class="mp-force-complete-btn"
+              data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+              data-force-complete-url="{% url 'mypipeline:force_complete' it.slug %}"
+              title="I already deployed this to prod manually — move to Done">
+        🚀 Force complete — I deployed this
+      </button>
+    </div>
+    <div class="mp-force-complete-box" id="mp-force-complete-box-{{ it.slug }}"
+         style="display:none;">
+      <textarea class="mp-force-complete-reason"
+                placeholder="Why bypass auto-merge? e.g., 'Auto-merge runner stuck, manually deployed to prod.' (required)"></textarea>
+      <div class="mp-force-complete-btns">
+        <button type="button" class="mp-force-complete-cancel"
+                data-slug="{{ it.slug }}">Cancel</button>
+        <button type="button" class="mp-force-complete-submit"
+                data-slug="{{ it.slug }}">Submit</button>
+      </div>
+    </div>
   {% endif %}
   {% if it.status == "awaiting_prod_confirmation" %}
     <div class="mp-qa-chip" style="margin-top:4px;padding:4px 8px;background:#DCFCE7;border-left:3px solid #166534;color:#166534;font-size:11px;line-height:1.35;border-radius:0 3px 3px 0;">✅ Tester signed off · Merged{% if it.qa_merge_commit_sha %} ({{ it.qa_merge_commit_sha|slice:":7" }}){% endif %} · Awaiting prod confirm</div>
@@ -58,6 +77,21 @@
   {% endif %}
   {% if it.status == "needs_revision" and it.qa_rejected_reason %}
     <div class="mp-qa-chip" style="margin-top:4px;padding:4px 8px;background:#FEE2E2;border-left:3px solid #DC2626;color:#991B1B;font-size:11px;line-height:1.35;border-radius:0 3px 3px 0;word-wrap:break-word;">🛑 In revision (rejected from {{ it.qa_rejected_from_status }}): {{ it.qa_rejected_reason }}</div>
+  {% endif %}
+  {% if it.status == "needs_human_review" %}
+    <div class="mp-agent-chip mp-agent-chip-stuck"
+         style="margin-top:6px;padding:4px 8px;background:#FEE2E2;
+                border-left:3px solid #DC2626;color:#991B1B;font-size:11px;">
+      🛑 Stuck after {{ it.revision_rounds }} rejections —
+      <form method="POST" action="{% url 'mypipeline:force_relaunch' it.slug %}"
+            style="display:inline;">
+        {% csrf_token %}
+        <button type="submit"
+                style="background:none;border:none;color:#991B1B;
+                       text-decoration:underline;cursor:pointer;padding:0;
+                       font-size:inherit;font-family:inherit;">Force relaunch</button>
+      </form>
+    </div>
   {% endif %}
   {% if it.summary %}
     <div class="mp-nav-summary">{{ it.summary }}</div>
@@ -88,16 +122,34 @@
   </div>
   {% comment %}Launch button — only on plain Approved rows (NOT on items
   in any post-execution QA state, where the work is already done).
-  Posts back a seeded prompt the operator pastes into a fresh Claude window.{% endcomment %}
-  {% if stage_url == "approved" and it.status == "approved" %}
+  Posts back a seeded prompt the operator pastes into a fresh Claude window.
+  When fanout is on, the JS hijacks the click and POSTs to /launch-agent/.{% endcomment %}
+  {% if stage_url == "approved" and it.status == "approved" and not it.agent_pid_alive %}
     <div class="mp-actions-row">
       <button type="button" class="mp-launch-btn"
               data-slug="{{ it.slug }}" data-title="{{ it.title }}"
               data-work-type="{{ it.work_type|default:'django' }}"
               data-launch-url="{% url 'mypipeline:session_launcher' it.slug %}"
+              data-launch-agent-url="{% url 'mypipeline:launch_agent' it.slug %}"
               title="Get a seeded prompt to paste into a fresh Claude window">
         🚀 Launch session
       </button>
+    </div>
+  {% endif %}
+  {% comment %}Fan-out agent chips — replace the Launch button while an
+  agent is running, and surface a failure chip if the last run crashed.{% endcomment %}
+  {% if it.agent_pid_alive %}
+    <div class="mp-agent-chip mp-agent-chip-running"
+         data-slug="{{ it.slug }}"
+         style="margin-top:6px;padding:4px 8px;background:#DCFCE7;border-left:3px solid #166534;color:#166534;font-size:11px;line-height:1.4;border-radius:0 3px 3px 0;">
+      🟢 Agent running
+      <span class="mp-agent-elapsed" data-started="{{ it.agent_started_ts }}">…</span>
+      · <a href="{% url 'mypipeline:agent_log' it.slug %}" target="_blank" rel="noopener">view log</a>
+    </div>
+  {% elif stage_url == "approved" and it.execution_error %}
+    <div class="mp-agent-chip mp-agent-chip-failed"
+         style="margin-top:6px;padding:4px 8px;background:#FEE2E2;border-left:3px solid #DC2626;color:#991B1B;font-size:11px;line-height:1.4;border-radius:0 3px 3px 0;word-wrap:break-word;">
+      ❌ Last agent run failed — <a href="{% url 'mypipeline:agent_log' it.slug %}" target="_blank" rel="noopener">view log</a>
     </div>
   {% endif %}
 
@@ -125,6 +177,29 @@
         ❌ Reject
       </button>
     </div>
+    {% comment %}Test-from-the-card row: same checklist link the QA email
+    carries (token only exists once submit_for_qa has run) + one-click QA
+    environment prep (worktree + dev server on a per-item port).{% endcomment %}
+    <div class="mp-actions-row">
+      {% if it.qa_email_token %}
+        <a class="mp-qa-checklist-link"
+           href="{% url 'mypipeline:qa_checklist' it.slug %}?token={{ it.qa_email_token }}"
+           target="_blank" rel="noopener"
+           title="Open the same Pass/Fail checklist page the QA email links to">
+          📋 Open QA checklist
+        </a>
+      {% endif %}
+      <button type="button" class="mp-qa-prep-btn"
+              data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+              data-prep-start-url="{% url 'mypipeline:qa_prep_start' it.slug %}"
+              data-prep-status-url="{% url 'mypipeline:qa_prep_status' it.slug %}"
+              data-prep-stop-url="{% url 'mypipeline:qa_prep_stop' it.slug %}"
+              title="Spin up a test server for this change — no git or terminal needed">
+        🧪 Prepare my test
+      </button>
+    </div>
+    <div class="mp-qa-prep-box" id="mp-qa-prep-box-{{ it.slug }}"
+         style="display:none;margin-top:4px;padding:4px 8px;background:#EEF2FF;border-left:3px solid #4F46E5;color:#1C2C4A;font-size:11px;line-height:1.5;border-radius:0 3px 3px 0;word-wrap:break-word;"></div>
   {% endif %}
   {% if it.status == "awaiting_prod_confirmation" %}
     <div class="mp-actions-row">

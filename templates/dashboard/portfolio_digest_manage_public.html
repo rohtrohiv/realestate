@@ -1,0 +1,238 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Manage Subscribers — Olympus Property</title>
+  <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}"/>
+  <meta name="robots" content="noindex,nofollow"/>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'DM Sans',system-ui,sans-serif;color:#1D1B18;background:#FDFCFA;line-height:1.5;min-height:100vh}
+    .pdm-wrap{max-width:880px;margin:0 auto;padding:40px 24px 80px}
+    .pdm-hdr{background:linear-gradient(135deg,#1C2C4A 0%,#2A4470 50%,#1C2C4A 100%);padding:24px 28px;border-radius:8px;color:#FDFCFA;margin-bottom:24px}
+    .pdm-hdr-eyebrow{color:#59E6F6;font-size:11px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:6px}
+    .pdm-hdr-title{font-size:20px;font-weight:700;letter-spacing:.5px}
+    .pdm-hdr-sub{font-size:13px;color:rgba(255,255,255,.7);margin-top:8px;line-height:1.55}
+    .pdm-card{background:#fff;border:1px solid #ECEAE5;border-radius:8px;padding:22px 26px;margin-bottom:18px;box-shadow:0 1px 4px rgba(0,0,0,.04)}
+    .pdm-card h2{font-size:13px;font-weight:700;color:#1C2C4A;letter-spacing:.6px;text-transform:uppercase;margin-bottom:14px}
+    .pdm-form{display:flex;gap:10px;align-items:stretch;position:relative}
+    .pdm-input-wrap{flex:1;position:relative}
+    .pdm-input{width:100%;padding:10px 13px;font-size:14px;font-family:inherit;border:1px solid #D8D5CC;border-radius:6px;background:#FDFCFA;color:#1D1B18}
+    .pdm-input:focus{outline:none;border-color:#1C2C4A;box-shadow:0 0 0 2px rgba(28,44,74,.12)}
+    .pdm-btn{padding:10px 24px;font-size:14px;font-weight:600;font-family:inherit;background:#1C2C4A;color:#fff;border:none;border-radius:6px;cursor:pointer;letter-spacing:.3px}
+    .pdm-btn:hover{background:#2A4470}
+    .pdm-btn.secondary{background:#fff;color:#1C2C4A;border:1px solid #D8D5CC}
+    .pdm-btn.secondary:hover{background:#F4F8FF}
+    .pdm-typeahead{position:absolute;top:100%;left:0;right:0;margin-top:4px;background:#fff;border:1px solid #D8D5CC;border-radius:6px;max-height:280px;overflow-y:auto;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.10);display:none}
+    .pdm-typeahead.open{display:block}
+    .pdm-ta-item{padding:8px 12px;cursor:pointer;border-bottom:1px solid #F2F0EA;font-size:13px}
+    .pdm-ta-item:last-child{border-bottom:none}
+    .pdm-ta-item:hover,.pdm-ta-item.active{background:#F4F8FF}
+    .pdm-ta-name{color:#1C2C4A;font-weight:600}
+    .pdm-ta-email{color:#6D6A63;font-size:12px;margin-top:1px}
+    .pdm-ta-empty{padding:14px;text-align:center;color:#6D6A63;font-style:italic;font-size:13px}
+    .pdm-ta-mark{background:#FFF3A0;padding:0 1px;border-radius:2px}
+    .pdm-hint{font-size:12px;color:#6D6A63;margin-top:10px;line-height:1.5}
+    .pdm-table{width:100%;border-collapse:collapse;font-size:14px}
+    .pdm-table th{background:#F6F5F2;color:#1C2C4A;font-weight:700;font-size:11px;letter-spacing:.8px;text-transform:uppercase;text-align:left;padding:10px 14px;border-bottom:1px solid #ECEAE5}
+    .pdm-table td{padding:11px 14px;border-bottom:1px solid #F2F0EA;color:#1D1B18}
+    .pdm-table tbody tr:hover td{background:#FAF9F5}
+    .pdm-remove-btn{padding:6px 12px;font-size:12px;font-weight:600;background:#fff;color:#A83232;border:1px solid #E1B0B0;border-radius:5px;cursor:pointer;font-family:inherit}
+    .pdm-remove-btn:hover{background:#FBEAEA;border-color:#A83232}
+    .pdm-empty{padding:24px;text-align:center;color:#6D6A63;font-style:italic}
+    .pdm-meta{font-size:12px;color:#6D6A63}
+    .pdm-msg{padding:10px 14px;border-radius:6px;margin-bottom:14px;font-size:13px}
+    .pdm-msg.success{background:#E8F5EA;color:#1E5631;border:1px solid #A8D4B0}
+    .pdm-msg.error{background:#FDECEC;color:#7E1F1F;border:1px solid #E5A7A7}
+    .pdm-msg.info{background:#E8F0FB;color:#1C2C4A;border:1px solid #A8C2EA}
+    .pdm-done{display:flex;justify-content:center;margin-top:18px}
+    .pdm-done .pdm-btn{padding:11px 36px}
+    .pdm-closing{display:none;text-align:center;padding:60px 24px;max-width:520px;margin:0 auto}
+    .pdm-closing.show{display:block}
+    .pdm-closing-icon{width:72px;height:72px;border-radius:50%;background:#E8F5EA;display:flex;align-items:center;justify-content:center;margin:0 auto 22px;color:#22915A}
+    .pdm-closing h2{font-size:22px;font-weight:700;color:#1C2C4A;margin-bottom:10px}
+    .pdm-closing p{font-size:14px;color:#6D6A63;line-height:1.55}
+    .pdm-closing .pdm-hint{margin-top:22px;font-size:12px;color:#94928C}
+    .pdm-kbd{display:inline-block;padding:2px 7px;background:#F4F2EC;border:1px solid #D8D5CC;border-radius:4px;font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:11px;color:#1D1B18;margin:0 2px}
+    .pdm-logo{font-size:11px;font-weight:700;letter-spacing:1.5px;color:#6D6A63;text-transform:uppercase;text-align:center;margin-bottom:20px}
+  </style>
+</head>
+<body>
+
+<div class="pdm-wrap" id="pdm-app">
+
+  <div class="pdm-logo">Olympus Property</div>
+
+  <div class="pdm-hdr">
+    <div class="pdm-hdr-eyebrow">Portfolio Overview Email</div>
+    <div class="pdm-hdr-title">Subscriber Management</div>
+    <div class="pdm-hdr-sub">
+      Manage who receives the Daily Portfolio Overview email (sent every day at 9:30 CT).
+      Only <strong>@{{ allowed_domains.0 }}</strong> addresses can be added.
+      Removals soft-delete — the audit trail stays in the database.
+    </div>
+  </div>
+
+  {% if messages %}
+    {% for message in messages %}
+      <div class="pdm-msg {{ message.tags }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+
+  <div class="pdm-card">
+    <h2>Add a subscriber</h2>
+    <form class="pdm-form" method="post" action="{% url 'portfolio_digest_manage_public_add' token=token %}" autocomplete="off">
+      {% csrf_token %}
+      <div class="pdm-input-wrap">
+        <input type="text" name="email" id="pdm-email-input" class="pdm-input"
+               placeholder="Type a name or email…" required autocomplete="off" autocapitalize="off"
+               spellcheck="false" aria-haspopup="listbox" aria-autocomplete="list">
+        <div id="pdm-typeahead" class="pdm-typeahead" role="listbox"></div>
+      </div>
+      <button type="submit" class="pdm-btn">Add</button>
+    </form>
+    <div class="pdm-hint">
+      Must be a valid <strong>@{{ allowed_domains.0 }}</strong> email. Start typing a name (or email) —
+      the Outlook directory{% if outlook_directory %} ({{ outlook_directory|length }} available users){% endif %}
+      will filter as you type. Click a result or hit Enter to fill the field, then click Add.
+    </div>
+  </div>
+
+  <div class="pdm-card">
+    <h2>Active subscribers ({{ subscribers|length }})</h2>
+    {% if subscribers %}
+      <table class="pdm-table">
+        <thead>
+          <tr>
+            <th>Email</th>
+            <th>Added by</th>
+            <th>Added on</th>
+            <th style="text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sub in subscribers %}
+            <tr>
+              <td>{{ sub.email }}</td>
+              <td class="pdm-meta">{{ sub.added_by|default:"—" }}</td>
+              <td class="pdm-meta">{{ sub.added_ts|date:"M j, Y" }}</td>
+              <td style="text-align:right;">
+                {% if sub.can_remove %}
+                <form method="post" action="{% url 'portfolio_digest_manage_public_remove' token=token pk=sub.pk %}"
+                      style="display:inline" onsubmit="return confirm('Remove {{ sub.email }} from the daily email list?');">
+                  {% csrf_token %}
+                  <button type="submit" class="pdm-remove-btn">Remove</button>
+                </form>
+                {% else %}
+                <span class="pdm-meta" style="font-style:italic;" title="Only the subscriber, the person who added them, Theresa, or Nehal can remove this row.">—</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div class="pdm-empty">No active subscribers yet — add one above.</div>
+    {% endif %}
+  </div>
+
+  <div class="pdm-done">
+    <button id="pdm-done-btn" type="button" class="pdm-btn">Done</button>
+  </div>
+
+</div>
+
+<div class="pdm-closing" id="pdm-closing">
+  <div class="pdm-logo">Olympus Property</div>
+  <div class="pdm-closing-icon">
+    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"/>
+    </svg>
+  </div>
+  <h2>All changes saved.</h2>
+  <p>You can close this tab now. Browsers don't allow this page to close itself.</p>
+  <p class="pdm-hint">Keyboard shortcut: <span class="pdm-kbd">Ctrl</span>+<span class="pdm-kbd">W</span> on Windows or <span class="pdm-kbd">⌘</span>+<span class="pdm-kbd">W</span> on Mac.</p>
+</div>
+
+{{ outlook_directory_json|json_script:"pdm-directory-data" }}
+<script>
+(function () {
+  // ── Typeahead (same as the SSO page but rebound to pdm- ids) ──────────
+  var data = [];
+  try { data = JSON.parse(document.getElementById('pdm-directory-data').textContent || '[]'); } catch (e) {}
+  var input = document.getElementById('pdm-email-input');
+  var pop = document.getElementById('pdm-typeahead');
+  var activeIdx = -1, visible = [];
+
+  function escapeHtml(s){return (s||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
+  function highlight(text,q){if(!q) return escapeHtml(text);var safeT=escapeHtml(text);var safeQ=escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return safeT.replace(new RegExp(safeQ,'gi'),function(m){return '<span class="pdm-ta-mark">'+m+'</span>';});}
+  function render(q){
+    activeIdx = -1;
+    var ql = (q||'').toLowerCase().trim();
+    if (!ql) { visible = data.slice(0, 30); }
+    else {
+      visible = data.filter(function(u){
+        return (u.display_name||'').toLowerCase().indexOf(ql)!==-1 || (u.email||'').toLowerCase().indexOf(ql)!==-1;
+      }).slice(0, 50);
+    }
+    if (!visible.length) {
+      pop.innerHTML = '<div class="pdm-ta-empty">No matches in the Outlook directory.</div>';
+    } else {
+      pop.innerHTML = visible.map(function(u,i){
+        return '<div class="pdm-ta-item" data-idx="'+i+'" role="option">'
+          +'<div class="pdm-ta-name">'+highlight(u.display_name||u.email, q)+'</div>'
+          +'<div class="pdm-ta-email">'+highlight(u.email, q)+'</div></div>';
+      }).join('');
+    }
+    pop.classList.add('open');
+  }
+  function close(){pop.classList.remove('open');}
+  function setActive(idx){
+    var items = pop.querySelectorAll('.pdm-ta-item');
+    items.forEach(function(el,i){el.classList.toggle('active',i===idx); if(i===idx) el.scrollIntoView({block:'nearest'});});
+    activeIdx = idx;
+  }
+  function commit(u){ input.value = u.email; close(); input.focus(); }
+
+  if (input && pop) {
+    input.addEventListener('focus', function(){ render(input.value); });
+    input.addEventListener('input', function(){ render(input.value); });
+    input.addEventListener('keydown', function(e){
+      if (!pop.classList.contains('open')) return;
+      if (e.key==='ArrowDown'){ e.preventDefault(); setActive(Math.min(activeIdx+1, visible.length-1)); }
+      else if (e.key==='ArrowUp'){ e.preventDefault(); setActive(Math.max(activeIdx-1, 0)); }
+      else if (e.key==='Enter' && activeIdx>=0 && visible[activeIdx]){ e.preventDefault(); commit(visible[activeIdx]); }
+      else if (e.key==='Escape'){ close(); }
+    });
+    pop.addEventListener('mousedown', function(e){
+      var el = e.target.closest('.pdm-ta-item');
+      if (!el) return;
+      e.preventDefault();
+      var idx = parseInt(el.getAttribute('data-idx'), 10);
+      if (!isNaN(idx) && visible[idx]) commit(visible[idx]);
+    });
+    document.addEventListener('click', function(e){
+      if (!input.contains(e.target) && !pop.contains(e.target)) close();
+    });
+  }
+
+  // ── Done ──────────────────────────────────────────────────────────────
+  // Browsers won't let JS close tabs the user opened (security feature), so
+  // we don't even pretend. The "Done" button just swaps to a confirmation
+  // screen with a Ctrl+W hint.
+  var app = document.getElementById('pdm-app');
+  var closing = document.getElementById('pdm-closing');
+  var doneBtn = document.getElementById('pdm-done-btn');
+  if (doneBtn) doneBtn.addEventListener('click', function () {
+    app.style.display = 'none';
+    closing.classList.add('show');
+    // Best-effort attempt; expected to no-op for email-opened tabs.
+    try { window.close(); } catch (_) {}
+  });
+})();
+</script>
+
+</body>
+</html>

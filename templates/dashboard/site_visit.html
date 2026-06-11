@@ -122,8 +122,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   <!-- Filter -->
   <div class="sv-filter">
-    <select id="filterRM" onchange="applyFilters()">
+    <select id="filterRM" onchange="filterPickedOne('rm')">
       <option value="">All Regional Managers</option>
+    </select>
+    <select id="filterRVP" onchange="filterPickedOne('rvp')">
+      <option value="">All Regional VPs</option>
+    </select>
+    <select id="filterSVP" onchange="filterPickedOne('svp')">
+      <option value="">All Senior VPs</option>
     </select>
 
     <!-- Multi-select property picker (replaces <select id="filterProp">). -->
@@ -205,7 +211,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
                 style="padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;cursor:pointer;font-size:12px;color:var(--t1);">Status (color)</button>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--t1);margin-left:6px;cursor:pointer;user-select:none;padding:5px 10px;background:#fff;border:1px solid var(--bdr2);border-radius:6px;">
           <input type="checkbox" id="matrixRedOnly" onchange="renderMatrix()" style="margin:0;">
-          <span>Red List only</span>
+          <span title="Show only properties currently on the Red List (priority list).">Red List only</span>
         </label>
         <span class="sv-table-count" id="matrixCount">…</span>
       </div>
@@ -470,7 +476,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       .then(data => {
         visits = data.visits || [];
         console.log('Loaded ' + visits.length + ' site visits');
-        populateRMFilter();
+        populateRoleFilters();
         populatePropertyFilter();
         applyFilters();
       })
@@ -491,11 +497,44 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     .catch(e => console.error('Failed to load properties:', e));
 
   // ── Populate filters ──
-  function populateRMFilter() {
-    const rms = [...new Set(visits.map(v => v.regional_manager).filter(Boolean))].sort();
-    const sel = document.getElementById('filterRM');
-    sel.innerHTML = '<option value="">All Regional Managers</option>' +
-      rms.map(r => `<option value="${r}">${r}</option>`).join('');
+  // Pulls RM / RVP / SVP rosters from /api/site-visit/roster/ which sources
+  // from web_ai.vw_property_source_of_truth (is_current_flag='Y') — so the
+  // dropdowns list every active person regardless of whether they have
+  // visits in the loaded window. Falls back to deriving RM-only from
+  // visits[] if the roster endpoint fails, so the page never regresses
+  // below the previous (visit-derived) behavior.
+  function populateRoleFilters() {
+    return fetch('/api/site-visit/roster/', {credentials: 'same-origin'})
+      .then(r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(data => {
+        const fill = (selId, arr, allLabel) => {
+          const sel = document.getElementById(selId);
+          if (!sel) return;
+          const prev = sel.value;
+          sel.innerHTML = `<option value="">${allLabel}</option>` +
+            (arr || []).map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+          // Preserve current selection if still valid
+          if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+        };
+        fill('filterRM',  data.rms  || [], 'All Regional Managers');
+        fill('filterRVP', data.rvps || [], 'All Regional VPs');
+        fill('filterSVP', data.svps || [], 'All Senior VPs');
+      })
+      .catch(e => {
+        console.error('Failed to load roster, falling back to visits-derived RM list:', e);
+        // Fallback: derive RM-only from currently loaded visits, matching
+        // the pre-refactor behavior. RVP/SVP dropdowns stay empty (which
+        // is acceptable for the fallback — only RM filtering still works).
+        const rms = [...new Set(visits.map(v => v.regional_manager).filter(Boolean))].sort();
+        const sel = document.getElementById('filterRM');
+        if (sel) {
+          sel.innerHTML = '<option value="">All Regional Managers</option>' +
+            rms.map(r => `<option value="${r}">${r}</option>`).join('');
+        }
+      });
   }
   // ── Multi-select property filter ──
   // selectedPropCodes is the source of truth for which properties are filtered.
@@ -540,10 +579,43 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     }
   }
 
+  // Single-select toolbar behavior: picking a value in one filter resets the
+  // others. Per Theresa 2026-05-30: "on change reset filter instead of clear."
+  // Filters are mutually exclusive in the toolbar — pick an RM and the RVP /
+  // SVP / Communities filters clear; pick a Community and the role filters
+  // clear; etc. Default ('All …') in any dropdown is treated as no-filter and
+  // does NOT trigger a reset on the others.
+  window.filterPickedOne = function(which) {
+    const pickEl = document.getElementById('filter' + which.toUpperCase());
+    const picked = pickEl ? (pickEl.value || '') : '';
+    if (picked) {
+      // Reset every other filter so only this one is active.
+      ['RM', 'RVP', 'SVP'].forEach(k => {
+        if (k.toLowerCase() === which) return;
+        const el = document.getElementById('filter' + k);
+        if (el) el.value = '';
+      });
+      if (selectedPropCodes && selectedPropCodes.size) {
+        selectedPropCodes.clear();
+        document.querySelectorAll('#propMultiList input[type=checkbox]').forEach(c => { c.checked = false; });
+        if (typeof propMultiUpdateButtonLabel === 'function') propMultiUpdateButtonLabel();
+      }
+    }
+    applyFilters();
+  };
+
   window.propMultiChange = function(cb) {
     if (cb.checked) selectedPropCodes.add(cb.value);
     else selectedPropCodes.delete(cb.value);
     propMultiUpdateButtonLabel();
+    // Mirror the single-select rule: as soon as the user picks any community,
+    // clear the role dropdowns.
+    if (selectedPropCodes.size) {
+      ['RM', 'RVP', 'SVP'].forEach(k => {
+        const el = document.getElementById('filter' + k);
+        if (el) el.value = '';
+      });
+    }
     applyFilters();
   };
 
@@ -576,11 +648,15 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   // ── Filter ──
   window.applyFilters = function() {
-    const rm = document.getElementById('filterRM').value;
+    const rm  = document.getElementById('filterRM').value;
+    const rvp = (document.getElementById('filterRVP') || {}).value || '';
+    const svp = (document.getElementById('filterSVP') || {}).value || '';
     const propSet = selectedPropCodes;
 
     filteredVisits = visits.filter(v => {
-      if (rm && v.regional_manager !== rm) return false;
+      if (rm  && v.regional_manager !== rm)  return false;
+      if (rvp && (v.rvp_name || '') !== rvp) return false;
+      if (svp && (v.svp_name || '') !== svp) return false;
       if (propSet.size && !propSet.has(String(v.property_number))) return false;
       return true;
     });
@@ -588,8 +664,11 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     renderCalendar();
     updateStats();
 
-    // Filter changes also re-drive the matrix
-    if (typeof loadComplianceMatrix === 'function') loadComplianceMatrix();
+    // Re-render the compliance matrix client-side against the already-loaded
+    // matrixRows — no server fetch on filter change (per Theresa 2026-05-30:
+    // "Can that just sort and not repull data please"). renderMatrix reads
+    // the dropdown values directly.
+    if (typeof renderMatrix === 'function') renderMatrix();
   };
 
   function updateStats() {
@@ -636,6 +715,8 @@ table.sv-tbl tr:last-child td{border-bottom:none}
 
   window.clearFilters = function() {
     document.getElementById('filterRM').value = '';
+    const rvpSel = document.getElementById('filterRVP'); if (rvpSel) rvpSel.value = '';
+    const svpSel = document.getElementById('filterSVP'); if (svpSel) svpSel.value = '';
     selectedPropCodes.clear();
     document.querySelectorAll('#propMultiList input[type=checkbox]').forEach(c => { c.checked = false; });
     propMultiUpdateButtonLabel();
@@ -1799,6 +1880,10 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     const params = new URLSearchParams();
     const rm = document.getElementById('filterRM').value;
     if (rm) params.set('rm', rm);
+    const rvp = (document.getElementById('filterRVP') || {}).value || '';
+    if (rvp) params.set('rvp', rvp);
+    const svp = (document.getElementById('filterSVP') || {}).value || '';
+    if (svp) params.set('svp', svp);
     if (selectedPropCodes.size) {
       // Backend accepts repeated 'property' params (?property=1&property=2&...)
       // OR a single comma-joined value. Use the latter — fewer URL chars.
@@ -1826,6 +1911,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       .then(data => {
         _matrixRetries = 0;
         matrixRows = data.rows || [];
+        window._matrixLoaded = true;
         renderMatrix();
         renderPeopleMatrix();
       })
@@ -1966,13 +2052,43 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     </span>`;
   }
 
+  // Expose on window so the inline onchange/onclick handlers on the toolbar
+  // (rendered in the static HTML, outside this IIFE) can actually find this
+  // function. Without this, onchange="renderMatrix()" was a silent no-op —
+  // the function existed only inside the IIFE scope, so clicking "Red List
+  // only" did nothing for users. Sibling functions like matrixSort already
+  // do `window.matrixSort = …` for the same reason.
+  window.renderMatrix = renderMatrix;
   function renderMatrix() {
     const tbody = document.getElementById('matrixTableBody');
 
-    // Filter to Red List properties only, when the toolbar checkbox is checked.
+    // Bail out if the matrix data hasn't arrived yet. applyFilters() can fire
+    // earlier than loadComplianceMatrix's .then (visits API returns first), and
+    // without this guard renderMatrix would paint "0 properties" and the
+    // per-person sections would never refresh past "Loading…" because their
+    // render happens in the matrix-load callback.
+    if (!window._matrixLoaded) {
+      tbody.innerHTML = '<tr><td colspan="4" class="sv-no-data">Loading…</td></tr>';
+      return;
+    }
+
+    // Filter by the toolbar dropdowns (RM, RVP, SVP, property) client-side
+    // against the already-loaded matrixRows — no server refetch. Per Theresa
+    // 2026-05-30: "the properties and the calendar need to sort by the
+    // selection." Each matrixRow has nested role objects (rm, rvp, svp)
+    // each with a .name; we match against the selected dropdown value.
     const redOnlyEl = document.getElementById('matrixRedOnly');
     const redOnly = !!(redOnlyEl && redOnlyEl.checked);
-    const visibleRows = redOnly ? matrixRows.filter(r => r.red_now) : matrixRows;
+    const rmFilter  = (document.getElementById('filterRM')  || {}).value || '';
+    const rvpFilter = (document.getElementById('filterRVP') || {}).value || '';
+    const svpFilter = (document.getElementById('filterSVP') || {}).value || '';
+    const propSet   = (typeof selectedPropCodes !== 'undefined' && selectedPropCodes) ? selectedPropCodes : new Set();
+    let visibleRows = matrixRows;
+    if (redOnly)    visibleRows = visibleRows.filter(r => r.red_now);
+    if (rmFilter)   visibleRows = visibleRows.filter(r => ((r.rm  || {}).name || '') === rmFilter);
+    if (rvpFilter)  visibleRows = visibleRows.filter(r => ((r.rvp || {}).name || '') === rvpFilter);
+    if (svpFilter)  visibleRows = visibleRows.filter(r => ((r.svp || {}).name || '') === svpFilter);
+    if (propSet.size) visibleRows = visibleRows.filter(r => propSet.has(String(r.property_code)));
 
     document.getElementById('matrixCount').textContent =
       `${visibleRows.length} propert${visibleRows.length === 1 ? 'y' : 'ies'}` +

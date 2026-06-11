@@ -11,6 +11,7 @@ import json
 import time
 import urllib.request
 import urllib.parse
+import urllib.error
 from django.conf import settings
 
 # ── Token cache ──────────────────────────────────────────────────────────────
@@ -386,6 +387,141 @@ def get_file_download_url(drive_id: str, item_id: str) -> str:
         return result.get('@microsoft.graph.downloadUrl') or result.get('webUrl', '')
     except Exception:
         return ''
+
+
+# ── Drive item lookup / upload by path (Renewal Tracker workbook UI) ─────────
+
+_drive_id_cache: dict = {}
+
+
+def resolve_drive_id(site_host: str, site_path: str, library_name: str = '') -> str:
+    """Resolve a SharePoint site + library name to its driveId.
+
+    Returns '' if anything goes wrong (caller treats as 'not configured').
+    Cached for 30 minutes per (host, path, library) tuple.
+    """
+    if not site_host or not site_path:
+        return ''
+    cache_key = f'{site_host}|{site_path}|{library_name}'
+    now = time.time()
+    cached = _drive_id_cache.get(cache_key)
+    if cached and cached['expires_at'] > now:
+        return cached['drive_id']
+    try:
+        site = _graph(f'/sites/{site_host}:{site_path}', {'$select': 'id'})
+        site_id = site.get('id', '')
+        if not site_id:
+            return ''
+        drives = _graph(f'/sites/{site_id}/drives', {'$select': 'id,name', '$top': 50})
+        drive_id = ''
+        for d in drives.get('value', []):
+            if not library_name or d.get('name', '').lower() == library_name.lower():
+                drive_id = d.get('id', '')
+                break
+        if not drive_id and drives.get('value'):
+            drive_id = drives['value'][0].get('id', '')
+        if drive_id:
+            _drive_id_cache[cache_key] = {'drive_id': drive_id, 'expires_at': now + 1800}
+        return drive_id
+    except Exception as e:
+        print(f'[Graph] resolve_drive_id error: {e}')
+        return ''
+
+
+def get_drive_item_by_path(drive_id: str, path: str) -> dict | None:
+    """Return the drive item at /<path> in the given drive, or None if not found."""
+    if not drive_id or not path:
+        return None
+    try:
+        encoded = urllib.parse.quote(path.lstrip('/'))
+        result = _graph(
+            f'/drives/{drive_id}/root:/{encoded}',
+            {'$select': 'id,name,webUrl,size,lastModifiedDateTime'},
+        )
+        return result if result.get('id') else None
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        print(f'[Graph] get_drive_item_by_path HTTP {e.code}: {e}')
+        return None
+    except Exception as e:
+        print(f'[Graph] get_drive_item_by_path error: {e}')
+        return None
+
+
+def list_drive_folder_recursive(drive_id: str, root_path: str = '',
+                                 max_depth: int = 4, max_items: int = 250) -> list[dict]:
+	"""Walk a folder tree starting at `root_path`, returning all FILE items.
+
+	Used by the Renewal Tracker workbook UI to fuzzy-find an existing monthly
+	spreadsheet when the property's naming convention doesn't match the
+	default path template.
+
+	Each returned dict has: name, path (relative to root_path), webUrl, id,
+	size, lastModified. Folders are recursed into but not returned. Returns
+	[] if root_path doesn't exist.
+	"""
+	if not drive_id:
+		return []
+	results: list[dict] = []
+
+	def _walk(folder_path: str, depth: int) -> None:
+		if depth > max_depth or len(results) >= max_items:
+			return
+		items = list_library(drive_id, folder_path)
+		for item in items:
+			if len(results) >= max_items:
+				return
+			child = (folder_path + '/' + item['name']) if folder_path else item['name']
+			if 'folder' in item:
+				_walk(child, depth + 1)
+			else:
+				results.append({
+					'name': item.get('name', ''),
+					'path': child,
+					'webUrl': item.get('webUrl', ''),
+					'id': item.get('id', ''),
+					'size': item.get('size', 0),
+					'lastModified': item.get('lastModifiedDateTime', ''),
+				})
+
+	_walk(root_path, 0)
+	return results
+
+
+def upload_drive_item_by_path(drive_id: str, path: str, content: bytes,
+                              content_type: str = 'application/octet-stream',
+                              conflict_behavior: str = 'fail') -> dict | None:
+    """PUT bytes to /<path> in the given drive (creates intermediate folders).
+
+    conflict_behavior: 'fail' (refuse to overwrite, default), 'replace', or 'rename'.
+    Single-shot upload — only safe for files <4 MB. A blank renewal workbook is ~6 KB.
+    Returns the created drive item dict, or None on failure.
+    """
+    if not drive_id or not path:
+        return None
+    try:
+        encoded = urllib.parse.quote(path.lstrip('/'))
+        url = (f'{GRAPH_BASE}/drives/{drive_id}/root:/{encoded}:/content'
+               f'?@microsoft.graph.conflictBehavior={conflict_behavior}')
+        token = get_access_token()
+        req = urllib.request.Request(
+            url, data=content, method='PUT',
+            headers={'Authorization': f'Bearer {token}', 'Content-Type': content_type},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        body = ''
+        try:
+            body = e.read().decode('utf-8', errors='replace')[:300]
+        except Exception:
+            pass
+        print(f'[Graph] upload_drive_item_by_path HTTP {e.code}: {body}')
+        return None
+    except Exception as e:
+        print(f'[Graph] upload_drive_item_by_path error: {e}')
+        return None
 
 
 # ── Olly integration helpers ──────────────────────────────────────────────────
@@ -921,6 +1057,109 @@ def olly_inbox_summary(user_email: str) -> str:
 
 
 # ── Calendar ──────────────────────────────────────────────────────────────────
+
+def get_next_event(user_email: str, subject_match: str, lookahead_days: int = 14) -> dict | None:
+    """Return the next upcoming non-cancelled event matching *subject_match*.
+
+    Scans from now through ``now + lookahead_days`` and returns the FIRST event
+    whose end_dt is still in the future.  This lets the daily-focus dispatcher
+    skip past meetings that have already ended today and roll forward to the
+    next scheduled occurrence on a weekday (e.g. Monday afternoon → Tuesday's
+    meeting, since Daily Focus only runs Tue-Fri).
+    """
+    try:
+        from datetime import datetime, timedelta, timezone as _tz
+        now_utc = datetime.now(_tz.utc)
+        end_window = now_utc + timedelta(days=lookahead_days)
+        start_str = now_utc.strftime('%Y-%m-%dT%H:%M:%S')
+        end_str   = end_window.strftime('%Y-%m-%dT%H:%M:%S')
+        url = (
+            f'{GRAPH_BASE}/users/{urllib.parse.quote(user_email)}/calendarView'
+            f'?startDateTime={urllib.parse.quote(start_str)}'
+            f'&endDateTime={urllib.parse.quote(end_str)}'
+            f'&$select=id,subject,start,end,isCancelled,body,attendees'
+            f'&$orderby=start/dateTime'
+            f'&$top=100'
+        )
+        token = get_access_token()
+        req = urllib.request.Request(url, headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+            'Prefer': 'outlook.timezone="Central Standard Time"',
+        })
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+        for event in result.get('value', []):
+            if event.get('subject') != subject_match:
+                continue
+            if event.get('isCancelled', False):
+                continue
+            # End-time guard: skip events that have already ended.
+            end_iso = event.get('end', {}).get('dateTime')
+            if end_iso:
+                try:
+                    end_dt = datetime.fromisoformat(end_iso.split('.')[0]).replace(tzinfo=_tz.utc)
+                    if end_dt <= now_utc:
+                        continue
+                except ValueError:
+                    pass
+            return event
+        return None
+    except Exception as e:
+        print(f'[Graph] get_next_event error: {e}')
+        return None
+
+
+def get_event_on_date(user_email: str, target_date, subject_match: str) -> dict | None:
+    """Return the first non-cancelled calendar event matching *subject_match* on *target_date*.
+
+    Uses a calendarView query scoped to the user's timezone (Central Standard Time)
+    so the day-boundary window aligns with local time, not UTC.  Returns None if
+    no matching event is found or on any error.
+    """
+    try:
+        from datetime import datetime
+        start_str = f'{target_date.strftime("%Y-%m-%d")}T00:00:00'
+        end_str   = f'{target_date.strftime("%Y-%m-%d")}T23:59:59'
+        url = (
+            f'{GRAPH_BASE}/users/{urllib.parse.quote(user_email)}/calendarView'
+            f'?startDateTime={urllib.parse.quote(start_str)}'
+            f'&endDateTime={urllib.parse.quote(end_str)}'
+            f'&$select=id,subject,start,end,isCancelled,body,attendees'
+            f'&$top=50'
+        )
+        token = get_access_token()
+        req = urllib.request.Request(url, headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/json',
+            'Prefer': 'outlook.timezone="Central Standard Time"',
+        })
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+        for event in result.get('value', []):
+            if event.get('subject') == subject_match and not event.get('isCancelled', False):
+                return event
+        return None
+    except Exception as e:
+        print(f'[Graph] get_event_on_date error: {e}')
+        return None
+
+
+def update_calendar_event_body(user_email: str, event_id: str, html_body: str) -> bool:
+    """PATCH the body of a calendar event owned by *user_email*.
+
+    Returns True on success, False on any error (exception is logged).
+    """
+    try:
+        _graph_patch(
+            f'/users/{urllib.parse.quote(user_email)}/events/{event_id}',
+            {'body': {'contentType': 'HTML', 'content': html_body}},
+        )
+        return True
+    except Exception as e:
+        print(f'[Graph] update_calendar_event_body error: {e}')
+        return False
+
 
 def list_user_events(user_email: str, days: int = 7) -> list[dict]:
     """List upcoming calendar events for a user (next N days)."""

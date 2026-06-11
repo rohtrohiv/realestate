@@ -8,7 +8,7 @@
       <div style="font-size:11px;color:#94A3B8;">Operations · Move-In Gift Fulfillment</div>
       <div style="font-size:18px;font-weight:700;color:#B8860B;text-transform:uppercase;letter-spacing:1px;margin:2px 0 0;">MOVE-IN GIFT FULFILLMENT</div>
       <div style="font-size:12px;color:#6D6A63;margin-top:2px;">
-        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount">{{ property_count }} Properties</a>
+        <a href="#" style="color:#2E86C1;text-decoration:underline;" id="headerPropCount" onclick="openPropertyBreakdown();return false;">{{ property_count }} of {{ active_property_count }} Properties</a>
         · <span id="headerResCount">{{ total_count }}</span> New Residents
         · Since {{ since_date }}
       </div>
@@ -34,13 +34,13 @@
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #2E86C1;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Properties</div>
-      <div style="font-size:28px;font-weight:700;color:#2E86C1;margin-top:4px;" id="kpiProps">{{ property_count }}</div>
-      <div style="font-size:11px;color:#94A3B8;">With new move-ins</div>
+      <div style="font-size:28px;font-weight:700;color:#2E86C1;margin-top:4px;"><span id="kpiProps">{{ property_count }}</span> <span style="font-size:18px;color:#94A3B8;font-weight:500;">of {{ active_property_count }}</span></div>
+      <div style="font-size:11px;color:#94A3B8;">With new move-ins / Active</div>
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #E8B74A;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Last Batch Sent</div>
-      <div style="font-size:28px;font-weight:700;color:#E8B74A;margin-top:4px;">{{ last_batch_date }}</div>
-      <div style="font-size:11px;color:#94A3B8;">Previous send date</div>
+      <div style="font-size:28px;font-weight:700;color:#E8B74A;margin-top:4px;">{{ last_batch_send_date|default:"—" }}</div>
+      <div style="font-size:11px;color:#94A3B8;">{% if last_batch_from %}Range: {{ last_batch_from }} – {{ last_batch_to }}{% else %}Previous send date{% endif %}</div>
     </div>
     <div style="background:#fff;border:1px solid #ECEAE5;border-radius:12px;padding:16px;border-top:3px solid #6D28D9;">
       <div style="font-size:10px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;">Total History</div>
@@ -127,7 +127,122 @@
       <button onclick="loadHistory(historyPage+1)" id="histNext" style="padding:4px 12px;font-size:11px;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;background:#fff;">Next</button>
     </div>
   </div>
+
+  <!-- Send-to-Vendor compose modal -->
+  <div id="composeOverlay" style="display:none;position:fixed;inset:0;background:rgba(28,44,74,0.45);z-index:9000;align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:12px;width:min(760px,94vw);max-height:94vh;overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,0.25);padding:20px 24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div style="font-size:14px;font-weight:700;color:#1C2C4A;">Send to Vendor — Loop &amp; Tie</div>
+        <button onclick="closeCompose()" type="button" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6D6A63;">&times;</button>
+      </div>
+      <div id="composeError" style="display:none;background:#FEE2E2;border:1px solid #FCA5A5;color:#991B1B;padding:8px 12px;border-radius:8px;font-size:12px;margin-bottom:12px;"></div>
+      <div style="font-size:11px;color:#94A3B8;margin-bottom:8px;" id="composeAudit"></div>
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:8px;">To</label>
+      <div class="mig-ta-wrap" data-field="to" style="position:relative;">
+        <input type="text" id="composeTo" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="Type a name or email…"
+               style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:inherit;">
+        <div class="mig-ta-pop" id="composeToPop" role="listbox"
+             style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:2px;background:#fff;border:1px solid #D8D5CC;border-radius:6px;max-height:240px;overflow-y:auto;z-index:9100;box-shadow:0 4px 14px rgba(0,0,0,.10);"></div>
+      </div>
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">CC <span style="color:#94A3B8;font-weight:400;">(comma- or newline-separated; start typing a name to autocomplete)</span></label>
+      <div class="mig-ta-wrap" data-field="cc" style="position:relative;">
+        <textarea id="composeCc" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
+                  style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;font-family:inherit;resize:vertical;"></textarea>
+        <div class="mig-ta-pop" id="composeCcPop" role="listbox"
+             style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:2px;background:#fff;border:1px solid #D8D5CC;border-radius:6px;max-height:240px;overflow-y:auto;z-index:9100;box-shadow:0 4px 14px rgba(0,0,0,.10);"></div>
+      </div>
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Subject</label>
+      <input type="text" id="composeSubject" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;">
+
+      <label style="display:block;font-size:11px;font-weight:600;color:#374151;margin-top:10px;">Body <span style="color:#94A3B8;font-weight:400;">(line breaks are preserved)</span></label>
+      <textarea id="composeBody" rows="9" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:inherit;resize:vertical;line-height:1.45;"></textarea>
+
+      <div style="margin-top:8px;font-size:11px;color:#6D6A63;">
+        <strong>Attachment:</strong> <span id="composeAttachment">LoopAndTie_*.csv</span>
+        &middot; <span id="composeRecipientCount">0</span> residents will be sent
+      </div>
+      <div style="margin-top:4px;font-size:10px;color:#94A3B8;">
+        Placeholders <code>{from}</code> <code>{to}</code> <code>{count}</code> <code>{sender}</code> render server-side at send time.
+      </div>
+
+      <!-- Inline preview panel — populated by Preview button -->
+      <div id="composePreview" style="display:none;margin-top:14px;border:1px solid #D8D5CC;border-radius:8px;background:#FAF9F5;">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #ECEAE5;">
+          <div style="font-size:11px;font-weight:600;color:#1C2C4A;letter-spacing:.5px;text-transform:uppercase;">Preview — what will be sent</div>
+          <button onclick="closePreview()" type="button" style="background:none;border:none;font-size:14px;cursor:pointer;color:#6D6A63;">&times;</button>
+        </div>
+        <div style="padding:12px;font-size:12px;color:#374151;">
+          <div style="margin-bottom:4px;"><strong>From:</strong> <span id="previewFrom"></span></div>
+          <div style="margin-bottom:4px;"><strong>To:</strong> <span id="previewTo"></span></div>
+          <div style="margin-bottom:4px;"><strong>CC:</strong> <span id="previewCc"></span></div>
+          <div style="margin-bottom:4px;"><strong>Subject:</strong> <span id="previewSubject"></span></div>
+          <div style="margin-bottom:8px;"><strong>Attachment:</strong> <span id="previewAttachment"></span></div>
+          <div style="border:1px solid #ECEAE5;background:#fff;border-radius:6px;padding:12px;max-height:320px;overflow:auto;" id="previewBody"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;flex-wrap:wrap;">
+        <button onclick="closeCompose()" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #D1D5DB;border-radius:8px;cursor:pointer;color:#374151;">Cancel</button>
+        <button onclick="previewEmail()" id="previewBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #1C2C4A;border-radius:8px;cursor:pointer;color:#1C2C4A;">Preview</button>
+        <button onclick="saveTemplateDefaults()" id="saveTemplateBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#fff;border:1px solid #2E86C1;border-radius:8px;cursor:pointer;color:#2E86C1;">Save as default</button>
+        <button onclick="submitSendFromModal()" id="composeSendBtn" type="button" style="padding:8px 14px;font-size:12px;font-weight:600;background:#E8B74A;border:none;border-radius:8px;cursor:pointer;color:#1D1B18;">Send</button>
+      </div>
+    </div>
+  </div>
 </div>
+
+<!-- Property Breakdown Modal -->
+<div id="propBreakdownModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:min(560px,92vw);max-height:85vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.25);">
+    <div style="padding:16px 20px;border-bottom:1px solid #ECEAE5;display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <div style="font-size:14px;font-weight:700;color:#1C2C4A;">Move-Ins by Property</div>
+        <div style="font-size:11px;color:#6D6A63;margin-top:2px;" id="propBreakdownSub">All currently active properties</div>
+      </div>
+      <button onclick="closePropertyBreakdown()" style="background:none;border:none;font-size:22px;cursor:pointer;color:#94A3B8;line-height:1;">&times;</button>
+    </div>
+    <div style="padding:10px 20px 6px;border-bottom:1px solid #F1F5F9;display:flex;gap:8px;align-items:center;">
+      <input id="propBreakdownSearch" oninput="renderPropertyBreakdown()" placeholder="Search property..." style="flex:1;padding:6px 10px;font-size:12px;border:1px solid #D1D5DB;border-radius:6px;outline:none;">
+      <label style="font-size:11px;color:#6D6A63;display:flex;align-items:center;gap:4px;cursor:pointer;">
+        <input type="checkbox" id="propBreakdownOnlyMoveIns" onchange="renderPropertyBreakdown()" style="margin:0;">
+        Hide 0
+      </label>
+    </div>
+    <div style="overflow-y:auto;flex:1;">
+      <table style="width:100%;font-size:12px;border-collapse:collapse;">
+        <thead style="position:sticky;top:0;background:#F8FAFC;">
+          <tr>
+            <th onclick="sortPropertyBreakdown('name')" style="text-align:left;padding:8px 20px;font-size:10px;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;">Property <span id="pbSortName" class="sort-arrow">▲▼</span></th>
+            <th onclick="sortPropertyBreakdown('count')" style="text-align:right;padding:8px 20px;font-size:10px;color:#6D6A63;text-transform:uppercase;letter-spacing:.5px;cursor:pointer;user-select:none;"># Move-Ins <span id="pbSortCount" class="sort-arrow sort-active">▼</span></th>
+          </tr>
+        </thead>
+        <tbody id="propBreakdownBody"></tbody>
+      </table>
+    </div>
+    <div style="padding:10px 20px;border-top:1px solid #ECEAE5;font-size:11px;color:#6D6A63;display:flex;justify-content:space-between;">
+      <span id="propBreakdownFooter"></span>
+      <button onclick="closePropertyBreakdown()" style="padding:4px 12px;font-size:11px;background:#fff;border:1px solid #D1D5DB;border-radius:6px;cursor:pointer;">Close</button>
+    </div>
+  </div>
+</div>
+
+{# Outlook directory JSON for compose-modal To/CC typeahead — same data feed as the Portfolio Digest subscriber typeahead. #}
+{{ outlook_directory_json|json_script:"mig-directory-data" }}
+
+<style>
+.mig-ta-pop.open { display:block !important; }
+.mig-ta-item { padding:7px 10px; cursor:pointer; border-bottom:1px solid #F2F0EA; font-size:12px; }
+.mig-ta-item:last-child { border-bottom:none; }
+.mig-ta-item:hover, .mig-ta-item.active { background:#F4F8FF; }
+.mig-ta-name { color:#1C2C4A; font-weight:600; }
+.mig-ta-email { color:#6D6A63; font-size:11px; margin-top:1px; }
+.mig-ta-empty { padding:14px; text-align:center; color:#6D6A63; font-style:italic; font-size:12px; }
+.mig-ta-mark { background:#FFF3A0; padding:0 1px; border-radius:2px; }
+</style>
 
 <style>
 .sort-arrow { font-size:8px;opacity:.3;margin-left:2px; }
@@ -319,37 +434,489 @@ function downloadCSV() {
   });
 }
 
+// "MM/DD/YYYY" formatter for placeholder substitution in the modal preview.
+function _composeIsoToUs(s) {
+  if (!s) return '';
+  if (s.length >= 10 && s.charAt(4) === '-' && s.charAt(7) === '-') {
+    return s.substring(5,7) + '/' + s.substring(8,10) + '/' + s.substring(0,4);
+  }
+  return s;
+}
+
+// Render {from}/{to}/{count}/{sender} placeholders client-side for the
+// preview pane. The server re-renders the same placeholders at send time
+// using the canonical format_map(SafeDict) path — this is purely cosmetic.
+function _composeRenderTemplate(tpl, ctx) {
+  return String(tpl || '').replace(/\{(from|to|count|sender)\}/g, function(_, k) {
+    return ctx[k] != null ? ctx[k] : '{' + k + '}';
+  });
+}
+
+// Convert HTML body template to readable plain text for the textarea.
+// The server stores body_template_html with <p>/<br> tags, but the textarea
+// should show human-readable text with line breaks. coerce_body_to_html on
+// the server converts plain text back to HTML at send/preview time.
+function _htmlToPlainText(html) {
+  if (!html) return '';
+  var s = String(html);
+  // </p> followed by <p> or end → double newline (paragraph break)
+  s = s.replace(/<\/p>\s*<p[^>]*>/gi, '\n\n');
+  // Leading <p> tag
+  s = s.replace(/^<p[^>]*>/i, '');
+  // Trailing </p> tag
+  s = s.replace(/<\/p>\s*$/i, '');
+  // <br> variants → single newline
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  // Strip any remaining HTML tags
+  s = s.replace(/<[^>]+>/g, '');
+  // Decode common HTML entities
+  s = s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ');
+  return s.trim();
+}
+
+// ---------------------------------------------------------------------------
+// To / CC typeahead — clones the Portfolio Digest subscriber pattern, which
+// works in every browser that supports vanilla ES5 (including the embedded
+// Outlook webviews where <datalist> silently fails per the 05.27.2026
+// portfolio_digest fix).
+//
+// To field: single-recipient (commit replaces the whole field).
+// CC field: multi-recipient (commit replaces the active token, leaving the
+//   rest of the user's typed list intact). Tokens are delimited by `,` or
+//   newline — same separators move_in_gifts_send_api accepts.
+// ---------------------------------------------------------------------------
+var MIG_DIRECTORY = [];
+try {
+  MIG_DIRECTORY = JSON.parse(document.getElementById('mig-directory-data').textContent || '[]');
+} catch (e) { MIG_DIRECTORY = []; }
+
+function _migEscape(s) {
+  return (s || '').replace(/[&<>"']/g, function (c) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+  });
+}
+
+function _migHighlight(text, q) {
+  if (!q) return _migEscape(text);
+  var safeText = _migEscape(text);
+  var safeQ = _migEscape(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return safeText.replace(new RegExp(safeQ, 'gi'), function (m) {
+    return '<span class="mig-ta-mark">' + m + '</span>';
+  });
+}
+
+// For a CC textarea, return [start, end] of the token under the cursor — the
+// commit logic replaces just that token instead of clobbering the whole list.
+function _migCcActiveTokenRange(el) {
+  var v = el.value;
+  var pos = el.selectionStart || 0;
+  // Find the nearest [,\n] before the cursor (exclusive) and after the cursor.
+  var before = v.lastIndexOf(',', pos - 1);
+  var beforeNl = v.lastIndexOf('\n', pos - 1);
+  var start = Math.max(before, beforeNl) + 1;
+  var afterComma = v.indexOf(',', pos);
+  var afterNl = v.indexOf('\n', pos);
+  var ends = [afterComma, afterNl].filter(function (x) { return x !== -1; });
+  var end = ends.length ? Math.min.apply(null, ends) : v.length;
+  return [start, end];
+}
+
+function _migCcCurrentToken(el) {
+  var r = _migCcActiveTokenRange(el);
+  return el.value.substring(r[0], r[1]).trim();
+}
+
+function _migInitTypeahead(inputId, popId, fieldType) {
+  var input = document.getElementById(inputId);
+  var pop = document.getElementById(popId);
+  if (!input || !pop) return;
+  var activeIdx = -1;
+  var visible = [];
+
+  function currentQuery() {
+    if (fieldType === 'to') return input.value.trim();
+    return _migCcCurrentToken(input);
+  }
+
+  function render() {
+    activeIdx = -1;
+    var q = currentQuery();
+    var ql = q.toLowerCase();
+    if (!ql) {
+      visible = MIG_DIRECTORY.slice(0, 30);
+    } else {
+      visible = MIG_DIRECTORY.filter(function (u) {
+        return (u.display_name || '').toLowerCase().indexOf(ql) !== -1
+            || (u.email || '').toLowerCase().indexOf(ql) !== -1;
+      }).slice(0, 50);
+    }
+    if (visible.length === 0) {
+      pop.innerHTML = '<div class="mig-ta-empty">No matches in the Outlook directory.</div>';
+    } else {
+      pop.innerHTML = visible.map(function (u, i) {
+        return '<div class="mig-ta-item" data-idx="' + i + '" role="option">'
+          + '<div class="mig-ta-name">' + _migHighlight(u.display_name || u.email, q) + '</div>'
+          + '<div class="mig-ta-email">' + _migHighlight(u.email, q) + '</div>'
+          + '</div>';
+      }).join('');
+    }
+    pop.classList.add('open');
+    pop.style.display = 'block';
+  }
+
+  function close() { pop.classList.remove('open'); pop.style.display = 'none'; }
+
+  function setActive(idx) {
+    var items = pop.querySelectorAll('.mig-ta-item');
+    items.forEach(function (el, i) {
+      el.classList.toggle('active', i === idx);
+      if (i === idx) el.scrollIntoView({ block: 'nearest' });
+    });
+    activeIdx = idx;
+  }
+
+  function commit(u) {
+    if (fieldType === 'to') {
+      input.value = u.email;
+    } else {
+      // Replace just the active token; preserve everything before/after.
+      var r = _migCcActiveTokenRange(input);
+      var v = input.value;
+      var before = v.substring(0, r[0]);
+      var after  = v.substring(r[1]);
+      // Trim incidental leading whitespace on the active token so we don't
+      // produce "a, b,  c@x.com" with double-spaces.
+      while (before.length && (before.charAt(before.length-1) === ' ')) {
+        before = before.substring(0, before.length-1);
+      }
+      // Need a separator before our new token unless the cursor is at the
+      // very start of the textarea or right after a `,` / `\n`.
+      var sep = '';
+      if (before.length > 0) {
+        var last = before.charAt(before.length-1);
+        if (last !== ',' && last !== '\n') sep = '';  // we're in the same token, just replace
+      }
+      // Append `, ` separator after our token if the next char isn't already
+      // a separator (and there's content after).
+      var trailSep = '';
+      if (after.length && after.charAt(0) !== ',' && after.charAt(0) !== '\n') {
+        trailSep = ', ';
+      }
+      var newVal = before + sep + u.email + trailSep + after;
+      input.value = newVal;
+      // Place cursor after the commit + trailing separator.
+      var newPos = (before + sep + u.email + trailSep).length;
+      try { input.setSelectionRange(newPos, newPos); } catch (e) {}
+    }
+    close();
+    input.focus();
+  }
+
+  input.addEventListener('focus', render);
+  input.addEventListener('input', render);
+  input.addEventListener('click', render);
+  input.addEventListener('keydown', function (e) {
+    if (!pop.classList.contains('open')) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActive(Math.min(activeIdx + 1, visible.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive(Math.max(activeIdx - 1, 0));
+    } else if (e.key === 'Enter') {
+      if (activeIdx >= 0 && visible[activeIdx]) {
+        e.preventDefault();
+        commit(visible[activeIdx]);
+      }
+    } else if (e.key === 'Escape') {
+      close();
+    }
+  });
+  pop.addEventListener('mousedown', function (e) {
+    var el = e.target.closest('.mig-ta-item');
+    if (!el) return;
+    e.preventDefault();
+    var idx = parseInt(el.getAttribute('data-idx'), 10);
+    if (!isNaN(idx) && visible[idx]) commit(visible[idx]);
+  });
+  document.addEventListener('click', function (e) {
+    if (!input.contains(e.target) && !pop.contains(e.target)) close();
+  });
+}
+_migInitTypeahead('composeTo', 'composeToPop', 'to');
+_migInitTypeahead('composeCc', 'composeCcPop', 'cc');
+
+// ---------------------------------------------------------------------------
+// Preview button — POSTs the current modal state to /email-preview/, then
+// renders the server-rendered envelope + body-HTML inline so the user can
+// confirm what's about to be sent. Server applies the same coerce_body_to_html
+// fix so the preview matches the actual send.
+// ---------------------------------------------------------------------------
+function closePreview() {
+  document.getElementById('composePreview').style.display = 'none';
+}
+
+function previewEmail() {
+  _composeClearError();
+  var btn = document.getElementById('previewBtn');
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+  var payload = {
+    residents: _composeData,
+    date_from: _composeDateFrom,
+    date_to: _composeDateTo,
+    to: document.getElementById('composeTo').value.trim(),
+    cc: document.getElementById('composeCc').value.trim(),
+    subject: document.getElementById('composeSubject').value,
+    body_html: document.getElementById('composeBody').value,
+  };
+  fetch('/api/move-in-gifts/email-preview/', {
+    method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+    body: JSON.stringify(payload),
+  }).then(function(r) { return r.json().then(function(j){ return {ok: r.ok, body: j}; }); })
+    .then(function(res) {
+      btn.disabled = false;
+      btn.textContent = 'Preview';
+      if (!res.ok) { _composeShowError(res.body.error || 'Preview failed.'); return; }
+      var p = res.body;
+      document.getElementById('previewFrom').textContent = p.from_email || '';
+      document.getElementById('previewTo').textContent   = p.to || '';
+      document.getElementById('previewCc').textContent   = (p.cc || []).join(', ') || '(none)';
+      document.getElementById('previewSubject').textContent  = p.subject || '';
+      document.getElementById('previewAttachment').textContent = p.attachment_name + ' (' + (p.resident_count || 0) + ' residents)';
+      // body_html is server-rendered HTML — inject as innerHTML so the user sees
+      // exactly what Outlook will render. Safe because the user-controlled body
+      // is the same user's input being shown back to them in their own session,
+      // not arbitrary attacker-supplied HTML.
+      document.getElementById('previewBody').innerHTML = p.body_html || '';
+      var panel = document.getElementById('composePreview');
+      panel.style.display = 'block';
+      panel.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }).catch(function(e) {
+      btn.disabled = false;
+      btn.textContent = 'Preview';
+      _composeShowError('Preview error: ' + e.message);
+    });
+}
+
+function _composeShowError(msg) {
+  var el = document.getElementById('composeError');
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+function _composeClearError() {
+  var el = document.getElementById('composeError');
+  el.textContent = '';
+  el.style.display = 'none';
+}
+
+var _composeData = [];
+var _composeDateFrom = '';
+var _composeDateTo = '';
+var _composeTemplateOrig = null;  // raw templates from the server (with placeholders)
+
+function closeCompose() {
+  document.getElementById('composeOverlay').style.display = 'none';
+}
+
 function sendToVendor() {
   var data = getFiltered();
   if (!data.length) { alert('No residents to send. Adjust your filters.'); return; }
   // Pull the From/To dates from the filter inputs — they define the batch's
   // covered date range (used in the email + stored as batch_date in history).
-  var dateFromVal = document.getElementById('dateFrom').value || '';
-  var dateToVal   = document.getElementById('dateTo').value   || '';
-  if (!confirm('Send ' + data.length + ' residents to Loop & Tie vendor?\n\nThis will:\n• Email CSV to chandler.chesnut@olympusproperty.com (with attachment)\n• Record ' + data.length + ' residents in history (no duplicates next time)')) return;
-  var btn = document.getElementById('sendBtn');
-  btn.disabled = true;
-  btn.textContent = 'Sending...';
+  _composeData = data;
+  _composeDateFrom = document.getElementById('dateFrom').value || '';
+  _composeDateTo   = document.getElementById('dateTo').value   || '';
 
-  fetch('/api/move-in-gifts/send/', {
-    method: 'POST',
+  // Compute the same earliest/latest the server will use, so the preview matches.
+  var earliest, latest;
+  if (_composeDateFrom && _composeDateTo) {
+    earliest = _composeIsoToUs(_composeDateFrom);
+    latest   = _composeIsoToUs(_composeDateTo);
+  } else {
+    var dates = data.map(function(r){ return r.move_in; }).filter(function(x){ return x; }).sort();
+    var todayIso = new Date().toISOString().slice(0,10);
+    earliest = _composeIsoToUs(dates[0] || todayIso);
+    latest   = _composeIsoToUs(dates[dates.length-1] || todayIso);
+  }
+  var ctx = {from: earliest, to: latest, count: data.length, sender: '{{ request.user.get_full_name|default:request.user.username }}'};
+
+  _composeClearError();
+  document.getElementById('composeAttachment').textContent = 'LoopAndTie_' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '.csv';
+  document.getElementById('composeRecipientCount').textContent = data.length;
+  document.getElementById('composeOverlay').style.display = 'flex';
+
+  fetch('/api/move-in-gifts/email-settings/', {credentials: 'same-origin'})
+    .then(function(r) {
+      if (!r.ok) throw new Error('Failed to load template (HTTP ' + r.status + ')');
+      return r.json();
+    }).then(function(s) {
+      _composeTemplateOrig = s;
+      document.getElementById('composeTo').value      = s.vendor_email || '';
+      document.getElementById('composeCc').value      = s.cc_emails    || '';
+      document.getElementById('composeSubject').value = _composeRenderTemplate(s.subject_template, ctx);
+      // Convert HTML template to readable plain text so the textarea shows
+      // line-broken paragraphs, not raw <p> tags. coerce_body_to_html on the
+      // server converts plain text back to HTML at send/preview time.
+      document.getElementById('composeBody').value    = _htmlToPlainText(_composeRenderTemplate(s.body_template_html, ctx));
+      var audit = '';
+      if (s.updated_at) audit = 'Template last updated ' + s.updated_at + (s.updated_by ? ' by ' + s.updated_by : '') + '.';
+      document.getElementById('composeAudit').textContent = audit;
+    }).catch(function(e) {
+      _composeShowError('Could not load saved template: ' + e.message);
+    });
+}
+
+function saveTemplateDefaults() {
+  _composeClearError();
+  var btn = document.getElementById('saveTemplateBtn');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  // Persist the raw templates with placeholders intact, NOT the rendered
+  // preview. Detect "did the user edit the rendered subject/body?" by
+  // comparing against the rendered original; if unchanged, write back the
+  // raw template; if changed, write what they typed (assumed to also be a
+  // template).
+  var ctx = {from: '{from}', to: '{to}', count: '{count}', sender: '{sender}'};
+  var renderedSubjOrig = _composeRenderTemplate((_composeTemplateOrig || {}).subject_template || '',
+                                                {from: _composeRenderTemplate('{from}', ctx)});  // identity render
+  // Simpler: just store what's in the inputs verbatim. If the user kept the
+  // server's pre-rendered text, the placeholders are gone — that's their
+  // intent (a non-templated default). If they typed {from}/{to}/etc back,
+  // those will render at send time.
+  var payload = {
+    vendor_email: document.getElementById('composeTo').value.trim(),
+    cc_emails: document.getElementById('composeCc').value.trim(),
+    subject_template: document.getElementById('composeSubject').value,
+    body_template_html: document.getElementById('composeBody').value,
+  };
+  fetch('/api/move-in-gifts/email-settings/save/', {
+    method: 'POST', credentials: 'same-origin',
     headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
-    body: JSON.stringify({residents: data, date_from: dateFromVal, date_to: dateToVal})
-  }).then(function(r) { return r.json(); }).then(function(resp) {
-    btn.textContent = 'Sent!';
-    btn.style.background = '#22915A';
-    btn.style.color = '#fff';
-    alert('Done!\n\n• ' + resp.saved + ' residents saved to history\n• Email ' + (resp.email_sent ? 'sent with CSV attached' : 'FAILED — download CSV manually'));
-    setTimeout(function() { location.reload(); }, 2000);
-  }).catch(function(e) {
-    btn.disabled = false;
-    btn.textContent = 'Send to Vendor';
-    alert('Error: ' + e);
-  });
+    body: JSON.stringify(payload),
+  }).then(function(r) { return r.json().then(function(j){ return {ok: r.ok, body: j}; }); })
+    .then(function(res) {
+      btn.disabled = false;
+      btn.textContent = 'Save as default';
+      if (!res.ok) { _composeShowError(res.body.error || 'Save failed.'); return; }
+      btn.textContent = 'Saved ✓';
+      setTimeout(function(){ btn.textContent = 'Save as default'; }, 1800);
+    }).catch(function(e) {
+      btn.disabled = false;
+      btn.textContent = 'Save as default';
+      _composeShowError('Save error: ' + e.message);
+    });
+}
+
+function submitSendFromModal() {
+  _composeClearError();
+  var sendBtn = document.getElementById('composeSendBtn');
+  var headerBtn = document.getElementById('sendBtn');
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Sending...';
+  headerBtn.disabled = true;
+  headerBtn.textContent = 'Sending...';
+  var payload = {
+    residents: _composeData,
+    date_from: _composeDateFrom,
+    date_to: _composeDateTo,
+    to: document.getElementById('composeTo').value.trim(),
+    cc: document.getElementById('composeCc').value.trim(),
+    subject: document.getElementById('composeSubject').value,
+    body_html: document.getElementById('composeBody').value,
+  };
+  fetch('/api/move-in-gifts/send/', {
+    method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}'},
+    body: JSON.stringify(payload),
+  }).then(function(r) { return r.json().then(function(j){ return {ok: r.ok, body: j}; }); })
+    .then(function(res) {
+      if (!res.ok) {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Send';
+        headerBtn.disabled = false;
+        headerBtn.textContent = 'Send to Vendor';
+        _composeShowError(res.body.error || ('Send failed (HTTP error)'));
+        return;
+      }
+      var resp = res.body;
+      sendBtn.textContent = 'Sent ✓';
+      headerBtn.textContent = 'Sent!';
+      headerBtn.style.background = '#22915A';
+      headerBtn.style.color = '#fff';
+      alert('Done!\n\n• ' + resp.saved + ' residents saved to history\n• Email ' + (resp.email_sent ? 'sent with CSV attached' : 'FAILED — download CSV manually'));
+      setTimeout(function() { location.reload(); }, 1500);
+    }).catch(function(e) {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Send';
+      headerBtn.disabled = false;
+      headerBtn.textContent = 'Send to Vendor';
+      _composeShowError('Send error: ' + e.message);
+    });
 }
 
 // Date pickers start empty so the History fetch isn't pre-filtered by
 // the New Residents date window when the user first clicks the tab.
+
+// Property breakdown modal — shows all active properties with their
+// current move-in count (zero-filled), driven by ALL_ACTIVE_PROPERTIES +
+// COUNT_BY_PROP which are already populated above.
+var pbSort = {key: 'count', dir: 'desc'};
+function openPropertyBreakdown() {
+  document.getElementById('propBreakdownModal').style.display = 'flex';
+  document.getElementById('propBreakdownSearch').value = '';
+  document.getElementById('propBreakdownOnlyMoveIns').checked = false;
+  renderPropertyBreakdown();
+}
+function closePropertyBreakdown() {
+  document.getElementById('propBreakdownModal').style.display = 'none';
+}
+function sortPropertyBreakdown(key) {
+  if (pbSort.key === key) pbSort.dir = pbSort.dir === 'asc' ? 'desc' : 'asc';
+  else { pbSort.key = key; pbSort.dir = key === 'count' ? 'desc' : 'asc'; }
+  document.getElementById('pbSortName').className = 'sort-arrow' + (pbSort.key === 'name' ? ' sort-active' : '');
+  document.getElementById('pbSortName').textContent = pbSort.key === 'name' ? (pbSort.dir === 'asc' ? '▲' : '▼') : '▲▼';
+  document.getElementById('pbSortCount').className = 'sort-arrow' + (pbSort.key === 'count' ? ' sort-active' : '');
+  document.getElementById('pbSortCount').textContent = pbSort.key === 'count' ? (pbSort.dir === 'asc' ? '▲' : '▼') : '▲▼';
+  renderPropertyBreakdown();
+}
+function renderPropertyBreakdown() {
+  var q = document.getElementById('propBreakdownSearch').value.toLowerCase();
+  var hideZero = document.getElementById('propBreakdownOnlyMoveIns').checked;
+  var rows = ALL_ACTIVE_PROPERTIES.map(function(name) {
+    return {name: name, count: COUNT_BY_PROP[name] || 0};
+  }).filter(function(r) {
+    if (q && r.name.toLowerCase().indexOf(q) === -1) return false;
+    if (hideZero && r.count === 0) return false;
+    return true;
+  });
+  rows.sort(function(a, b) {
+    var va = a[pbSort.key], vb = b[pbSort.key];
+    if (pbSort.key === 'name') { va = va.toLowerCase(); vb = vb.toLowerCase(); }
+    if (va < vb) return pbSort.dir === 'asc' ? -1 : 1;
+    if (va > vb) return pbSort.dir === 'asc' ? 1 : -1;
+    // Tie-breaker: name asc, so the zero block stays alphabetical when sorted by count.
+    return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+  });
+  document.getElementById('propBreakdownBody').innerHTML = rows.map(function(r) {
+    var countColor = r.count > 0 ? '#22915A' : '#94A3B8';
+    var countWeight = r.count > 0 ? '600' : '400';
+    return '<tr style="border-bottom:1px solid #F1F5F9;">' +
+      '<td style="padding:8px 20px;color:#1D1B18;">' + r.name + '</td>' +
+      '<td style="padding:8px 20px;text-align:right;color:' + countColor + ';font-weight:' + countWeight + ';">' + r.count + '</td>' +
+    '</tr>';
+  }).join('');
+  var totalMoveIns = rows.reduce(function(s, r) { return s + r.count; }, 0);
+  document.getElementById('propBreakdownFooter').textContent = rows.length + ' propert' + (rows.length === 1 ? 'y' : 'ies') + ' · ' + totalMoveIns + ' move-in' + (totalMoveIns === 1 ? '' : 's');
+}
+// Close on backdrop click or Esc.
+document.getElementById('propBreakdownModal').addEventListener('click', function(e) {
+  if (e.target === this) closePropertyBreakdown();
+});
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('propBreakdownModal').style.display === 'flex') closePropertyBreakdown();
+});
 
 // Initial render
 renderTable(ALL_RESIDENTS);

@@ -1124,6 +1124,104 @@ class RenewalTrackingOverride(models.Model):
 		unique_together = ('site_id_property_unit_number', 'lease_expiration')
 
 
+class RealpageActivityReport(models.Model):
+	"""Raw RealPage Activity Report rows, one row per CSV line, all properties.
+	property_id + property_name are parsed from the source filename
+	(`{property_id}_{property_name}_Activity Report.csv`).
+	Idempotent on (source_file, source_row_hash)."""
+	property_id = models.IntegerField()
+	property_name = models.CharField(max_length=255)
+	section = models.CharField(max_length=20, blank=True, default='')
+	gcard_id = models.BigIntegerField(null=True, blank=True)
+	occ_status = models.CharField(max_length=50, blank=True, default='')
+	unit = models.CharField(max_length=50, blank=True, default='')
+	occupant_name = models.CharField(max_length=200, blank=True, default='')
+	occ_address = models.TextField(blank=True, default='')
+	letter_description = models.TextField(blank=True, default='')
+	activity_type = models.CharField(max_length=100, blank=True, default='')
+	priority = models.CharField(max_length=50, blank=True, default='')
+	activity_date = models.DateField(null=True, blank=True)
+	created_by = models.CharField(max_length=150, blank=True, default='')
+	notes = models.TextField(blank=True, default='')
+	sort_section = models.IntegerField(null=True, blank=True)
+	column1 = models.IntegerField(null=True, blank=True)
+	source_file = models.CharField(max_length=255)
+	source_row_hash = models.CharField(max_length=64)
+	loaded_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."realpage_activity_report"'
+
+
+class RealpageActivityReportSyncState(models.Model):
+	"""Per-file sync bookkeeping for the activity-report loader."""
+	source_file = models.CharField(max_length=255, primary_key=True)
+	last_sync_at = models.DateTimeField(null=True, blank=True)
+	rows_read = models.IntegerField(default=0)
+	rows_inserted = models.IntegerField(default=0)
+	last_error = models.TextField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."realpage_activity_report_sync_state"'
+
+
+class RenewalWorkbookRow(models.Model):
+	"""Per-unit renewal data extracted from SharePoint monthly renewal
+	workbooks. Phase 1 covers 4 properties (Cedar Park, Canyon Falls, Aiya,
+	Odyssey Lake) via per-property parser classes registered in
+	dashboard/renewal_workbook_parsers.py. The schema is the superset of
+	what any parser can produce; missing fields are blank/None."""
+	property_name = models.CharField(max_length=255)
+	property_number = models.IntegerField(null=True, blank=True)
+	year = models.IntegerField()
+	month = models.IntegerField()
+	apt = models.CharField(max_length=50, blank=True, default='')
+	resident_name = models.CharField(max_length=200, blank=True, default='')
+	floorplan = models.CharField(max_length=50, blank=True, default='')
+	sqft = models.IntegerField(null=True, blank=True)
+	move_in_date = models.DateField(null=True, blank=True)
+	lease_start_date = models.DateField(null=True, blank=True)
+	lease_end_date = models.DateField(null=True, blank=True)
+	override_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	override_pct = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+	contact_1 = models.CharField(max_length=255, blank=True, default='')
+	contact_2 = models.CharField(max_length=255, blank=True, default='')
+	contact_3 = models.CharField(max_length=255, blank=True, default='')
+	contact_4 = models.CharField(max_length=255, blank=True, default='')
+	actual_offer = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+	term_chosen = models.CharField(max_length=20, blank=True, default='')
+	concession = models.TextField(blank=True, default='')
+	notes = models.TextField(blank=True, default='')
+	renewal_decision = models.CharField(max_length=30, blank=True, default='')
+	agent_assigned = models.CharField(max_length=150, blank=True, default='')
+	source_file = models.CharField(max_length=512)
+	source_sheet = models.CharField(max_length=100, blank=True, default='')
+	source_row = models.IntegerField(null=True, blank=True)
+	source_row_hash = models.CharField(max_length=64)
+	parser_class = models.CharField(max_length=80, blank=True, default='')
+	loaded_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."renewal_workbook_row"'
+
+
+class RenewalWorkbookSyncState(models.Model):
+	"""Per-file sync bookkeeping for the renewal-workbook loader."""
+	source_file = models.CharField(max_length=512, primary_key=True)
+	property_name = models.CharField(max_length=255, blank=True, default='')
+	last_sync_at = models.DateTimeField(null=True, blank=True)
+	rows_read = models.IntegerField(default=0)
+	rows_inserted = models.IntegerField(default=0)
+	last_error = models.TextField(blank=True, null=True)
+
+	class Meta:
+		managed = False
+		db_table = '"web_ai"."renewal_workbook_sync_state"'
+
+
 class CriticalIncident(models.Model):
 	"""Stores incident reports from Leonardo (weekly Excel import).
 
@@ -1398,7 +1496,9 @@ class UserAccessOverride(models.Model):
 
 class BudgetBuilderEntry(models.Model):
     """User-entered budget values for the Budget Builder tab (next-year planning)."""
-    property_code = models.CharField(max_length=20)
+    # Stores the frontend's prop.id slug (e.g. "the_residences_at_escaya"), not a
+    # numeric property_code. Sized to fit long property-name slugs.
+    property_code = models.CharField(max_length=200)
     year = models.IntegerField()
     account_name = models.CharField(max_length=255)
     month = models.IntegerField()       # 1–12
@@ -2538,6 +2638,25 @@ class LoopTieHistory(models.Model):
         return f"{self.first_name} {self.last_name} @ {self.property_name} ({self.move_in_date})"
 
 
+class LoopTieEmailSettings(models.Model):
+    """Singleton (pk=1) holding the editable Send-to-Vendor email template
+    for the Move-In Gift Fulfillment page. Replaces hard-coded recipients +
+    body. Edited via the compose modal's "Save as default" button.
+    """
+    vendor_email = models.CharField(max_length=200)
+    cc_emails = models.TextField(blank=True, default='')
+    subject_template = models.CharField(max_length=255)
+    body_template_html = models.TextField()
+    updated_by = models.ForeignKey('auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."loop_tie_email_settings"'
+
+    def __str__(self):
+        return f"LoopTieEmailSettings(to={self.vendor_email}, updated_at={self.updated_at})"
+
+
 class SmsPhoneRegistry(models.Model):
     """Maps employee phone numbers to user accounts for SMS receipt uploads."""
     phone_digits = models.CharField(max_length=10, unique=True, db_index=True,
@@ -2980,3 +3099,140 @@ class ImpersonationLog(models.Model):
 
     def __str__(self):
         return f'#{self.pk} {self.impersonator_id} -> {self.target_id} @ {self.started_ts}'
+
+
+class PortfolioDigestSubscriber(models.Model):
+    """Self-service subscriber list for the daily Portfolio Overview email.
+    Managed via /portfolio-digest/subscribers/. Soft-delete (is_active=False)
+    preserves the audit trail; never hard-delete rows."""
+    email = models.EmailField(unique=True, db_index=True)
+    added_by = models.CharField(max_length=254, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+    removed_ts = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"web_ai"."portfolio_digest_subscriber"'
+        ordering = ['email']
+
+    def __str__(self):
+        return self.email
+
+
+# ── Daily Focus Meeting ───────────────────────────────────────────────────────
+
+class DailyFocusMeeting(models.Model):
+    """Tracks a single occurrence of the recurring Daily Focus Meeting.
+
+    Created once per calendar day by the dispatch runner.  ``original_body_html``
+    is populated exactly once (at create-time from the Graph calendarView body)
+    and never overwritten, so ``compile_agenda`` can regenerate idempotently
+    without accumulating prior-agenda content.
+    """
+    event_id = models.CharField(max_length=512, unique=True, db_index=True)
+    organizer_email = models.CharField(max_length=255)
+    meeting_date = models.DateField(db_index=True)
+    start_dt = models.DateTimeField()
+    end_dt = models.DateTimeField()
+    subject = models.CharField(max_length=255)
+    is_cancelled = models.BooleanField(default=False)
+    original_body_html = models.TextField(blank=True, default='')
+    intake_sent_at = models.DateTimeField(null=True, blank=True)
+    agenda_compiled_at = models.DateTimeField(null=True, blank=True)
+    agenda_html = models.TextField(blank=True, default='')
+    agenda_patched_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default='')
+    # Phase 3: when a meeting is cancelled, _carry_over_from_cancelled() walks
+    # this meeting's saved submission entries into the NEXT non-cancelled
+    # meeting's submissions, then stamps carried_over_at here so we never
+    # re-carry the same source twice.
+    carried_over_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."daily_focus_meeting"'
+        indexes = [
+            models.Index(fields=['meeting_date'], name='daily_focus_meeting_08060b_idx'),
+            models.Index(fields=['organizer_email', 'meeting_date'], name='daily_focus_organiz_9f9d7d_idx'),
+        ]
+
+    def __str__(self):
+        return f'DailyFocusMeeting {self.meeting_date} ({self.event_id[:16]}…)'
+
+
+class DailyFocusSubmission(models.Model):
+    """One attendee's intake response for a single meeting occurrence.
+
+    ``responses`` schema (v2): ``dict[topic_key, list[entry_dict]]``. Each entry has
+    its own ``entry_id`` (uuid hex). ``__priority__`` and other reserved keys at the
+    top level are not topic keys and are ignored by the bucketizer.
+
+    ``submitted_at`` = manual Save-now click.
+    ``auto_submitted_at`` = finalize cron stamp at ``start_dt - 5min``.
+    The compile job includes any submission with either timestamp set.
+    """
+    ROLE_CHOICES = [
+        ('organizer', 'organizer'),
+        ('required', 'required'),
+        ('optional', 'optional'),
+    ]
+    meeting = models.ForeignKey(
+        DailyFocusMeeting,
+        on_delete=models.CASCADE,
+        related_name='submissions',
+    )
+    attendee_email = models.CharField(max_length=255)
+    attendee_name = models.CharField(max_length=255, blank=True)
+    attendee_role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    token = models.CharField(max_length=64, unique=True, db_index=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    auto_submitted_at = models.DateTimeField(null=True, blank=True)
+    version = models.IntegerField(default=0)
+    email_opened_at = models.DateTimeField(null=True, blank=True)
+    selected_topics = models.JSONField(default=list)
+    responses = models.JSONField(default=dict)
+    priority_level = models.CharField(max_length=20, blank=True)
+    additional_notes = models.TextField(blank=True, default='')
+    # When the bound meeting is cancelled in Outlook, the rebind helper points
+    # this row at its successor (notes copied across; this row is read-only).
+    migrated_to = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='migrated_from',
+    )
+    migrated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"web_ai"."daily_focus_submission"'
+        unique_together = [('meeting', 'attendee_email')]
+
+    def __str__(self):
+        return f'DailyFocusSubmission {self.attendee_email} @ {self.meeting.meeting_date}'
+
+
+class DailyFocusAttachment(models.Model):
+    """Image upload attached to a single entry inside a submission's responses.
+
+    ``entry_id`` matches the ``entry_id`` inside ``submission.responses[topic_key]``.
+    """
+    submission = models.ForeignKey(
+        DailyFocusSubmission,
+        on_delete=models.CASCADE,
+        related_name='attachments',
+    )
+    entry_id = models.CharField(max_length=32, db_index=True)
+    topic_key = models.CharField(max_length=32)
+    filename = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=64)
+    size_bytes = models.IntegerField()
+    storage_path = models.CharField(max_length=512)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."daily_focus_attachment"'
+
+    def __str__(self):
+        return f'DailyFocusAttachment {self.filename} (sub={self.submission_id} entry={self.entry_id})'

@@ -1,0 +1,1234 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}ETL Monitor | Olympus{% endblock %}
+
+{% block content %}
+<style>
+  .etl-wrap { font-family: 'Inter', 'DM Sans', system-ui, sans-serif; }
+  .etl-page-hdr { background: #1C2B4A; color: #fff; padding: 14px 32px; display: flex; align-items: center; justify-content: space-between; margin: -20px -32px 0; }
+  .etl-page-hdr-left .etl-tag { font-size: 11px; font-weight: 700; color: #59E6F6; text-transform: uppercase; letter-spacing: 1px; }
+  .etl-page-hdr-left h1 { font-size: 20px; font-weight: 800; letter-spacing: .3px; margin: 2px 0; }
+  .etl-hdr-meta { font-size: 12px; color: #94A3B8; margin-top: 3px; }
+  .etl-hdr-meta span { margin-right: 12px; }
+  .etl-hdr-meta strong { color: #CBD5E1; }
+  .etl-hdr-actions { display: flex; align-items: center; gap: 10px; }
+
+  :root {
+    --etl-navy: #1C2B4A; --etl-aqua: #0EA5C9; --etl-bg: #F4F5F7;
+    --etl-card: #FFFFFF; --etl-border: #E5E7EB; --etl-text: #111827;
+    --etl-muted: #6B7280; --etl-green: #16A34A; --etl-red: #DC2626;
+    --etl-amber: #D97706; --etl-blue: #2563EB;
+  }
+  .etl-wrap * { box-sizing: border-box; }
+
+  .etl-refresh-btn { background: #0EA5C9; color: #1C2B4A; border: none; border-radius: 6px; padding: 8px 18px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: inherit; }
+  .etl-refresh-btn:hover { opacity: .88; }
+
+  .etl-main { padding: 24px 32px; max-width: 1520px; margin: 0 auto; }
+
+  /* Tabs */
+  .etl-tabs { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 2px solid var(--etl-border); }
+  .etl-tab-btn { padding: 8px 18px; font-size: 13px; font-weight: 600; border: none; background: none; cursor: pointer; color: var(--etl-muted); border-bottom: 2px solid transparent; margin-bottom: -2px; font-family: inherit; }
+  .etl-tab-btn.active { color: var(--etl-navy); border-bottom-color: var(--etl-aqua); }
+
+  /* Cards */
+  .etl-card { background: var(--etl-card); border: 1px solid var(--etl-border); border-radius: 10px; overflow: hidden; }
+  .etl-card-head { padding: 14px 18px; border-bottom: 1px solid var(--etl-border); display: flex; align-items: center; justify-content: space-between; }
+  .etl-card-head h2 { font-size: 14px; font-weight: 600; }
+  .etl-search-box { border: 1px solid var(--etl-border); border-radius: 6px; padding: 5px 10px; font-size: 13px; outline: none; width: 220px; font-family: inherit; }
+
+  /* Tables */
+  .etl-wrap table { width: 100%; border-collapse: collapse; }
+  .etl-wrap th { background: #F9FAFB; font-size: 10px; font-weight: 700; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .6px; padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--etl-border); white-space: nowrap; }
+  .etl-wrap td { padding: 10px 14px; border-bottom: 1px solid #F3F4F6; font-size: 13px; vertical-align: middle; font-weight: 400; }
+  .etl-wrap tr:last-child td { border-bottom: none; }
+  .etl-wrap tr:hover td { background: #F8FAFF; }
+
+  /* Badges */
+  .badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; border: 1.5px solid; white-space: nowrap; }
+  .badge-success { color: #16A34A; border-color: #16A34A; background: #f0fdf4; }
+  .badge-failed  { color: #DC2626; border-color: #DC2626; background: #fef2f2; }
+  .badge-running { color: #2563EB; border-color: #93C5FD; background: #eff6ff; }
+  .badge-partial { color: #D97706; border-color: #D97706; background: #fffbeb; }
+  .badge-skipped { color: #64748B; border-color: #CBD5E1; background: #f8fafc; }
+  .badge-healthy { color: #16A34A; border-color: #16A34A; background: #f0fdf4; }
+  .badge-stale   { color: #D97706; border-color: #D97706; background: #fffbeb; }
+  .badge-empty   { color: #DC2626; border-color: #FCA5A5; background: #fef2f2; }
+  .badge-error   { color: #DC2626; border-color: #DC2626; background: #fef2f2; }
+
+  .etl-wrap tr.stale td { background: #FFFDF5; }
+  .err-text { color: var(--etl-red); font-size: 12px; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .etl-loading { text-align: center; padding: 40px; color: var(--etl-muted); font-size: 13px; }
+  .drawer { display: none; background: #F8FAFC; border-top: 1px solid var(--etl-border); }
+  .drawer.open { display: table-row; }
+  .drawer td { padding: 12px 18px; }
+  .drawer-inner table th { background: #EFF6FF; }
+  .etl-tab-panel { display: none; }
+  .etl-tab-panel.active { display: block; }
+  .etl-alert-bar { background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 8px; padding: 10px 16px; margin-bottom: 16px; font-size: 13px; display: none; }
+  .etl-alert-bar.visible { display: block; }
+  .etl-alert-bar strong { color: #92400E; }
+
+  /* Table name cell */
+  .tbl-name-cell { min-width: 230px; max-width: 340px; }
+  .tbl-name-text { font-weight: 600; font-size: 13px; color: var(--etl-text); line-height: 1.3; }
+  .schema-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px; border-radius: 4px; background: #EEF2FF; }
+  .src-cell { }
+  .src-wrap { display: flex; align-items: center; gap: 6px; }
+  .src-wrap span { font-size: 11px; color: var(--etl-muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .copy-btn { flex-shrink: 0; opacity: 0; background: none; border: 1px solid var(--etl-border); border-radius: 4px; padding: 1px 5px; font-size: 11px; cursor: pointer; color: var(--etl-muted); line-height: 1.4; transition: opacity .15s; font-family: inherit; }
+  .etl-wrap tr:hover .copy-btn { opacity: 1; }
+  .copy-btn:hover { background: var(--etl-aqua); color: var(--etl-navy); border-color: var(--etl-aqua); }
+  .copy-btn.copied { background: var(--etl-green); color: #fff; border-color: var(--etl-green); opacity: 1; }
+
+  /* Category pill */
+  .cat-pill { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; }
+
+  /* Numeric cells */
+  .num-cell { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bold-num { font-weight: 600; }
+  .num-head { text-align: right; }
+
+  /* Sortable headers */
+  .sort-th { cursor: pointer; user-select: none; }
+  .sort-th:hover { color: var(--etl-text); background: #F1F5F9; }
+  .sort-arrow { font-size: 9px; opacity: 0.45; margin-left: 2px; }
+  .sort-th.asc  .sort-arrow { opacity: 1; }
+  .sort-th.desc .sort-arrow { opacity: 1; transform: rotate(180deg); display: inline-block; }
+
+  .err-pill { color: var(--etl-red); font-size: 11px; cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; display: inline-block; }
+
+  /* Column-level filters */
+  .etl-wrap thead.col-filters th { background: #EFF6FF; padding: 5px 8px; }
+  .col-filter-input { width: 100%; border: 1px solid var(--etl-border); border-radius: 5px; padding: 3px 7px; font-size: 11px; color: var(--etl-text); background: #fff; outline: none; box-sizing: border-box; font-family: inherit; }
+  .col-filter-input:focus { border-color: var(--etl-aqua); background: #f0feff; }
+  .col-filter-select { width: 100%; border: 1px solid var(--etl-border); border-radius: 5px; padding: 3px 4px; font-size: 11px; color: var(--etl-text); background: #fff; outline: none; cursor: pointer; font-family: inherit; }
+  .col-filter-select:focus { border-color: var(--etl-aqua); }
+  .col-filter-range { display: flex; gap: 3px; }
+  .col-filter-range input { width: 50%; border: 1px solid var(--etl-border); border-radius: 5px; padding: 3px 5px; font-size: 11px; color: var(--etl-text); background: #fff; outline: none; font-family: inherit; }
+  .col-filter-range input:focus { border-color: var(--etl-aqua); }
+
+  /* Filter bar */
+  .filter-bar { display: flex; align-items: center; gap: 10px; padding: 10px 18px; background: #F8FAFC; border-bottom: 1px solid var(--etl-border); flex-wrap: wrap; }
+  .filter-bar label { font-size: 11px; font-weight: 600; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .4px; white-space: nowrap; }
+  .filter-select { border: 1px solid var(--etl-border); border-radius: 6px; padding: 4px 10px; font-size: 12px; color: var(--etl-text); background: #fff; outline: none; cursor: pointer; height: 30px; font-family: inherit; }
+  .filter-select:focus { border-color: var(--etl-aqua); }
+  .filter-clear { margin-left: auto; background: none; border: 1px solid var(--etl-border); border-radius: 6px; padding: 4px 12px; font-size: 12px; color: var(--etl-muted); cursor: pointer; height: 30px; font-family: inherit; }
+  .filter-clear:hover { background: var(--etl-border); color: var(--etl-text); }
+  .filter-count { font-size: 12px; color: var(--etl-muted); white-space: nowrap; }
+
+  /* Charts */
+  .charts-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .charts-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .chart-card { background: var(--etl-card); border: 1px solid var(--etl-border); border-radius: 10px; padding: 18px 20px; }
+  .chart-card h3 { font-size: 13px; font-weight: 600; color: var(--etl-text); margin-bottom: 14px; }
+  .chart-card canvas { display: block; }
+
+  /* Summary box */
+  .etl-summary-box { background: #fff; border: 1px solid var(--etl-border); border-radius: 10px; padding: 16px 22px; margin-bottom: 20px; }
+  .etl-summary-box .sum-label { font-size: 11px; font-weight: 700; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 7px; }
+  .etl-summary-box p { font-size: 13px; line-height: 1.7; color: var(--etl-text); }
+  .sum-ok   { color: #15803D; font-weight: 600; }
+  .sum-warn { color: #B45309; font-weight: 600; }
+  .sum-bad  { color: #B91C1C; font-weight: 600; }
+  .sum-info { color: #1D4ED8; font-weight: 600; }
+
+  /* KPI cards */
+  .kpi-grid-5 { display: grid; grid-template-columns: repeat(5,1fr); gap: 16px; margin-bottom: 16px; }
+  .kpi-grid-6 { display: grid; grid-template-columns: repeat(6,1fr); gap: 16px; margin-bottom: 22px; }
+  .kpi-card { background: #fff; border: 1px solid var(--etl-border); border-radius: 14px; border-top: 3px solid #CBD5E1; padding: 18px 20px 16px; position: relative; box-shadow: 0 1px 3px rgba(0,0,0,.06); transition: box-shadow .15s; }
+  .kpi-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,.10); }
+  .kpi-card.c-green { border-top-color: #16A34A; }
+  .kpi-card.c-red   { border-top-color: #DC2626; }
+  .kpi-card.c-amber { border-top-color: #D97706; }
+  .kpi-card.c-blue  { border-top-color: #2563EB; }
+  .kpi-card.c-navy  { border-top-color: #1C2B4A; }
+  .kpi-card.c-aqua  { border-top-color: #0EA5C9; }
+  .kpi-label { font-size: 10px; font-weight: 700; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 10px; }
+  .kpi-value { font-size: 32px; font-weight: 800; color: var(--etl-text); line-height: 1; letter-spacing: -.5px; }
+  .kpi-value.v-green { color: #16A34A; }
+  .kpi-value.v-red   { color: #DC2626; }
+  .kpi-value.v-amber { color: #D97706; }
+  .kpi-value.v-blue  { color: #2563EB; }
+  .kpi-sub { font-size: 11px; color: var(--etl-muted); margin-top: 7px; line-height: 1.6; }
+  .kpi-status-word { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
+  .kpi-badge { display: inline-block; background: #FEE2E2; color: #991B1B; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 2px 7px; margin-top: 6px; }
+  .kpi-badge.ok   { background: #DCFCE7; color: #166534; }
+  .kpi-badge.warn { background: #FEF9C3; color: #92400E; }
+  .kpi-trend-up   { color: #16A34A; font-weight: 600; }
+  .kpi-trend-down { color: #DC2626; font-weight: 600; }
+
+  /* Rankings */
+  .rankings-wrap { background: #fff; border: 1px solid var(--etl-border); border-radius: 10px; margin-bottom: 20px; overflow: hidden; }
+  .rankings-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--etl-border); cursor: pointer; user-select: none; }
+  .rankings-head h3 { font-size: 14px; font-weight: 700; margin: 0; }
+  .rankings-head .toggle-icon { font-size: 13px; color: var(--etl-muted); }
+  .rankings-body { display: none; padding: 18px 20px; }
+  .rankings-body.open { display: block; }
+  .rank-section { margin-bottom: 18px; }
+  .rank-section:last-child { margin-bottom: 0; }
+  .rank-section-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; }
+  .rank-section-label.top { color: var(--etl-green); }
+  .rank-section-label.btm { color: var(--etl-amber); }
+  .rank-cards { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; }
+  .rank-card { border: 1px solid var(--etl-border); border-radius: 10px; padding: 14px 16px; }
+  .rank-card.top-card { border-top: 3px solid var(--etl-green); }
+  .rank-card.btm-card { border-top: 3px solid var(--etl-amber); }
+  .rank-card .rc-name { font-size: 13px; font-weight: 700; color: var(--etl-text); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rank-card .rc-val  { font-size: 22px; font-weight: 800; margin: 6px 0 4px; }
+  .rank-card .rc-sub  { font-size: 11px; color: var(--etl-muted); }
+  .rank-card .rc-header { display: flex; align-items: flex-start; justify-content: space-between; }
+  .info-icon { background: none; border: none; cursor: pointer; font-size: 14px; color: var(--etl-muted); padding: 0; line-height: 1; flex-shrink: 0; margin-left: 4px; }
+  .info-icon:hover { color: var(--etl-blue); }
+  .rank-by-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+  .rank-by-btn { border: 1px solid var(--etl-border); border-radius: 6px; padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; background: #fff; color: var(--etl-muted); font-family: inherit; }
+  .rank-by-btn.active { background: var(--etl-navy); color: #fff; border-color: var(--etl-navy); }
+
+  /* Info popup */
+  .info-popup { display: none; position: fixed; z-index: 9999; background: #fff; border: 1px solid var(--etl-border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.15); padding: 16px 18px; min-width: 280px; max-width: 380px; }
+  .info-popup.open { display: block; }
+  .info-popup h4 { font-size: 13px; font-weight: 700; margin-bottom: 10px; color: var(--etl-navy); display: flex; align-items: center; justify-content: space-between; }
+  .info-popup .close-pop { background: none; border: none; cursor: pointer; font-size: 16px; color: var(--etl-muted); font-family: inherit; }
+  .info-popup .pop-row { display: flex; gap: 8px; margin-bottom: 7px; font-size: 12px; }
+  .info-popup .pop-label { font-weight: 600; color: var(--etl-muted); min-width: 90px; text-transform: uppercase; font-size: 10px; letter-spacing: .4px; padding-top: 1px; }
+  .info-popup .pop-val { color: var(--etl-text); word-break: break-word; }
+  .info-popup .pop-error { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #B91C1C; word-break: break-word; margin-top: 8px; }
+</style>
+
+<div class="etl-wrap">
+
+<!-- Page header -->
+<div class="etl-page-hdr">
+  <div class="etl-page-hdr-left">
+    <div class="etl-tag">Olympus Property</div>
+    <h1>ETL Pipeline Monitor</h1>
+    <div class="etl-hdr-meta">
+      <span id="hdr-tables-count"><strong>—</strong> Tables</span>
+      <span id="hdr-views-count"><strong>—</strong> Views</span>
+      <span>As of <strong id="hdr-date">—</strong></span>
+    </div>
+  </div>
+  <div class="etl-hdr-actions">
+    <span id="last-refresh-label" style="font-size:12px;color:#94A3B8"></span>
+    <button class="etl-refresh-btn" onclick="loadAll()">&#8635; Refresh</button>
+  </div>
+</div>
+
+<div class="etl-main">
+
+  <!-- Summary narrative -->
+  <div class="etl-summary-box">
+    <div class="sum-label">Summary</div>
+    <p id="summary-text">Loading pipeline status...</p>
+  </div>
+
+  <!-- KPI Row 1 -->
+  <div class="kpi-grid-5">
+    <div class="kpi-card c-blue" id="kc-runs">
+      <div class="kpi-label">Pipeline Runs (24h)</div>
+      <div class="kpi-value v-blue" id="tile-runs">—</div>
+      <div class="kpi-sub" id="tile-runs-sub"></div>
+    </div>
+    <div class="kpi-card c-green" id="kc-tables-ok">
+      <div class="kpi-label">Tables Loaded OK</div>
+      <div class="kpi-value v-green" id="tile-tables-ok">—</div>
+      <div class="kpi-sub" id="tile-tables-sub"></div>
+    </div>
+    <div class="kpi-card c-red" id="kc-failed">
+      <div class="kpi-label">Tables Failed</div>
+      <div class="kpi-value" id="tile-tables-failed">—</div>
+      <div class="kpi-sub" id="tile-tables-failed-sub"></div>
+    </div>
+    <div class="kpi-card c-green" id="kc-views">
+      <div class="kpi-label">Views Healthy</div>
+      <div class="kpi-value v-green" id="tile-views-ok">—</div>
+      <div class="kpi-sub" id="tile-views-sub"></div>
+    </div>
+    <div class="kpi-card c-amber" id="kc-stale">
+      <div class="kpi-label">Stale / Failed</div>
+      <div class="kpi-value" id="tile-alerts">—</div>
+      <div class="kpi-sub" id="tile-alerts-sub"></div>
+    </div>
+  </div>
+
+  <!-- KPI Row 2 -->
+  <div class="kpi-grid-6">
+    <div class="kpi-card c-green">
+      <div class="kpi-label">Table Success Rate</div>
+      <div class="kpi-value" id="tile-success-rate">—</div>
+      <div class="kpi-sub">of all tracked tables</div>
+    </div>
+    <div class="kpi-card c-aqua">
+      <div class="kpi-label">View Health Rate</div>
+      <div class="kpi-value" id="tile-view-rate">—</div>
+      <div class="kpi-sub">of all monitored views</div>
+    </div>
+    <div class="kpi-card c-navy">
+      <div class="kpi-label">Last Run Duration</div>
+      <div class="kpi-value" id="tile-last-dur">—</div>
+      <div class="kpi-sub" id="tile-last-dur-sub"></div>
+    </div>
+    <div class="kpi-card c-blue" id="kc-last-status">
+      <div class="kpi-label">Last Run Status</div>
+      <div class="kpi-value" id="tile-last-status">—</div>
+      <div class="kpi-status-word" id="tile-last-status-word" style="color:var(--etl-muted)">—</div>
+      <div class="kpi-sub" id="tile-last-status-sub"></div>
+    </div>
+    <div class="kpi-card c-amber">
+      <div class="kpi-label">Stale Tables</div>
+      <div class="kpi-value" id="tile-stale-count">—</div>
+      <div class="kpi-sub">not loaded in {{ stale_hours }}h</div>
+    </div>
+    <div class="kpi-card c-red">
+      <div class="kpi-label">View Errors / Empty</div>
+      <div class="kpi-value" id="tile-view-issues">—</div>
+      <div class="kpi-sub" id="tile-view-issues-sub"></div>
+    </div>
+  </div>
+
+  <!-- Rankings -->
+  <div class="rankings-wrap">
+    <div class="rankings-head" onclick="toggleRankings()">
+      <h3>&#9660; Rankings</h3>
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="rank-by-btns" id="rank-by-btns" onclick="event.stopPropagation()">
+          <button class="rank-by-btn active" data-mode="duration" onclick="setRankMode(this)">&#9201; Load Time</button>
+          <button class="rank-by-btn" data-mode="rows"     onclick="setRankMode(this)">&#8645; Rows Loaded</button>
+          <button class="rank-by-btn" data-mode="failed"   onclick="setRankMode(this)">&#9888; Failed Tables</button>
+        </div>
+        <span class="toggle-icon" id="rank-toggle-icon">&#9650;</span>
+      </div>
+    </div>
+    <div class="rankings-body open" id="rankings-body">
+      <div class="rank-section">
+        <div class="rank-section-label top">&#9650; Top Performers</div>
+        <div class="rank-cards" id="rank-top"></div>
+      </div>
+      <div class="rank-section btm-section">
+        <div class="rank-section-label btm">&#9660; Needs Attention</div>
+        <div class="rank-cards" id="rank-btm"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="etl-tabs">
+    <button class="etl-tab-btn active" onclick="switchTab('pipeline', event)">Pipeline Runs</button>
+    <button class="etl-tab-btn"        onclick="switchTab('tables',   event)">Table Status</button>
+    <button class="etl-tab-btn"        onclick="switchTab('views',    event)">View Health</button>
+    <button class="etl-tab-btn"        onclick="switchTab('charts',   event)">&#9685; Analytics</button>
+    <button class="etl-tab-btn"        onclick="switchTab('srcfiles', event)">&#128196; Source Files</button>
+  </div>
+
+  <!-- Pipeline Runs -->
+  <div class="etl-tab-panel active" id="tab-pipeline">
+    <div class="etl-card">
+      <div class="etl-card-head">
+        <h2>Recent Pipeline Runs</h2>
+        <input class="etl-search-box" id="runs-search" placeholder="Search runs..." oninput="applyRunFilters()">
+      </div>
+      <div class="filter-bar">
+        <label>Status</label>
+        <select class="filter-select" id="f-run-status" onchange="applyRunFilters()">
+          <option value="">All</option><option value="success">Success</option>
+          <option value="partial">Partial</option><option value="failed">Failed</option>
+          <option value="running">Running</option>
+        </select>
+        <label>Triggered By</label>
+        <select class="filter-select" id="f-run-trigger" onchange="applyRunFilters()">
+          <option value="">All</option><option value="schedule">Schedule</option>
+          <option value="manual">Manual</option><option value="api">API</option>
+        </select>
+        <label>Failed Tables</label>
+        <select class="filter-select" id="f-run-failed" onchange="applyRunFilters()">
+          <option value="">All</option><option value="yes">Has Failures</option><option value="no">No Failures</option>
+        </select>
+        <button class="filter-clear" onclick="clearRunFilters()">&#10005; Clear</button>
+        <span class="filter-count" id="runs-count"></span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Label</th><th>Flow Run</th><th>Status</th><th>Tables</th>
+            <th>Failed</th><th>Started</th><th>Duration</th><th>Triggered By</th><th></th>
+          </tr>
+          <tr class="col-filters">
+            <th><input class="col-filter-input" id="crf-label" placeholder="Label..." oninput="applyRunColFilters()"></th>
+            <th><input class="col-filter-input" id="crf-flow"  placeholder="Flow run..." oninput="applyRunColFilters()"></th>
+            <th><select class="col-filter-select" id="crf-status" onchange="applyRunColFilters()">
+              <option value="">All</option><option value="success">success</option>
+              <option value="partial">partial</option><option value="failed">failed</option><option value="running">running</option>
+            </select></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="crf-tables-min" placeholder="Min" oninput="applyRunColFilters()">
+              <input type="number" id="crf-tables-max" placeholder="Max" oninput="applyRunColFilters()">
+            </div></th>
+            <th><select class="col-filter-select" id="crf-failed" onchange="applyRunColFilters()">
+              <option value="">All</option><option value="yes">Has failures</option><option value="no">No failures</option>
+            </select></th>
+            <th><select class="col-filter-select" id="crf-age" onchange="applyRunColFilters()">
+              <option value="">All</option><option value="1h">Last 1h</option>
+              <option value="12h">Last 12h</option><option value="24h">Last 24h</option><option value="older">Older</option>
+            </select></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="crf-dur-min" placeholder="Min m" oninput="applyRunColFilters()">
+              <input type="number" id="crf-dur-max" placeholder="Max m" oninput="applyRunColFilters()">
+            </div></th>
+            <th><select class="col-filter-select" id="crf-trigger" onchange="applyRunColFilters()">
+              <option value="">All</option><option value="schedule">schedule</option>
+              <option value="manual">manual</option><option value="api">api</option>
+            </select></th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="runs-body">
+          <tr><td colspan="9" class="etl-loading">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Table Status -->
+  <div class="etl-tab-panel" id="tab-tables">
+    <div class="etl-card">
+      <div class="etl-card-head">
+        <h2>Latest Table Load Status</h2>
+        <input class="etl-search-box" id="tables-search" placeholder="Search tables..." oninput="applyTableFilters()">
+      </div>
+      <span class="filter-count" id="tables-count" style="display:none"></span>
+      <table id="tbl-status-table">
+        <thead>
+          <tr>
+            <th class="sort-th" onclick="sortTblTable('schema',this)">Schema <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortTblTable('name',this)">Table <span class="sort-arrow">▼</span></th>
+            <th>Source</th>
+            <th class="sort-th" onclick="sortTblTable('category',this)">Category <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortTblTable('status',this)">Status <span class="sort-arrow">▼</span></th>
+            <th class="sort-th num-head" onclick="sortTblTable('rb',this)">Rows Before <span class="sort-arrow">▼</span></th>
+            <th class="sort-th num-head" onclick="sortTblTable('ra',this)">Rows After <span class="sort-arrow">▼</span></th>
+            <th class="sort-th num-head" onclick="sortTblTable('na',this)">Net Added <span class="sort-arrow">▼</span></th>
+            <th class="sort-th num-head" onclick="sortTblTable('dur',this)">Duration <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortTblTable('age',this)">Last Snapshot <span class="sort-arrow">▼</span></th>
+            <th>Error</th>
+          </tr>
+          <tr class="col-filters">
+            <th><select class="col-filter-select" id="cf-schema" onchange="applyColFilters()">
+              <option value="">All</option><option value="staging">staging</option>
+              <option value="analytics">analytics</option><option value="web_ai">web_ai</option>
+            </select></th>
+            <th><input class="col-filter-input" id="cf-table" placeholder="Search table..." oninput="applyColFilters()"></th>
+            <th><input class="col-filter-input" id="cf-source" placeholder="Source..." oninput="applyColFilters()"></th>
+            <th><select class="col-filter-select" id="cf-category" onchange="applyColFilters()">
+              <option value="">All</option><option value="leasing">leasing</option>
+              <option value="financials">financials</option><option value="property">property</option>
+              <option value="occupancy">occupancy</option><option value="turn">turn</option>
+              <option value="service_req">service_req</option><option value="delinquency">delinquency</option>
+              <option value="reviews">reviews</option><option value="leads">leads</option>
+              <option value="weekly">weekly</option><option value="market">market</option>
+            </select></th>
+            <th><select class="col-filter-select" id="cf-status" onchange="applyColFilters()">
+              <option value="">All</option><option value="success">success</option>
+              <option value="failed">failed</option><option value="running">running</option><option value="skipped">skipped</option>
+            </select></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="cf-rb-min" placeholder="Min" oninput="applyColFilters()">
+              <input type="number" id="cf-rb-max" placeholder="Max" oninput="applyColFilters()">
+            </div></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="cf-ra-min" placeholder="Min" oninput="applyColFilters()">
+              <input type="number" id="cf-ra-max" placeholder="Max" oninput="applyColFilters()">
+            </div></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="cf-na-min" placeholder="Min" oninput="applyColFilters()">
+              <input type="number" id="cf-na-max" placeholder="Max" oninput="applyColFilters()">
+            </div></th>
+            <th></th>
+            <th><select class="col-filter-select" id="cf-age" onchange="applyColFilters()">
+              <option value="">All</option><option value="1h">Last 1h</option>
+              <option value="12h">Last 12h</option><option value="24h">Last 24h</option><option value="older">Older</option>
+            </select></th>
+            <th><select class="col-filter-select" id="cf-error" onchange="applyColFilters()">
+              <option value="">All</option><option value="yes">Has Error</option><option value="no">No Error</option>
+            </select></th>
+          </tr>
+        </thead>
+        <tbody id="tables-body">
+          <tr><td colspan="11" class="etl-loading">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- View Health -->
+  <div class="etl-tab-panel" id="tab-views">
+    <div class="etl-card">
+      <div class="etl-card-head">
+        <h2>View Health</h2>
+        <input class="etl-search-box" id="views-search" placeholder="Search views..." oninput="applyViewFilters()">
+      </div>
+      <span class="filter-count" id="views-count" style="display:none"></span>
+      <table id="view-health-table">
+        <thead>
+          <tr>
+            <th class="sort-th" onclick="sortViewTable('schema',this)">Schema <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortViewTable('name',this)">View / Matview <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortViewTable('type',this)">Type <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortViewTable('status',this)">Status <span class="sort-arrow">▼</span></th>
+            <th class="sort-th num-head" onclick="sortViewTable('rc',this)">Row Count <span class="sort-arrow">▼</span></th>
+            <th class="sort-th num-head" onclick="sortViewTable('me',this)">Min Expected <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortViewTable('refreshed',this)">Last Refreshed <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortViewTable('checked',this)">Checked <span class="sort-arrow">▼</span></th>
+          </tr>
+          <tr class="col-filters">
+            <th><select class="col-filter-select" id="cvf-schema" onchange="applyViewColFilters()">
+              <option value="">All</option><option value="web_ai">web_ai</option><option value="analytics">analytics</option>
+            </select></th>
+            <th><input class="col-filter-input" id="cvf-name" placeholder="Search view..." oninput="applyViewColFilters()"></th>
+            <th><select class="col-filter-select" id="cvf-type" onchange="applyViewColFilters()">
+              <option value="">All</option><option value="materialized">materialized</option><option value="regular">regular</option>
+            </select></th>
+            <th><select class="col-filter-select" id="cvf-status" onchange="applyViewColFilters()">
+              <option value="">All</option><option value="healthy">healthy</option><option value="stale">stale</option>
+              <option value="empty">empty</option><option value="error">error</option>
+            </select></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="cvf-rc-min" placeholder="Min" oninput="applyViewColFilters()">
+              <input type="number" id="cvf-rc-max" placeholder="Max" oninput="applyViewColFilters()">
+            </div></th>
+            <th><div class="col-filter-range">
+              <input type="number" id="cvf-me-min" placeholder="Min" oninput="applyViewColFilters()">
+              <input type="number" id="cvf-me-max" placeholder="Max" oninput="applyViewColFilters()">
+            </div></th>
+            <th><select class="col-filter-select" id="cvf-refreshed" onchange="applyViewColFilters()">
+              <option value="">All</option><option value="1h">Last 1h</option>
+              <option value="12h">Last 12h</option><option value="24h">Last 24h</option><option value="never">Never</option>
+            </select></th>
+            <th><select class="col-filter-select" id="cvf-checked" onchange="applyViewColFilters()">
+              <option value="">All</option><option value="1h">Last 1h</option>
+              <option value="12h">Last 12h</option><option value="24h">Last 24h</option><option value="older">Older</option>
+            </select></th>
+          </tr>
+        </thead>
+        <tbody id="views-body">
+          <tr><td colspan="8" class="etl-loading">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Analytics (Charts) -->
+  <div class="etl-tab-panel" id="tab-charts">
+    <div class="charts-grid-3">
+      <div class="chart-card"><h3>Table Load Status</h3><canvas id="chart-table-status" height="220"></canvas></div>
+      <div class="chart-card"><h3>View Health Distribution</h3><canvas id="chart-view-health" height="220"></canvas></div>
+      <div class="chart-card"><h3>Pipeline Run Results (Last 10)</h3><canvas id="chart-pipeline-status" height="220"></canvas></div>
+    </div>
+    <div class="charts-grid-2">
+      <div class="chart-card"><h3>Pipeline Run Duration (minutes)</h3><canvas id="chart-duration" height="240"></canvas></div>
+      <div class="chart-card"><h3>Tables Loaded by Category</h3><canvas id="chart-category" height="240"></canvas></div>
+    </div>
+    <div class="chart-card" style="margin-bottom:16px">
+      <h3>Tables Success vs Failed — per Pipeline Run</h3>
+      <canvas id="chart-trend" height="120"></canvas>
+    </div>
+  </div>
+
+  <!-- Source Files -->
+  <div class="etl-tab-panel" id="tab-srcfiles">
+    <div class="etl-card">
+      <div class="etl-card-head">
+        <h2>Source File Audit — Latest Data per Property</h2>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="filter-count" id="srcfiles-count"></span>
+          <input class="etl-search-box" id="srcfiles-search" placeholder="Search property / file..." oninput="applySrcFilters()">
+        </div>
+      </div>
+      <div class="filter-bar">
+        <label>Folder</label>
+        <select class="filter-select" id="sf-folder" onchange="applySrcFilters()"><option value="">All Folders</option></select>
+        <label>Report Group</label>
+        <select class="filter-select" id="sf-group" onchange="applySrcFilters()"><option value="">All Groups</option></select>
+        <label>Status</label>
+        <select class="filter-select" id="sf-status" onchange="applySrcFilters()">
+          <option value="">All</option><option value="found">Found</option><option value="missing">Missing</option>
+          <option value="date_invalid">Date Invalid</option><option value="empty">Empty</option>
+        </select>
+        <button class="filter-clear" onclick="clearSrcFilters()">Clear</button>
+      </div>
+      <table id="srcfiles-table">
+        <thead>
+          <tr>
+            <th class="sort-th" onclick="sortSrcTable('property',this)">Property <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortSrcTable('group',this)">Report Group <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortSrcTable('status',this)">Status <span class="sort-arrow">▼</span></th>
+            <th>Date Valid</th>
+            <th class="sort-th num-head" onclick="sortSrcTable('rows',this)">Row Count <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortSrcTable('modified',this)">Last Modified <span class="sort-arrow">▼</span></th>
+            <th class="sort-th" onclick="sortSrcTable('checked',this)">Checked At <span class="sort-arrow">▼</span></th>
+            <th>File Name</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody id="srcfiles-body">
+          <tr><td colspan="9" class="etl-loading">Loading source file audit...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div><!-- /.etl-main -->
+
+<!-- Info popup -->
+<div class="info-popup" id="info-popup">
+  <h4>
+    <span id="pop-title">Table Details</span>
+    <button class="close-pop" onclick="closeInfoPopup()">&#10005;</button>
+  </h4>
+  <div class="pop-row"><span class="pop-label">Schema</span><span class="pop-val" id="pop-schema"></span></div>
+  <div class="pop-row"><span class="pop-label">Table</span><span class="pop-val" id="pop-table"></span></div>
+  <div class="pop-row"><span class="pop-label">Category</span><span class="pop-val" id="pop-category"></span></div>
+  <div class="pop-row"><span class="pop-label">Status</span><span class="pop-val" id="pop-status"></span></div>
+  <div class="pop-row"><span class="pop-label">Load Type</span><span class="pop-val" id="pop-loadtype"></span></div>
+  <div class="pop-row"><span class="pop-label">Duration</span><span class="pop-val" id="pop-duration"></span></div>
+  <div class="pop-row"><span class="pop-label">Rows Before</span><span class="pop-val" id="pop-rb"></span></div>
+  <div class="pop-row"><span class="pop-label">Rows After</span><span class="pop-val" id="pop-ra"></span></div>
+  <div class="pop-row"><span class="pop-label">Last Run</span><span class="pop-val" id="pop-age"></span></div>
+  <div id="pop-error-wrap" style="display:none">
+    <div class="pop-row"><span class="pop-label">Error</span></div>
+    <div class="pop-error" id="pop-error"></div>
+  </div>
+</div>
+
+</div><!-- /.etl-wrap -->
+
+<script>
+// ── Source map ─────────────────────────────────────────────────────────────────
+const SOURCE_MAP = {
+  'staging.all_units_stage':{'s':'All Units* (BI Reports)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*All Units*'},
+  'staging.lease_details_stage':{'s':'Lease Details* (BI Reports)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*Lease Details*'},
+  'staging.lease_expiration_stage':{'s':'Lease Expiration Renewal* (BI)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*Lease Expiration Renewal*'},
+  'staging.resident_demographics_stage':{'s':'Resident Demographics* (BI)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*Resident Demographics*'},
+  'staging.lease_activity_detail_stage':{'s':'Leasing Activity Detail* (BI)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*Leasing Activity Detail*'},
+  'staging.unit_setup_view_stage':{'s':'Unit Setup View* (BI Reports)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*Unit Setup View*'},
+  'staging.unit_availability_data_stage':{'s':'*Availability*.xls (BI Reports)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*Availability*.xls'},
+  'staging.unit_turnover_stage':{'s':'*turnover*.xls (BI Reports)','f':'Z:\\BI_Reports\\Home Office Groups - BI Reports\\*turnover*.xls'},
+  'staging.units_weekly_stats_stage':{'s':'WeeklyReport/ (OneDrive)','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\WeeklyRawReport\\WeeklyReport'},
+  'staging.load_stage_friday_renewals_data':{'s':'RenewalsFridayReports_Current.xlsm','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\BICleaned\\RenewalsFridayReports_CurrentRenewalStatus.xlsm'},
+  'staging.requests_reports_stage':{'s':'MaintenanceSummary/ (Z drive)','f':'Z:\\BI_Reports\\MaintenanceSummary'},
+  'staging.delinquent_report_stage':{'s':'BI_Delinquent_Prepaid/ (Z drive)','f':'Z:\\BI_Reports\\BI_Delinquent_Prepaid'},
+  'staging.lease_report_stage':{'s':'LR_REPORT_AIRM.csv','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\AIRM_Lease_Report\\LR_REPORT_AIRM.csv'},
+  'staging.lease_trade_report_stage':{'s':'LeaseTradeoutReport.csv','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\LeaseTradeOut\\LeaseTradeoutReport.csv'},
+  'staging.google_review_stage':{'s':'output.csv (Scripts)','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Desktop\\Scripts\\output.csv'},
+  'staging.market_rate_report_stage':{'s':'MRF_REPORT_AIRM.CSV','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_Market_Rate\\MRF_REPORT_AIRM.CSV'},
+  'staging.unit_amenties_report_stage':{'s':'UNITAMENITIES_REPORT_AIRM.CSV','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_Amenities\\UNITAMENITIES_REPORT_AIRM.CSV'},
+  'staging.unit_rent_summary_report_stage':{'s':'AIRM_RentSummaryReport.CSV','f':'Z:\\Reports\\PowerBIReportsFile\\RawReports\\AIRM_RentSummaryReport.CSV'},
+  'staging.unit_turn_capx_report_stage':{'s':'unit_turn_capx.txt (BI_CAPEX)','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\BI_CAPEX\\unit_turn_capx.txt'},
+  'staging.unit_turn_rehab_report_stage':{'s':'unit_turn_rehab.txt (BI_REHAB)','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\BI_REHAB\\unit_turn_rehab.txt'},
+  'staging.unit_standard_turn_report_stage':{'s':'unit_turn.txt (BI_TURNS)','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\BI_TURNS\\unit_turn.txt'},
+  'staging.unit_renewal_offer_analysis_report_stage':{'s':'ROA_REPORT_AIRM.CSV','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_RenewalOfferAnalysis_ROA\\ROA_REPORT_AIRM.CSV'},
+  'staging.unit_availbility_report_stage':{'s':'UAR_BICleaned.csv (Z drive)','f':'Z:\\BI_Reports\\UAR_BICleaned.csv'},
+  'staging.service_requests_report_stage':{'s':'final_combined_report.csv','f':'Z:\\BI_Reports\\BI_Service_Request_List\\final_combined_report.csv'},
+  'staging.soci_report_stage':{'s':'*soci* (BI_Soci/ OneDrive)','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\BI_Soci'},
+  'staging.soci_review_feed_stage':{'s':'Review_Feed.csv (BI_Soci_Reviews)','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_Soci_Reviews\\Review_Feed.csv'},
+  'staging.knock_activity_feed_stage':{'s':'*activity* (Knock_Activity_Daily)','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_Knock_Activity_Daily'},
+  'staging.knock_activity_feed_stage_weekly':{'s':'*activity* (Knock_Activity_Weekly)','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_Knock_Activity_Weekly'},
+  'staging.knock_conversion_feed_stage':{'s':'*conversion* (Knock_Conversion)','f':'Z:\\Reports\\PowerBIReportsFile\\Reports\\BI_Knock_Conversion_Daily'},
+  'staging.income_statement_stage':{'s':'NP__Power_BI__IS_Trend_w_CF.csv','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\Income Statements-Current\\NP__Power_BI__Income_Statement_Trend_w_CF__12_Month_Offset.csv'},
+  'staging.budget_statement_stage':{'s':'NP__Power_BI__IS_Trend_Bud.csv','f':'C:\\Users\\revenuemanagement\\OneDrive - Olympus Property\\Reports\\PowerBIReportsFile\\Reports\\Budget-Current\\NP__Power_BI__IS_Trend_Bud_w_CF__12_Month_Offset.csv'},
+  'staging.income_statement_new_daily':{'s':'NP - Power BI - IS Trend (Oly.ai).csv','f':'Z:\\BI_Reports\\Financial Data\\NP - Power BI - Income Statement Trend (Oly.ai) - 12 Month Offset.csv'},
+  'analytics.dim_info_property':{'s':'SP_insert_update_Dim_info_property','f':'SP: SP_insert_update_Dim_info_property'},
+  'analytics.dim_unit':{'s':'SP_insert_dim_unit','f':'SP: SP_insert_dim_unit'},
+  'analytics.fact_lease':{'s':'SP_insert_update_fact_lease','f':'SP: SP_insert_update_fact_lease'},
+  'analytics.fact_income_statement':{'s':'SP_populate_income_budget_fact_table','f':'SP: SP_populate_income_budget_fact_table (Type=2)'},
+  'analytics.fact_budget_statement':{'s':'SP_populate_income_budget_fact_table','f':'SP: SP_populate_income_budget_fact_table (Type=1)'},
+};
+
+function _copySource(btn) {
+  const text = btn.dataset.copy;
+  const finish = () => {
+    btn.textContent = '✓'; btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = '⎘'; btn.classList.remove('copied'); }, 1800);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(finish).catch(finish);
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy');
+    document.body.removeChild(ta); finish();
+  }
+}
+
+const _charts = {};
+function _destroyChart(id) { if (_charts[id]) { _charts[id].destroy(); delete _charts[id]; } }
+
+const C = {
+  green:'#10B981', red:'#F43F5E', amber:'#F59E0B', blue:'#3B82F6',
+  navy:'#1C2C4A', aqua:'#06B6D4', purple:'#8B5CF6', slate:'#94A3B8',
+};
+const CAT_COLORS = {
+  financials:'#3B82F6', leasing:'#10B981', property:'#8B5CF6', occupancy:'#06B6D4',
+  turn:'#F97316', service_req:'#EC4899', delinquency:'#F43F5E',
+  reviews:'#F59E0B', leads:'#6366F1', weekly:'#14B8A6', market:'#84CC16',
+};
+
+function badge(status) {
+  const cls = {success:'success',failed:'failed',running:'running',partial:'partial',
+    skipped:'skipped',healthy:'healthy',stale:'stale',empty:'empty',error:'error'}[status]||'skipped';
+  return `<span class="badge badge-${cls}">${status}</span>`;
+}
+function dur(secs) {
+  if (!secs) return '—'; const s = +secs;
+  if (!isFinite(s)||s<=0) return '—';
+  if (s<60) return s.toFixed(1)+'s';
+  return (s/60).toFixed(1)+'m';
+}
+function num(n) { return n!=null ? n.toLocaleString() : '—'; }
+
+let _rankTableData = [], _rankMode = 'duration';
+
+async function loadSummary() {
+  const r = await fetch('/etl-monitor/api/summary/').then(r=>r.json());
+  const p=r.pipeline_24h||{}, t=r.tables||{}, v=r.views||{};
+  const totalRuns=Object.values(p).reduce((a,b)=>a+b,0);
+  const totalTbl=Object.values(t).reduce((a,b)=>a+b,0);
+  const totalViews=Object.values(v).reduce((a,b)=>a+b,0);
+  const tFailed=t.failed||0, tSuccess=t.success||0;
+  const vHealthy=v.healthy||0, vIssues=(v.stale||0)+(v.error||0)+(v.empty||0);
+  const alerts=tFailed+vIssues;
+  const successRate=totalTbl?Math.round(tSuccess/totalTbl*100):0;
+  const viewRate=totalViews?Math.round(vHealthy/totalViews*100):0;
+
+  document.getElementById('hdr-tables-count').innerHTML=`<strong>${totalTbl}</strong> Tables`;
+  document.getElementById('hdr-views-count').innerHTML=`<strong>${totalViews}</strong> Views`;
+  document.getElementById('hdr-date').textContent=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+
+  document.getElementById('tile-runs').textContent=totalRuns||'0';
+  document.getElementById('tile-runs-sub').innerHTML=`<span class="kpi-trend-up">${p.success||0} successful</span> · ${p.failed||0} failed`;
+
+  const tOkEl=document.getElementById('tile-tables-ok');
+  tOkEl.textContent=tSuccess; tOkEl.className='kpi-value '+(tFailed>0?'v-amber':'v-green');
+  document.getElementById('tile-tables-sub').innerHTML=`${t.running||0} running · ${t.skipped||0} skipped`;
+
+  const failEl=document.getElementById('tile-tables-failed');
+  failEl.textContent=tFailed; failEl.className='kpi-value '+(tFailed>0?'v-red':'v-green');
+  document.getElementById('tile-tables-failed-sub').innerHTML=tFailed>0
+    ?`<span class="kpi-badge">Needs attention</span>`:`<span class="kpi-badge ok">All clear</span>`;
+  document.getElementById('kc-failed').className='kpi-card '+(tFailed>0?'c-red':'c-green');
+
+  const vOkEl=document.getElementById('tile-views-ok');
+  vOkEl.textContent=vHealthy; vOkEl.className='kpi-value '+(vIssues>0?'v-amber':'v-green');
+  document.getElementById('tile-views-sub').innerHTML=`${v.stale||0} stale · ${v.error||0} error · ${v.empty||0} empty`;
+
+  document.getElementById('tile-alerts').textContent=alerts;
+  document.getElementById('tile-alerts').className='kpi-value '+(alerts>0?'v-red':'v-green');
+  document.getElementById('tile-alerts-sub').innerHTML=`${tFailed} table fail · ${vIssues} view issues`;
+  document.getElementById('kc-stale').className='kpi-card '+(alerts>0?'c-red':'c-green');
+
+  const srEl=document.getElementById('tile-success-rate');
+  srEl.textContent=successRate+'%'; srEl.className='kpi-value '+(successRate>=95?'v-green':successRate>=80?'v-amber':'v-red');
+  const vrEl=document.getElementById('tile-view-rate');
+  vrEl.textContent=viewRate+'%'; vrEl.className='kpi-value '+(viewRate>=90?'v-green':viewRate>=70?'v-amber':'v-red');
+  document.getElementById('tile-stale-count').textContent=(v.stale||0)+(t.failed||0);
+  document.getElementById('tile-stale-count').className='kpi-value '+((v.stale||0)+(t.failed||0)>0?'v-amber':'v-green');
+  document.getElementById('tile-view-issues').textContent=vIssues;
+  document.getElementById('tile-view-issues').className='kpi-value '+(vIssues>0?'v-red':'v-green');
+  document.getElementById('tile-view-issues-sub').innerHTML=`${v.error||0} error · ${v.empty||0} empty`;
+  return {p,t,v,tFailed,tSuccess,vHealthy,vIssues,totalRuns,successRate,viewRate};
+}
+
+function _buildSummary(sumData, runData) {
+  const {tFailed,tSuccess,vHealthy,vIssues,totalRuns,successRate,viewRate}=sumData;
+  const lastRun=runData&&runData[0];
+  const runAge=lastRun?lastRun.started_at_label:'unknown';
+  const runStatus=lastRun?lastRun.status:'—';
+  if (lastRun) {
+    const statusColor={success:'v-green',partial:'v-amber',failed:'v-red'}[lastRun.status]||'v-blue';
+    const cardColor={success:'c-green',partial:'c-amber',failed:'c-red'}[lastRun.status]||'c-blue';
+    const durEl=document.getElementById('tile-last-dur');
+    durEl.textContent=dur(lastRun.duration_secs); durEl.className='kpi-value '+statusColor;
+    document.getElementById('tile-last-dur-sub').textContent=`started ${runAge}`;
+    const tOk=lastRun.tables_success||0, tFl=lastRun.tables_failed||0;
+    const wordEl=document.getElementById('tile-last-status-word');
+    wordEl.textContent=runStatus;
+    wordEl.style.color={success:'#16A34A',partial:'#D97706',failed:'#DC2626'}[runStatus]||'#6B7280';
+    const stEl=document.getElementById('tile-last-status');
+    stEl.textContent=tOk; stEl.className='kpi-value '+statusColor;
+    document.getElementById('tile-last-status-sub').innerHTML=
+      `<span style="color:#16A34A;font-weight:600">${tOk} ok</span> · <span style="color:${tFl>0?'#DC2626':'#6B7280'};font-weight:600">${tFl} failed</span>`;
+    const kcEl=document.getElementById('kc-last-status');
+    if(kcEl) kcEl.className='kpi-card '+cardColor;
+  }
+  const pStatus=successRate>=95?`<span class="sum-ok">healthy (${successRate}%)</span>`
+    :successRate>=80?`<span class="sum-warn">degraded (${successRate}%)</span>`
+    :`<span class="sum-bad">critical (${successRate}%)</span>`;
+  const vStatus=viewRate>=90?`<span class="sum-ok">healthy</span>`
+    :viewRate>=70?`<span class="sum-warn">degraded</span>`:`<span class="sum-bad">critical</span>`;
+  const runStr=runStatus==='success'?`<span class="sum-ok">succeeded</span>`
+    :runStatus==='partial'?`<span class="sum-warn">partially succeeded</span>`
+    :runStatus==='failed'?`<span class="sum-bad">failed</span>`:`<span class="sum-info">completed</span>`;
+  const failStr=tFailed>0?` <span class="sum-bad">${tFailed} table(s) failed</span> and require attention.`:' No table failures detected.';
+  const viewStr=vIssues>0?` <span class="sum-warn">${vIssues} view(s) have issues</span> (stale/error/empty).`:' All views are healthy.';
+  document.getElementById('summary-text').innerHTML=
+    `Pipeline status is ${pStatus} with <span class="sum-info">${totalRuns} run(s)</span> in the last 24 hours. `+
+    `The most recent run ${runStr} <span class="sum-info">${runAge}</span>. `+
+    `View health is ${vStatus} at ${viewRate}%.`+failStr+viewStr;
+}
+
+function openRankInfo(btn) {
+  const r=_rankTableData.find(x=>x.target_schema===btn.dataset.schema&&x.target_table===btn.dataset.table);
+  if(r) showInfoPopup(btn,r);
+}
+function showInfoPopup(btn,r) {
+  const pop=document.getElementById('info-popup');
+  document.getElementById('pop-title').textContent=r.target_schema+'.'+r.target_table;
+  document.getElementById('pop-schema').textContent=r.target_schema||'—';
+  document.getElementById('pop-table').textContent=r.target_table||'—';
+  document.getElementById('pop-category').textContent=r.etl_category||'—';
+  document.getElementById('pop-status').innerHTML=badge(r.status);
+  document.getElementById('pop-loadtype').textContent=r.load_type||'—';
+  document.getElementById('pop-duration').textContent=dur(r.duration_secs);
+  document.getElementById('pop-rb').textContent=num(r.rows_before);
+  document.getElementById('pop-ra').textContent=num(r.rows_after);
+  document.getElementById('pop-age').textContent=r.age_label||'—';
+  const errWrap=document.getElementById('pop-error-wrap'),errEl=document.getElementById('pop-error');
+  if(r.error_message){errWrap.style.display='';errEl.textContent=r.error_message;}else{errWrap.style.display='none';}
+  pop.classList.add('open');
+  const rect=btn.getBoundingClientRect();
+  let top=rect.bottom+window.scrollY+6,left=rect.left+window.scrollX-200;
+  if(left<8)left=8; if(left+390>window.innerWidth)left=window.innerWidth-398;
+  pop.style.top=top+'px'; pop.style.left=left+'px';
+}
+function closeInfoPopup(){document.getElementById('info-popup').classList.remove('open');}
+document.addEventListener('click',e=>{
+  const pop=document.getElementById('info-popup');
+  if(pop&&pop.classList.contains('open')&&!pop.contains(e.target)&&!e.target.classList.contains('info-icon'))closeInfoPopup();
+});
+
+function toggleRankings(){
+  const body=document.getElementById('rankings-body'),icon=document.getElementById('rank-toggle-icon');
+  body.classList.toggle('open'); icon.textContent=body.classList.contains('open')?'▲':'▼';
+}
+function setRankMode(btn){
+  _rankMode=btn.dataset.mode;
+  document.querySelectorAll('.rank-by-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active'); _doRenderRankings();
+}
+function _doRenderRankings(){
+  try{
+    const data=_rankTableData||[];
+    const LABELS={
+      duration:{top:'&#9650; Fastest Loads',btm:'&#9660; Slowest Loads',showBtm:true},
+      rows:{top:'&#9650; Most Rows Loaded',btm:'&#9660; Fewest Rows',showBtm:true},
+      failed:{top:'&#9888; Failed / Stale Tables',btm:'',showBtm:false},
+    };
+    const lbl=LABELS[_rankMode]||LABELS.duration;
+    document.querySelector('.rank-section-label.top').innerHTML=lbl.top;
+    document.querySelector('.rank-section-label.btm').innerHTML=lbl.btm;
+    document.querySelector('.rank-section.btm-section').style.display=lbl.showBtm?'':'none';
+    if(!data.length){
+      document.getElementById('rank-top').innerHTML='<div style="color:var(--etl-muted);font-size:13px;padding:8px 0">Loading data...</div>';
+      document.getElementById('rank-btm').innerHTML=''; return;
+    }
+    let top4,btm4,topColor,btmColor,topValFn,btmValFn;
+    if(_rankMode==='duration'){
+      const withDur=data.filter(r=>r.duration_secs!=null&&parseFloat(r.duration_secs)>0);
+      if(!withDur.length){document.getElementById('rank-top').innerHTML='<div style="color:var(--etl-muted);font-size:13px;padding:8px 0">No duration data</div>';document.getElementById('rank-btm').innerHTML='';return;}
+      const sorted=[...withDur].sort((a,b)=>parseFloat(a.duration_secs)-parseFloat(b.duration_secs));
+      top4=sorted.slice(0,4);btm4=sorted.length>4?sorted.slice(-4).reverse():[];
+      topColor='v-green';btmColor='v-amber';topValFn=r=>dur(r.duration_secs);btmValFn=r=>dur(r.duration_secs);
+    }else if(_rankMode==='rows'){
+      const withRows=data.filter(r=>r.rows_after!=null);
+      const sorted=[...withRows].sort((a,b)=>(b.rows_after||0)-(a.rows_after||0));
+      top4=sorted.slice(0,4);btm4=sorted.length>4?sorted.slice(-4).reverse():[];
+      topColor='v-blue';btmColor='v-amber';topValFn=r=>num(r.rows_after);btmValFn=r=>num(r.rows_after);
+    }else{
+      const failed=data.filter(r=>r.status==='failed'||r.is_stale);
+      top4=[...failed].sort((a,b)=>(b.error_message||'').length-(a.error_message||'').length).slice(0,8);
+      btm4=[];topColor='v-red';btmColor='v-red';topValFn=r=>badge(r.status);btmValFn=r=>badge(r.status);
+    }
+    const makeCard=(r,cls,valFn,vColor)=>{
+      const errSnip=r.error_message?`<div style="font-size:10px;color:var(--etl-red);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${(r.error_message||'').replace(/"/g,'&quot;')}">&#9888; ${r.error_message}</div>`:'';
+      return `<div class="rank-card ${cls}"><div class="rc-header"><div class="rc-name" title="${r.target_schema}.${r.target_table}">${r.target_table}</div><button class="info-icon" data-schema="${r.target_schema}" data-table="${r.target_table}" onclick="openRankInfo(this)">&#9432;</button></div><div class="rc-val ${vColor}">${valFn(r)}</div><div class="rc-sub">${r.target_schema} · ${r.etl_category||'—'}</div>${errSnip}</div>`;
+    };
+    const noData='<div style="color:var(--etl-muted);font-size:13px;padding:8px 0">No data</div>';
+    document.getElementById('rank-top').innerHTML=top4.length?top4.map(r=>makeCard(r,'top-card',topValFn,topColor)).join(''):noData;
+    document.getElementById('rank-btm').innerHTML=(_rankMode==='failed'||!btm4.length)?'':btm4.map(r=>makeCard(r,'btm-card',btmValFn,btmColor)).join('');
+  }catch(e){console.error('Rankings error:',e);}
+}
+
+async function loadRuns(){
+  const rows=await fetch('/etl-monitor/api/pipeline-runs/').then(r=>r.json());
+  const tbody=document.getElementById('runs-body');
+  if(!rows.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return rows;}
+  tbody.innerHTML=rows.map(r=>`
+    <tr data-id="${r.pipeline_run_id}" data-status="${r.status||''}" data-trigger="${r.triggered_by||''}"
+        data-failed="${r.tables_failed||0}" data-total="${r.total_tables||0}" data-duration="${r.duration_secs||0}"
+        data-label="${(r.pipeline_label||'').toLowerCase()}" data-flow="${(r.prefect_flow_run_name||'').toLowerCase()}"
+        data-startedat="${r.started_at||''}" data-startedhago="${r.started_at_label||''}">
+      <td><strong>${r.pipeline_label||'—'}</strong></td>
+      <td style="color:var(--etl-muted);font-size:12px">${r.prefect_flow_run_name||'—'}</td>
+      <td>${badge(r.status)}</td><td>${r.total_tables||0}</td>
+      <td style="color:${r.tables_failed?'var(--etl-red)':'inherit'}">${r.tables_failed||0}</td>
+      <td title="${r.started_at}">${r.started_at_label}</td>
+      <td>${dur(r.duration_secs)}</td>
+      <td style="color:var(--etl-muted)">${r.triggered_by||'—'}</td>
+      <td><button onclick="toggleDrilldown('${r.pipeline_run_id}')" style="border:none;background:none;cursor:pointer;color:var(--etl-blue);font-size:12px">&#9660; tables</button></td>
+    </tr>
+    <tr class="drawer" id="drawer-${r.pipeline_run_id}">
+      <td colspan="9"><div id="drawer-inner-${r.pipeline_run_id}"><em>Loading...</em></div></td>
+    </tr>`).join('');
+  applyRunFilters(); return rows;
+}
+
+async function toggleDrilldown(runId){
+  const drawer=document.getElementById(`drawer-${runId}`);
+  const inner=document.getElementById(`drawer-inner-${runId}`);
+  if(drawer.classList.toggle('open')&&inner.innerHTML==='<em>Loading...</em>'){
+    const tables=await fetch(`/etl-monitor/api/pipeline-runs/${runId}/tables/`).then(r=>r.json());
+    inner.innerHTML=`<table><thead><tr><th>Schema</th><th>Table</th><th>Category</th><th>Status</th><th>Rows Loaded</th><th>Duration</th><th>Error</th></tr></thead>
+      <tbody>${tables.map(t=>`<tr><td>${t.target_schema}</td><td>${t.target_table}</td><td style="color:var(--etl-muted)">${t.etl_category||'—'}</td><td>${badge(t.status)}</td><td>${num(t.rows_loaded)}</td><td>${dur(t.duration_secs)}</td><td class="err-text" title="${t.error_message||''}">${t.error_message||''}</td></tr>`).join('')}</tbody></table>`;
+  }
+}
+
+async function loadTables(){
+  const rows=await fetch('/etl-monitor/api/table-status/').then(r=>r.json());
+  const tbody=document.getElementById('tables-body');
+  if(!rows.length){tbody.innerHTML='<tr><td colspan="11" class="etl-loading">No data yet.</td></tr>';return rows;}
+  const DOT_COLOR={success:'#16A34A',failed:'#DC2626',running:'#3B82F6',partial:'#D97706',skipped:'#94A3B8'};
+  const SCHEMA_COL={staging:'#3B82F6',analytics:'#7C3AED',web_ai:'#0891B2'};
+  const SCHEMA_BG={staging:'#EFF6FF',analytics:'#F5F3FF',web_ai:'#ECFEFF'};
+  const CAT_COL={financials:'#D97706',leasing:'#2563EB',property:'#059669',occupancy:'#0891B2',turn:'#EA580C',service_req:'#7C3AED',delinquency:'#DC2626',reviews:'#DB2777',leads:'#D97706',weekly:'#0D9488',market:'#65A30D'};
+  tbody.innerHTML=rows.map(r=>{
+    const netAdded=(r.rows_after!=null&&r.rows_before!=null)?(r.rows_after-r.rows_before):null;
+    const netHtml=netAdded==null?'<span style="color:var(--etl-muted)">—</span>'
+      :netAdded>0?`<span style="color:#16A34A;font-weight:600">+${num(netAdded)}</span>`
+      :netAdded<0?`<span style="color:#DC2626;font-weight:600">${num(netAdded)}</span>`
+      :`<span style="color:var(--etl-muted)">0</span>`;
+    const srcKey=`${r.target_schema}.${r.target_table}`;
+    const srcInfo=SOURCE_MAP[srcKey];
+    const srcFull=srcInfo?(srcInfo.f||srcInfo.s||''):'';
+    const srcFile=srcFull?srcFull.split(/[/\\]/).pop():'';
+    const schemCol=SCHEMA_COL[r.target_schema]||'#64748B';
+    const schemBg=SCHEMA_BG[r.target_schema]||'#F1F5F9';
+    const catCol=CAT_COL[r.etl_category]||'#64748B';
+    const catBg=catCol+'18';
+    const mvTag=r.load_type==='matview'?' <span style="font-size:9px;color:#0891B2;font-weight:700;letter-spacing:.3px">MV</span>':'';
+    const errMsg=r.error_message||'';
+    const errHtml=errMsg?`<span class="err-pill" title="${errMsg.replace(/"/g,'&quot;')}">⚠ ${errMsg.length>45?errMsg.substring(0,44)+'…':errMsg}</span>`:'';
+    return `<tr class="${r.is_stale?'stale':''}" data-status="${r.status||''}" data-schema="${r.target_schema||''}"
+        data-category="${r.etl_category||''}" data-stale="${r.is_stale?'true':'false'}"
+        data-source="${srcInfo?srcInfo.s.toLowerCase():''}" data-netadded="${netAdded!=null?netAdded:''}"
+        data-started="${r.started_at||''}" data-duration="${r.duration_secs||0}"
+        data-rb="${r.rows_before!=null?r.rows_before:''}" data-ra="${r.rows_after!=null?r.rows_after:''}">
+      <td style="white-space:nowrap"><span class="schema-tag" style="color:${schemCol};background:${schemBg}">${r.target_schema}</span></td>
+      <td class="tbl-name-cell"><div class="tbl-name-text">${r.target_table}${mvTag}</div></td>
+      <td class="src-cell">${srcFull?`<div class="src-wrap"><span title="${srcFull}">${srcFile||srcFull}</span><button class="copy-btn" data-copy="${srcFull}" onclick="_copySource(this)" title="Copy full path">⎘</button></div>`:'<span style="color:var(--etl-muted)">—</span>'}</td>
+      <td><span class="cat-pill" style="color:${catCol};background:${catBg}">${r.etl_category||'—'}</span></td>
+      <td>${badge(r.status)}</td>
+      <td class="num-cell" style="color:var(--etl-muted)">${num(r.rows_before)}</td>
+      <td class="num-cell bold-num">${num(r.rows_after)}</td>
+      <td class="num-cell">${netHtml}</td>
+      <td class="num-cell" style="color:var(--etl-muted)">${dur(r.duration_secs)}</td>
+      <td style="color:var(--etl-muted);font-size:12px;white-space:nowrap" title="${r.started_at||''}">${r.age_label}</td>
+      <td>${errHtml}</td>
+    </tr>`;
+  }).join('');
+  applyTableFilters(); return rows;
+}
+
+async function loadViews(){
+  const rows=await fetch('/etl-monitor/api/view-health/').then(r=>r.json());
+  const tbody=document.getElementById('views-body');
+  if(!rows.length){tbody.innerHTML='<tr><td colspan="8" class="etl-loading">No health checks yet.</td></tr>';return rows;}
+  const SCHEMA_COL={web_ai:'#0891B2',analytics:'#7C3AED'};
+  const SCHEMA_BG={web_ai:'#ECFEFF',analytics:'#F5F3FF'};
+  const TYPE_COL={materialized:'#2563EB',regular:'#059669'};
+  const TYPE_BG={materialized:'#EFF6FF',regular:'#F0FDF4'};
+  tbody.innerHTML=rows.map(r=>{
+    const schemCol=SCHEMA_COL[r.view_schema]||'#64748B';
+    const schemBg=SCHEMA_BG[r.view_schema]||'#F1F5F9';
+    const typeCol=TYPE_COL[r.view_type]||'#64748B';
+    const typeBg=TYPE_BG[r.view_type]||'#F1F5F9';
+    const rcOk=r.row_count!=null&&r.expected_min_rows!=null&&r.row_count>=r.expected_min_rows;
+    const rcLow=r.row_count!=null&&r.expected_min_rows!=null&&r.row_count<r.expected_min_rows&&r.row_count>0;
+    const rcColor=r.row_count===0?'#DC2626':rcLow?'#D97706':'inherit';
+    return `<tr data-status="${r.status||''}" data-schema="${r.view_schema||''}" data-vtype="${r.view_type||''}"
+        data-rowcount="${r.row_count||0}" data-minexpected="${r.expected_min_rows||0}"
+        data-name="${(r.view_name||'').toLowerCase()}" data-lastrefreshed="${r.last_refreshed||''}" data-checkedat="${r.checked_at||''}">
+      <td style="white-space:nowrap"><span class="schema-tag" style="color:${schemCol};background:${schemBg}">${r.view_schema}</span></td>
+      <td class="tbl-name-cell"><div class="tbl-name-text">${r.view_name}</div></td>
+      <td><span class="cat-pill" style="color:${typeCol};background:${typeBg}">${r.view_type}</span></td>
+      <td>${badge(r.status)}</td>
+      <td class="num-cell bold-num" style="color:${rcColor}">${num(r.row_count)}</td>
+      <td class="num-cell" style="color:var(--etl-muted)">${num(r.expected_min_rows)}</td>
+      <td style="color:var(--etl-muted);font-size:12px;white-space:nowrap" title="${r.last_refreshed||''}">${r.refresh_label}</td>
+      <td style="color:var(--etl-muted);font-size:12px;white-space:nowrap" title="${r.checked_at||''}">${r.age_label}</td>
+    </tr>`;
+  }).join('');
+  applyViewFilters(); return rows;
+}
+
+// ── Charts ─────────────────────────────────────────────────────────────────────
+function renderTableStatusPie(tableData){
+  _destroyChart('table-status');
+  const counts={};tableData.forEach(r=>{counts[r.status]=(counts[r.status]||0)+1;});
+  const labels=Object.keys(counts),values=Object.values(counts);
+  const colours=labels.map(l=>({success:'#10B981',failed:'#F43F5E',running:'#3B82F6',skipped:'#94A3B8',partial:'#F59E0B'}[l]||'#94A3B8'));
+  _charts['table-status']=new Chart(document.getElementById('chart-table-status'),{type:'pie',data:{labels,datasets:[{data:values,backgroundColor:colours,borderWidth:2,borderColor:'#fff'}]},options:{plugins:{legend:{position:'bottom',labels:{font:{size:12},padding:12,usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:ctx=>` ${ctx.label}: ${ctx.parsed} tables`}}}}});
+}
+function renderViewHealthDoughnut(viewData){
+  _destroyChart('view-health');
+  const counts={};viewData.forEach(r=>{counts[r.status]=(counts[r.status]||0)+1;});
+  const labels=Object.keys(counts),values=Object.values(counts);
+  const colours=labels.map(l=>({healthy:'#10B981',stale:'#F59E0B',empty:'#F43F5E',error:'#7C3AED'}[l]||C.slate));
+  _charts['view-health']=new Chart(document.getElementById('chart-view-health'),{type:'doughnut',data:{labels,datasets:[{data:values,backgroundColor:colours,borderWidth:2,borderColor:'#fff'}]},options:{cutout:'60%',plugins:{legend:{position:'bottom',labels:{font:{size:12},padding:12,usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:ctx=>` ${ctx.label}: ${ctx.parsed} views`}}}}});
+}
+function renderPipelineStatusBar(runData){
+  _destroyChart('pipeline-status');
+  const last=runData.slice(0,10).reverse();
+  const labels=last.map(r=>r.prefect_flow_run_name?r.prefect_flow_run_name.slice(-14):r.started_at_label);
+  _charts['pipeline-status']=new Chart(document.getElementById('chart-pipeline-status'),{type:'bar',data:{labels,datasets:[{label:'Success',data:last.map(r=>r.tables_success||0),backgroundColor:'#10B981CC',borderRadius:4},{label:'Failed',data:last.map(r=>r.tables_failed||0),backgroundColor:'#F43F5ECC',borderRadius:4}]},options:{scales:{x:{stacked:true,ticks:{font:{size:10},maxRotation:35}},y:{stacked:true,beginAtZero:true,ticks:{stepSize:5}}},plugins:{legend:{position:'bottom',labels:{font:{size:12},usePointStyle:true,pointStyle:'circle'}}}}});
+}
+function renderDurationBar(runData){
+  _destroyChart('duration');
+  const last=runData.slice(0,8).reverse();
+  const labels=last.map(r=>r.prefect_flow_run_name?r.prefect_flow_run_name.slice(-14):r.started_at_label);
+  const mins=last.map(r=>r.duration_secs?+(r.duration_secs/60).toFixed(1):0);
+  const colours=last.map(r=>({success:'#10B981',failed:'#F43F5E',partial:'#F59E0B'}[r.status]||'#3B82F6'));
+  _charts['duration']=new Chart(document.getElementById('chart-duration'),{type:'bar',data:{labels,datasets:[{label:'Duration (min)',data:mins,backgroundColor:colours.map(c=>c+'CC'),borderColor:colours,borderWidth:1,borderRadius:5}]},options:{plugins:{legend:{display:false}},scales:{x:{ticks:{font:{size:11},maxRotation:35}},y:{beginAtZero:true}}}});
+}
+function renderCategoryBar(tableData){
+  _destroyChart('category');
+  const catMap={};
+  tableData.forEach(r=>{const cat=r.etl_category||'other';if(!catMap[cat])catMap[cat]={total:0,failed:0};catMap[cat].total++;if(r.status==='failed')catMap[cat].failed++;});
+  const cats=Object.keys(catMap).sort();
+  _charts['category']=new Chart(document.getElementById('chart-category'),{type:'bar',data:{labels:cats,datasets:[{label:'Loaded',data:cats.map(c=>catMap[c].total),backgroundColor:cats.map(c=>(CAT_COLORS[c]||C.slate)+'CC'),borderRadius:4},{label:'Failed',data:cats.map(c=>catMap[c].failed),backgroundColor:C.red+'CC',borderRadius:4}]},options:{indexAxis:'y',scales:{x:{stacked:true,beginAtZero:true,ticks:{precision:0}},y:{stacked:true}},plugins:{legend:{position:'bottom',labels:{font:{size:12},usePointStyle:true,pointStyle:'circle'}}}}});
+}
+function renderTrendLine(runData){
+  _destroyChart('trend');
+  const last=runData.slice(0,10).reverse();
+  const labels=last.map(r=>r.started_at_label);
+  _charts['trend']=new Chart(document.getElementById('chart-trend'),{type:'line',data:{labels,datasets:[{label:'Total Tables',data:last.map(r=>r.total_tables||0),borderColor:'#3B82F6',backgroundColor:'#3B82F622',fill:true,tension:0.4,pointRadius:5},{label:'Success',data:last.map(r=>r.tables_success||0),borderColor:'#10B981',backgroundColor:'#10B98122',fill:false,tension:0.4,pointRadius:5},{label:'Failed',data:last.map(r=>r.tables_failed||0),borderColor:'#F43F5E',backgroundColor:'#F43F5E22',fill:false,tension:0.4,pointRadius:5,borderDash:[5,3]}]},options:{responsive:true,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'bottom',labels:{font:{size:12},usePointStyle:true,pointStyle:'circle'}}},scales:{x:{ticks:{font:{size:11}}},y:{beginAtZero:true,ticks:{stepSize:5}}}}});
+}
+
+// ── Filters ────────────────────────────────────────────────────────────────────
+function _val(id){return(document.getElementById(id)?.value||'').toLowerCase().trim();}
+function _updateCount(countId,visible,total){const el=document.getElementById(countId);if(el)el.textContent=visible<total?`Showing ${visible} of ${total}`:`${total} rows`;}
+function _isoToHoursAgo(iso){if(!iso)return null;return(Date.now()-new Date(iso).getTime())/3600000;}
+function _ageMatch(filter,hoursAgo){
+  if(!filter)return true; if(hoursAgo===null)return filter==='never'; if(filter==='never')return false;
+  if(filter==='1h')return hoursAgo<=1; if(filter==='12h')return hoursAgo<=12;
+  if(filter==='24h')return hoursAgo<=24; if(filter==='older')return hoursAgo>24; return true;
+}
+
+function applyRunFilters(){
+  const q=_val('runs-search'),status=_val('f-run-status'),trigger=_val('f-run-trigger'),failed=_val('f-run-failed');
+  const rows=document.getElementById('runs-body').querySelectorAll('tr:not(.drawer)');
+  let visible=0;
+  rows.forEach(tr=>{
+    const text=tr.textContent.toLowerCase();
+    if(!tr.querySelectorAll('td').length)return;
+    const show=(!q||text.includes(q))&&(!status||(tr.dataset.status||'')===status)&&(!trigger||(tr.dataset.trigger||'')===trigger)&&(!failed||(failed==='yes'&&parseInt(tr.dataset.failed||'0')>0)||(failed==='no'&&parseInt(tr.dataset.failed||'0')===0));
+    tr.style.display=show?'':'none'; if(show)visible++;
+  });
+  _updateCount('runs-count',visible,rows.length);
+}
+function clearRunFilters(){['f-run-status','f-run-trigger','f-run-failed'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});const s=document.getElementById('runs-search');if(s)s.value='';applyRunFilters();}
+
+function applyRunColFilters(){
+  const label=_val('crf-label'),flow=_val('crf-flow'),status=_val('crf-status'),failed=_val('crf-failed'),age=_val('crf-age'),trigger=_val('crf-trigger');
+  const tabMin=document.getElementById('crf-tables-min')?.value,tabMax=document.getElementById('crf-tables-max')?.value;
+  const durMin=document.getElementById('crf-dur-min')?.value,durMax=document.getElementById('crf-dur-max')?.value;
+  const rows=document.getElementById('runs-body').querySelectorAll('tr:not(.drawer)');
+  let visible=0;
+  rows.forEach(tr=>{
+    if(!tr.querySelectorAll('td').length)return;
+    const rowTotal=parseInt(tr.dataset.total||'0'),rowFailed=parseInt(tr.dataset.failed||'0');
+    const rowDurMin=parseFloat(tr.dataset.duration||'0')/60;
+    const hoursAgo=_isoToHoursAgo(tr.dataset.startedat||'');
+    const show=(!label||(tr.dataset.label||'').includes(label))&&(!flow||(tr.dataset.flow||'').includes(flow))&&(!status||(tr.dataset.status||'')===status)&&(!tabMin||rowTotal>=parseFloat(tabMin))&&(!tabMax||rowTotal<=parseFloat(tabMax))&&(!failed||(failed==='yes'&&rowFailed>0)||(failed==='no'&&rowFailed===0))&&_ageMatch(age,hoursAgo)&&(!durMin||rowDurMin>=parseFloat(durMin))&&(!durMax||rowDurMin<=parseFloat(durMax))&&(!trigger||(tr.dataset.trigger||'')===trigger);
+    tr.style.display=show?'':'none'; if(show)visible++;
+  });
+  _updateCount('runs-count',visible,rows.length);
+}
+
+function applyTableFilters(){
+  const q=_val('tables-search');
+  const rows=document.getElementById('tables-body').querySelectorAll('tr');
+  let visible=0;
+  rows.forEach(tr=>{const show=!q||tr.textContent.toLowerCase().includes(q);tr.style.display=show?'':'none';if(show)visible++;});
+  _updateCount('tables-count',visible,rows.length);
+}
+
+function applyColFilters(){
+  const schema=_val('cf-schema'),table=_val('cf-table'),source=_val('cf-source'),category=_val('cf-category'),status=_val('cf-status'),age=_val('cf-age'),errF=_val('cf-error');
+  const rbMin=document.getElementById('cf-rb-min')?.value,rbMax=document.getElementById('cf-rb-max')?.value;
+  const raMin=document.getElementById('cf-ra-min')?.value,raMax=document.getElementById('cf-ra-max')?.value;
+  const naMin=document.getElementById('cf-na-min')?.value,naMax=document.getElementById('cf-na-max')?.value;
+  const rows=document.getElementById('tables-body').querySelectorAll('tr');
+  let visible=0;
+  rows.forEach(tr=>{
+    if(!tr.querySelectorAll('td').length)return;
+    const rowTableTxt=(tr.querySelector('.tbl-name-text')?.textContent||'').toLowerCase();
+    const rowSource=(tr.dataset.source||'').toLowerCase();
+    const rowRb=tr.dataset.rb!==''?parseFloat(tr.dataset.rb):null;
+    const rowRa=tr.dataset.ra!==''?parseFloat(tr.dataset.ra):null;
+    const rowNa=tr.dataset.netadded!==''?parseFloat(tr.dataset.netadded):null;
+    const rowAgeLabel=tr.querySelector('td:nth-child(10)')?.textContent.trim()||'';
+    const rowErr=tr.querySelector('td:nth-child(11)')?.textContent.trim()||'';
+    let hoursAgo=null;
+    if(rowAgeLabel&&rowAgeLabel!=='never'){
+      const mD=rowAgeLabel.match(/(\d+)d/),mH=rowAgeLabel.match(/(\d+)h/),mM=rowAgeLabel.match(/(\d+)m/),mS=rowAgeLabel.match(/(\d+)s/);
+      if(mD)hoursAgo=parseInt(mD[1])*24;else if(mH)hoursAgo=parseInt(mH[1]);else if(mM)hoursAgo=parseInt(mM[1])/60;else if(mS)hoursAgo=parseInt(mS[1])/3600;
+    }
+    const show=(!schema||(tr.dataset.schema||'')===schema)&&(!table||rowTableTxt.includes(table))&&(!source||rowSource.includes(source))&&(!category||(tr.dataset.category||'')===category)&&(!status||(tr.dataset.status||'')===status)&&(!rbMin||(rowRb!==null&&rowRb>=parseFloat(rbMin)))&&(!rbMax||(rowRb!==null&&rowRb<=parseFloat(rbMax)))&&(!raMin||(rowRa!==null&&rowRa>=parseFloat(raMin)))&&(!raMax||(rowRa!==null&&rowRa<=parseFloat(raMax)))&&(!naMin||(rowNa!==null&&rowNa>=parseFloat(naMin)))&&(!naMax||(rowNa!==null&&rowNa<=parseFloat(naMax)))&&_ageMatch(age,hoursAgo)&&(!errF||(errF==='yes'&&rowErr.length>0)||(errF==='no'&&rowErr.length===0));
+    tr.style.display=show?'':'none'; if(show)visible++;
+  });
+  _updateCount('tables-count',visible,rows.length);
+}
+
+function applyViewFilters(){
+  const q=_val('views-search');
+  const rows=document.getElementById('views-body').querySelectorAll('tr');
+  let visible=0;
+  rows.forEach(tr=>{const show=!q||tr.textContent.toLowerCase().includes(q);tr.style.display=show?'':'none';if(show)visible++;});
+  _updateCount('views-count',visible,rows.length);
+}
+
+function applyViewColFilters(){
+  const schema=_val('cvf-schema'),name=_val('cvf-name'),type=_val('cvf-type'),status=_val('cvf-status');
+  const rcMin=document.getElementById('cvf-rc-min')?.value,rcMax=document.getElementById('cvf-rc-max')?.value;
+  const meMin=document.getElementById('cvf-me-min')?.value,meMax=document.getElementById('cvf-me-max')?.value;
+  const refreshed=_val('cvf-refreshed'),checked=_val('cvf-checked');
+  const rows=document.getElementById('views-body').querySelectorAll('tr');
+  let visible=0;
+  rows.forEach(tr=>{
+    if(!tr.querySelectorAll('td').length)return;
+    const rowRc=parseInt(tr.dataset.rowcount||'0'),rowMe=parseInt(tr.dataset.minexpected||'0');
+    const show=(!schema||(tr.dataset.schema||'')===schema)&&(!name||(tr.dataset.name||'').includes(name))&&(!type||(tr.dataset.vtype||'')===type)&&(!status||(tr.dataset.status||'')===status)&&(!rcMin||rowRc>=parseFloat(rcMin))&&(!rcMax||rowRc<=parseFloat(rcMax))&&(!meMin||rowMe>=parseFloat(meMin))&&(!meMax||rowMe<=parseFloat(meMax))&&_ageMatch(refreshed,_isoToHoursAgo(tr.dataset.lastrefreshed||''))&&_ageMatch(checked,_isoToHoursAgo(tr.dataset.checkedat||''));
+    tr.style.display=show?'':'none'; if(show)visible++;
+  });
+  _updateCount('views-count',visible,rows.length);
+}
+
+let _tblSortKey=null,_tblSortAsc=true;
+function sortTblTable(key,th){
+  if(_tblSortKey===key){_tblSortAsc=!_tblSortAsc;}else{_tblSortKey=key;_tblSortAsc=true;}
+  document.querySelectorAll('#tbl-status-table thead .sort-th').forEach(el=>el.classList.remove('asc','desc'));
+  if(th)th.classList.add(_tblSortAsc?'asc':'desc');
+  const tbody=document.getElementById('tables-body');
+  const trs=[...tbody.querySelectorAll('tr')];
+  trs.sort((a,b)=>{
+    let av,bv;
+    if(key==='schema'){av=a.dataset.schema||'';bv=b.dataset.schema||'';}
+    else if(key==='name'){av=(a.querySelector('.tbl-name-text')?.textContent||'').toLowerCase();bv=(b.querySelector('.tbl-name-text')?.textContent||'').toLowerCase();}
+    else if(key==='category'){av=a.dataset.category||'';bv=b.dataset.category||'';}
+    else if(key==='status'){av=a.dataset.status||'';bv=b.dataset.status||'';}
+    else if(key==='rb'){av=parseFloat(a.dataset.rb||0);bv=parseFloat(b.dataset.rb||0);}
+    else if(key==='ra'){av=parseFloat(a.dataset.ra||0);bv=parseFloat(b.dataset.ra||0);}
+    else if(key==='na'){av=parseFloat(a.dataset.netadded||0);bv=parseFloat(b.dataset.netadded||0);}
+    else if(key==='dur'){av=parseFloat(a.dataset.duration||0);bv=parseFloat(b.dataset.duration||0);}
+    else if(key==='age'){av=a.dataset.started||'';bv=b.dataset.started||'';}
+    else return 0;
+    if(av<bv)return _tblSortAsc?-1:1; if(av>bv)return _tblSortAsc?1:-1; return 0;
+  });
+  trs.forEach(tr=>tbody.appendChild(tr));
+}
+
+let _viewSortKey=null,_viewSortAsc=true;
+function sortViewTable(key,th){
+  if(_viewSortKey===key){_viewSortAsc=!_viewSortAsc;}else{_viewSortKey=key;_viewSortAsc=true;}
+  document.querySelectorAll('#view-health-table thead .sort-th').forEach(el=>el.classList.remove('asc','desc'));
+  if(th)th.classList.add(_viewSortAsc?'asc':'desc');
+  const tbody=document.getElementById('views-body');
+  const trs=[...tbody.querySelectorAll('tr')];
+  trs.sort((a,b)=>{
+    let av,bv;
+    if(key==='schema'){av=a.dataset.schema||'';bv=b.dataset.schema||'';}
+    else if(key==='name'){av=a.dataset.name||'';bv=b.dataset.name||'';}
+    else if(key==='type'){av=a.dataset.vtype||'';bv=b.dataset.vtype||'';}
+    else if(key==='status'){av=a.dataset.status||'';bv=b.dataset.status||'';}
+    else if(key==='rc'){av=parseFloat(a.dataset.rowcount||0);bv=parseFloat(b.dataset.rowcount||0);}
+    else if(key==='me'){av=parseFloat(a.dataset.minexpected||0);bv=parseFloat(b.dataset.minexpected||0);}
+    else if(key==='refreshed'){av=a.dataset.lastrefreshed||'';bv=b.dataset.lastrefreshed||'';}
+    else if(key==='checked'){av=a.dataset.checkedat||'';bv=b.dataset.checkedat||'';}
+    else return 0;
+    if(av<bv)return _viewSortAsc?-1:1; if(av>bv)return _viewSortAsc?1:-1; return 0;
+  });
+  trs.forEach(tr=>tbody.appendChild(tr));
+}
+
+function switchTab(name,event){
+  document.querySelectorAll('.etl-tab-panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.etl-tab-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('tab-'+name).classList.add('active');
+  if(event&&event.target)event.target.classList.add('active');
+}
+
+// ── Source File Audit ──────────────────────────────────────────────────────────
+let _srcData=[],_srcSortKey=null,_srcSortAsc=true;
+const SF_STATUS_BADGE={found:'<span class="badge badge-success">Found</span>',missing:'<span class="badge badge-failed">Missing</span>',date_invalid:'<span class="badge badge-partial">Date Invalid</span>',empty:'<span class="badge badge-empty">Empty</span>'};
+
+async function loadSrcFiles(){
+  const data=await fetch('/etl-monitor/api/source-file-audit/').then(r=>r.json());
+  _srcData=data;
+  const folderSel=document.getElementById('sf-folder');
+  const folders=[...new Set(data.map(r=>r.folder_path))].sort();
+  folderSel.innerHTML='<option value="">All Folders</option>'+folders.map(f=>`<option value="${f}">${f.split('\\').pop()}</option>`).join('');
+  const groupSel=document.getElementById('sf-group');
+  const groups=[...new Set(data.map(r=>r.report_group))].sort();
+  groupSel.innerHTML='<option value="">All Groups</option>'+groups.map(g=>`<option value="${g}">${g}</option>`).join('');
+  _renderSrcRows(data); return data;
+}
+function _renderSrcRows(rows){
+  const tbody=document.getElementById('srcfiles-body');
+  if(!rows.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No data found. Run property_file_auditor.py first.</td></tr>';document.getElementById('srcfiles-count').textContent='0 rows';return;}
+  tbody.innerHTML=rows.map(r=>{
+    const bdg=SF_STATUS_BADGE[r.status]||`<span class="badge badge-skipped">${r.status}</span>`;
+    const dateValid=r.date_valid?'<span style="color:#16A34A;font-weight:600">✓ Yes</span>':'<span style="color:#DC2626;font-weight:600">✗ No</span>';
+    const rowClass=r.status==='missing'?'style="background:#FFF5F5"':r.status==='date_invalid'?'style="background:#FFFBEB"':'';
+    return `<tr ${rowClass} data-property="${(r.property_name||'').toLowerCase()}" data-group="${(r.report_group||'').toLowerCase()}" data-status="${r.status||''}" data-rows="${r.row_count||0}" data-modified="${r.last_modified_at||''}" data-checked="${r.checked_at||''}">
+      <td style="font-weight:600">${r.property_name||'—'}</td><td>${r.report_group||'—'}</td><td>${bdg}</td><td>${dateValid}</td>
+      <td class="num-cell bold-num">${r.row_count!=null?Number(r.row_count).toLocaleString():'—'}</td>
+      <td style="font-size:12px;color:var(--etl-muted)">${r.last_modified_at?new Date(r.last_modified_at).toLocaleString():'—'}</td>
+      <td style="font-size:12px;color:var(--etl-muted)">${r.checked_at?new Date(r.checked_at).toLocaleString():'—'}</td>
+      <td>${r.file_name?`<span title="${r.file_name}" style="font-size:11px;color:var(--etl-muted);max-width:200px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.file_name}</span>`:'<span style="color:var(--etl-muted)">—</span>'}</td>
+      <td>${r.notes?`<span class="err-pill" title="${r.notes}">${r.notes}</span>`:'<span style="color:var(--etl-muted)">—</span>'}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('srcfiles-count').textContent=`${rows.length} rows`;
+}
+function applySrcFilters(){
+  const q=(document.getElementById('srcfiles-search').value||'').toLowerCase().trim();
+  const folder=document.getElementById('sf-folder').value,group=document.getElementById('sf-group').value,status=document.getElementById('sf-status').value;
+  let filtered=_srcData.filter(r=>{
+    const matchQ=!q||(r.property_name||'').toLowerCase().includes(q)||(r.file_name||'').toLowerCase().includes(q);
+    return matchQ&&(!folder||r.folder_path===folder)&&(!group||r.report_group===group)&&(!status||r.status===status);
+  });
+  if(_srcSortKey)_sortSrcArr(filtered);
+  _renderSrcRows(filtered);
+}
+function clearSrcFilters(){document.getElementById('srcfiles-search').value='';document.getElementById('sf-folder').value='';document.getElementById('sf-group').value='';document.getElementById('sf-status').value='';applySrcFilters();}
+function _sortSrcArr(arr){arr.sort((a,b)=>{let av,bv;if(_srcSortKey==='property'){av=(a.property_name||'').toLowerCase();bv=(b.property_name||'').toLowerCase();}else if(_srcSortKey==='group'){av=(a.report_group||'').toLowerCase();bv=(b.report_group||'').toLowerCase();}else if(_srcSortKey==='status'){av=a.status||'';bv=b.status||'';}else if(_srcSortKey==='rows'){av=a.row_count||0;bv=b.row_count||0;}else if(_srcSortKey==='modified'){av=a.last_modified_at||'';bv=b.last_modified_at||'';}else if(_srcSortKey==='checked'){av=a.checked_at||'';bv=b.checked_at||'';}if(av<bv)return _srcSortAsc?-1:1;if(av>bv)return _srcSortAsc?1:-1;return 0;});}
+function sortSrcTable(key,th){if(_srcSortKey===key){_srcSortAsc=!_srcSortAsc;}else{_srcSortKey=key;_srcSortAsc=true;}document.querySelectorAll('#srcfiles-table thead .sort-th').forEach(el=>el.classList.remove('asc','desc'));if(th)th.classList.add(_srcSortAsc?'asc':'desc');applySrcFilters();}
+
+// ── Load all ───────────────────────────────────────────────────────────────────
+async function loadAll(){
+  document.getElementById('last-refresh-label').textContent='Refreshing...';
+  const [summaryResult,runData,tableData,viewData]=await Promise.allSettled([
+    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles()
+  ]).then(results=>results.map(r=>r.status==='fulfilled'?r.value:null));
+  try{if(summaryResult)_buildSummary(summaryResult,runData);}catch(e){console.error('Summary error:',e);}
+  _rankTableData=(tableData&&tableData.length)?tableData:_rankTableData;
+  _doRenderRankings();
+  if(tableData&&tableData.length){renderTableStatusPie(tableData);renderCategoryBar(tableData);}
+  if(viewData&&viewData.length){renderViewHealthDoughnut(viewData);}
+  if(runData&&runData.length){renderPipelineStatusBar(runData);renderDurationBar(runData);renderTrendLine(runData);}
+  document.getElementById('last-refresh-label').textContent='Last refreshed: '+new Date().toLocaleTimeString();
+}
+
+loadAll();
+setInterval(loadAll, 60000);
+</script>
+{% endblock %}

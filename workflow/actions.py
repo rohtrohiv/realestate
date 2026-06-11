@@ -89,8 +89,12 @@ def approve(slug: str, approver: str) -> dict:
     shutil.move(str(src), str(dst))
 
     data["status"] = "approved"
-    data["approval"]["approved_ts"] = _now_iso()
-    data["approval"]["approved_by"] = approver
+    approval = data.setdefault("approval", {
+        "email_sent_ts": None, "email_token": None,
+        "approved_ts": None, "approved_by": None, "reject_reason": None,
+    })
+    approval["approved_ts"] = _now_iso()
+    approval["approved_by"] = approver
     c.save_item(data, dst)
 
     _notify_teams(data["title"], verb="Approved")

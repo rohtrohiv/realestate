@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import json
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -32,6 +33,39 @@ SHAREPOINT_SITE_HOST  = os.getenv("SHAREPOINT_SITE_HOST", "")
 SHAREPOINT_SITE_PATH  = os.getenv("SHAREPOINT_SITE_PATH", "")
 SHAREPOINT_LIBRARY    = os.getenv("SHAREPOINT_LIBRARY", "")
 SHAREPOINT_FILE_PATH  = os.getenv("SHAREPOINT_FILE_PATH", "")
+
+# SharePoint – Renewal Tracker monthly workbooks.
+# Each property is its own SharePoint subsite under /MyProperties/<slug>/, so
+# we resolve a different drive per property at request time.
+#
+# RENEWAL_WORKBOOK_SITE_HOST       host (e.g. "olympusproperty.sharepoint.com")
+# RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE  server-relative site path; supports {slug}
+#                                  (e.g. "/MyProperties/{slug}")
+# RENEWAL_WORKBOOK_LIBRARY         document-library name within each subsite
+#                                  (blank = first library found, usually "Documents")
+# RENEWAL_WORKBOOK_PATH_TEMPLATE   path WITHIN the library; supports {property},
+#                                  {year}, {month}, {month_name}, {month_short}
+# RENEWAL_WORKBOOK_SLUG_OVERRIDES  JSON dict for property-name → slug exceptions,
+#                                  e.g. {"1818 Church": "1818"}
+RENEWAL_WORKBOOK_SITE_HOST          = os.getenv("RENEWAL_WORKBOOK_SITE_HOST", "olympusproperty.sharepoint.com")
+RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE = os.getenv("RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE", "/MyProperties/{slug}")
+RENEWAL_WORKBOOK_LIBRARY            = os.getenv("RENEWAL_WORKBOOK_LIBRARY", "Reports")
+RENEWAL_WORKBOOK_PATH_TEMPLATE      = os.getenv(
+    "RENEWAL_WORKBOOK_PATH_TEMPLATE",
+    # Path WITHIN the "Reports" document library on each property subsite:
+    # /MyProperties/<Slug>/Reports/Renewals/<YYYY>/<MM>_<Property> <MonthName> <YYYY> Renewals.xlsx
+    "Renewals/{year}/{month}_{property} {month_name} {year} Renewals.xlsx",
+)
+try:
+    import json as _json_overrides
+    RENEWAL_WORKBOOK_SLUG_OVERRIDES = _json_overrides.loads(
+        os.getenv("RENEWAL_WORKBOOK_SLUG_OVERRIDES", "{}")
+    )
+except Exception:
+    RENEWAL_WORKBOOK_SLUG_OVERRIDES = {}
+# Add exceptions inline here too (survives env-var typos). Keys are the property
+# name as it appears in the dashboard dropdown.
+RENEWAL_WORKBOOK_SLUG_OVERRIDES.setdefault("1818 Church", "1818")
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY is not set")
 
@@ -105,7 +139,7 @@ MIDDLEWARE = [
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True   # Cookie deleted when browser closes
 SESSION_COOKIE_AGE = 28800               # 8-hour hard maximum (seconds)
 SESSION_SAVE_EVERY_REQUEST = False       # IdleTimeoutMiddleware explicitly sets session['last_activity'] when needed
-IDLE_SESSION_TIMEOUT = 1800             # 30-minute idle timeout (seconds)
+IDLE_SESSION_TIMEOUT = 3600             # 1-hour idle timeout (seconds)
 
 ROOT_URLCONF = 'olympusproperty.urls'
 
@@ -273,6 +307,24 @@ AZURE_GROUP_UUID_MAP = {
     '854a3437-cb4c-4c68-8989-78a176c747c5': 'spregionalmanager',
 }
 
+# ── Daily Focus Meeting ───────────────────────────────────────────────────────
+DAILY_FOCUS_MEETING_SUBJECT = 'Daily Focus Meeting'
+DAILY_FOCUS_ORGANIZER_EMAIL = os.getenv('DAILY_FOCUS_ORGANIZER_EMAIL', 'theresa.morgan@olympusproperty.com')
+DAILY_FOCUS_BASE_URL = os.getenv('DAILY_FOCUS_BASE_URL', 'https://10.200.155.11')  # CTA host for email links
+DAILY_FOCUS_SUBMISSION_CUTOFF_MINUTES_BEFORE = 5
+DAILY_FOCUS_ATTENDEES = json.loads(os.getenv('DAILY_FOCUS_ATTENDEES', json.dumps([
+    {'name': 'Theresa Morgan',  'email': 'theresa.morgan@olympusproperty.com',  'role': 'organizer'},
+    {'name': 'Morgan Smith',    'email': 'morgan.smith@olympusproperty.com',    'role': 'required'},
+    {'name': 'Nehal Patel',     'email': 'nehal.patel@olympusproperty.com',     'role': 'required'},
+    {'name': 'Julia Lawhorne',  'email': 'julia.lawhorne@olympusproperty.com',  'role': 'optional'},
+])))
+# Intake auto-rebind: when the bound meeting is cancelled in Outlook, the intake
+# view hops the submission to the next scheduled Daily Focus and copies notes
+# across. Flag governs both the intake-time check and any future poller.
+DAILY_FOCUS_REBIND_ENABLED = os.getenv('DAILY_FOCUS_REBIND_ENABLED', 'true').lower() == 'true'
+DAILY_FOCUS_REBIND_LOOKAHEAD_DAYS = 14
+DAILY_FOCUS_REBIND_GRAPH_CACHE_SECONDS = 60
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -296,6 +348,31 @@ LOGGING = {
         },
     },
 }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Pipeline Launch Fan-out — /my-pipeline/ click-driven parallel agent spawn
+# ─────────────────────────────────────────────────────────────────────────────
+# Feature flag for the /launch-agent/<slug>/ endpoint that spawns background
+# `claude -p` processes in isolated git worktrees. Default OFF — Theresa
+# flips PIPELINE_FANOUT_ENABLED=1 after the smoke test in README §6.
+PIPELINE_FANOUT_ENABLED = os.environ.get("PIPELINE_FANOUT_ENABLED", "0").strip() in ("1", "true", "True")
+PIPELINE_FANOUT_MAX_PARALLEL = int(os.environ.get("PIPELINE_FANOUT_MAX_PARALLEL", "3"))
+PIPELINE_FANOUT_WORKTREE_ROOT = Path(os.environ.get("PIPELINE_FANOUT_WORKTREE_ROOT", r"C:\pipeline-worktrees"))
+PIPELINE_FANOUT_AGENT_TIMEOUT_SEC = int(os.environ.get("PIPELINE_FANOUT_AGENT_TIMEOUT_SEC", str(8 * 60 * 60)))
+PIPELINE_FANOUT_DEPLOY_LOCK = Path(os.environ.get("PIPELINE_FANOUT_DEPLOY_LOCK", r"Z:\app\.deploy_test.lock"))
+
+# Auto-relaunch on QA reject — spawns a new agent when a tester rejects,
+# with the rejection reason injected into the prompt. Default OFF.
+PIPELINE_AUTO_RELAUNCH_ON_REJECT = os.environ.get(
+    "PIPELINE_AUTO_RELAUNCH_ON_REJECT", "0"
+).strip() in ("1", "true", "True")
+PIPELINE_MAX_REVISION_ROUNDS = int(
+    os.environ.get("PIPELINE_MAX_REVISION_ROUNDS", "3")
+)
+PIPELINE_NEEDS_HUMAN_REVIEW_EMAIL = os.environ.get(
+    "PIPELINE_NEEDS_HUMAN_REVIEW_EMAIL",
+    "theresa.morgan@olympusproperty.com",
+)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # HR Jobs Summary — what counts as an "official" open role

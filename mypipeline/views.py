@@ -23,9 +23,11 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.contrib import messages
 from django.http import FileResponse, Http404, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils.text import slugify
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
@@ -204,14 +206,30 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "hold_prev_status":           data.get("hold_prev_status") or "",
             # QA fields surfaced to the UI (post-execution lifecycle)
             "qa_email_sent_ts":           ((data.get("qa") or {}).get("email_sent_ts") or ""),
+            "qa_email_token":             ((data.get("qa") or {}).get("email_token") or ""),
             "qa_tester_approved_ts":      ((data.get("qa") or {}).get("tester_approved_ts") or ""),
             "qa_merge_blocked_reason":    ((data.get("qa") or {}).get("merge_blocked_reason") or ""),
             "qa_merge_commit_sha":        ((data.get("qa") or {}).get("merge_commit_sha") or ""),
             "qa_rejected_reason":         ((data.get("qa") or {}).get("rejected_reason") or ""),
             "qa_rejected_from_status":    ((data.get("qa") or {}).get("rejected_from_status") or ""),
+            "qa_force_complete_reason":   ((data.get("qa") or {}).get("force_complete_reason") or ""),
+            "qa_force_complete_by":       ((data.get("qa") or {}).get("force_complete_by") or ""),
+            "qa_force_complete_ts":       ((data.get("qa") or {}).get("force_complete_ts") or ""),
             "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
+            "revision_rounds":            len(((data.get("qa") or {}).get("revision_history") or [])),
             "tester_name":                ((data.get("tester") or {}).get("name") or ""),
             "tester_email":               ((data.get("tester") or {}).get("email") or ""),
+            # Fan-out agent state surfaced to the UI (Phase 1.5).
+            "agent_pid_alive":            bool(
+                ((data.get("execution") or {}).get("agent") or {}).get("pid_alive")
+            ),
+            "agent_started_ts":           (
+                ((data.get("execution") or {}).get("agent") or {}).get("started_ts") or ""
+            ),
+            "agent_pid":                  (
+                ((data.get("execution") or {}).get("agent") or {}).get("pid") or 0
+            ),
+            "execution_error":            ((data.get("execution") or {}).get("error") or ""),
         })
     return items
 
@@ -439,6 +457,7 @@ def index(request):
         "current_work_type": draft.work_type or "django",
         "stages": stages,
         "claude_questions_registry_json": json.dumps(registry),
+        "pipeline_fanout_enabled": bool(getattr(settings, "PIPELINE_FANOUT_ENABLED", False)),
     })
 
 
@@ -1202,7 +1221,7 @@ def _fire_workflow_subprocess(script_name: str, *args: str) -> None:
     import subprocess
     from pathlib import Path as _P
     script = _P(r"Z:\app\workflow") / script_name
-    cmd = [sys.executable, str(script), *args]
+    cmd = [_sys.executable, str(script), *args]
     try:
         subprocess.Popen(
             cmd,
@@ -1244,7 +1263,16 @@ def qa_approve(request, slug):
     _save_item_json(item_path, data)
     _invalidate_stage_cache()
     log.info("mypipeline.qa_approve slug=%s by=%s", slug, qa["tester_approved_by"])
-    return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
+    # Fire the merge inline (not via cron) — the scheduler runs on a different
+    # host that doesn't have the Django repo, so process_tester_approved.py
+    # silently fails with `OSError: [WinError 267] The directory name is
+    # invalid`. By spawning here on the workstation we always have DJANGO_REPO
+    # accessible. _fire_workflow_subprocess is fire-and-forget so the click
+    # returns immediately; merge_to_ui_improvements.py handles its own logging,
+    # state writes, and email-to-Theresa on success/conflict.
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"],
+                         "merge_queued": True})
 
 
 @login_required
@@ -1288,13 +1316,236 @@ def qa_override(request, slug):
     return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# One-click QA prep — "Prepare my test" on awaiting-QA cards.
+# POST /my-pipeline/qa-prep/<slug>/start/  → worktree + dev server on a
+# per-item port (background thread), GET …/status/ polls until ready,
+# POST …/stop/ tears it all down. See mypipeline/qa_prep.py.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _owner_or_qa_token(request, data) -> str:
+    """Owner allow-list, with the qa.email_token as a fallback — the same
+    credential the qa_checklist page accepts, so an assigned tester who isn't
+    a pipeline owner can use the prep endpoints from their checklist link."""
+    try:
+        return _require_owner(request)
+    except PermissionDenied:
+        token = (request.GET.get("token") or request.POST.get("token") or "").strip()
+        expected = ((data.get("qa") or {}).get("email_token") or "").strip()
+        if token and expected and token == expected:
+            return (getattr(request.user, "email", "") or "").strip().lower() or "tester-token"
+        raise
+
+
+def _qa_prep_links(slug: str, data: dict, port: int) -> dict:
+    """Ready-to-click links for a prepped test environment.
+
+    The feature link points at the prep server's port; its landing page comes
+    from qa.start_url (README §6 ``QA-Start-URL:`` line, captured at
+    submit_for_qa time). When start_url is absent the link falls back to /
+    and feature_label says "Open the test site" so it doesn't over-promise.
+
+    The checklist link is deliberately origin-RELATIVE, not on the prep port:
+    the item's branch may predate the qa_checklist page entirely (tester hit
+    a 404 this way on 2026-06-11), while the server that rendered the card or
+    checklist is guaranteed to have the route.
+    """
+    qa = data.get("qa") or {}
+    start_url = (qa.get("start_url") or "").strip()
+    has_start_url = bool(start_url)
+    if not has_start_url:
+        start_url = "/"
+    if not start_url.startswith("/"):
+        start_url = "/" + start_url
+    token = (qa.get("email_token") or "").strip()
+    links = {
+        "feature": f"http://localhost:{port}{start_url}",
+        "feature_label": "Open the feature" if has_start_url else "Open the test site",
+    }
+    if token:
+        links["checklist"] = f"/my-pipeline/qa/{slug}/?token={token}"
+    return links
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_prep_start(request, slug):
+    """Kick off QA environment prep on a background thread. 202 immediately;
+    the card polls qa_prep_status until ready/error."""
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+    _owner_or_qa_token(request, data)
+
+    current = data.get("status") or ""
+    if current != "awaiting_qa":
+        return JsonResponse(
+            {"error": f"qa-prep requires status=awaiting_qa; got {current!r}"},
+            status=409)
+
+    from . import qa_prep
+    state = qa_prep.start_async(slug)
+    log.info("mypipeline.qa_prep_start slug=%s state=%s", slug, state["state"])
+    return JsonResponse({"ok": True, "slug": slug, **state}, status=202)
+
+
+@login_required
+@require_http_methods(["GET"])
+def qa_prep_status(request, slug):
+    """JSON poll target: {state: idle|starting|ready|error, error, links}."""
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+    _owner_or_qa_token(request, data)
+
+    from . import qa_prep
+    state = qa_prep.effective_state(slug, data)
+    payload = {"ok": True, "slug": slug, **state}
+    if state["state"] == "ready" and state.get("port"):
+        payload["links"] = _qa_prep_links(slug, data, state["port"])
+    return JsonResponse(payload)
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_prep_stop(request, slug):
+    """Stop the test server and remove the QA worktree."""
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+    _owner_or_qa_token(request, data)
+
+    from . import qa_prep
+    try:
+        qa_prep.teardown(slug)
+    except Exception as e:
+        log.exception("mypipeline.qa_prep_stop failed slug=%s", slug)
+        return JsonResponse({"error": f"teardown failed: {e}"}, status=500)
+    log.info("mypipeline.qa_prep_stop slug=%s", slug)
+    return JsonResponse({"ok": True, "slug": slug, "state": "idle"})
+
+
+def _escalate_to_human_review(slug: str, data: dict, item_dir: Path) -> None:
+    """Flip status to needs_human_review and email Theresa with the full
+    rejection history. Called when the retry cap is exceeded."""
+    from mypipeline.agent_runner import _save_item
+    data["status"] = "needs_human_review"
+    _save_item(data, item_dir)
+    _invalidate_stage_cache()
+
+    history = (data.get("qa") or {}).get("revision_history") or []
+    rounds_summary = "\n".join(
+        f"  Round {i+1} ({r.get('ts','?')}): {r.get('reason','')[:140]}"
+        for i, r in enumerate(history)
+    )
+    try:
+        from dashboard.graph_api import send_mail
+        send_mail(
+            from_email="Theresa.Morgan@olympusproperty.com",
+            to_emails=[settings.PIPELINE_NEEDS_HUMAN_REVIEW_EMAIL],
+            subject=f"[Claude pipeline] \U0001f6d1 {slug} — stuck after {len(history)} rejections",
+            body_html=(
+                f"<div style=\"font-family: 'DM Sans', sans-serif; color: #1C2C4A;\">"
+                f"<p><b>{data.get('title', slug)}</b> has been rejected "
+                f"{len(history)} times in a row. Auto-relaunch is paused.</p>"
+                f"<p>Rounds:</p><pre style=\"background:#FDFCFA; border:1px solid #ccc; padding:8px;\">"
+                f"{rounds_summary}</pre>"
+                f"<p>Click <b>Force relaunch</b> on /my-pipeline/ to override "
+                f"the cap, or close the item if the spec is fundamentally wrong.</p>"
+                f"</div>"
+            ),
+        )
+    except Exception as exc:
+        log.warning("_escalate_to_human_review: email failed slug=%s: %s", slug, exc)
+
+
+def _run_reject_sync(slug: str, reason: str, user_email: str) -> bool:
+    """Run reject_to_research.py synchronously. Returns True on success."""
+    import subprocess as _sp
+    from pathlib import Path as _P
+    script = _P(r"Z:\app\workflow") / "reject_to_research.py"
+    cmd = [_sys.executable, str(script), slug, "--reason", reason, "--by", user_email]
+    try:
+        result = _sp.run(
+            cmd,
+            cwd=str(_P(r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app")),
+            capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode != 0:
+            log.warning("reject_to_research.py failed slug=%s rc=%d stderr=%s",
+                        slug, result.returncode, (result.stderr or "")[:500])
+            return False
+        return True
+    except Exception as exc:
+        log.exception("reject_to_research.py error slug=%s: %s", slug, exc)
+        return False
+
+
+def _maybe_auto_relaunch(slug: str) -> dict | None:
+    """If auto-relaunch is enabled and under the retry cap, spawn a new agent.
+    Returns the agent state dict on success, None otherwise."""
+    if not settings.PIPELINE_AUTO_RELAUNCH_ON_REJECT:
+        return None
+    try:
+        from mypipeline.agent_runner import (
+            spawn_agent, CapExceeded, SelfModifyingConflict, _load_item, _pid_alive,
+        )
+        data, item_dir = _load_item(slug)
+
+        # Guard: don't spawn if prior agent is still alive.
+        prior_agent = (data.get("execution") or {}).get("agent") or {}
+        if _pid_alive(prior_agent.get("pid", 0)):
+            log.warning("auto-relaunch skipped — prior agent still running pid=%s",
+                        prior_agent.get("pid"))
+            return None
+
+        revision_count = len((data.get("qa") or {}).get("revision_history") or [])
+        if revision_count > settings.PIPELINE_MAX_REVISION_ROUNDS:
+            _escalate_to_human_review(slug, data, item_dir)
+            return None
+
+        prompt, work_type, _title = _build_seeded_prompt(slug)
+        return spawn_agent(slug, prompt, work_type)
+    except (CapExceeded, SelfModifyingConflict) as e:
+        log.warning("auto-relaunch deferred for slug=%s: %s", slug, e)
+        return None
+    except Exception:
+        log.exception("auto-relaunch failed for slug=%s", slug)
+        return None
+
+
+@login_required
+@require_http_methods(["POST"])
+def force_relaunch(request, slug):
+    """Force-relaunch an agent for a needs_human_review item, bypassing the
+    retry cap. Form-POSTed from the UI chip."""
+    _require_owner(request)
+    try:
+        prompt, work_type, _ = _build_seeded_prompt(slug)
+    except _LauncherError as e:
+        messages.error(request, f"Could not relaunch {slug}: {e.payload.get('error', str(e))}")
+        return redirect("mypipeline:index")
+    try:
+        from mypipeline.agent_runner import spawn_agent, CapExceeded, SelfModifyingConflict
+        spawn_agent(slug, prompt, work_type)
+        messages.success(request, f"Agent re-launched for {slug}.")
+    except (CapExceeded, SelfModifyingConflict) as e:
+        messages.error(request, f"Could not relaunch {slug}: {e}")
+    except Exception as e:
+        log.exception("force_relaunch failed slug=%s", slug)
+        messages.error(request, f"Could not relaunch {slug}: {e}")
+    return redirect("mypipeline:index")
+
+
 @login_required
 @require_http_methods(["POST"])
 def qa_reject(request, slug):
     """❌ Mark QA failed on an awaiting_qa item.
 
-    Captures the reason, fires reject_to_research.py which moves the folder
-    back to Research/<slug>/ with status=needs_revision.
+    Captures the reason, runs reject_to_research.py synchronously (moves the
+    folder back to Research/<slug>/ with status=needs_revision), then
+    optionally auto-relaunches a new agent if the feature flag is on.
     """
     _require_owner(request)
     if not SLUG_RE.match(slug):
@@ -1310,14 +1561,261 @@ def qa_reject(request, slug):
 
     user_email = getattr(request.user, "email", "") or "manual-button"
 
-    # The reject helper does its own validation + folder move + email; we
-    # just spawn it. Don't pre-mutate item.json — let the helper own it.
-    _fire_workflow_subprocess("reject_to_research.py", slug,
-                              "--reason", reason, "--by", user_email)
+    # Run reject synchronously so auto-relaunch can read updated item.json.
+    ok = _run_reject_sync(slug, reason, user_email)
     _invalidate_stage_cache()
-    log.info("mypipeline.qa_reject slug=%s by=%s reason=%r",
-             slug, user_email, reason[:120])
-    return JsonResponse({"ok": True, "slug": slug, "queued": "reject_to_research.py"})
+    log.info("mypipeline.qa_reject slug=%s by=%s reason=%r sync_ok=%s",
+             slug, user_email, reason[:120], ok)
+
+    relaunched = None
+    if ok:
+        relaunched = _maybe_auto_relaunch(slug)
+
+    return JsonResponse({
+        "ok": True, "slug": slug,
+        "queued": "reject_to_research.py",
+        "auto_relaunched": bool(relaunched),
+    })
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Interactive QA checklist (replaces wall-of-text QA email body)
+#
+# Tester clicks a link in the QA email → lands here → renders each §6 README
+# item as a Pass/Fail/Skip row with an optional note. Submit:
+#   - All Pass + no notes  → fires the same path as qa_approve()
+#   - Any Fail             → fires qa_reject() with failed-items as the reason,
+#                            then scaffolds a follow-up Research item with the
+#                            failed lines + tester notes pre-filled in §1
+#   - Pass + notes-present → still approves; notes go to qa.revision_history
+#                            for a future Research pass
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _parse_section_6_from_readme(item_dir: Path) -> list[dict]:
+    """Read the item's README.md and return parsed §6 items.
+
+    Delegates to Z:\\app\\workflow\\_common.parse_section_6_items. _common is
+    on a network-drive path, not a package — sys.path is patched on call.
+    """
+    readme = item_dir / "README.md"
+    if not readme.is_file():
+        return []
+    try:
+        text = readme.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    workflow_dir = str(WORKFLOW_ROOT / "workflow")
+    if workflow_dir not in _sys.path:
+        _sys.path.insert(0, workflow_dir)
+    from _common import parse_section_6_items  # type: ignore
+    return parse_section_6_items(text)
+
+
+@login_required
+def qa_checklist(request, slug):
+    """Render and accept the interactive QA checklist.
+
+    URL: /my-pipeline/qa/<slug>/?token=<email_token>
+
+    GET → renders qa_checklist.html with §6 items as Pass/Fail/Skip rows.
+    POST → persists checklist_results to item.json, then flips status via the
+           existing qa_approve / qa_reject logic.
+    """
+    if not SLUG_RE.match(slug):
+        raise Http404("invalid slug")
+
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        raise Http404("item not found")
+
+    token = (request.GET.get("token") or request.POST.get("token") or "").strip()
+    expected_token = ((data.get("qa") or {}).get("email_token") or "").strip()
+    if not token or not expected_token or token != expected_token:
+        raise Http404("invalid or missing token")
+
+    current = data.get("status") or ""
+    if current != "awaiting_qa":
+        messages.info(
+            request,
+            f"This item is no longer open for QA — status={current!r}.",
+        )
+        return redirect("mypipeline:index")
+
+    items = _parse_section_6_from_readme(item_dir)
+
+    if request.method == "POST":
+        return _qa_checklist_submit(request, slug, data, item_dir, item_path, items)
+
+    saved = (data.get("qa") or {}).get("checklist_results") or []
+    saved_by_key = {(r.get("section"), r.get("idx")): r for r in saved}
+    # Attach any previously-saved verdict/note so a re-open shows partial work
+    for it in items:
+        prev = saved_by_key.get((it["section"], it["idx"]))
+        it["verdict"] = (prev or {}).get("verdict", "")
+        it["note"] = (prev or {}).get("note", "")
+
+    context = {
+        "slug": slug,
+        "title": data.get("title", slug),
+        "branch": data.get("target_branch") or f"pipeline/{slug}",
+        "tester_email": (data.get("tester") or {}).get("email") or "",
+        "items": items,
+        "token": token,
+        "item_count": len(items),
+    }
+    return render(request, "mypipeline/qa_checklist.html", context)
+
+
+def _qa_checklist_submit(request, slug, data, item_dir, item_path, items):
+    """Persist checklist_results, then dispatch to approve or reject."""
+    results: list[dict] = []
+    fails: list[dict] = []
+    notes_present: list[dict] = []
+    for it in items:
+        key_v = f"verdict_{it['section']}_{it['idx']}"
+        key_n = f"note_{it['section']}_{it['idx']}"
+        verdict = (request.POST.get(key_v) or "").strip().lower()
+        if verdict not in ("pass", "fail", "skip"):
+            verdict = "skip"
+        note = (request.POST.get(key_n) or "").strip()
+        row = {
+            "section": it["section"],
+            "idx": it["idx"],
+            "text": it["text"],
+            "verdict": verdict,
+            "note": note,
+        }
+        results.append(row)
+        if verdict == "fail":
+            fails.append(row)
+        elif note:
+            notes_present.append(row)
+
+    qa = data.setdefault("qa", {})
+    qa["checklist_results"] = results
+    qa["checklist_submitted_ts"] = _now_iso()
+    qa["checklist_submitted_by"] = getattr(request.user, "email", "") or "anon"
+    _save_item_json(item_path, data)
+
+    user_email = qa["checklist_submitted_by"]
+
+    if fails:
+        reason_lines = ["Tester flagged the following checklist items as failed:"]
+        for row in fails:
+            reason_lines.append(f"- [{row['section']}] {row['text']}")
+            if row["note"]:
+                reason_lines.append(f"  Tester note: {row['note']}")
+        reason = "\n".join(reason_lines)
+
+        ok = _run_reject_sync(slug, reason, user_email)
+        _invalidate_stage_cache()
+        log.info("mypipeline.qa_checklist FAIL slug=%s by=%s n_fails=%d reject_ok=%s",
+                 slug, user_email, len(fails), ok)
+        if ok:
+            _scaffold_tester_followup(parent_slug=slug, fails=fails, tester_email=user_email)
+            _maybe_auto_relaunch(slug)
+        messages.warning(
+            request,
+            f"Recorded {len(fails)} failed item(s) for {slug}; item moved back to Research.",
+        )
+        return redirect("mypipeline:index")
+
+    # All pass — same path as qa_approve button
+    qa["tester_approved_ts"] = _now_iso()
+    qa["tester_approved_by"] = user_email
+    data["status"] = "tester_approved"
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+    log.info("mypipeline.qa_checklist PASS slug=%s by=%s n_notes=%d",
+             slug, user_email, len(notes_present))
+
+    if notes_present:
+        history = qa.setdefault("revision_history", [])
+        history.append({
+            "ts": _now_iso(),
+            "kind": "tester_notes_on_pass",
+            "by": user_email,
+            "notes": [{"section": r["section"], "text": r["text"], "note": r["note"]}
+                      for r in notes_present],
+        })
+        _save_item_json(item_path, data)
+
+    _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
+    messages.success(
+        request,
+        f"QA passed for {slug}. Merge to feature/ui-improvements queued.",
+    )
+    return redirect("mypipeline:index")
+
+
+def _scaffold_tester_followup(parent_slug: str, fails: list[dict], tester_email: str) -> None:
+    """Spawn new_item.py + submit_for_review.py for a parent's failed-items.
+
+    Fire-and-forget. Failures are logged but don't bubble up to the QA submit.
+    """
+    if not fails:
+        return
+    import subprocess as _sp
+    from pathlib import Path as _P
+
+    short_uid = uuid.uuid4().hex[:8]
+    child_slug = f"{parent_slug}-issue-{short_uid}"
+    child_slug = child_slug[:80]  # SLUG_RE caps at 80 chars
+    title = f"Follow-up: tester flagged issues on {parent_slug}"
+
+    new_item = _P(r"Z:\app\workflow") / "new_item.py"
+    submit_for_review = _P(r"Z:\app\workflow") / "submit_for_review.py"
+    workflow_cwd = str(_P(r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app"))
+
+    try:
+        rc = _sp.run(
+            [_sys.executable, str(new_item), child_slug, title, "tester-feedback", "auto-scaffold"],
+            cwd=workflow_cwd, capture_output=True, text=True, timeout=30,
+        )
+        if rc.returncode != 0:
+            log.warning("scaffold_tester_followup: new_item.py rc=%d stderr=%s",
+                        rc.returncode, (rc.stderr or "")[:300])
+            return
+    except Exception as exc:
+        log.exception("scaffold_tester_followup: new_item.py spawn failed: %s", exc)
+        return
+
+    # Replace §1 of the new README with the parent context + failed items
+    child_readme = WORKFLOW_ROOT / "Research" / child_slug / "README.md"
+    if child_readme.is_file():
+        try:
+            body = child_readme.read_text(encoding="utf-8")
+            problem_block_lines = [
+                f"Tester ({tester_email}) flagged failed items on parent `{parent_slug}` "
+                f"during interactive QA. Verbatim quotes:",
+                "",
+            ]
+            for row in fails:
+                problem_block_lines.append(f"**[{row['section']}]** {row['text']}")
+                if row["note"]:
+                    problem_block_lines.append(f"> Tester note: {row['note']}")
+                problem_block_lines.append("")
+            problem_block = "\n".join(problem_block_lines)
+            # Replace the empty §1 placeholder with the populated block
+            new_body = re.sub(
+                r"(## 1\. Problem\s*\n)(<!--.*?-->)?\s*\n",
+                lambda m: m.group(1) + "\n" + problem_block + "\n",
+                body, count=1, flags=re.S,
+            )
+            child_readme.write_text(new_body, encoding="utf-8")
+        except OSError as exc:
+            log.warning("scaffold_tester_followup: README write failed: %s", exc)
+
+    # Auto-submit for review per the auto-submit rule
+    try:
+        _sp.Popen(
+            [_sys.executable, str(submit_for_review), child_slug],
+            cwd=workflow_cwd, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+        )
+        log.info("scaffold_tester_followup: created %s and submitted for review",
+                 child_slug)
+    except Exception as exc:
+        log.exception("scaffold_tester_followup: submit_for_review spawn failed: %s", exc)
 
 
 @login_required
@@ -1390,12 +1888,153 @@ def reject_after_qa(request, slug):
     if not reason:
         return JsonResponse({"error": "reason is required"}, status=400)
 
-    _fire_workflow_subprocess("reject_to_research.py", slug,
-                              "--reason", reason, "--by", user_email)
+    ok = _run_reject_sync(slug, reason, user_email)
     _invalidate_stage_cache()
-    log.info("mypipeline.reject_after_qa slug=%s by=%s reason=%r",
-             slug, user_email, reason[:120])
-    return JsonResponse({"ok": True, "slug": slug, "queued": "reject_to_research.py"})
+    log.info("mypipeline.reject_after_qa slug=%s by=%s reason=%r sync_ok=%s",
+             slug, user_email, reason[:120], ok)
+
+    relaunched = None
+    if ok:
+        relaunched = _maybe_auto_relaunch(slug)
+
+    return JsonResponse({
+        "ok": True, "slug": slug,
+        "queued": "reject_to_research.py",
+        "auto_relaunched": bool(relaunched),
+    })
+
+
+def _find_merge_sha(slug: str, commit_refs: list[str] | None = None) -> str | None:
+    """Return a SHA on origin/feature/ui-improvements that indicates the
+    pipeline branch was merged, or None if no evidence found.
+
+    Three detection strategies in order — required because real merges take
+    several shapes that a single strategy will miss:
+
+      1. SUBJECT-PATTERN MATCH on base's recent merges.
+      2. BRANCH-TIP ANCESTRY (fast-forward merges).
+      3. COMMIT_REFS ANCESTRY (squash merges / deleted branches).
+    """
+    import subprocess
+    branch = f"pipeline/{slug}"
+    base = "origin/feature/ui-improvements"
+    repo = Path(_LAUNCH_REPO_PATH)
+    subprocess.run(["git", "-C", str(repo), "fetch", "origin", "--quiet"],
+                   capture_output=True, timeout=30)
+
+    # Strategy 1 — subject-pattern match.
+    r = subprocess.run(
+        ["git", "-C", str(repo), "log", "--format=%H",
+         "--grep", f"Merge.*pipeline/{slug}", "-100", base],
+        capture_output=True, text=True, timeout=15,
+    )
+    if r.returncode == 0 and (r.stdout or "").strip():
+        return (r.stdout or "").splitlines()[0].strip()
+
+    # Strategy 2 — branch tip is ancestor of base (FF merges).
+    chk = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", f"origin/{branch}"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if chk.returncode == 0:
+        branch_sha = (chk.stdout or "").strip()
+        anc = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor",
+             branch_sha, base],
+            capture_output=True, timeout=10,
+        )
+        if anc.returncode == 0:
+            return branch_sha
+
+    # Strategy 3 — committed SHAs from item.json (squash/deleted-branch).
+    for sha in (commit_refs or []):
+        if not sha:
+            continue
+        anc = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
+            capture_output=True, timeout=10,
+        )
+        if anc.returncode == 0:
+            return sha
+
+    return None
+
+
+def _commit_iso_ts(sha: str) -> str | None:
+    import subprocess
+    repo = Path(_LAUNCH_REPO_PATH)
+    r = subprocess.run(
+        ["git", "-C", str(repo), "show", "-s", "--format=%cI", sha],
+        capture_output=True, text=True, timeout=10,
+    )
+    if r.returncode != 0:
+        return None
+    return (r.stdout or "").strip() or None
+
+
+@login_required
+@require_http_methods(["POST"])
+def force_complete(request, slug):
+    """Mark an item as done when the operator has already deployed it to prod
+    out-of-band (manual deploy, or auto-merge runner failed). Requires the
+    pipeline branch to already be merged into feature/ui-improvements on origin
+    — refuses otherwise."""
+    _require_owner(request)
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+
+    if data.get("status") != "tester_approved":
+        return JsonResponse(
+            {"error": f"force-complete requires status=tester_approved; "
+                      f"got {data.get('status')!r}"},
+            status=409,
+        )
+
+    try:
+        body = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        body = {}
+    reason = (body.get("reason") or "").strip()
+    if not reason:
+        return JsonResponse({"error": "reason is required"}, status=400)
+
+    # Pass commit_refs so Strategy 3 (squash-merge / deleted-branch case)
+    # has the original SHAs to check ancestry against.
+    commit_refs = (data.get("execution") or {}).get("commit_refs") or []
+    merge_sha = _find_merge_sha(slug, commit_refs=commit_refs)
+    if not merge_sha:
+        return JsonResponse(
+            {"error": f"pipeline/{slug} is not merged into "
+                      f"origin/feature/ui-improvements; run "
+                      f"merge_to_ui_improvements.py first."},
+            status=409,
+        )
+    merge_ts = _commit_iso_ts(merge_sha) or _now_iso()
+
+    by = getattr(request.user, "email", "") or "manual-button"
+    now = _now_iso()
+    qa = data.setdefault("qa", {})
+    qa["merge_to_ui_improvements_ts"] = merge_ts
+    qa["merge_commit_sha"] = merge_sha
+    qa["prod_confirmed_ts"] = now
+    qa["prod_confirmed_by"] = by
+    qa["force_complete_reason"] = reason
+    qa["force_complete_by"] = by
+    qa["force_complete_ts"] = now
+    data["status"] = "awaiting_prod_confirmation"  # transient — complete_item flips to done
+    _save_item_json(item_path, data)
+    _invalidate_stage_cache()
+
+    # Fire complete_item.py with --from-prod-confirm so it skips QA re-prompts.
+    _fire_workflow_subprocess(
+        "complete_item.py", slug, merge_sha, "--from-prod-confirm"
+    )
+
+    return JsonResponse(
+        {"ok": True, "slug": slug, "merge_sha": merge_sha, "moved_to": "done"},
+        status=202,
+    )
 
 
 @login_required
@@ -1681,6 +2320,107 @@ def _launcher_enabled() -> bool:
     return os.environ.get("PIPELINE_LAUNCHER_ENABLED", "1").strip() not in ("", "0", "false", "False")
 
 
+class _LauncherError(Exception):
+    """Raised by _build_seeded_prompt when a 4xx/5xx response is appropriate.
+    Holds the status code + JSON-ready error dict for the view to forward."""
+
+    def __init__(self, status: int, payload: dict):
+        super().__init__(payload.get("error", "launcher error"))
+        self.status = status
+        self.payload = payload
+
+
+def _resolve_approved_item_dir(slug: str) -> Path:
+    """Validate slug, return the item dir if it exists. Checks Approved/ first,
+    then Research/ (for QA-rejected items in needs_revision status).
+    Raises _LauncherError with the right status code on failure."""
+    if not SLUG_RE.match(slug):
+        raise _LauncherError(400, {"error": "invalid slug"})
+    for stage in ("approved", "research"):
+        base = _STAGE_TO_DIR[stage].resolve()
+        item_dir = (base / slug).resolve()
+        try:
+            item_dir.relative_to(base)
+        except ValueError:
+            continue
+        if item_dir.is_dir():
+            return item_dir
+    raise _LauncherError(404, {"error": "item not found in Approved/ or Research/"})
+
+
+def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[str, str, str]:
+    """Render the seeded launch prompt for the approved item ``slug``.
+
+    Returns ``(prompt, work_type, title)``. Reused by both ``session_launcher``
+    (paste-modal path) and ``launch_agent`` (fanout path).
+
+    Raises ``_LauncherError`` on validation/IO/render failure.
+    """
+    item_dir = _resolve_approved_item_dir(slug)
+    item_path = item_dir / "item.json"
+    try:
+        data = json.loads(item_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise _LauncherError(500, {"error": f"cannot read item.json: {e}"})
+
+    if stamp_in_progress:
+        mutated = False
+        exec_block = data.setdefault("execution", {})
+        if not exec_block.get("started_ts"):
+            exec_block["started_ts"] = _now_iso()
+            mutated = True
+        if data.get("status") == "approved":
+            data["status"] = "in_progress"
+            mutated = True
+        if mutated:
+            try:
+                item_path.write_text(
+                    json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+                _invalidate_stage_cache()
+            except OSError as e:
+                log.warning("_build_seeded_prompt: failed to stamp in_progress on %s: %s",
+                            slug, e)
+
+    work_type = (data.get("work_type") or "django").lower()
+    if work_type not in {"django", "automation"}:
+        work_type = "django"
+    title = data.get("title") or slug
+    readme_path = str(item_dir / "README.md")
+    branch = f"pipeline/{slug}"
+    template_name = f"mypipeline/launch_prompts/{work_type}.txt"
+
+    # Rejection metadata for re-launch prompts (Step 3 of auto-relaunch).
+    qa = data.get("qa") or {}
+    rejected_reason = qa.get("rejected_reason") or ""
+    rejected_by = qa.get("rejected_by") or ""
+    revision_round = len(qa.get("revision_history") or [])
+    max_revision_rounds = settings.PIPELINE_MAX_REVISION_ROUNDS
+
+    try:
+        prompt = render_to_string(template_name, {
+            "slug": slug,
+            "title": title,
+            "branch": branch,
+            "readme_path": readme_path,
+            "repo_path": _LAUNCH_REPO_PATH,
+            "deploy_script": _LAUNCH_DEPLOY_SCRIPT,
+            "rejected_reason": rejected_reason,
+            "rejected_by": rejected_by,
+            "revision_round": revision_round,
+            "max_revision_rounds": max_revision_rounds,
+        }).strip()
+    except Exception as e:
+        log.exception("_build_seeded_prompt: template render failed slug=%s wt=%s: %s",
+                      slug, work_type, e)
+        raise _LauncherError(
+            500,
+            {"error": f"prompt template missing or invalid for work_type={work_type!r}"},
+        )
+    return prompt, work_type, title
+
+
 @login_required
 @require_http_methods(["GET"])
 def session_launcher(request, slug):
@@ -1699,50 +2439,11 @@ def session_launcher(request, slug):
     _require_owner(request)
     if not _launcher_enabled():
         return _launcher_disabled_response()
-    if not SLUG_RE.match(slug):
-        return JsonResponse({"error": "invalid slug"}, status=400)
-
-    base = _STAGE_TO_DIR["approved"].resolve()
-    item_dir = (base / slug).resolve()
     try:
-        item_dir.relative_to(base)
-    except ValueError:
-        return JsonResponse({"error": "path escape"}, status=400)
-    if not item_dir.is_dir():
-        return JsonResponse({"error": "item not found in Approved/"}, status=404)
-
-    item_path = item_dir / "item.json"
-    try:
-        data = json.loads(item_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
-
-    work_type = (data.get("work_type") or "django").lower()
-    if work_type not in {"django", "automation"}:
-        work_type = "django"
-    title = data.get("title") or slug
-    readme_path = str(item_dir / "README.md")
-
-    # Render the work-type-specific prompt template.
+        prompt, work_type, title = _build_seeded_prompt(slug)
+    except _LauncherError as e:
+        return JsonResponse(e.payload, status=e.status)
     branch = f"pipeline/{slug}"
-    template_name = f"mypipeline/launch_prompts/{work_type}.txt"
-    try:
-        prompt = render_to_string(template_name, {
-            "slug": slug,
-            "title": title,
-            "branch": branch,
-            "readme_path": readme_path,
-            "repo_path": _LAUNCH_REPO_PATH,
-            "deploy_script": _LAUNCH_DEPLOY_SCRIPT,
-        }).strip()
-    except Exception as e:
-        log.exception("session_launcher: template render failed slug=%s wt=%s: %s",
-                      slug, work_type, e)
-        return JsonResponse(
-            {"error": f"prompt template missing or invalid for work_type={work_type!r}"},
-            status=500,
-        )
-
     return JsonResponse({
         "ok": True,
         "slug": slug,
@@ -1751,3 +2452,107 @@ def session_launcher(request, slug):
         "branch": branch if work_type == "django" else "",
         "prompt": prompt,
     })
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fan-out launcher — POST /my-pipeline/launch-agent/<slug>/
+# Spawns a detached `claude -p` agent in an isolated git worktree.
+# Feature-flagged behind settings.PIPELINE_FANOUT_ENABLED (default OFF).
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@login_required
+@require_http_methods(["POST"])
+def launch_agent(request, slug):
+    """Spawn a background Claude agent for the approved item ``slug``.
+
+    Returns 202 ``{ok, slug, pid, log_path, worktree, started_ts, log_url}``
+    on success. 429 when the parallel cap is reached, 409 on a self-modifying
+    conflict, 413 if the seeded prompt is too long, 503 when fan-out is
+    disabled by feature flag.
+    """
+    _require_owner(request)
+    if not settings.PIPELINE_FANOUT_ENABLED:
+        return JsonResponse({"error": "fanout disabled"}, status=503)
+    try:
+        prompt, work_type, _title = _build_seeded_prompt(slug)
+    except _LauncherError as e:
+        return JsonResponse(e.payload, status=e.status)
+
+    # Import locally — agent_runner pulls in psutil/Popen helpers that don't
+    # need to be loaded for any other mypipeline view.
+    from .agent_runner import (
+        spawn_agent, CapExceeded, SelfModifyingConflict, PromptTooLongError,
+    )
+    try:
+        state = spawn_agent(slug, prompt, work_type)
+    except CapExceeded:
+        return JsonResponse(
+            {"error": "max parallel agents reached"}, status=429,
+        )
+    except SelfModifyingConflict as e:
+        return JsonResponse(
+            {"error": str(e), "conflicting_slug": e.other}, status=409,
+        )
+    except PromptTooLongError as e:
+        return JsonResponse({"error": str(e)}, status=413)
+    except FileNotFoundError as e:
+        return JsonResponse({"error": str(e)}, status=404)
+    except OSError as e:
+        log.exception("launch_agent: spawn failed slug=%s: %s", slug, e)
+        return JsonResponse({"error": str(e)}, status=500)
+
+    state["log_url"] = reverse("mypipeline:agent_log", args=[slug])
+    _invalidate_stage_cache()
+    return JsonResponse({"ok": True, "slug": slug, **state}, status=202)
+
+
+@login_required
+@require_http_methods(["GET"])
+def running_agents(request):
+    """Return the current set of running agents for the UI poll."""
+    _require_owner(request)
+    if not settings.PIPELINE_FANOUT_ENABLED:
+        return JsonResponse({"ok": True, "enabled": False, "agents": []})
+    from .agent_runner import list_running
+    return JsonResponse({"ok": True, "enabled": True, "agents": list_running()})
+
+
+@login_required
+@require_http_methods(["GET"])
+def agent_log(request, slug):
+    """Return the last N lines of the agent log for ``slug`` as text/plain.
+
+    Phase 1.5: non-live tail-of-log render. SSE streaming is a follow-up.
+    """
+    from django.http import HttpResponse
+    _require_owner(request)
+    if not SLUG_RE.match(slug):
+        return JsonResponse({"error": "invalid slug"}, status=400)
+
+    # Look in Approved/ first, then Done/ — items completed mid-stream may
+    # already have moved.
+    candidates = [
+        _STAGE_TO_DIR["approved"].resolve() / slug / "notes" / "agent.log",
+        _STAGE_TO_DIR["done"].resolve() / slug / "notes" / "agent.log",
+    ]
+    log_path = next((p for p in candidates if p.is_file()), None)
+    if log_path is None:
+        return HttpResponse("(no log file yet)", content_type="text/plain; charset=utf-8",
+                            status=404)
+
+    try:
+        with log_path.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            block = min(size, 64 * 1024)
+            f.seek(size - block)
+            tail = f.read().decode("utf-8", errors="replace")
+        lines = tail.splitlines()[-500:]
+    except OSError as e:
+        return HttpResponse(f"(log read failed: {e})",
+                            content_type="text/plain; charset=utf-8", status=500)
+
+    resp = HttpResponse("\n".join(lines), content_type="text/plain; charset=utf-8")
+    resp["Cache-Control"] = "no-cache"
+    return resp

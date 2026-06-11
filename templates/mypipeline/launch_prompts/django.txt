@@ -1,5 +1,23 @@
 {# Seeded prompt for a fresh Claude Code session that picks up a DJANGO pipeline item. #}
 {# Variables: slug, title, branch, readme_path, repo_path, deploy_script #}
+{# Rejection context (auto-relaunch): rejected_reason, rejected_by, revision_round, max_revision_rounds #}
+{% if rejected_reason %}
+**⚠️  Re-launch after QA rejection (retry {{ revision_round }} of {{ max_revision_rounds }} allowed).**
+
+The prior attempt was rejected by {{ rejected_by }} with this feedback:
+
+> {{ rejected_reason }}
+
+Read it carefully. Don't repeat the same approach — look at the prior commits
+on this branch with `git log origin/{{ branch }} --oneline -10` to see what
+was tried before. Address the specific bug called out above.
+
+If you can't tell what the right fix is from the README + rejection reason
+alone, STOP and ask via `python Z:\app\workflow\ask_theresa.py {{ slug }}
+"<your question>"` rather than guessing.
+
+---
+{% endif %}
 You are picking up a single approved pipeline item to execute end-to-end.
 
 **Item:** `{{ slug }}` — {{ title }}
@@ -33,20 +51,23 @@ You are picking up a single approved pipeline item to execute end-to-end.
    git push -u origin {{ branch }}
    ```
 
-7. Set the session id env var (used by complete_item.py for audit) and run the test deploy:
+7. Submit the branch for QA. This sends the tester email with the §6 checklist
+   and flips the item to `awaiting_qa`:
    ```
-   set PIPELINE_SESSION_ID=launch-{{ slug }}-<your-claude-session-id>
-   python {{ deploy_script }} --test
+   python Z:\app\workflow\submit_for_qa.py {{ slug }}
    ```
 
-8. Mark the item Done:
-   ```
-   python Z:\app\workflow\complete_item.py {{ slug }} <commit-sha>
-   ```
+**STOP HERE.** Branch-per-item flow: the tester checks out `{{ branch }}` locally
+to verify your work. Do NOT merge into `feature/ui-improvements`, do NOT run
+`deploy.py --test`, do NOT run `complete_item.py`. Those are downstream actions
+that fire only after the tester signs off (via "Mark QA passed" on `/my-pipeline/`
+or by replying to the QA email).
 
 **What NOT to do in this session:**
 - Do not work on any other pipeline item.
-- Do not deploy to prod (`deploy.py` without `--test`). That's Theresa's manual step.
+- Do not merge to `feature/ui-improvements`.
+- Do not deploy (test or prod).
+- Do not run `complete_item.py`.
 - Do not skip README §6 verification.
 
-When done, close this Claude window. The item is finished.
+When done with step 7, close this Claude window. The item is now `awaiting_qa`.

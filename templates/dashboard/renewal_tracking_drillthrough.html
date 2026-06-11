@@ -6,6 +6,22 @@
 {% block drill_header_right %}{% include 'dashboard/partials/_insights_subheader.html' %}{% endblock %}
 
 {% block extra_drillthrough_styles %}
+/* Renewal Tracker table-tools — Monthly Workbook is the primary action,
+   so subdue the Download dropdown to a quieter secondary style.
+   The shared partial sets `border:none` inline, so we need !important. */
+.table-card header .export-link.js-export-toggle {
+  background: #fff;
+  color: #475569;
+  border: 1px solid #CBD5E1 !important;
+  padding: 7px 14px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.table-card header .export-link.js-export-toggle:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8 !important;
+  color: #1C2C4A;
+}
 {% if is_developer %}
 .kpi-gear-btn {
   background:none; border:none; outline:none; cursor:pointer; padding:3px;
@@ -147,6 +163,41 @@
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
 .table-scroll tbody tr[data-site-unit]:hover td { background:#EFF6FF; }
 
+/* ── Notes cell: constrain width + clamp height, click to expand ──
+   Server-side renders the .ren-notes-body wrapper, so styling applies even
+   before JS runs. JS still adds .ren-notes-cell + has-overflow for the
+   click-to-expand behavior. The :has() selector keeps the styling working
+   purely on CSS as a fallback. */
+td.ren-notes-cell,
+td:has(> .ren-notes-body) {
+  width:320px; max-width:320px; min-width:320px;     /* hard cap so table doesn't grow with content */
+  vertical-align:top;
+  padding:8px 10px;
+}
+.ren-notes-body {
+  max-height:6em;                                     /* ~4-5 lines */
+  overflow:hidden;
+  position:relative;
+  font-size:12px;
+  line-height:1.4;
+  white-space:pre-line;                               /* render \n as line breaks */
+  overflow-wrap:anywhere;                             /* break long words/URLs */
+  color:#334155;
+}
+td.ren-notes-cell.expanded .ren-notes-body { max-height:none; }
+td.ren-notes-cell.has-overflow:not(.expanded) .ren-notes-body::after,
+td:has(> .ren-notes-body.show-fade) .ren-notes-body::after {
+  content:''; position:absolute; bottom:0; left:0; right:0; height:1.6em;
+  background:linear-gradient(rgba(255,255,255,0), #fff 80%);
+  pointer-events:none;
+}
+.ren-notes-toggle {
+  display:none; margin-top:4px; font-size:11px;
+  color:#1E3A8A; font-weight:600; cursor:pointer; user-select:none;
+  text-decoration:underline; text-decoration-style:dotted;
+}
+td.ren-notes-cell.has-overflow .ren-notes-toggle { display:inline-block; }
+
 /* ── Override indicator dot ── */
 .has-override { position:relative; }
 .has-override::after {
@@ -237,6 +288,19 @@
 }
 .ren-modal-save:hover { background:#1C2E47; }
 .ren-modal-save:disabled { opacity:.5; cursor:not-allowed; }
+.ren-step-clear {
+  margin-top:8px; padding:0; border:none; background:none;
+  color:#B91C1C; font-size:11px; font-weight:600; cursor:pointer;
+  font-family:'DM Sans',system-ui,sans-serif; text-decoration:underline;
+}
+.ren-step-clear:hover { color:#7F1D1D; }
+.ren-modal-clear-all {
+  padding:9px 16px; border:1px solid #FCA5A5; border-radius:8px; background:#fff;
+  color:#B91C1C; font-weight:600; font-size:13px; cursor:pointer; transition:all .15s;
+  font-family:'DM Sans',system-ui,sans-serif;
+}
+.ren-modal-clear-all:hover { background:#FEF2F2; border-color:#F87171; }
+.ren-modal-clear-all:disabled { opacity:.5; cursor:not-allowed; }
 
 /* Save flash */
 .ren-save-success {
@@ -929,8 +993,13 @@ document.addEventListener('DOMContentLoaded', function(){
                 <option value="Letter">Letter</option>
               </select>
             </div>
+            <div class="ren-form-group" style="flex:0 0 96px;">
+              <label for="ren_contact_by">By (initials)</label>
+              <input type="text" id="ren_contact_by" maxlength="6" placeholder="e.g. MS">
+            </div>
           </div>
           <div class="ren-step-skip-note" id="renStepNote"></div>
+          <button type="button" class="ren-step-clear" id="renStepClear">Clear this contact</button>
         </div>
 
         <!-- Contact History -->
@@ -961,6 +1030,8 @@ document.addEventListener('DOMContentLoaded', function(){
               <option value="NTV">NTV</option>
               <option value="Renew">Renew</option>
               <option value="Transfer">Transfer</option>
+              <option value="Pending">Pending</option>
+              <option value="In Process Renewal">In Process Renewal</option>
               <option value="Lease Break">Lease Break</option>
             </select>
           </div>
@@ -981,6 +1052,7 @@ document.addEventListener('DOMContentLoaded', function(){
       </div>
     </div>
     <div class="ren-modal-footer">
+      <button type="button" class="ren-modal-clear-all" id="renModalClearAll">Clear all</button>
       <div class="ren-modal-updated" id="renModalUpdated"></div>
       <button type="button" class="ren-modal-cancel" id="renModalCancel">Cancel</button>
       <button type="button" class="ren-modal-save" id="renModalSave">Save Changes</button>
@@ -993,8 +1065,29 @@ document.addEventListener('DOMContentLoaded', function(){
 (function(){
   'use strict';
 
-  var overrides = JSON.parse('{{ overrides_json|escapejs }}');
+  /* Defensive: a parse failure on ANY of these would otherwise abort the
+     entire IIFE, leaving the Notes cell unwrapped and the row click handler
+     unbound. Fall back to empty objects + log so the rest of the script
+     still runs. */
+  var overrides = {};
+  var realpageNotesMap = {};
+  var realpageContactsMap = {};
+  try { overrides = JSON.parse('{{ overrides_json|escapejs }}'); }
+  catch(e){ console.error('overrides_json parse failed', e); }
+  try { realpageNotesMap = JSON.parse('{{ realpage_notes_json|escapejs }}'); }
+  catch(e){ console.error('realpage_notes_json parse failed', e); }
+  try { realpageContactsMap = JSON.parse('{{ realpage_contacts_json|escapejs }}'); }
+  catch(e){ console.error('realpage_contacts_json parse failed', e); }
+
+  /* Per-slot fallback: manual override.contact_N wins, otherwise the Nth
+     auto-derived contact fills the cell. Mirror of _contact_slot() server-side. */
+  function contactSlot(manual, siteUnit, idx){
+    if(manual && String(manual).trim()) return String(manual).trim();
+    var auto = realpageContactsMap[siteUnit] || [];
+    return (idx < auto.length) ? auto[idx] : '-';
+  }
   var csrfToken = '{{ csrf_token }}';
+  var currentUserInitials = '{{ current_user_initials|escapejs }}';
   var agentCache = {};
 
   /* DOM refs */
@@ -1008,8 +1101,11 @@ document.addEventListener('DOMContentLoaded', function(){
   var stepTabs  = document.querySelectorAll('#renStepTabs .ren-step-tab');
   var contactDateInput  = document.getElementById('ren_contact_date');
   var contactTypeSelect = document.getElementById('ren_contact_type');
+  var contactByInput    = document.getElementById('ren_contact_by');
   var stepNoteEl = document.getElementById('renStepNote');
   var historyEl  = document.getElementById('renContactHistory');
+  var stepClearBtn = document.getElementById('renStepClear');
+  var clearAllBtn  = document.getElementById('renModalClearAll');
 
   var currentSiteUnit = '';
   var currentLeaseExp = '';
@@ -1027,9 +1123,100 @@ document.addEventListener('DOMContentLoaded', function(){
   document.querySelectorAll('[data-drill-table] tbody tr[data-site-unit]').forEach(function(tr){
     tr.addEventListener('click', function(e){
       if(e.target.closest('a') || e.target.closest('button')) return;
+      if(e.target.closest('.ren-notes-cell')) return;   /* notes-cell clicks toggle expand, not modal */
       openModal(tr);
     });
   });
+
+  /* ── Notes cell: server already rendered the .ren-notes-body wrapper,
+     so JS just adds the .ren-notes-cell class + click handler + overflow
+     detection. Cells that contain only '-' (no body div) are left alone. ── */
+  (function setupNotesCells(){
+    var notesColIdx = colMap['Notes'];
+    if(notesColIdx === undefined) return;
+    document.querySelectorAll('[data-drill-table] tbody td[data-col-index="' + notesColIdx + '"]').forEach(function(td){
+      adoptNotesCell(td);
+    });
+    requestAnimationFrame(function(){
+      document.querySelectorAll('td.ren-notes-cell').forEach(detectNotesOverflow);
+    });
+  })();
+
+  /* Wire up a server-rendered Notes cell: classify, bind click. */
+  function adoptNotesCell(td){
+    var body = td.querySelector('.ren-notes-body');
+    td.classList.add('ren-notes-cell');
+    td.classList.remove('expanded');
+    td.classList.remove('has-overflow');
+    if(!body){
+      td.classList.add('is-empty');
+      return;
+    }
+    td.classList.remove('is-empty');
+    if(!td.dataset.notesBound){
+      td.addEventListener('click', function(e){
+        e.stopPropagation();
+        if(!td.classList.contains('has-overflow')) return;
+        var expanded = td.classList.toggle('expanded');
+        var tog = td.querySelector('.ren-notes-toggle');
+        if(tog) tog.textContent = expanded ? 'Show less' : 'Show more';
+      });
+      td.dataset.notesBound = '1';
+    }
+  }
+
+  /* Build (or rebuild) the Notes cell from a raw text string. Used by
+     setTableCell after save/clear since those paths give us plain text,
+     not pre-rendered HTML. */
+  function buildNotesCell(td, rawText){
+    var text = (rawText || '').trim();
+    var isEmpty = (text === '' || text === '-');
+    td.classList.remove('expanded');
+    td.classList.remove('has-overflow');
+    td.innerHTML = '';
+    if(isEmpty){
+      td.classList.add('is-empty');
+      td.textContent = '-';
+      return;
+    }
+    td.classList.remove('is-empty');
+    td.classList.add('ren-notes-cell');
+    var body = document.createElement('div');
+    body.className = 'ren-notes-body';
+    body.textContent = text;
+    var toggle = document.createElement('span');
+    toggle.className = 'ren-notes-toggle';
+    toggle.textContent = 'Show more';
+    td.appendChild(body);
+    td.appendChild(toggle);
+    if(!td.dataset.notesBound){
+      td.addEventListener('click', function(e){
+        e.stopPropagation();
+        if(!td.classList.contains('has-overflow')) return;
+        var expanded = td.classList.toggle('expanded');
+        var tog = td.querySelector('.ren-notes-toggle');
+        if(tog) tog.textContent = expanded ? 'Show less' : 'Show more';
+      });
+      td.dataset.notesBound = '1';
+    }
+  }
+
+  /* Compare body's scrollHeight (full content) vs clientHeight (clipped by
+     max-height) — when content is longer than the visible area, flag the
+     cell with has-overflow so the toggle + fade gradient appear. */
+  function detectNotesOverflow(td){
+    if(td.classList.contains('is-empty')){
+      td.classList.remove('has-overflow');
+      return;
+    }
+    /* Measurement only meaningful while collapsed (max-height active). */
+    var wasExpanded = td.classList.contains('expanded');
+    if(wasExpanded) td.classList.remove('expanded');
+    var body = td.querySelector('.ren-notes-body');
+    var overflows = body && body.scrollHeight > body.clientHeight + 1;
+    td.classList.toggle('has-overflow', !!overflows);
+    if(wasExpanded) td.classList.add('expanded');
+  }
 
   function getCellText(tr, colName){
     var colIdx = colMap[colName];
@@ -1047,12 +1234,16 @@ document.addEventListener('DOMContentLoaded', function(){
     return n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : '4th';
   }
 
-  /* Parse stored contact string like "02/28 - Email" or "02/28/2026 - Call" */
+  /* Parse stored contact string like "02/28 - Email - MS" (date - type - initials).
+     Tolerates older 2-part "02/28 - Email" and date-only values. */
   function parseContact(str){
-    if(!str || str === '-') return {date:'', type:''};
-    var dashIdx = str.indexOf(' - ');
-    if(dashIdx === -1) return {date:str.trim(), type:''};
-    return {date:str.substring(0, dashIdx).trim(), type:str.substring(dashIdx + 3).trim()};
+    if(!str || str === '-') return {date:'', type:'', by:''};
+    var parts = str.split(' - ');
+    return {
+      date: (parts[0] || '').trim(),
+      type: (parts[1] || '').trim(),
+      by:   (parts[2] || '').trim(),
+    };
   }
 
   /* Convert MM/DD or MM/DD/YYYY to YYYY-MM-DD for input[type=date] */
@@ -1069,12 +1260,18 @@ document.addEventListener('DOMContentLoaded', function(){
   }
 
   /* Format YYYY-MM-DD + type into the stored string "MM/DD - Type" */
-  function formatContactStr(isoDate, typeStr){
-    if(!isoDate && !typeStr) return '';
+  function formatContactStr(isoDate, typeStr, byStr){
+    if(!isoDate && !typeStr && !byStr) return '';
     var datePart = '';
     if(isoDate){
       var p = isoDate.split('-');
       datePart = p[1] + '/' + p[2];
+    }
+    /* Positional "date - type - initials". Keep all three slots when initials
+       are present (type may be empty) so the value round-trips through
+       parseContact unambiguously. */
+    if(byStr){
+      return datePart + ' - ' + (typeStr || '') + ' - ' + byStr;
     }
     if(typeStr){
       return datePart + ' - ' + typeStr;
@@ -1122,9 +1319,11 @@ document.addEventListener('DOMContentLoaded', function(){
     if(parsed.date){
       contactDateInput.value = toISODate(parsed.date);
       contactTypeSelect.value = parsed.type || '';
+      contactByInput.value = parsed.by || currentUserInitials || '';
     } else {
       contactDateInput.value = todayISO();
       contactTypeSelect.value = '';
+      contactByInput.value = currentUserInitials || '';
     }
 
     /* Show helpful note */
@@ -1141,13 +1340,14 @@ document.addEventListener('DOMContentLoaded', function(){
   function commitCurrentStep(){
     var dateVal = contactDateInput.value;
     var typeVal = contactTypeSelect.value;
+    var byVal = (contactByInput.value || '').trim();
     if(dateVal && typeVal){
-      contactData[currentStep] = formatContactStr(dateVal, typeVal);
+      contactData[currentStep] = formatContactStr(dateVal, typeVal, byVal);
     } else if(dateVal && !typeVal){
-      /* Date entered but no type - still save the date */
-      contactData[currentStep] = formatContactStr(dateVal, '');
+      /* Date entered but no type - still save the date (+ initials if present) */
+      contactData[currentStep] = formatContactStr(dateVal, '', byVal);
     }
-    /* If both empty, leave as-is (don't clear existing data) */
+    /* If no date, leave as-is (auto-filled initials alone don't create a contact) */
     syncHiddenFields();
     renderContactHistory();
   }
@@ -1191,6 +1391,18 @@ document.addEventListener('DOMContentLoaded', function(){
   /* When date or type changes, auto-commit to contactData */
   contactDateInput.addEventListener('change', function(){ commitCurrentStep(); updateStepTabs(); });
   contactTypeSelect.addEventListener('change', function(){ commitCurrentStep(); updateStepTabs(); });
+  contactByInput.addEventListener('input', function(){ commitCurrentStep(); updateStepTabs(); });
+
+  /* Clear the currently-selected contact step (persists on Save) */
+  stepClearBtn.addEventListener('click', function(){
+    contactData[currentStep] = '';
+    contactDateInput.value = '';
+    contactTypeSelect.value = '';
+    contactByInput.value = currentUserInitials || '';
+    syncHiddenFields();
+    updateStepTabs();
+    renderContactHistory();
+  });
 
   /* ── Open modal ── */
   function openModal(tr){
@@ -1284,6 +1496,7 @@ document.addEventListener('DOMContentLoaded', function(){
     document.body.style.overflow = 'hidden';
     saveBtn.disabled = false;
     saveBtn.textContent = 'Save Changes';
+    clearAllBtn.disabled = false;
   }
 
   /* ── Close modal ── */
@@ -1347,8 +1560,22 @@ document.addEventListener('DOMContentLoaded', function(){
     var ci = colMap[label];
     if(ci !== undefined){
       var td = tr.querySelector('td[data-col-index="' + ci + '"]');
-      if(td) td.textContent = value || '-';
+      if(!td) return;
+      if(label === 'Notes' && td.classList.contains('ren-notes-cell')){
+        setNotesCell(td, value);
+      } else {
+        td.textContent = value || '-';
+      }
     }
+  }
+
+  /* Save/clear paths reuse buildNotesCell so the wrapper structure + click
+     binding survive after the cell content is refreshed. Overflow detection
+     is deferred to next frame so the freshly-set content gets laid out
+     before scrollHeight is read. */
+  function setNotesCell(td, value){
+    buildNotesCell(td, value || '');
+    requestAnimationFrame(function(){ detectNotesOverflow(td); });
   }
 
   /* ── Save ── */
@@ -1403,11 +1630,11 @@ document.addEventListener('DOMContentLoaded', function(){
         try { setTableCell(tr, 'Override %', ovPct ? parseFloat(ovPct).toFixed(1) + '%' : '-'); }
         catch(e){ setTableCell(tr, 'Override %', ovPct || '-'); }
 
-        /* Contacts */
-        setTableCell(tr, '1st Contact', fields.contact_1 || '-');
-        setTableCell(tr, '2nd Contact', fields.contact_2 || '-');
-        setTableCell(tr, '3rd Contact', fields.contact_3 || '-');
-        setTableCell(tr, '4th Contact', fields.contact_4 || '-');
+        /* Contacts — per-slot merge: manual wins, else auto-derived from RealPage */
+        setTableCell(tr, '1st Contact', contactSlot(fields.contact_1, currentSiteUnit, 0));
+        setTableCell(tr, '2nd Contact', contactSlot(fields.contact_2, currentSiteUnit, 1));
+        setTableCell(tr, '3rd Contact', contactSlot(fields.contact_3, currentSiteUnit, 2));
+        setTableCell(tr, '4th Contact', contactSlot(fields.contact_4, currentSiteUnit, 3));
 
         /* Actual Offer */
         var actOffer = fields.actual_offer;
@@ -1417,7 +1644,13 @@ document.addEventListener('DOMContentLoaded', function(){
         /* Other deal terms */
         setTableCell(tr, 'Term Chosen', fields.term_chosen || '-');
         setTableCell(tr, 'Concession', fields.concession || '-');
-        setTableCell(tr, 'Notes', fields.notes || '-');
+        /* Notes cell shows manual override + RealPage retention notes merged */
+        var realpageBlob = realpageNotesMap[currentSiteUnit] || '';
+        var manualPart = (fields.notes || '').trim();
+        var mergedNotes = manualPart && realpageBlob
+          ? (manualPart + '\n' + realpageBlob)
+          : (manualPart || realpageBlob || '-');
+        setTableCell(tr, 'Notes', mergedNotes);
         setTableCell(tr, 'Renewal Decision', fields.renewal_decision || '-');
         setTableCell(tr, 'Agent Assigned', fields.agent_assigned || '-');
       }
@@ -1435,6 +1668,56 @@ document.addEventListener('DOMContentLoaded', function(){
       alert('Failed to save. Please try again.');
       saveBtn.disabled = false;
       saveBtn.textContent = 'Save Changes';
+    });
+  });
+
+  /* ── Clear all: delete the entire override row for this unit ── */
+  clearAllBtn.addEventListener('click', function(){
+    if(!currentSiteUnit || !currentLeaseExp) return;
+    if(!confirm('Remove ALL renewal tracking data (contacts, offer, decision, notes) for this unit? This cannot be undone.')) return;
+
+    clearAllBtn.disabled = true;
+    var origTr = currentRowTr || document.querySelector('tr[data-site-unit="' + currentSiteUnit + '"][data-lease-exp="' + currentLeaseExp + '"]');
+    var key = currentSiteUnit + '|' + currentLeaseExp;
+
+    fetch('/drillthrough/renewal-tracking/delete/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrfToken,
+      },
+      body: JSON.stringify({ site_unit: currentSiteUnit, lease_exp: currentLeaseExp }),
+    })
+    .then(function(r){
+      if(!r.ok) throw new Error('Delete failed');
+      return r.json();
+    })
+    .then(function(data){
+      delete overrides[key];
+      if(origTr){
+        origTr.classList.remove('has-override');
+        ['Override Offer','Override %','Actual Offer','Term Chosen','Concession',
+         'Renewal Decision','Agent Assigned']
+          .forEach(function(lbl){ setTableCell(origTr, lbl, '-'); });
+        /* Contacts: fall back to auto-derived per slot (manual now cleared) */
+        setTableCell(origTr, '1st Contact', contactSlot('', currentSiteUnit, 0));
+        setTableCell(origTr, '2nd Contact', contactSlot('', currentSiteUnit, 1));
+        setTableCell(origTr, '3rd Contact', contactSlot('', currentSiteUnit, 2));
+        setTableCell(origTr, '4th Contact', contactSlot('', currentSiteUnit, 3));
+        /* Notes: fall back to RealPage retention notes if any (manual portion is now cleared) */
+        var realpageBlob = realpageNotesMap[currentSiteUnit] || '';
+        setTableCell(origTr, 'Notes', realpageBlob || '-');
+      }
+      var toast = document.createElement('div');
+      toast.className = 'ren-save-success';
+      toast.textContent = 'Renewal data cleared';
+      document.body.appendChild(toast);
+      setTimeout(function(){ toast.remove(); }, 2500);
+      closeModal();
+    })
+    .catch(function(err){
+      alert('Failed to clear. Please try again.');
+      clearAllBtn.disabled = false;
     });
   });
 
@@ -1704,6 +1987,400 @@ document.addEventListener('click', function(e){
     menu.style.display='none';
   }
 });
+</script>
+
+<!-- ── Monthly Renewal Workbook (SharePoint) — modal + injected button ── -->
+<div id="renWorkbookModal" onclick="if(event.target===this)closeRenWorkbookModal()" style="display:none;position:fixed;inset:0;z-index:1300;background:rgba(0,0,0,0.45);align-items:center;justify-content:center;font-family:'DM Sans',system-ui,sans-serif;">
+  <div style="background:#fff;border-radius:14px;width:480px;max-width:94vw;box-shadow:0 12px 40px rgba(0,0,0,0.2);overflow:hidden;">
+    <div style="padding:16px 20px;background:#F8FAFC;border-bottom:1px solid #E5E9F0;display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <div style="font-weight:700;font-size:16px;color:#1C2C4A;">Monthly Renewal Workbook</div>
+        <div style="font-size:12px;color:#6D6A63;margin-top:2px;">Open or create the shared-drive tracking file</div>
+      </div>
+      <button type="button" onclick="closeRenWorkbookModal()" aria-label="Close" style="background:none;border:none;font-size:24px;color:#6D6A63;cursor:pointer;line-height:1;">&times;</button>
+    </div>
+    <div style="padding:18px 20px;">
+      <div style="margin-bottom:14px;">
+        <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;font-weight:600;margin-bottom:6px;">Property</label>
+        <select id="renWbProperty" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;"></select>
+      </div>
+      <div style="display:flex;gap:10px;margin-bottom:14px;">
+        <div style="flex:1;">
+          <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;font-weight:600;margin-bottom:6px;">Month</label>
+          <select id="renWbMonth" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;"></select>
+        </div>
+        <div style="flex:1;">
+          <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6D6A63;font-weight:600;margin-bottom:6px;">Year</label>
+          <select id="renWbYear" style="width:100%;padding:8px 10px;border:1px solid #CBD5E1;border-radius:6px;font-size:13px;background:#fff;"></select>
+        </div>
+      </div>
+      <div id="renWbStatus" style="min-height:36px;font-size:12px;color:#6D6A63;padding:8px 10px;background:#F8FAFC;border-radius:6px;border:1px solid #E5E9F0;"></div>
+    </div>
+    <div style="padding:14px 20px;border-top:1px solid #E5E9F0;display:flex;align-items:center;justify-content:flex-end;gap:8px;background:#F8FAFC;">
+      <button type="button" onclick="closeRenWorkbookModal()" style="padding:8px 16px;border:1px solid #CBD5E1;background:#fff;color:#1C2C4A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
+      <div id="renWbCreateGroup" style="position:relative;display:flex;align-items:center;gap:6px;">
+        <span id="renWbCreateInfo" tabindex="0" aria-label="Why is Create new disabled?" style="display:none;width:18px;height:18px;border-radius:50%;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;font-size:11px;font-weight:700;line-height:16px;text-align:center;cursor:help;font-family:Georgia,serif;font-style:italic;">i</span>
+        <div id="renWbCreateTooltip" role="tooltip" style="display:none;position:absolute;bottom:calc(100% + 8px);right:-8px;width:280px;padding:10px 12px;background:#1C2C4A;color:#fff;border-radius:8px;font-size:12px;line-height:1.45;box-shadow:0 6px 20px rgba(0,0,0,0.25);z-index:10;font-weight:400;text-align:left;"></div>
+        <button type="button" id="renWbCreateBtn" onclick="renWbCreate()" style="padding:8px 16px;border:1px solid #22915A;background:#fff;color:#22915A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Create new</button>
+      </div>
+      <button type="button" id="renWbOpenBtn" onclick="renWbOpen()" style="padding:8px 16px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var cfg;
+  try {
+    cfg = JSON.parse('{{ renewal_workbook_config_json|escapejs }}');
+  } catch (e) {
+    cfg = {properties: [], selected_community: [], expiry_start: '', expiry_end: '', create_allowed: []};
+  }
+  var properties = cfg.properties || [];
+  var createAllowed = cfg.create_allowed || [];
+  var preselectProp = (cfg.selected_community && cfg.selected_community[0]) || '';
+  // Derive month/year from expiry_start (YYYY-MM-DD) when the page is filtered.
+  var today = new Date();
+  var preselectYear = today.getFullYear();
+  var preselectMonth = today.getMonth() + 1;
+  if (cfg.expiry_start && /^\d{4}-\d{2}/.test(cfg.expiry_start)) {
+    preselectYear = parseInt(cfg.expiry_start.slice(0, 4), 10);
+    preselectMonth = parseInt(cfg.expiry_start.slice(5, 7), 10);
+  }
+
+  var MONTH_NAMES = ['January','February','March','April','May','June',
+                     'July','August','September','October','November','December'];
+
+  function populateDropdowns(){
+    var propSel = document.getElementById('renWbProperty');
+    propSel.innerHTML = '';
+    if (properties.length === 0) {
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '(no properties available)';
+      propSel.appendChild(opt);
+    } else {
+      properties.forEach(function(name){
+        var opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        if (name === preselectProp) opt.selected = true;
+        propSel.appendChild(opt);
+      });
+    }
+
+    var monthSel = document.getElementById('renWbMonth');
+    monthSel.innerHTML = '';
+    for (var m = 1; m <= 12; m++) {
+      var opt = document.createElement('option');
+      opt.value = String(m);
+      opt.textContent = MONTH_NAMES[m - 1];
+      if (m === preselectMonth) opt.selected = true;
+      monthSel.appendChild(opt);
+    }
+
+    var yearSel = document.getElementById('renWbYear');
+    yearSel.innerHTML = '';
+    var curYr = today.getFullYear();
+    for (var y = curYr - 2; y <= curYr + 1; y++) {
+      var opt = document.createElement('option');
+      opt.value = String(y);
+      opt.textContent = String(y);
+      if (y === preselectYear) opt.selected = true;
+      yearSel.appendChild(opt);
+    }
+  }
+
+  window.openRenWorkbookModal = function(){
+    populateDropdowns();
+    document.getElementById('renWorkbookModal').style.display = 'flex';
+    refreshPathPreview();
+    refreshCreateButtonState();
+  };
+  window.closeRenWorkbookModal = function(){
+    document.getElementById('renWorkbookModal').style.display = 'none';
+  };
+
+  /* Create New only generates Enclave-format workbooks. Disable the button
+     when the selected property isn't on the allowlist; the explanation
+     lives in a small "i" icon next to the button that shows a tooltip on
+     hover. Open existing stays enabled for all properties. */
+  function refreshCreateButtonState(){
+    var prop = document.getElementById('renWbProperty').value || '';
+    var btn = document.getElementById('renWbCreateBtn');
+    var info = document.getElementById('renWbCreateInfo');
+    var tooltip = document.getElementById('renWbCreateTooltip');
+    var supported = createAllowed.indexOf(prop) !== -1;
+    if (btn) {
+      btn.disabled = !supported;
+      btn.style.opacity = supported ? '1' : '0.45';
+      btn.style.cursor = supported ? 'pointer' : 'not-allowed';
+    }
+    if (info) info.style.display = supported ? 'none' : 'inline-block';
+    if (tooltip) {
+      tooltip.textContent = supported ? '' :
+        ('Create New only works for ' + createAllowed.join(' and ') +
+         ' right now. Other properties use different workbook layouts.');
+      /* Always hide initially; hover/focus binds reveal it. */
+      tooltip.style.display = 'none';
+    }
+  }
+
+  /* Hover/focus on the "i" icon shows the tooltip. Bind once. */
+  (function bindCreateInfoTooltip(){
+    var info = document.getElementById('renWbCreateInfo');
+    var tooltip = document.getElementById('renWbCreateTooltip');
+    if (!info || !tooltip || info.dataset.bound) return;
+    function show(){ if (info.style.display !== 'none') tooltip.style.display = 'block'; }
+    function hide(){ tooltip.style.display = 'none'; }
+    info.addEventListener('mouseenter', show);
+    info.addEventListener('mouseleave', hide);
+    info.addEventListener('focus', show);
+    info.addEventListener('blur', hide);
+    info.dataset.bound = '1';
+  })();
+
+  function setStatus(msg, kind){
+    var el = document.getElementById('renWbStatus');
+    // Use innerHTML to allow line breaks in path display
+    el.innerHTML = msg;
+    el.style.color = kind === 'error' ? '#991B1B' : (kind === 'ok' ? '#065F46' : '#6D6A63');
+  }
+  function setBusy(busy){
+    document.getElementById('renWbOpenBtn').disabled = busy;
+    document.getElementById('renWbCreateBtn').disabled = busy;
+  }
+  function getParams(){
+    return {
+      property: document.getElementById('renWbProperty').value,
+      year: document.getElementById('renWbYear').value,
+      month: document.getElementById('renWbMonth').value,
+    };
+  }
+  function escapeHtml(s){
+    return String(s == null ? '' : s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // Show the target SharePoint path as the user changes property/month/year.
+  // Uses the path_only=1 fast mode so we don't hit Graph just for the preview.
+  function refreshPathPreview(){
+    var p = getParams();
+    if (!p.property) {
+      setStatus('Pick a property to see the target path.', '');
+      return;
+    }
+    setStatus('Computing target path…', '');
+    var qs = 'property=' + encodeURIComponent(p.property)
+           + '&year=' + encodeURIComponent(p.year)
+           + '&month=' + encodeURIComponent(p.month)
+           + '&path_only=1';
+    fetch('/api/renewal-workbook/?' + qs, {credentials: 'same-origin'})
+      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
+      .then(function(res){
+        if (!res.ok) { setStatus(res.data.error || 'Preview failed.', 'error'); return; }
+        setStatus(
+          '<div style="font-size:11px;color:#6D6A63;margin-bottom:4px;">Target path on SharePoint:</div>' +
+          '<div style="font-family:Consolas,Monaco,monospace;font-size:11px;color:#1C2C4A;word-break:break-all;">' +
+            escapeHtml(res.data.full_path) +
+          '</div>' +
+          '<div style="font-size:11px;color:#6D6A63;margin-top:6px;">' +
+            '<b>Open existing</b> looks for any matching file (handles different naming conventions). ' +
+            '<b>Create new</b> writes a blank workbook at exactly this path.' +
+          '</div>',
+          ''
+        );
+      })
+      .catch(function(){ setStatus('Could not compute path.', 'error'); });
+  }
+
+  // Refresh preview + Create-button enable state when any field changes.
+  ['renWbProperty', 'renWbMonth', 'renWbYear'].forEach(function(id){
+    var el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('change', refreshPathPreview);
+      el.addEventListener('change', refreshCreateButtonState);
+    }
+  });
+
+  window.renWbOpen = function(){
+    var p = getParams();
+    if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    setBusy(true);
+    setStatus('Looking up workbook on SharePoint…');
+    var qs = 'property=' + encodeURIComponent(p.property)
+           + '&year=' + encodeURIComponent(p.year)
+           + '&month=' + encodeURIComponent(p.month);
+    fetch('/api/renewal-workbook/?' + qs, {credentials: 'same-origin'})
+      .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
+      .then(function(res){
+        setBusy(false);
+        if (!res.ok) { setStatus(res.data.error || 'Lookup failed.', 'error'); return; }
+        if (res.data.exists && res.data.webUrl) {
+          if (res.data.matched_by === 'smart_search') {
+            setStatus('Found via fuzzy match: ' + (res.data.matched_filename || res.data.path) +
+                      ' (score ' + (res.data.match_score || '?') + '). Opening…', 'ok');
+          } else {
+            setStatus('Opening in Excel Online…', 'ok');
+          }
+          window.open(res.data.webUrl, '_blank', 'noopener');
+          setTimeout(closeRenWorkbookModal, 900);
+        } else {
+          var where = res.data.full_path || res.data.path || 'that path';
+          setStatus('No workbook found at ' + where +
+                    '. Click "Create new" to make a blank one, or check that the property name matches the SharePoint subsite.', 'error');
+        }
+      })
+      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+  };
+
+  window.renWbCreate = function(){
+    var p = getParams();
+    if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    setBusy(true);
+    setStatus('Building renewal workbook from template (pre-filling unit data)…');
+    fetch('/api/renewal-workbook/', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+      body: JSON.stringify(p),
+    })
+      .then(function(r){ return r.json().then(function(j){ return {status: r.status, ok: r.ok, data: j}; }); })
+      .then(function(res){
+        setBusy(false);
+        /* 409 — workbook already exists for this property+month. Show a
+           prominent popup-style error, NOT the silent "opening existing"
+           fallback. User must pick a different month/property OR explicitly
+           use the Open button to view the existing file. */
+        if (res.status === 409) {
+          showCreateConflictPopup(res.data, p);
+          return;
+        }
+        if (!res.ok) { setStatus(res.data.error || 'Create failed.', 'error'); return; }
+        if (res.data.created) {
+          setStatus('Created at ' + (res.data.full_path || res.data.path) + '. Opening in Excel Online…', 'ok');
+          if (res.data.webUrl) window.open(res.data.webUrl, '_blank', 'noopener');
+          setTimeout(closeRenWorkbookModal, 800);
+        } else {
+          /* Defensive: a non-409 non-created response shouldn't happen with
+             the new backend, but if it does, surface the message. */
+          setStatus(res.data.message || 'Workbook already exists at this path.', 'error');
+        }
+      })
+      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+  };
+
+  /* Popup overlay shown when the server returns 409. Mirrors the styling
+     of the underlying renWorkbookModal so it reads as a clear alert. */
+  function showCreateConflictPopup(data, params){
+    var monthName = MONTH_NAMES[parseInt(params.month, 10) - 1] || params.month;
+    var existingUrl = data.webUrl || '';
+    var msg = data.error || ('A renewal spreadsheet for ' + params.property +
+                              ' ' + monthName + ' ' + params.year + ' already exists.');
+    var popup = document.createElement('div');
+    popup.id = 'renWbConflictPopup';
+    popup.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:24px;';
+    popup.innerHTML =
+      '<div role="alertdialog" aria-labelledby="renWbConflictTitle" style="background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.25);max-width:480px;width:100%;padding:24px;font-family:\'DM Sans\',system-ui,sans-serif;">' +
+        '<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:12px;">' +
+          '<div style="flex-shrink:0;width:36px;height:36px;border-radius:50%;background:#FEE2E2;display:flex;align-items:center;justify-content:center;">' +
+            '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#991B1B" stroke-width="2.4"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+          '</div>' +
+          '<div style="flex:1;">' +
+            '<div id="renWbConflictTitle" style="font-size:15px;font-weight:700;color:#1C2C4A;margin-bottom:4px;">Cannot create — spreadsheet already exists</div>' +
+            '<div style="font-size:13px;color:#475569;line-height:1.5;">' + escapeHtml(msg) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">' +
+          '<button type="button" id="renWbConflictDismiss" style="padding:8px 14px;border:1px solid #CBD5E1;background:#fff;color:#334155;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Pick a different month</button>' +
+          (existingUrl
+            ? '<button type="button" id="renWbConflictOpen" style="padding:8px 14px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing instead</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(popup);
+    document.getElementById('renWbConflictDismiss').addEventListener('click', function(){
+      popup.remove();
+    });
+    if (existingUrl) {
+      document.getElementById('renWbConflictOpen').addEventListener('click', function(){
+        window.open(existingUrl, '_blank', 'noopener');
+        popup.remove();
+        closeRenWorkbookModal();
+      });
+    }
+    popup.addEventListener('click', function(e){ if (e.target === popup) popup.remove(); });
+  }
+
+  // Inject a "Monthly Workbook" button into the table-tools row, next to the
+  // existing Download dropdown. Done from this page (not the shared partial)
+  // so the button only appears on the Renewal Tracker.
+  function injectWorkbookButton(){
+    var tools = document.querySelector('[data-drill-table] .table-tools');
+    if (!tools || document.getElementById('renWbOpenButton')) return;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'renWbOpenButton';
+    // Primary-action styling — filled green gradient (matches the Excel/spreadsheet
+    // visual idiom and stands out as the recommended action on this page).
+    btn.style.cssText = [
+      'cursor:pointer',
+      'border:none',
+      'background:linear-gradient(135deg,#22915A,#0E555A)',
+      'padding:9px 18px',
+      'border-radius:8px',
+      'font-size:13px',
+      'font-weight:700',
+      'color:#fff',
+      'margin-left:4px',
+      'display:inline-flex',
+      'align-items:center',
+      'gap:8px',
+      'box-shadow:0 4px 12px rgba(34,145,90,.28)',
+      'transition:box-shadow .15s ease, transform .05s ease',
+      'font-family:inherit',
+    ].join(';');
+    btn.title = 'Open or create the monthly tracking workbook on the shared drive';
+    btn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" style="vertical-align:-2px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>Renewal Spreadsheet';
+    btn.addEventListener('mouseenter', function(){ btn.style.boxShadow = '0 6px 18px rgba(34,145,90,.42)'; });
+    btn.addEventListener('mouseleave', function(){ btn.style.boxShadow = '0 4px 12px rgba(34,145,90,.28)'; });
+    btn.addEventListener('mousedown', function(){ btn.style.transform = 'translateY(1px)'; });
+    btn.addEventListener('mouseup',   function(){ btn.style.transform = 'translateY(0)'; });
+    btn.addEventListener('click', function(e){ e.stopPropagation(); openRenWorkbookModal(); });
+    // Insert right after the export dropdown if present, otherwise before columns toggle.
+    var exportWrap = tools.querySelector('.export-dropdown-wrap');
+    var colToggle = tools.querySelector('.column-toggle-wrap');
+    if (exportWrap && exportWrap.nextSibling) {
+      tools.insertBefore(btn, exportWrap.nextSibling);
+    } else if (colToggle) {
+      tools.insertBefore(btn, colToggle);
+    } else {
+      tools.appendChild(btn);
+    }
+  }
+
+  // Inject on DOMContentLoaded; also re-try briefly in case the table loads async.
+  function tryInject(){
+    injectWorkbookButton();
+    if (!document.getElementById('renWbOpenButton')) {
+      // Table not loaded (user hasn't clicked "Load Data Details") — observe DOM
+      // and inject once the partial appears.
+      var obs = new MutationObserver(function(){
+        if (document.querySelector('[data-drill-table] .table-tools')) {
+          injectWorkbookButton();
+          if (document.getElementById('renWbOpenButton')) obs.disconnect();
+        }
+      });
+      obs.observe(document.body, {childList: true, subtree: true});
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', tryInject);
+  } else {
+    tryInject();
+  }
+})();
 </script>
 
 {% if is_developer %}

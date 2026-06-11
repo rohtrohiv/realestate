@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% block title %}Monitor Status{% endblock %}
+
+{% block content %}
+<style>
+  .mon-root { padding: 24px; max-width: 1400px; margin: 0 auto;
+              font-family: 'DM Sans', 'Segoe UI', Roboto, Arial, sans-serif;
+              color: #1C2C4A; }
+  .mon-root h1 { font-size: 22px; border-bottom: 2px solid #1C2C4A;
+                 padding-bottom: 8px; margin-bottom: 18px; }
+  .mon-intro { font-size: 13px; color: #4B5563; margin-bottom: 16px; line-height: 1.5; }
+  .mon-empty { background: #FEF3C7; border: 1px solid #FDE68A; color: #92400E;
+               padding: 16px; border-radius: 6px; font-size: 13px; line-height: 1.5; }
+  .mon-empty code { background: rgba(0,0,0,0.06); padding: 1px 6px; border-radius: 3px;
+                    font-size: 12px; }
+
+  .mon-table { width: 100%; border-collapse: collapse; font-size: 13px;
+               background: #fff; border: 1px solid #E5E7EB; border-radius: 6px;
+               overflow: hidden; }
+  .mon-table th { background: #F9FAFB; text-align: left; padding: 10px 12px;
+                  font-size: 11px; text-transform: uppercase; letter-spacing: .5px;
+                  color: #6D6A63; border-bottom: 1px solid #E5E7EB; }
+  .mon-table td { padding: 10px 12px; border-bottom: 1px solid #F3F4F6;
+                  vertical-align: top; }
+  .mon-row.fail td { background: #FEF2F2; }
+  .mon-row.pass td { background: #fff; }
+
+  .mon-badge { display: inline-block; padding: 2px 8px; border-radius: 10px;
+               font-size: 11px; font-weight: 700; }
+  .mon-badge.pass { background: #DCFCE7; color: #166534; }
+  .mon-badge.fail { background: #FEE2E2; color: #991B1B; }
+
+  .mon-pill { display: inline-block; padding: 2px 8px; border-radius: 3px;
+              font-size: 11px; background: #E5E7EB; color: #374151; }
+  .mon-pill.prod { background: #DBEAFE; color: #1E40AF; }
+  .mon-pill.test { background: #FEF3C7; color: #92400E; }
+
+  .mon-persona { font-weight: 600; font-size: 12px; }
+  .mon-persona-group { font-size: 11px; color: #6B7280; }
+  .mon-persona.dev .mon-persona-group { color: #1C2C4A; }
+
+  .mon-detail { display: none; }
+  .mon-detail.open { display: table-row; }
+  .mon-detail td { background: #FAFAFA; padding: 0; }
+  .mon-detail-inner { padding: 12px 18px 16px; }
+  .mon-detail-pages { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .mon-detail-pages th { background: transparent; padding: 6px 8px;
+                         border-bottom: 1px solid #E5E7EB; font-weight: 600;
+                         color: #1C2C4A; text-transform: none; letter-spacing: 0; }
+  .mon-detail-pages td { padding: 6px 8px; border-bottom: 1px solid #F3F4F6; }
+  .mon-detail-pages tr.fail td { color: #991B1B; }
+  .mon-detail-pages code { font-size: 11px; background: rgba(0,0,0,0.05);
+                           padding: 1px 4px; border-radius: 3px; }
+
+  .mon-expand { cursor: pointer; color: #1C2C4A; user-select: none; }
+  .mon-expand:hover { text-decoration: underline; }
+
+  .mon-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                 gap: 12px; margin-bottom: 18px; }
+  .mon-card { background: #fff; border: 1px solid #E5E7EB; border-radius: 6px;
+              padding: 14px 16px; }
+  .mon-card .mon-card-label { font-size: 11px; text-transform: uppercase;
+                               letter-spacing: .5px; color: #6D6A63; }
+  .mon-card .mon-card-value { font-size: 22px; font-weight: 700; color: #1C2C4A;
+                               margin-top: 4px; }
+  .mon-card.fail .mon-card-value { color: #991B1B; }
+  .mon-card.pass .mon-card-value { color: #166534; }
+</style>
+
+<div class="mon-root">
+  <h1>Synthetic Monitor Status</h1>
+
+  <div class="mon-intro">
+    Automated crawl results posted by the synthetic-monitor agent. Each row is one
+    crawl: a persona logs in, hits a page list, every page's HTTP/error-template
+    checks run. Newest runs at the top. Click a row to see per-page detail.
+  </div>
+
+  {% if not has_runs %}
+    <div class="mon-empty">
+      No runs uploaded yet. Once the agent at <code>Z:\app\agents\synthetic_monitor\monitor.py</code>
+      runs, results will land in <code>{{ runs_file }}</code> on this server and show here.
+    </div>
+  {% else %}
+
+  {% with total_runs=runs|length %}
+  {% with latest=runs.0 %}
+  <div class="mon-summary">
+    <div class="mon-card">
+      <div class="mon-card-label">Recent runs stored</div>
+      <div class="mon-card-value">{{ total_runs }}</div>
+    </div>
+    <div class="mon-card {% if latest.failed %}fail{% else %}pass{% endif %}">
+      <div class="mon-card-label">Latest run</div>
+      <div class="mon-card-value">
+        {{ latest.passed }} / {{ latest.total }}
+        <span style="font-size: 13px; font-weight: 500; color: #6B7280;">passed</span>
+      </div>
+    </div>
+    <div class="mon-card">
+      <div class="mon-card-label">Latest target</div>
+      <div class="mon-card-value" style="font-size: 16px;">{{ latest.target|default:"—" }}</div>
+    </div>
+    <div class="mon-card">
+      <div class="mon-card-label">Latest persona</div>
+      <div class="mon-card-value" style="font-size: 14px;">{{ latest.persona_email|default:"(developer)" }}</div>
+    </div>
+  </div>
+  {% endwith %}
+  {% endwith %}
+
+  <table class="mon-table">
+    <thead>
+      <tr>
+        <th style="width: 160px;">Timestamp</th>
+        <th style="width: 70px;">Target</th>
+        <th>Persona</th>
+        <th style="width: 100px;">Status</th>
+        <th style="width: 90px;">Passed</th>
+        <th style="width: 90px;">Failed</th>
+        <th style="width: 110px;"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for run in runs %}
+      <tr class="mon-row {% if run.failed %}fail{% else %}pass{% endif %}" id="run-{{ forloop.counter }}">
+        <td><code style="font-size: 12px;">{{ run.ts }}</code></td>
+        <td><span class="mon-pill {{ run.target }}">{{ run.target }}</span></td>
+        <td>
+          <div class="mon-persona {% if not run.persona_email %}dev{% endif %}">
+            {% if run.persona_email %}
+              {{ run.persona_email }}
+              <div class="mon-persona-group">as {{ run.persona_group|default:"(no group)" }}</div>
+            {% else %}
+              (developer baseline)
+              <div class="mon-persona-group">agent-monitor / spdeveloper</div>
+            {% endif %}
+          </div>
+        </td>
+        <td>
+          {% if run.failed %}
+            <span class="mon-badge fail">{{ run.failed }} FAIL</span>
+          {% else %}
+            <span class="mon-badge pass">ALL PASS</span>
+          {% endif %}
+        </td>
+        <td>{{ run.passed }} / {{ run.total }}</td>
+        <td>{{ run.failed }}</td>
+        <td>
+          <span class="mon-expand" onclick="document.getElementById('detail-{{ forloop.counter }}').classList.toggle('open');">Details ▾</span>
+        </td>
+      </tr>
+      <tr class="mon-detail" id="detail-{{ forloop.counter }}">
+        <td colspan="7">
+          <div class="mon-detail-inner">
+            <div style="font-size: 12px; color: #6B7280; margin-bottom: 8px;">
+              Crawled <code>{{ run.base_url }}</code>
+              {% if run.persona_email %} · impersonating <code>{{ run.persona_email }}</code>{% endif %}
+            </div>
+            <table class="mon-detail-pages">
+              <thead>
+                <tr>
+                  <th style="width: 50%;">Page</th>
+                  <th>Path</th>
+                  <th style="width: 70px;">Status</th>
+                  <th style="width: 70px;">Time</th>
+                  <th>Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for result in run.results %}
+                <tr class="{% if not result.passed %}fail{% endif %}">
+                  <td>{{ result.name }}</td>
+                  <td><code>{{ result.path }}</code></td>
+                  <td>
+                    {% if result.passed %}
+                      <span class="mon-badge pass">PASS</span>
+                    {% else %}
+                      <span class="mon-badge fail">FAIL</span>
+                    {% endif %}
+                  </td>
+                  <td>{{ result.elapsed_sec }}s</td>
+                  <td>
+                    {% for check in result.checks %}
+                      {% if not check.passed %}
+                        <div style="font-weight: 600;">{{ check.check }}: {{ check.detail }}</div>
+                      {% endif %}
+                    {% endfor %}
+                    {% if result.passed %}<span style="color: #6B7280;">all checks ok</span>{% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% endif %}
+</div>
+{% endblock %}

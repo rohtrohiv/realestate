@@ -13,6 +13,7 @@ Proactive messaging:
 """
 import json
 import asyncio
+import functools
 import traceback
 from asgiref.sync import sync_to_async
 
@@ -27,6 +28,28 @@ from botbuilder.core import (
     TurnContext,
 )
 from botbuilder.schema import Activity, ActivityTypes
+
+
+def _with_db_cleanup(fn):
+    """Close the current thread's Django DB connection after `fn` returns.
+
+    Used on functions passed through `sync_to_async(thread_sensitive=False)`
+    in this module. asgiref runs each call in a thread from its executor; the
+    thread opens its own Django connection from the pool and would otherwise
+    leave it idle until the gunicorn worker recycles (per Muhammad's
+    idle-connection report 2026-05-19).
+    """
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            try:
+                from django.db import connections as _conns
+                _conns.close_all()
+            except Exception:
+                pass
+    return wrapper
 
 
 # ── Adapter (singleton) ────────────────────────────────────────────────────
@@ -109,6 +132,7 @@ async def _on_turn(turn_context: TurnContext):
         return
 
 
+@_with_db_cleanup
 def _save_conversation_reference(turn_context: TurnContext):
     """Save the conversation reference for proactive messaging later."""
     try:
@@ -206,6 +230,7 @@ async def _handle_ai_chat(turn_context: TurnContext, user_text: str):
         )
 
 
+@_with_db_cleanup
 def _get_ai_reply(user_text: str, user_aad_id: str, user_name: str) -> str:
     """Synchronous: look up user, build context, call Claude, save history.
 

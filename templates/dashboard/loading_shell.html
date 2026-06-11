@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{{ shell_title|default:"Loading | Olympus" }}</title>
+  <link rel="icon" type="image/x-icon" href="/static/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --nav-bg:#1C2C4A; --nav-text:#F7FAFC; --aqua:#59E6F6;
+      --bg:#FDFCFA; --bdr:#ECEAE5; --t1:#1D1B18; --t2:#6D6A63; --t3:#A8A49D;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--t1);
+      font-family: 'DM Sans', system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Topbar — visual match for base.html */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
+      background: var(--nav-bg); color: var(--nav-text);
+      box-shadow: 0 2px 12px rgba(0,0,0,.12);
+      height: 80px; display: flex; align-items: center; padding: 0 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-text {
+      font-weight: 700; letter-spacing: .02em; font-size: 18.5px;
+      color: var(--nav-text);
+    }
+    .topbar-status {
+      margin-left: 24px; font-size: 12px; color: rgba(255,255,255,0.65);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .topbar-spinner {
+      width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid rgba(89,230,246,0.25);
+      border-top-color: var(--aqua);
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .container {
+      padding: 104px 24px 48px;
+      max-width: none;
+    }
+
+    /* Page heading shimmer */
+    .heading-row {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 28px;
+    }
+    .skel-title { width: 240px; height: 22px; }
+    .skel-subtitle { width: 320px; height: 12px; margin-top: 8px; }
+    .skel-nav { display: flex; gap: 8px; }
+    .skel-nav-pill { width: 96px; height: 32px; border-radius: 8px; }
+
+    /* KPI grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+      margin: 20px 0 28px;
+    }
+    .kpi-card {
+      background: #fff; border: 1px solid var(--bdr); border-radius: 14px;
+      padding: 16px; min-height: 110px;
+      border-top: 3px solid #D5D3CD;
+    }
+    .skel-kpi-label { width: 70%; height: 11px; margin-bottom: 12px; }
+    .skel-kpi-value { width: 50%; height: 28px; }
+
+    /* Chart rows */
+    .chart-row {
+      display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 20px;
+    }
+    .chart-card {
+      background: #fff; border: 1px solid var(--bdr); border-radius: 14px;
+      padding: 20px; min-height: 280px;
+    }
+    .skel-chart-title { width: 200px; height: 14px; margin-bottom: 16px; }
+    .skel-chart-body { width: 100%; height: 220px; border-radius: 8px; }
+
+    .table-card {
+      background: #fff; border: 1px solid var(--bdr); border-radius: 14px;
+      padding: 20px; min-height: 200px;
+    }
+    .skel-row { width: 100%; height: 16px; margin-bottom: 10px; }
+    .skel-row.short { width: 60%; }
+
+    /* Shimmer animation */
+    .skel {
+      display: block;
+      border-radius: 6px;
+      background: linear-gradient(
+        90deg,
+        #EFEEEA 0%,
+        #F7F6F2 40%,
+        #EFEEEA 80%
+      );
+      background-size: 200% 100%;
+      animation: shimmer 1.4s ease-in-out infinite;
+    }
+    @keyframes shimmer {
+      0%   { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    /* Bottom hint */
+    .shell-hint {
+      position: fixed; bottom: 16px; left: 50%;
+      transform: translateX(-50%);
+      font-size: 11.5px; color: var(--t3);
+      letter-spacing: 0.02em;
+      background: #fff;
+      padding: 6px 14px;
+      border-radius: 16px;
+      border: 1px solid var(--bdr);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+      opacity: 0;
+      animation: fadeIn 0.4s ease 1.5s forwards;
+    }
+    @keyframes fadeIn { to { opacity: 1; } }
+
+    /* Error banner (only shown if fetch fails) */
+    .shell-error {
+      display: none;
+      position: fixed; top: 100px; left: 50%;
+      transform: translateX(-50%);
+      background: #FEF2F2; border: 1px solid #FECACA;
+      color: #B91C1C; padding: 12px 20px;
+      border-radius: 10px; font-size: 13px; font-weight: 500;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.08);
+      z-index: 2000;
+    }
+    .shell-error.show { display: block; }
+    .shell-error a { color: #B91C1C; font-weight: 600; }
+
+    @media (max-width: 900px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .chart-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-text">Olympus Property</span>
+    </div>
+    <div class="topbar-status">
+      <div class="topbar-spinner"></div>
+      <span id="shell-status-text">Loading your portfolio…</span>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="heading-row">
+      <div>
+        <span class="skel skel-title"></span>
+        <span class="skel skel-subtitle"></span>
+      </div>
+      <div class="skel-nav">
+        <span class="skel skel-nav-pill"></span>
+        <span class="skel skel-nav-pill"></span>
+        <span class="skel skel-nav-pill"></span>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      {% for _ in shell_kpi_range %}
+      <div class="kpi-card">
+        <span class="skel skel-kpi-label"></span>
+        <span class="skel skel-kpi-value"></span>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="chart-row">
+      <div class="chart-card">
+        <span class="skel skel-chart-title"></span>
+        <span class="skel skel-chart-body"></span>
+      </div>
+      <div class="chart-card">
+        <span class="skel skel-chart-title"></span>
+        <span class="skel skel-chart-body"></span>
+      </div>
+    </div>
+
+    <div class="chart-row">
+      <div class="chart-card">
+        <span class="skel skel-chart-title"></span>
+        <span class="skel skel-chart-body"></span>
+      </div>
+      <div class="chart-card">
+        <span class="skel skel-chart-title"></span>
+        <span class="skel skel-chart-body"></span>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <span class="skel skel-chart-title"></span>
+      <span class="skel skel-row"></span>
+      <span class="skel skel-row"></span>
+      <span class="skel skel-row short"></span>
+      <span class="skel skel-row"></span>
+      <span class="skel skel-row short"></span>
+    </div>
+  </div>
+
+  <div class="shell-hint">First load can take a few seconds — caching for next time…</div>
+
+  <div class="shell-error" id="shell-error">
+    Taking longer than expected. <a href="#" id="shell-retry">Retry</a> · <a href="{{ shell_real_url }}">Load anyway</a>
+  </div>
+
+  <script>
+    (function() {
+      var REAL_URL = {{ shell_real_url_json|safe }};
+      var statusEl = document.getElementById('shell-status-text');
+      var errorEl = document.getElementById('shell-error');
+      var retryEl = document.getElementById('shell-retry');
+
+      var statusMessages = [
+        'Loading your portfolio…',
+        'Crunching the numbers…',
+        'Pulling property data…',
+        'Calculating KPIs…',
+        'Building your dashboard…',
+        'Almost there…',
+        'Finalizing…'
+      ];
+      var idx = 0;
+      var statusTimer = setInterval(function() {
+        idx = (idx + 1) % statusMessages.length;
+        statusEl.textContent = statusMessages[idx];
+      }, 4000);
+
+      function loadReal() {
+        errorEl.classList.remove('show');
+        var controller = new AbortController();
+        var timeoutId = setTimeout(function() {
+          errorEl.classList.add('show');
+        }, 45000);
+
+        fetch(REAL_URL, {
+          credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'OlyShellFetch' },
+          signal: controller.signal
+        })
+        .then(function(res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.text();
+        })
+        .then(function(html) {
+          clearTimeout(timeoutId);
+          clearInterval(statusTimer);
+          // Replace the entire document with the real page.
+          document.open();
+          document.write(html);
+          document.close();
+          // Update URL bar to drop the _real=1 marker so refresh re-triggers shell.
+          try {
+            var cleanUrl = REAL_URL.replace(/([?&])_real=1(&|$)/, function(_, p, n) {
+              return n ? p : '';
+            }).replace(/[?&]$/, '');
+            history.replaceState(null, '', cleanUrl);
+          } catch (e) { /* ignore */ }
+        })
+        .catch(function(err) {
+          clearTimeout(timeoutId);
+          errorEl.classList.add('show');
+          console.error('Shell fetch failed:', err);
+        });
+      }
+
+      retryEl.addEventListener('click', function(e) {
+        e.preventDefault();
+        loadReal();
+      });
+
+      // Kick off after the shell paints so the user sees it immediately.
+      if ('requestIdleCallback' in window) {
+        requestIdleCallback(loadReal, { timeout: 200 });
+      } else {
+        setTimeout(loadReal, 50);
+      }
+    })();
+  </script>
+</body>
+</html>
