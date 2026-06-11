@@ -206,6 +206,7 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "hold_prev_status":           data.get("hold_prev_status") or "",
             # QA fields surfaced to the UI (post-execution lifecycle)
             "qa_email_sent_ts":           ((data.get("qa") or {}).get("email_sent_ts") or ""),
+            "qa_email_token":             ((data.get("qa") or {}).get("email_token") or ""),
             "qa_tester_approved_ts":      ((data.get("qa") or {}).get("tester_approved_ts") or ""),
             "qa_merge_blocked_reason":    ((data.get("qa") or {}).get("merge_blocked_reason") or ""),
             "qa_merge_commit_sha":        ((data.get("qa") or {}).get("merge_commit_sha") or ""),
@@ -1313,6 +1314,103 @@ def qa_override(request, slug):
     log.info("mypipeline.qa_override slug=%s by=%s reason=%r",
              slug, qa["override_by"], reason[:120])
     return JsonResponse({"ok": True, "slug": slug, "new_status": data["status"]})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# One-click QA prep — "Prepare my test" on awaiting-QA cards.
+# POST /my-pipeline/qa-prep/<slug>/start/  → worktree + dev server on a
+# per-item port (background thread), GET …/status/ polls until ready,
+# POST …/stop/ tears it all down. See mypipeline/qa_prep.py.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _owner_or_qa_token(request, data) -> str:
+    """Owner allow-list, with the qa.email_token as a fallback — the same
+    credential the qa_checklist page accepts, so an assigned tester who isn't
+    a pipeline owner can use the prep endpoints from their checklist link."""
+    try:
+        return _require_owner(request)
+    except PermissionDenied:
+        token = (request.GET.get("token") or request.POST.get("token") or "").strip()
+        expected = ((data.get("qa") or {}).get("email_token") or "").strip()
+        if token and expected and token == expected:
+            return (getattr(request.user, "email", "") or "").strip().lower() or "tester-token"
+        raise
+
+
+def _qa_prep_links(slug: str, data: dict, port: int) -> dict:
+    """Ready-to-click links on the prep server's port. The feature landing
+    page comes from qa.start_url (README §6 ``QA-Start-URL:`` line, captured
+    at submit_for_qa time), falling back to /."""
+    qa = data.get("qa") or {}
+    start_url = (qa.get("start_url") or "/").strip() or "/"
+    if not start_url.startswith("/"):
+        start_url = "/" + start_url
+    token = (qa.get("email_token") or "").strip()
+    links = {"feature": f"http://localhost:{port}{start_url}"}
+    if token:
+        links["checklist"] = (
+            f"http://localhost:{port}/my-pipeline/qa/{slug}/?token={token}"
+        )
+    return links
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_prep_start(request, slug):
+    """Kick off QA environment prep on a background thread. 202 immediately;
+    the card polls qa_prep_status until ready/error."""
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+    _owner_or_qa_token(request, data)
+
+    current = data.get("status") or ""
+    if current != "awaiting_qa":
+        return JsonResponse(
+            {"error": f"qa-prep requires status=awaiting_qa; got {current!r}"},
+            status=409)
+
+    from . import qa_prep
+    state = qa_prep.start_async(slug)
+    log.info("mypipeline.qa_prep_start slug=%s state=%s", slug, state["state"])
+    return JsonResponse({"ok": True, "slug": slug, **state}, status=202)
+
+
+@login_required
+@require_http_methods(["GET"])
+def qa_prep_status(request, slug):
+    """JSON poll target: {state: idle|starting|ready|error, error, links}."""
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+    _owner_or_qa_token(request, data)
+
+    from . import qa_prep
+    state = qa_prep.effective_state(slug, data)
+    payload = {"ok": True, "slug": slug, **state}
+    if state["state"] == "ready" and state.get("port"):
+        payload["links"] = _qa_prep_links(slug, data, state["port"])
+    return JsonResponse(payload)
+
+
+@login_required
+@require_http_methods(["POST"])
+def qa_prep_stop(request, slug):
+    """Stop the test server and remove the QA worktree."""
+    data, item_dir, item_path, err = _load_approved_item(slug)
+    if err is not None:
+        return err
+    _owner_or_qa_token(request, data)
+
+    from . import qa_prep
+    try:
+        qa_prep.teardown(slug)
+    except Exception as e:
+        log.exception("mypipeline.qa_prep_stop failed slug=%s", slug)
+        return JsonResponse({"error": f"teardown failed: {e}"}, status=500)
+    log.info("mypipeline.qa_prep_stop slug=%s", slug)
+    return JsonResponse({"ok": True, "slug": slug, "state": "idle"})
 
 
 def _escalate_to_human_review(slug: str, data: dict, item_dir: Path) -> None:

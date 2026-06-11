@@ -177,6 +177,29 @@
         ❌ Reject
       </button>
     </div>
+    {% comment %}Test-from-the-card row: same checklist link the QA email
+    carries (token only exists once submit_for_qa has run) + one-click QA
+    environment prep (worktree + dev server on a per-item port).{% endcomment %}
+    <div class="mp-actions-row">
+      {% if it.qa_email_token %}
+        <a class="mp-qa-checklist-link"
+           href="{% url 'mypipeline:qa_checklist' it.slug %}?token={{ it.qa_email_token }}"
+           target="_blank" rel="noopener"
+           title="Open the same Pass/Fail checklist page the QA email links to">
+          📋 Open QA checklist
+        </a>
+      {% endif %}
+      <button type="button" class="mp-qa-prep-btn"
+              data-slug="{{ it.slug }}" data-title="{{ it.title }}"
+              data-prep-start-url="{% url 'mypipeline:qa_prep_start' it.slug %}"
+              data-prep-status-url="{% url 'mypipeline:qa_prep_status' it.slug %}"
+              data-prep-stop-url="{% url 'mypipeline:qa_prep_stop' it.slug %}"
+              title="Spin up a test server for this change — no git or terminal needed">
+        🧪 Prepare my test
+      </button>
+    </div>
+    <div class="mp-qa-prep-box" id="mp-qa-prep-box-{{ it.slug }}"
+         style="display:none;margin-top:4px;padding:4px 8px;background:#EEF2FF;border-left:3px solid #4F46E5;color:#1C2C4A;font-size:11px;line-height:1.5;border-radius:0 3px 3px 0;word-wrap:break-word;"></div>
   {% endif %}
   {% if it.status == "awaiting_prod_confirmation" %}
     <div class="mp-actions-row">

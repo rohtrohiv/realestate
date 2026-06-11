@@ -135,6 +135,14 @@
                       padding: 4px 0; }
 
   .mp-nav .mp-actions-row { margin-top: 6px; display: flex; gap: 6px; }
+  /* "Open QA checklist" anchor — dressed to sit beside the default-styled
+     QA gate buttons on awaiting-QA cards. */
+  .mp-nav .mp-qa-checklist-link { padding: 2px 8px; font-size: 12px;
+                                  border: 1px solid #8E8E8E; border-radius: 4px;
+                                  background: #F3F3F3; color: #1C2C4A;
+                                  text-decoration: none; display: inline-block; }
+  .mp-nav .mp-qa-checklist-link:hover { background: #E8E8E8; }
+  .mp-nav .mp-qa-prep-stop { margin-left: 4px; }
   /* Launch button — sits on Approved rows. Indigo to distinguish from
      Approve/Reject and Hold/Backlog. */
   .mp-nav .mp-launch-btn { padding: 4px 10px; font-size: 11px; font-weight: 600;
@@ -1173,6 +1181,93 @@
         window.location.reload();
       } catch (err) { alert('reject failed: ' + err); btn.disabled = false; }
     });
+  });
+
+  // Prepare my test — one-click QA env (worktree + dev server on a per-item
+  // port). POST start, poll status every 2s until ready/error; on ready show
+  // the feature + checklist links and a Stop control. The initial poll on
+  // page load re-surfaces an environment that's already running.
+  document.querySelectorAll('.mp-qa-prep-btn').forEach(btn => {
+    const slug = btn.dataset.slug;
+    const box = document.getElementById('mp-qa-prep-box-' + slug);
+    let pollTimer = null;
+
+    function showBox(html) { box.innerHTML = html; box.style.display = 'block'; }
+
+    function renderStarting() {
+      btn.disabled = true;
+      showBox('⏳ Preparing test environment (branch + server)… usually under a minute.');
+    }
+
+    function renderError(msg) {
+      btn.disabled = false;
+      showBox('❌ Could not prepare the test environment: ' + (msg || 'unknown error'));
+    }
+
+    function renderReady(d) {
+      btn.style.display = 'none';
+      let html = '✅ Test environment ready — ' +
+        '<a href="' + d.links.feature + '" target="_blank" rel="noopener">Open the feature</a>';
+      if (d.links.checklist) {
+        html += ' · <a href="' + d.links.checklist + '" target="_blank" rel="noopener">Open the QA checklist</a>';
+      }
+      html += ' · <button type="button" class="mp-qa-prep-stop">⏹ Stop my test</button>';
+      showBox(html);
+      box.querySelector('.mp-qa-prep-stop').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const stopBtn = e.target;
+        stopBtn.disabled = true;
+        try {
+          const r = await fetch(btn.dataset.prepStopUrl, {
+            method: 'POST', headers: JSON_HEAD(), body: '{}',
+          });
+          const dd = await r.json();
+          if (!r.ok) { alert(dd.error || 'stop failed'); stopBtn.disabled = false; return; }
+          box.style.display = 'none';
+          box.innerHTML = '';
+          btn.style.display = '';
+          btn.disabled = false;
+        } catch (err) { alert('stop failed: ' + err); stopBtn.disabled = false; }
+      });
+    }
+
+    async function poll(activePoll) {
+      try {
+        const r = await fetch(btn.dataset.prepStatusUrl, {
+          headers: { 'Accept': 'application/json' },
+        });
+        const d = await r.json();
+        if (!r.ok) { if (activePoll) renderError(d.error || ('status ' + r.status)); return; }
+        if (d.state === 'ready') { renderReady(d); return; }
+        if (d.state === 'error') { renderError(d.error); return; }
+        if (d.state === 'starting') {
+          renderStarting();
+          pollTimer = setTimeout(() => poll(true), 2000);
+          return;
+        }
+        // idle — only meaningful when the user expected a start
+        if (activePoll) renderError('test server stopped unexpectedly');
+      } catch (err) {
+        if (activePoll) renderError(String(err));
+      }
+    }
+
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      renderStarting();
+      try {
+        const r = await fetch(btn.dataset.prepStartUrl, {
+          method: 'POST', headers: JSON_HEAD(), body: '{}',
+        });
+        const d = await r.json();
+        if (!r.ok) { renderError(d.error || 'start failed'); return; }
+        pollTimer = setTimeout(() => poll(true), 2000);
+      } catch (err) { renderError(String(err)); }
+    });
+
+    // Reflect an already-running test env on page load (silent if idle).
+    poll(false);
   });
 
   // Confirm prod-deployed → move to Done (whitelist-gated server-side)
