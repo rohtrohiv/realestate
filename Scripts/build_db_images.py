@@ -829,7 +829,7 @@ for i, (short, title, model) in enumerate(PAGE_DEFS):
         nodes, edges = model
         svg, W, H = render_svg(nodes, edges, stretch=(short not in ('Master Map', 'Dim Build Flow')),
                                edge_fs=(18 if short == 'Big Picture' else 9.5),
-                               legend_fs=(26 if short == 'Big Picture' else 13 if short == 'Dim Build Flow' else 20),
+                               legend_fs=(32 if short == 'Big Picture' else 13 if short == 'Dim Build Flow' else 20),
                                target_ratio=(3.3 if short == 'Big Picture' else 2.8),
                                box_rx=(14 if short == 'Big Picture' else 6),
                                box_sw=(2.8 if short == 'Big Picture' else 1.6))

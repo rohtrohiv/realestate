@@ -60052,22 +60052,6 @@ def synthetic_monitor_status(request):
 
 
 # ─────────────────────────────────────────────────────────────
-# Database Documentation  (spdeveloper only)
-# ─────────────────────────────────────────────────────────────
-
-def db_documentation_page(request):
-	"""Visual map of the analytics + web_ai schemas. Serves the self-contained
-	diagram bundle (published to static/db-diagrams/ by Scripts/build_db_images.py)
-	inside an iframe so its CSS/JS stay isolated from base.html."""
-	denied = _require_developer(request)
-	if denied:
-		return denied
-	context = {}
-	_apply_sso_context(context, request)
-	return render(request, 'dashboard/db_documentation.html', context)
-
-
-# ─────────────────────────────────────────────────────────────
 # ETL Monitor  (spdeveloper only)
 # ─────────────────────────────────────────────────────────────
 

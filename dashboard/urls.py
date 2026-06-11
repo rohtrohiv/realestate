@@ -298,6 +298,4 @@ urlpatterns = [
     path('etl-monitor/api/view-health/', views.etl_monitor_view_health_api, name='etl_monitor_view_health_api'),
     path('etl-monitor/api/stale-alerts/', views.etl_monitor_stale_alerts_api, name='etl_monitor_stale_alerts_api'),
     path('etl-monitor/api/source-file-audit/', views.etl_monitor_source_file_api, name='etl_monitor_source_file_api'),
-    # Database Documentation (developer-only)
-    path('db-documentation/', views.db_documentation_page, name='db_documentation'),
 ]
