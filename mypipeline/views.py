@@ -1666,6 +1666,30 @@ def qa_checklist(request, slug):
     return render(request, "mypipeline/qa_checklist.html", context)
 
 
+def _qa_checklist_done(request, slug, data, results, outcome):
+    """Render the self-contained post-submit confirmation page.
+
+    Deliberately a render, not a redirect: the checklist is often served by a
+    temporary QA prep server, and a relative redirect resolves against that
+    host — which may be stopped moments later, leaving the tester on a
+    connection-refused page even though their submit succeeded.
+    Double-submit is guarded upstream: qa_checklist() re-checks
+    status == "awaiting_qa" before dispatching here, so a refresh-resubmit is
+    a no-op redirect to the index, never a second approve/reject.
+    """
+    counts = {"pass": 0, "fail": 0, "skip": 0}
+    for row in results:
+        counts[row["verdict"]] = counts.get(row["verdict"], 0) + 1
+    return render(request, "mypipeline/qa_checklist_done.html", {
+        "title": data.get("title", slug),
+        "slug": slug,
+        "pass_count": counts["pass"],
+        "fail_count": counts["fail"],
+        "skip_count": counts["skip"],
+        "outcome": outcome,
+    })
+
+
 def _qa_checklist_submit(request, slug, data, item_dir, item_path, items):
     """Persist checklist_results, then dispatch to approve or reject."""
     results: list[dict] = []
@@ -1714,11 +1738,7 @@ def _qa_checklist_submit(request, slug, data, item_dir, item_path, items):
         if ok:
             _scaffold_tester_followup(parent_slug=slug, fails=fails, tester_email=user_email)
             _maybe_auto_relaunch(slug)
-        messages.warning(
-            request,
-            f"Recorded {len(fails)} failed item(s) for {slug}; item moved back to Research.",
-        )
-        return redirect("mypipeline:index")
+        return _qa_checklist_done(request, slug, data, results, outcome="revision")
 
     # All pass — same path as qa_approve button
     qa["tester_approved_ts"] = _now_iso()
@@ -1741,11 +1761,7 @@ def _qa_checklist_submit(request, slug, data, item_dir, item_path, items):
         _save_item_json(item_path, data)
 
     _fire_workflow_subprocess("merge_to_ui_improvements.py", slug)
-    messages.success(
-        request,
-        f"QA passed for {slug}. Merge to feature/ui-improvements queued.",
-    )
-    return redirect("mypipeline:index")
+    return _qa_checklist_done(request, slug, data, results, outcome="merged")
 
 
 def _scaffold_tester_followup(parent_slug: str, fails: list[dict], tester_email: str) -> None:
