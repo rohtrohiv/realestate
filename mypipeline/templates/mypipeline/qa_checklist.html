@@ -54,6 +54,13 @@
   .qa-submit:hover { background: #2A4070; }
   .qa-submit:disabled { background: #cfd8dc; cursor: not-allowed; color: #6D6A63; }
   .qa-warning { color: var(--fail); font-size: 12px; font-style: italic; }
+  /* One-click test-environment controls in the header meta row */
+  .qa-prep-btn { background: rgba(255,255,255,0.15); color: #fff; border: 1px solid var(--aqua);
+                 border-radius: 4px; padding: 2px 10px; font-size: 12px; font-weight: 600;
+                 font-family: inherit; cursor: pointer; }
+  .qa-prep-btn:hover { background: rgba(89,230,246,0.25); }
+  .qa-prep-link { color: var(--aqua); font-weight: 700; }
+  .qa-prep-err { color: #FCA5A5; font-size: 12px; }
 </style>
 
 <div class="qa-wrap">
@@ -63,6 +70,13 @@
       <span>Branch: <code>{{ branch }}</code></span>
       {% if tester_email %}<span>Reviewing as: <code>{{ tester_email }}</code></span>{% endif %}
       <span><a href="{% url 'mypipeline:item_detail' 'approved' slug %}" style="color: var(--aqua);">Open README →</a></span>
+      {% comment %}One-click QA env: starts/reuses a test server running this
+      branch, then links straight to it. Token-authed — works for any tester
+      who arrived via the QA email link.{% endcomment %}
+      <span id="qa-prep-area"
+            data-status-url="{% url 'mypipeline:qa_prep_status' slug %}?token={{ token }}"
+            data-start-url="{% url 'mypipeline:qa_prep_start' slug %}?token={{ token }}"
+            data-stop-url="{% url 'mypipeline:qa_prep_stop' slug %}?token={{ token }}"></span>
     </div>
   </div>
 
@@ -183,6 +197,89 @@
       if (!ok) e.preventDefault();
     }
   });
+})();
+
+// One-click test environment in the header — Prepare / Open test site / Stop.
+(function() {
+  const area = document.getElementById('qa-prep-area');
+  if (!area) return;
+
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+    return m ? decodeURIComponent(m[2]) : '';
+  }
+  const POST_HEAD = () => ({
+    'Content-Type': 'application/json',
+    'X-CSRFToken': getCookie('csrftoken'),
+  });
+  let timer = null;
+
+  function showPrepare(label) {
+    area.innerHTML = '<button type="button" id="qa-prep-go" class="qa-prep-btn" ' +
+      'title="Spin up a test server running this branch — no git or terminal needed">' +
+      (label || '🧪 Prepare my test') + '</button>';
+    document.getElementById('qa-prep-go').addEventListener('click', start);
+  }
+  function showStarting() {
+    area.innerHTML = '⏳ Preparing test environment… usually under a minute.';
+  }
+  function showError(msg) {
+    area.innerHTML = '<span class="qa-prep-err">❌ ' + (msg || 'prep failed') + '</span> ';
+    showPrepareAppend('Retry');
+  }
+  function showPrepareAppend(label) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'qa-prep-btn'; b.textContent = label;
+    b.addEventListener('click', start);
+    area.appendChild(b);
+  }
+  function showReady(d) {
+    area.innerHTML = '<a class="qa-prep-link" href="' + d.links.feature +
+      '" target="_blank" rel="noopener">' +
+      (d.links.feature_label || 'Open the test site') + ' →</a> ' +
+      '<button type="button" id="qa-prep-stop" class="qa-prep-btn" ' +
+      'title="Shut down the test server when you are done">⏹ Stop</button>';
+    document.getElementById('qa-prep-stop').addEventListener('click', stop);
+  }
+
+  async function poll(active) {
+    try {
+      const r = await fetch(area.dataset.statusUrl, { headers: { 'Accept': 'application/json' } });
+      const d = await r.json();
+      if (!r.ok) { if (active) showError(d.error || ('status ' + r.status)); return; }
+      if (d.state === 'ready') showReady(d);
+      else if (d.state === 'starting') { showStarting(); timer = setTimeout(() => poll(active), 2000); }
+      else if (d.state === 'error') showError(d.error);
+      else showPrepare();
+    } catch (err) { if (active) showError(String(err)); else showPrepare(); }
+  }
+
+  async function start() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    showStarting();
+    try {
+      const r = await fetch(area.dataset.startUrl, { method: 'POST', headers: POST_HEAD(), body: '{}' });
+      const d = await r.json();
+      if (!r.ok) { showError(d.error || 'start failed'); return; }
+      timer = setTimeout(() => poll(true), 2000);
+    } catch (err) { showError(String(err)); }
+  }
+
+  async function stop() {
+    if (!confirm('Stop the test server? If you are viewing this page ON the test server itself, it will go offline.')) return;
+    try {
+      const r = await fetch(area.dataset.stopUrl, { method: 'POST', headers: POST_HEAD(), body: '{}' });
+      const d = await r.json();
+      if (!r.ok) { alert(d.error || 'stop failed'); return; }
+      showPrepare();
+    } catch (err) {
+      // If we just shut down the server hosting this page, the fetch dies —
+      // that's the expected outcome, not an error worth alerting about.
+      showPrepare();
+    }
+  }
+
+  poll(false);
 })();
 </script>
 {% endblock %}
