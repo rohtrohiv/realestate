@@ -1207,7 +1207,8 @@
     function renderReady(d) {
       btn.style.display = 'none';
       let html = '✅ Test environment ready — ' +
-        '<a href="' + d.links.feature + '" target="_blank" rel="noopener">Open the feature</a>';
+        '<a href="' + d.links.feature + '" target="_blank" rel="noopener">' +
+        (d.links.feature_label || 'Open the feature') + '</a>';
       if (d.links.checklist) {
         html += ' · <a href="' + d.links.checklist + '" target="_blank" rel="noopener">Open the QA checklist</a>';
       }

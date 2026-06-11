@@ -1339,19 +1339,32 @@ def _owner_or_qa_token(request, data) -> str:
 
 
 def _qa_prep_links(slug: str, data: dict, port: int) -> dict:
-    """Ready-to-click links on the prep server's port. The feature landing
-    page comes from qa.start_url (README §6 ``QA-Start-URL:`` line, captured
-    at submit_for_qa time), falling back to /."""
+    """Ready-to-click links for a prepped test environment.
+
+    The feature link points at the prep server's port; its landing page comes
+    from qa.start_url (README §6 ``QA-Start-URL:`` line, captured at
+    submit_for_qa time). When start_url is absent the link falls back to /
+    and feature_label says "Open the test site" so it doesn't over-promise.
+
+    The checklist link is deliberately origin-RELATIVE, not on the prep port:
+    the item's branch may predate the qa_checklist page entirely (tester hit
+    a 404 this way on 2026-06-11), while the server that rendered the card or
+    checklist is guaranteed to have the route.
+    """
     qa = data.get("qa") or {}
-    start_url = (qa.get("start_url") or "/").strip() or "/"
+    start_url = (qa.get("start_url") or "").strip()
+    has_start_url = bool(start_url)
+    if not has_start_url:
+        start_url = "/"
     if not start_url.startswith("/"):
         start_url = "/" + start_url
     token = (qa.get("email_token") or "").strip()
-    links = {"feature": f"http://localhost:{port}{start_url}"}
+    links = {
+        "feature": f"http://localhost:{port}{start_url}",
+        "feature_label": "Open the feature" if has_start_url else "Open the test site",
+    }
     if token:
-        links["checklist"] = (
-            f"http://localhost:{port}/my-pipeline/qa/{slug}/?token={token}"
-        )
+        links["checklist"] = f"/my-pipeline/qa/{slug}/?token={token}"
     return links
 
 

@@ -235,7 +235,8 @@
   }
   function showReady(d) {
     area.innerHTML = '<a class="qa-prep-link" href="' + d.links.feature +
-      '" target="_blank" rel="noopener">Open test site →</a> ' +
+      '" target="_blank" rel="noopener">' +
+      (d.links.feature_label || 'Open the test site') + ' →</a> ' +
       '<button type="button" id="qa-prep-stop" class="qa-prep-btn" ' +
       'title="Shut down the test server when you are done">⏹ Stop</button>';
     document.getElementById('qa-prep-stop').addEventListener('click', stop);
