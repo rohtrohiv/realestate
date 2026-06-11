@@ -318,6 +318,7 @@
     <button class="etl-tab-btn"        onclick="switchTab('views',    event)">View Health</button>
     <button class="etl-tab-btn"        onclick="switchTab('charts',   event)">&#9685; Analytics</button>
     <button class="etl-tab-btn"        onclick="switchTab('srcfiles', event)">&#128196; Source Files</button>
+    <button class="etl-tab-btn"        onclick="switchTab('datamodel', event)">&#9638; Data Model</button>
   </div>
 
   <!-- Pipeline Runs -->
@@ -574,6 +575,20 @@
         </tbody>
       </table>
     </div>
+  </div>
+
+  <!-- Data Model (schema diagrams) -->
+  <div class="etl-tab-panel" id="tab-datamodel">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <p style="margin:0;color:var(--etl-muted);font-size:13px;max-width:780px;line-height:1.5">
+        Visual map of the <code>analytics</code> &amp; <code>web_ai</code> schemas — the Big Picture overview and
+        how the main dimension tables are built. Use the selector inside the diagram to switch views.
+      </p>
+      <a href="{% url 'db_documentation' %}" target="_blank" rel="noopener"
+         style="background:#1C2B4A;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap">↗ Open full page</a>
+    </div>
+    <iframe id="datamodel-frame" data-src="{% static 'db-diagrams/diagrams.html' %}" title="Database diagrams"
+            style="width:100%;height:calc(100vh - 240px);min-height:520px;border:1px solid var(--etl-border);border-radius:10px;background:#FDFCFA"></iframe>
   </div>
 
 </div><!-- /.etl-main -->
@@ -1164,6 +1179,8 @@ function switchTab(name,event){
   document.querySelectorAll('.etl-tab-btn').forEach(b=>b.classList.remove('active'));
   document.getElementById('tab-'+name).classList.add('active');
   if(event&&event.target)event.target.classList.add('active');
+  // lazy-load the Data Model diagrams iframe the first time the tab is opened
+  if(name==='datamodel'){var f=document.getElementById('datamodel-frame'); if(f && !f.src){f.src=f.dataset.src;}}
 }
 
 // ── Source File Audit ──────────────────────────────────────────────────────────

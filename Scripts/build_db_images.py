@@ -63,6 +63,11 @@ SUMMARIES = {
     'Big Picture': "The 30,000-foot view. The core things Olympus tracks — Property, Unit, Lease, Resident — "
                    "and the business areas built on top of them. Read each arrow as a sentence "
                    "(e.g. “a Property has many Units”).",
+    'Dim Build Flow': "How the two most-used dimension tables get built, left to right: each raw source "
+                      "report is loaded into a staging table, combined and cleaned in temporary tables, then "
+                      "merged into the final dim. dim_info_property is built from 3 sources (entities, "
+                      "acquisitions, RevenueManagement property info); dim_unit from the unit / rent-roll "
+                      "exports. The dashed line shows dim_unit looking up its property number from dim_info_property.",
     'Master Map': "The whole database on one page. The shared tables that everything joins to sit in the "
                   "center; each business area is a cluster around them. The spokes show every area connects "
                   "through the same handful of shared keys — that's what makes it one connected database. "
@@ -231,17 +236,22 @@ COLOR = {'fact': ('#dae8fc', '#6c8ebf'), 'dim': ('#d5e8d4', '#82b366'), 'app': (
          'hub': ('#f8cecc', '#b85450'), 'ext': ('#f0f0f0', '#aaaaaa'),
          'raw': ('#e1d5e7', '#9673a6'), 'bi': ('#d5e8d4', '#82b366'), 'serve': ('#dae8fc', '#6c8ebf'),
          'drill': ('#ffe6cc', '#d79b00'),
-         'core': ('#1C2C4A', '#1C2C4A'), 'topic': ('#d6f7fb', '#1C2C4A'),
-         'bridge': ('#ece3fb', '#8a63c9')}
+         'core': ('#1C2C4A', '#1C2C4A'), 'topic': ('#e3f7fc', '#1C2C4A'),
+         'bridge': ('#ece3fb', '#8a63c9'),
+         # dim-build pipeline stages
+         'src': ('#ede4fa', '#9673a6'), 'stg': ('#e6f4e4', '#5a9e5a'),
+         'tmp': ('#ffeccc', '#d79b00'), 'final': ('#1C2C4A', '#1C2C4A')}
 # per-kind text colors: (title, tech subtitle, link line)
-TEXT = {'core': ('#ffffff', '#cdd9ea', '#9fe9f5')}
+TEXT = {'core': ('#ffffff', '#cdd9ea', '#9fe9f5'), 'final': ('#ffffff', '#cdd9ea', '#9fe9f5')}
 TEXT_DEFAULT = ('#1C2C4A', '#7a7a7a', '#2a8aa0')
 # friendly label per box color, for the in-diagram legend
 KIND_LABEL = {'core': 'Core business concept', 'topic': 'Business area', 'dim': 'Shared reference table',
               'fact': 'Data table', 'app': 'App / system table', 'hub': 'Key record',
               'ext': 'External (other page)', 'raw': 'Raw source', 'bi': 'Cleaned (BI) layer',
               'serve': 'App serving copy', 'drill': 'Drill-through (page) layer',
-              'bridge': 'Connects to another area'}
+              'bridge': 'Connects to another area',
+              'src': 'Raw source report', 'stg': 'Staging table',
+              'tmp': 'Temp table (clean & merge)', 'final': 'Final dim table'}
 
 GRAIN_WORDS = {'Prop': 'Property', 'Unit': 'Unit', 'Res': 'Resident', 'Lease': 'Lease',
                'GL': 'GL', 'Date': 'Month'}
@@ -431,9 +441,11 @@ def lineage_model():
     layers = ['raw', 'bi', 'serve', 'drill']
     nodes, edges = [], []
     # snake-wrap long chains so the canvas isn't absurdly wide (keeps boxes large on screen)
-    MAXCOL, STEP, SUB, BW, BH = 6, 300, 94, 286, 64
+    # Bigger, readable boxes; 4-across (wider boxes) and this page scrolls (no fit-to-height).
+    # Longest chains first so the layout is tidy.
+    MAXCOL, STEP, SUB, BW, BH = 4, 285, 90, 255, 72
     y, idx = 40, 0
-    for g in sorted(groups):
+    for g in sorted(groups, key=lambda gk: (-len(groups[gk]), gk)):
         members = sorted(groups[g], key=lambda m: rank(m[0], m[1]))
         if len(members) < 2:
             continue
@@ -445,44 +457,126 @@ def lineage_model():
                 pos = MAXCOL - 1 - pos
             nid = f"n{idx}"; idx += 1
             nodes.append({'id': nid, 'title': friendly_title(t), 'tech': f"{s}.{t}", 'links': [],
-                          'fs': 13, 'x': 40 + pos * STEP, 'y': y + row * SUB, 'w': BW, 'h': BH,
+                          'fs': 12.5, 'tfs': 8, 'x': 30 + pos * STEP, 'y': y + row * SUB, 'w': BW, 'h': BH,
                           'kind': layers[rank(s, t)]})
             if prev:
                 edges.append({'src': prev, 'tgt': nid, 'label': '', 'dashed': True})
             prev = nid
-        y += rows * SUB + 16
+        y += rows * SUB + 18
     return nodes, edges
+
+
+def lineage_table_html():
+    """Render lineage as a readable 4-stage table: Raw → Cleaned (BI) → Serving → Drill-through,
+    one chain per row, cells color-coded by layer."""
+    groups = defaultdict(list)
+    for s, t, k, r in live:
+        groups[base(t)].append((s, t, k, r))
+
+    def rank(s, t):
+        if s == 'analytics' and not t.startswith('vw'):
+            return 0
+        if s == 'analytics':
+            return 1
+        if 'drill' in t:
+            return 3
+        return 2
+
+    rows = []
+    for g in sorted(groups):
+        members = groups[g]
+        if len(members) < 2:
+            continue
+        cells = {0: [], 1: [], 2: [], 3: []}
+        for s, t, k, r in members:
+            cells[rank(s, t)].append((s, t))
+        rows.append(cells)
+    # tidiest reading order: by the raw/earliest source name
+    def sort_key(cells):
+        for ly in range(4):
+            if cells[ly]:
+                return cells[ly][0][1]
+        return ''
+    rows.sort(key=sort_key)
+
+    headers = ['Raw source', 'Cleaned (BI)', 'Serving copy', 'Drill-through (page)']
+    out = ['<table class="lin"><thead><tr>']
+    out += [f'<th>{h}</th>' for h in headers]
+    out.append('</tr></thead><tbody>')
+    for cells in rows:
+        names = ' '.join(f"{s}.{t}".lower() for ly in cells.values() for s, t in ly)
+        out.append(f'<tr class="nd" data-name="{esc(names)}">')
+        for ly in range(4):
+            items = cells[ly]
+            if not items:
+                out.append('<td class="empty">–</td>')
+            else:
+                inner = ''.join(
+                    f'<div class="it"><span class="ttl">{esc(friendly_title(t))}</span>'
+                    f'<span class="tech">{esc(s)}.{esc(t)}</span></div>' for s, t in items)
+                out.append(f'<td class="ly{ly}">{inner}</td>')
+        out.append('</tr>')
+    out.append('</tbody></table>')
+    return ''.join(out), f"{len(rows)} lineage chains"
+
+
+def fk_table_html(dg):
+    """Render an app diagram's real foreign keys as a readable table:
+    Table → references → Parent (via foreign-key column). Grouped by table."""
+    hubs = {'auth_user', 'expense_report', 'expense'}
+    rels = [(ft, fc, tt) for fs, ft, fc, ts_, tt, tc in fks if classify(ft) == dg]
+    rels.sort(key=lambda x: (x[0], x[2], x[1]))
+    out = ['<table class="lin fk"><thead><tr><th>Table</th><th>References</th>'
+           '<th>Via foreign key</th></tr></thead><tbody>']
+    prev = None
+    for ft, fc, tt in rels:
+        out.append(f'<tr class="nd" data-name="{esc((ft + " " + tt + " " + fc).lower())}">')
+        if ft != prev:
+            out.append(f'<td class="child"><span class="ttl">{esc(friendly_title(ft))}</span>'
+                       f'<span class="tech">{esc(ft)}</span></td>')
+            prev = ft
+        else:
+            out.append('<td class="cont"></td>')
+        pc = 'hub' if tt in hubs else 'parent'
+        out.append(f'<td class="{pc}"><span class="ttl">{esc(friendly_title(tt))}</span>'
+                   f'<span class="tech">{esc(tt)}</span></td>')
+        out.append(f'<td class="via">{esc(fc)}</td></tr>')
+    out.append('</tbody></table>')
+    return ''.join(out), f"{len(rels)} foreign keys"
 
 
 def conceptual_model():
     """Hand-authored business overview: core concepts + business areas, plain-English links."""
-    core = {'ep': 'Equity Partner / Owner', 'prop': 'Property', 'unit': 'Unit',
-            'lease': 'Lease', 'res': 'Resident'}
-    cx = {'ep': 60, 'prop': 380, 'unit': 720, 'lease': 1060, 'res': 1400}
+    core = [('ep', 'Equity Partner / Owner', 'Investors & owners behind each property'),
+            ('prop', 'Property', 'Communities we own or manage'),
+            ('unit', 'Unit', 'Individual apartments'),
+            ('lease', 'Lease', 'Rental agreements, over time'),
+            ('res', 'Resident', 'The people who live there')]
+    cx = {'ep': 60, 'prop': 520, 'unit': 980, 'lease': 1440, 'res': 1900}
     nodes = []
-    for key, lab in core.items():
-        nodes.append({'id': key, 'title': lab, 'tech': '', 'links': [], 'fs': 15, 'x': cx[key], 'y': 300,
-                      'w': 250, 'h': 86, 'kind': 'core'})
+    for key, lab, desc in core:
+        nodes.append({'id': key, 'title': lab, 'tech': desc, 'tfs': 18, 'links': [], 'fs': 29,
+                      'x': cx[key], 'y': 300, 'w': 384, 'h': 162, 'kind': 'core'})
     topics = [
-        ('t_fin', 'Financials', 'prop', 40, 'reports'),
-        ('t_mkt', 'Marketing & Leads', 'prop', 580, 'generates'),
-        ('t_occ', 'Occupancy & Availability', 'unit', 40, 'tracked by'),
-        ('t_mnt', 'Maintenance & Turns', 'unit', 580, 'serviced by'),
-        ('t_ren', 'Renewals & Trade-Outs', 'lease', 40, 'produces'),
-        ('t_con', 'Concessions', 'lease', 580, 'offers'),
-        ('t_del', 'Delinquency & Collections', 'res', 40, 'may incur'),
-        ('t_dem', 'Demographics', 'res', 580, 'described by'),
+        ('t_fin', 'Financials', 'prop', 40, 'reports', 'Income, budgets, GL, card spend'),
+        ('t_mkt', 'Marketing & Leads', 'prop', 580, 'generates', 'Prospects, tours, sources, reviews'),
+        ('t_occ', 'Occupancy & Availability', 'unit', 40, 'tracked by', "Who's in, who's out, exposure"),
+        ('t_mnt', 'Maintenance & Turns', 'unit', 580, 'serviced by', 'Service requests, make-readies, rehab'),
+        ('t_ren', 'Renewals & Trade-Outs', 'lease', 40, 'produces', 'Renewal offers & rent changes'),
+        ('t_con', 'Concessions', 'lease', 580, 'offers', 'Discounts & move-in incentives'),
+        ('t_del', 'Delinquency & Collections', 'res', 40, 'may incur', 'Balances owed & collections'),
+        ('t_dem', 'Demographics', 'res', 580, 'described by', 'Age, income, employment'),
     ]
     edges = []
-    for tid, lab, anchor, ty, verb in topics:
-        nodes.append({'id': tid, 'title': lab, 'tech': '', 'links': [], 'fs': 13, 'x': cx[anchor], 'y': ty,
-                      'w': 250, 'h': 74, 'kind': 'topic'})
+    for tid, lab, anchor, ty, verb, desc in topics:
+        nodes.append({'id': tid, 'title': lab, 'tech': desc, 'tfs': 17, 'links': [], 'fs': 27,
+                      'x': cx[anchor], 'y': ty, 'w': 384, 'h': 150, 'kind': 'topic'})
         edges.append({'src': anchor, 'tgt': tid, 'label': verb, 'dashed': False})
     edges += [
-        {'src': 'ep', 'tgt': 'prop', 'label': 'owns (1 to many)', 'dashed': False},
-        {'src': 'prop', 'tgt': 'unit', 'label': 'has (1 to many)', 'dashed': False},
-        {'src': 'unit', 'tgt': 'lease', 'label': 'leased over time (1 to many)', 'dashed': False},
-        {'src': 'lease', 'tgt': 'res', 'label': 'signed by (1 to many)', 'dashed': False},
+        {'src': 'ep', 'tgt': 'prop', 'label': 'owns', 'dashed': False},
+        {'src': 'prop', 'tgt': 'unit', 'label': 'has many', 'dashed': False},
+        {'src': 'unit', 'tgt': 'lease', 'label': 'leased over time', 'dashed': False},
+        {'src': 'lease', 'tgt': 'res', 'label': 'signed by', 'dashed': False},
     ]
     return nodes, edges
 
@@ -493,31 +587,88 @@ def master_map_model():
            ('RES', 'resident dim', 'Resident'), ('GL', 'dim_income_budget_category', 'GL Account'),
            ('DATE', 'dimdate', 'Calendar')]
     nodes, edges, dim_id = [], [], {}
-    cxh, dy = 720, 130
+    # bigger boxes/text with tight gaps; this page skips the auto-spread (render_svg stretch=False)
+    HUB_W, HUB_H, CL_W, CL_H = 280, 92, 340, 100
+    left_x, right_x, cxh = 30, 1360, 730        # wider gaps to fill horizontal space; W ≈ 1740
+    dy = 60
     for tag, lab, disp in hub:
         nid = 'hub_' + tag
         dim_id[tag] = nid
-        nodes.append({'id': nid, 'title': disp, 'tech': lab, 'links': [], 'fs': 15,
-                      'x': cxh, 'y': dy, 'w': 260, 'h': 74, 'kind': 'dim'})
-        dy += 124
+        nodes.append({'id': nid, 'title': disp, 'tech': lab, 'tfs': 10, 'links': [], 'fs': 18,
+                      'x': cxh, 'y': dy, 'w': HUB_W, 'h': HUB_H, 'kind': 'dim'})
+        dy += 118
 
     def place(col_x, lst):
-        yy = 60
+        yy = 36
         for dgd in lst:
             tbls = by_diag.get(dgd, [])
             ex = ', '.join(friendly_title(t) for s, t, k, r in tbls[:2])
             cid = f"dom{dgd}"
             nodes.append({'id': cid, 'title': DIAG_NAME[dgd], 'tech': f"{len(tbls)} tables · e.g. {ex}",
-                          'links': [], 'fs': 14, 'x': col_x, 'y': yy, 'w': 320, 'h': 84, 'kind': 'topic'})
-            yy += 132
+                          'tfs': 10, 'links': [], 'fs': 16, 'x': col_x, 'y': yy,
+                          'w': CL_W, 'h': CL_H, 'kind': 'topic'})
+            yy += 120
             gg = domain_grains.get(dgd, set())
             tags = (['PROP'] if 'Prop' in gg else []) + (['UNIT'] if {'Unit', 'Lease'} & gg else []) \
                 + (['RES'] if 'Res' in gg else []) + (['GL'] if 'GL' in gg else [])
             for tg in tags:
                 if tg in dim_id:
                     edges.append({'src': cid, 'tgt': dim_id[tg], 'label': GRAIN_EDGE[tg], 'dashed': False})
-    place(40, [2, 4, 6, 8, 10])
-    place(1080, [3, 5, 7, 9, 11])
+    place(left_x, [2, 4, 6, 8, 10])
+    place(right_x, [3, 5, 7, 9, 11])
+    return nodes, edges
+
+
+def dim_pipeline_model():
+    """ETL build flow for the two main dimension tables:
+    raw source report -> staging table -> temp table (clean/merge) -> final dim table.
+    Reverse-engineered from staging.sp_insert_update_dim_info_property() and
+    staging.sp_insert_dim_unit()."""
+    SRC, STG, TMP, FIN = 30, 330, 640, 950
+    nodes, edges = [], []
+
+    def box(nid, title, tech, x, y, kind, w=195, h=58):
+        nodes.append({'id': nid, 'title': title, 'tech': tech, 'tfs': 8, 'links': [],
+                      'fs': 10.5, 'x': x, 'y': y, 'w': w, 'h': h, 'kind': kind})
+
+    def link(a, b, label='', dashed=False):
+        edges.append({'src': a, 'tgt': b, 'label': label, 'dashed': dashed})
+
+    # dim_info_property (top swimlane)
+    box('a_s1', 'entities.csv', 'entities file', SRC, 60, 'src')
+    box('a_s2', 'Acquisitions', 'acquisitions report', SRC, 156, 'src')
+    box('a_s3', 'RevenueMgmt PropertyInfo', 'RM Excel (.xlsm)', SRC, 252, 'src')
+    box('a_g1', 'Entities', 'staging.entities_stage', STG, 60, 'stg')
+    box('a_g2', 'Acquisitions', 'staging.property_acquisition_stage', STG, 156, 'stg')
+    box('a_g3', 'Property Info', 'staging.property_info_stage', STG, 252, 'stg')
+    box('a_t1', 'Acquisition dates', 'temp_property_acquisation', TMP, 100, 'tmp', w=195)
+    box('a_t2', 'Combined property', 'temporary_table_dim_property', TMP, 188, 'tmp', w=195)
+    box('a_dim', 'dim_info_property', 'analytics.dim_info_property', FIN, 144, 'final', w=188, h=68)
+    link('a_s1', 'a_g1'); link('a_s2', 'a_g2'); link('a_s3', 'a_g3')
+    link('a_g2', 'a_t1')
+    link('a_g1', 'a_t2'); link('a_g3', 'a_t2'); link('a_t1', 'a_t2')
+    link('a_t2', 'a_dim', 'merge')
+
+    # dim_unit (bottom swimlane)
+    usrc = [('b_s1', 'All Units export', 'b_g1', 'All Units', 'staging.all_units_stage'),
+            ('b_s2', 'Unit Availability', 'b_g2', 'Unit Availability', 'staging.unit_availability_data_stage'),
+            ('b_s3', 'Turnover report', 'b_g3', 'Turnover', 'staging.unit_turnover_stage'),
+            ('b_s4', 'Lease Details', 'b_g4', 'Lease Details', 'staging.lease_details_stage'),
+            ('b_s5', 'Friday Renewals', 'b_g5', 'Friday Renewals', 'staging.load_stage_friday_renewals_data')]
+    y0 = 372
+    for i, (sid, sname, gid, gname, gtech) in enumerate(usrc):
+        y = y0 + i * 92
+        box(sid, sname, 'unit / rent-roll export', SRC, y, 'src')
+        box(gid, gname, gtech, STG, y, 'stg')
+        link(sid, gid)
+    midy = y0 + 2 * 92
+    box('b_tmp', 'tmp_dim_unit', 'temp - clean + resolve property #', TMP, midy, 'tmp', w=195, h=68)
+    box('b_dim', 'dim_unit', 'analytics.dim_unit', FIN, midy, 'final', w=188, h=68)
+    for _sid, _sn, gid, _gn, _gt in usrc:
+        link(gid, 'b_tmp')
+    link('b_tmp', 'b_dim', 'merge')
+    # dim_unit resolves its property number from dim_info_property
+    link('a_dim', 'b_tmp', 'property # lookup', dashed=True)
     return nodes, edges
 
 
@@ -530,41 +681,69 @@ def sign(v):
     return (v > 0) - (v < 0)
 
 
-def build_legend(kinds, W):
-    """A compact color key drawn in the top band of each diagram (only colors it uses)."""
-    order = ['core', 'topic', 'dim', 'fact', 'app', 'hub', 'ext', 'raw', 'bi', 'serve', 'drill']
+def build_legend(kinds, W, lfs=20):
+    """A compact color key drawn in the top band of each diagram (only colors it uses).
+    lfs = legend label font size; everything else scales off it."""
+    order = ['core', 'topic', 'dim', 'fact', 'app', 'hub', 'ext', 'raw', 'bi', 'serve', 'drill',
+             'src', 'stg', 'tmp', 'final']
     entries = [(KIND_LABEL[k], COLOR[k][0], COLOR[k][1]) for k in order if k in kinds]
     if not entries:
         return [], 0
-    frags = ['<text x="16" y="34" font-size="22" font-weight="bold" fill="#1C2C4A">Key:</text>']
-    x, row, rowH, y0, sw = 98, 0, 42, 10, 24
+    key_fs = lfs + 2
+    sw = lfs + 4
+    cw = lfs * 0.58
+    x0 = 22 + 4 * key_fs * 0.6 + 12
+    rowH, y0 = sw + 18, 10
+    frags = [f'<text x="16" y="{y0 + sw + 2:.0f}" font-size="{key_fs}" font-weight="bold" '
+             f'fill="#1C2C4A">Key:</text>']
+    x, row = x0, 0
     for label, fill, stroke in entries:
-        item_w = sw + 12 + len(label) * 11.5 + 30
-        if x + item_w > W - 16 and x > 98:
+        item_w = sw + 10 + len(label) * cw + 28
+        if x + item_w > W - 16 and x > x0:
             row += 1
-            x = 98
+            x = x0
         yy = y0 + row * rowH
-        frags.append(f'<rect x="{x}" y="{yy}" width="{sw}" height="{sw}" rx="3" fill="{fill}" '
-                     f'stroke="{stroke}" stroke-width="1.8"/>')
-        frags.append(f'<text x="{x + sw + 10}" y="{yy + sw - 6}" font-size="20" fill="#333">{esc(label)}</text>')
+        frags.append(f'<rect x="{x:.0f}" y="{yy}" width="{sw}" height="{sw}" rx="{sw*0.22:.0f}" '
+                     f'fill="{fill}" stroke="{stroke}" stroke-width="{max(1.6, lfs*0.11):.2f}"/>')
+        frags.append(f'<text x="{x + sw + 9:.0f}" y="{yy + sw - 6:.0f}" font-size="{lfs}" '
+                     f'fill="#333">{esc(label)}</text>')
         x += item_w
     return frags, y0 + (row + 1) * rowH + 10
 
 
-def render_svg(nodes, edges):
+def render_svg(nodes, edges, stretch=True, edge_fs=9.5, legend_fs=20, target_ratio=2.8,
+               box_rx=6, box_sw=1.6):
     by_id = {n['id']: n for n in nodes}
+    # Spread boxes horizontally so the diagram's proportions fill a landscape area.
+    # This only widens the gaps between boxes (their size is unchanged) until the
+    # aspect ratio reaches TARGET — so the diagram fills the page width instead of
+    # leaving whitespace, without shrinking the boxes. Only stretches, never compresses.
+    MAX_STRETCH = 2.4
+    if stretch and nodes:
+        minx = min(n['x'] for n in nodes)
+        cw = max(n['x'] + n['w'] for n in nodes) - minx
+        ch = max(n['y'] + n['h'] for n in nodes) - min(n['y'] for n in nodes)
+        _, prov_pad = build_legend({n['kind'] for n in nodes}, cw + 80, legend_fs)
+        h_full = ch + prov_pad + 80
+        if cw > 0 and cw < h_full * target_ratio:
+            factor = min(h_full * target_ratio / cw, MAX_STRETCH)
+            for n in nodes:
+                n['x'] = minx + (n['x'] - minx) * factor
     W = max((n['x'] + n['w'] for n in nodes), default=400) + 40
-    legend_frags, top_pad = build_legend({n['kind'] for n in nodes}, W)
+    legend_frags, top_pad = build_legend({n['kind'] for n in nodes}, W, legend_fs)
     for n in nodes:                       # shift content down to clear the legend band
         n['y'] += top_pad
     H = max((n['y'] + n['h'] for n in nodes), default=300) + 40
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
+    # explicit width/height give the SVG an intrinsic size + ratio, so CSS
+    # max-width/max-height scale the whole diagram to fit the visible area (contain).
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
            f'font-family="DM Sans, Inter, system-ui, sans-serif">']
     out.append('<defs><marker id="arr" markerWidth="9" markerHeight="9" refX="8" refY="4" '
                'orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#888"/></marker></defs>')
     out.append(f'<rect x="0" y="0" width="{W}" height="{H}" fill="#ffffff"/>')
     out.extend(legend_frags)
-    # edges first (under boxes)
+    edge_labels = []
+    # edge lines first (under boxes); their labels are drawn on top afterwards
     for e in edges:
         s, t = by_id[e['src']], by_id[e['tgt']]
         scx, scy = s['x'] + s['w'] / 2, s['y'] + s['h'] / 2
@@ -580,15 +759,10 @@ def render_svg(nodes, edges):
         out.append(f'<g class="ed" data-s="{esc(e["src"])}" data-t="{esc(e["tgt"])}">')
         out.append(f'<line x1="{sx:.0f}" y1="{sy:.0f}" x2="{tx:.0f}" y2="{ty:.0f}" '
                    f'stroke="#9aa7b8" stroke-width="1.4"{dash} marker-end="url(#arr)"/>')
+        out.append('</g>')
         lbl = friendly_edge(e['label'])
         if lbl:
-            mx, my = (sx + tx) / 2, (sy + ty) / 2
-            lw = len(lbl) * 5.7 + 8
-            out.append(f'<rect x="{mx - lw/2:.0f}" y="{my - 8:.0f}" width="{lw:.0f}" height="15" rx="3" '
-                       f'fill="#ffffff" stroke="#e2e8f0"/>')
-            out.append(f'<text x="{mx:.0f}" y="{my + 3:.0f}" font-size="9.5" fill="#33617a" '
-                       f'text-anchor="middle">{esc(lbl)}</text>')
-        out.append('</g>')
+            edge_labels.append(((sx + tx) / 2, (sy + ty) / 2, lbl))
     # boxes
     for n in nodes:
         fill, stroke = COLOR[n['kind']]
@@ -596,16 +770,16 @@ def render_svg(nodes, edges):
         cxm = n['x'] + n['w'] / 2
         dname = esc((n['title'] + ' ' + (n.get('tech') or '')).lower())
         out.append(f'<g class="nd" data-id="{esc(n["id"])}" data-name="{dname}">')
-        out.append(f'<rect x="{n["x"]}" y="{n["y"]}" width="{n["w"]}" height="{n["h"]}" rx="6" '
-                   f'fill="{fill}" stroke="{stroke}" stroke-width="1.6"/>')
+        out.append(f'<rect x="{n["x"]}" y="{n["y"]}" width="{n["w"]}" height="{n["h"]}" rx="{box_rx}" '
+                   f'fill="{fill}" stroke="{stroke}" stroke-width="{box_sw}"/>')
         maxw = n['w'] - 16
         title_fs = n.get('fs', 11)
         lines = [(n['title'], title_fs, 'bold', tc, 0.60)]
         if n.get('tech'):
-            lines.append((n['tech'], 7.5, 'normal', sc, 0.52))
+            lines.append((n['tech'], n.get('tfs', 7.5), 'normal', sc, 0.52))
         if n.get('links'):
             lines.append(('⇄ ' + ', '.join(n['links']), 8.5, 'normal', lc, 0.56))
-        lh = 14
+        lh = max(14, max(ln[1] for ln in lines) + 4)   # line spacing scales with the largest font
         cy = n['y'] + (n['h'] - len(lines) * lh) / 2 + title_fs
         for txt, fs, fw, col, fac in lines:
             # squeeze any line that would be wider than the box so it can't spill out
@@ -614,62 +788,116 @@ def render_svg(nodes, edges):
                        f'fill="{col}" text-anchor="middle"{tl}>{esc(txt)}</text>')
             cy += lh
         out.append('</g>')
+    # edge labels on top, so a label wider than the gap is never hidden behind a box
+    for mx, my, lbl in edge_labels:
+        lw = len(lbl) * edge_fs * 0.6 + 8
+        rh = edge_fs + 6
+        out.append(f'<rect x="{mx - lw/2:.0f}" y="{my - rh/2:.0f}" width="{lw:.0f}" height="{rh:.0f}" '
+                   f'rx="3" fill="#ffffff" stroke="#e2e8f0"/>')
+        out.append(f'<text x="{mx:.0f}" y="{my + edge_fs*0.34:.0f}" font-size="{edge_fs}" '
+                   f'fill="#33617a" text-anchor="middle">{esc(lbl)}</text>')
     out.append('</svg>')
     return "".join(out), W, H
 
 
+# Active diagrams. The rest are parked below — uncomment to bring any back.
 PAGE_DEFS = [('Big Picture', 'Big Picture — How It All Connects', conceptual_model()),
-             ('Master Map', 'Master Map — The Whole Database on One Page', master_map_model()),
-             ('Data Flow', 'Data Flow & Lineage (technical view)', lineage_model()),
-             ('Shared Tables', '1. ' + DIAG_NAME[1], dims_model())]
-for dg in [2, 3, 4, 5, 6, 7, 8]:
-    PAGE_DEFS.append((DIAG_NAME[dg], f'{dg}. ' + DIAG_NAME[dg], warehouse_model(dg)))
-for dg in [9, 10, 11]:
-    PAGE_DEFS.append((DIAG_NAME[dg], f'{dg}. ' + DIAG_NAME[dg], app_model(dg)))
+             ('Dim Build Flow', 'How the Main Dimension Tables Are Built', dim_pipeline_model())]
+# --- parked for later ---
+# PAGE_DEFS.append(('Master Map', 'Master Map — The Whole Database on One Page', master_map_model()))
+# PAGE_DEFS.append(('Data Flow', 'Data Flow & Lineage (technical view)', lineage_model()))
+# PAGE_DEFS.append(('Shared Tables', '1. ' + DIAG_NAME[1], dims_model()))
+# for dg in [2, 3, 4, 5, 6, 7, 8]:
+#     PAGE_DEFS.append((DIAG_NAME[dg], f'{dg}. ' + DIAG_NAME[dg], warehouse_model(dg)))
+# for dg in [9, 10, 11]:
+#     PAGE_DEFS.append((DIAG_NAME[dg], f'{dg}. ' + DIAG_NAME[dg], app_model(dg)))
 
 # clear stale SVGs from a previous run
 for old in os.listdir(IMG):
     if old.endswith('.svg'):
         os.remove(os.path.join(IMG, old))
 
+APP_TABLE = {DIAG_NAME[9]: 9, DIAG_NAME[10]: 10, DIAG_NAME[11]: 11}  # FK-table diagrams
 svgs = []
-for i, (short, title, (nodes, edges)) in enumerate(PAGE_DEFS):
-    svg, W, H = render_svg(nodes, edges)
+for i, (short, title, model) in enumerate(PAGE_DEFS):
     slug = re.sub(r'[^a-z0-9]+', '-', short.lower()).strip('-')
-    with open(os.path.join(IMG, f"{i:02d}_{slug}.svg"), 'w', encoding='utf-8') as f:
-        f.write(svg)
-    svgs.append((f"sec{i}", title, len(nodes), len(edges), svg, SUMMARIES.get(short, ''), short))
+    if short == 'Data Flow':                      # rendered as a readable table, not an SVG
+        body, count_label = lineage_table_html()
+    elif short in APP_TABLE:                       # app foreign-key tables
+        body, count_label = fk_table_html(APP_TABLE[short])
+    else:
+        nodes, edges = model
+        svg, W, H = render_svg(nodes, edges, stretch=(short not in ('Master Map', 'Dim Build Flow')),
+                               edge_fs=(18 if short == 'Big Picture' else 9.5),
+                               legend_fs=(26 if short == 'Big Picture' else 13 if short == 'Dim Build Flow' else 20),
+                               target_ratio=(3.3 if short == 'Big Picture' else 2.8),
+                               box_rx=(14 if short == 'Big Picture' else 6),
+                               box_sw=(2.8 if short == 'Big Picture' else 1.6))
+        with open(os.path.join(IMG, f"{i:02d}_{slug}.svg"), 'w', encoding='utf-8') as f:
+            f.write(svg)
+        body, count_label = svg, f"{len(nodes)} boxes, {len(edges)} links"
+    svgs.append((f"sec{i}", title, count_label, body, SUMMARIES.get(short, ''), short))
 
-nav = "".join(f'<a href="#{a}">{esc(sh)}</a>' for a, ti, nn, ne, svg, desc, sh in svgs)
+nav = "".join(f'<a class="tab" data-t="{a}">{esc(sh)}</a>' for a, ti, cl, body, desc, sh in svgs)
 STYLE = (
     "@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');"
     ":root{--navy:#1C2C4A;--aqua:#59E6F6;--bg:#FDFCFA;--bg2:#F9F8F5;--bdr:#ECEAE5;--bdr2:#D5D3CD;"
     "--t1:#1D1B18;--t2:#6D6A63;--t3:#A8A49D}"
     "*{box-sizing:border-box}"
     "html,body{overflow-x:hidden}"
-    "body{font-family:'DM Sans',Inter,system-ui,sans-serif;margin:0;padding:18px 20px 44px;color:var(--t1);"
+    "body{font-family:'DM Sans',Inter,system-ui,sans-serif;margin:0;padding:8px 20px 28px;color:var(--t1);"
     "background:var(--bg);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}"
     ".hd h1{margin:0;color:var(--navy);font-weight:700;font-size:21px;letter-spacing:-.01em}"
     ".hd .sub{margin:6px 0 0;color:var(--t2);max-width:900px;line-height:1.55}"
     ".bar{position:sticky;top:0;z-index:9;background:rgba(253,252,250,.93);backdrop-filter:blur(6px);"
-    "border-bottom:1px solid var(--bdr);padding:12px 0 12px;margin:14px 0 4px}"
+    "border-bottom:1px solid var(--bdr);padding:8px 0 10px;margin:0 0 4px}"
     "#sb{font-family:inherit;padding:9px 14px;font-size:14px;width:320px;max-width:62%;"
     "border:1px solid var(--bdr2);border-radius:10px;background:#fff;outline:none;color:var(--t1);"
     "transition:border-color .15s,box-shadow .15s}"
     "#sb:focus{border-color:var(--aqua);box-shadow:0 0 0 3px rgba(89,230,246,.25)}"
     "#sc{font-size:12px;color:var(--t3);margin-left:10px}"
     ".jump{margin-top:11px;font-size:12.5px;color:var(--t3);display:flex;flex-wrap:wrap;"
-    "align-items:center;gap:5px 16px}"
-    ".jump a{color:var(--navy);text-decoration:none;font-weight:600;white-space:nowrap}"
+    "align-items:center;gap:7px}"
+    ".jump .lbl{color:var(--t3);font-weight:600;margin-right:2px}"
+    ".tab{color:var(--navy);text-decoration:none;font-weight:600;white-space:nowrap;cursor:pointer;"
+    "padding:5px 12px;border:1px solid var(--bdr2);border-radius:999px;background:#fff;font-size:12.5px;"
+    "transition:background .13s,border-color .13s,color .13s}"
+    ".tab:hover{border-color:var(--aqua);color:#0e7d92}"
+    ".tab.sel{background:var(--navy);color:#fff;border-color:var(--navy)}"
     ".jump a:hover{color:#0e7d92}"
     "section{background:#fff;border:1px solid var(--bdr);border-radius:14px;"
-    "box-shadow:0 2px 12px rgba(28,44,74,.05);padding:18px 20px 20px;margin:18px 0;scroll-margin-top:80px}"
+    "box-shadow:0 2px 12px rgba(28,44,74,.05);padding:14px 18px 16px;margin:8px 0 0;scroll-margin-top:80px;"
+    "display:none}"
+    "section.show{display:block}body.allvis section{display:block}"
+    "section.tall svg{max-height:none}"
+    # lineage table (Data Flow view)
+    ".lin{width:100%;border-collapse:separate;border-spacing:0 7px;font-size:13px}"
+    ".lin th{text-align:left;color:var(--t2);font-weight:700;font-size:11.5px;text-transform:uppercase;"
+    "letter-spacing:.05em;padding:2px 12px 6px}"
+    ".lin td{vertical-align:top;padding:9px 12px;border:1px solid var(--bdr);background:#fff;border-radius:8px}"
+    ".lin td.empty{color:var(--t3);background:var(--bg2);text-align:center;font-size:15px}"
+    ".lin td.ly0{background:#f4eff8;border-left:4px solid #9673a6}"
+    ".lin td.ly1{background:#eef6ec;border-left:4px solid #82b366}"
+    ".lin td.ly2{background:#eef3fb;border-left:4px solid #6c8ebf}"
+    ".lin td.ly3{background:#fdf3e8;border-left:4px solid #d79b00}"
+    ".lin .it{margin-bottom:5px}.lin .it:last-child{margin-bottom:0}"
+    ".lin .ttl{display:block;font-weight:600;color:var(--navy);font-size:13px;line-height:1.25}"
+    ".lin .tech{display:block;color:var(--t3);font-size:10.5px}"
+    ".lin tr.hit td{outline:2px solid #e8590c;outline-offset:-2px}"
+    "body.searching .lin tr:not(.hit){opacity:.28}"
+    # foreign-key table (app diagrams)
+    ".fk td.child{border-left:4px solid #6c8ebf;background:#eef3fb}"
+    ".fk td.parent{border-left:4px solid #82b366;background:#eef6ec}"
+    ".fk td.hub{border-left:4px solid #b85450;background:#fdeeee}"
+    ".fk td.cont{background:transparent;border:none;border-radius:0}"
+    ".fk td.via{color:var(--t2);font-size:12px;vertical-align:middle}"
     "section h2{margin:0;color:var(--navy);font-weight:700;font-size:18px;border-left:4px solid var(--aqua);"
     "padding-left:12px;line-height:1.25}"
     "section h2 .ct{font-size:12.5px;color:var(--t3);font-weight:500}"
     ".desc{color:var(--t2);line-height:1.55;font-size:13.5px;margin:12px 0 14px;background:var(--bg2);"
     "border:1px solid var(--bdr);border-radius:10px;padding:11px 14px}"
-    "svg{width:100%;max-width:100%;height:auto;display:block;background:transparent}"
+    "svg{width:auto;height:auto;max-width:100%;max-height:calc(100vh - 230px);"
+    "display:block;margin-left:auto;margin-right:auto;background:transparent}"
     "svg .nd,svg .ed{transition:opacity .12s ease}svg .nd{cursor:default}"
     "svg.hot .nd:not(.on){opacity:.12}svg.hot .ed:not(.on){opacity:.05}"
     ".nd.on>rect{stroke-width:3.4}"
@@ -677,21 +905,33 @@ STYLE = (
     ".nd.hit>rect{stroke:#e8590c !important;stroke-width:3.8}")
 html = ['<!doctype html><html><head><meta charset="utf-8"><title>Olympus Database Map</title>',
         f'<style>{STYLE}</style></head><body>',
-        '<div class="hd"><h1>Database Map</h1>'
-        '<p class="sub">Boxes are tables (friendly name on top, real database name underneath); lines show '
-        'how they connect, labeled in plain language — e.g. <i>“by Unit”</i> means the two are matched on '
-        'the same unit. Hover any box to spotlight its connections; search to find a table. Each diagram '
-        'carries its own color key.</p></div>',
         '<div class="bar"><input id="sb" type="search" placeholder="Search for a table…" '
         'autocomplete="off"><span id="sc"></span>'
-        f'<div class="jump">Jump to: {nav}</div></div>']
-for a, ti, nn, ne, svg, desc, sh in svgs:
+        f'<div class="jump"><span class="lbl">Show diagram:</span> {nav}</div></div>']
+for a, ti, cl, body, desc, sh in svgs:
     desc_html = f'<p class="desc">{esc(desc)}</p>' if desc else ''
-    html.append(f'<section id="{a}"><h2>{esc(ti)} '
-                f'<span class="ct">· {nn} boxes, {ne} links</span></h2>'
-                f'{desc_html}{svg}</section>')
+    cls = ' class="tall"' if sh == 'Dim Build Flow' else ''
+    html.append(f'<section id="{a}"{cls}><h2>{esc(ti)} '
+                f'<span class="ct">· {esc(cl)}</span></h2>'
+                f'{desc_html}{body}</section>')
 html.append(
     '<script>(function(){'
+    # one-at-a-time diagram filter
+    'var sections=[].slice.call(document.querySelectorAll("section"));'
+    'var tabs=[].slice.call(document.querySelectorAll(".tab"));'
+    'var active=null;'
+    'function showOnly(id){active=id;'
+    'sections.forEach(function(s){s.classList.toggle("show",s.id===id);});'
+    'tabs.forEach(function(t){t.classList.toggle("sel",t.getAttribute("data-t")===id);});'
+    'window.scrollTo({top:0,behavior:"smooth"});}'
+    'var sb=document.getElementById("sb"),sc=document.getElementById("sc");'
+    'function clearSearch(){if(sb)sb.value="";sc.textContent="";document.body.classList.remove("searching");'
+    'document.body.classList.remove("allvis");'
+    'document.querySelectorAll(".nd.hit").forEach(function(n){n.classList.remove("hit");});}'
+    'tabs.forEach(function(t){t.addEventListener("click",function(){clearSearch();'
+    'showOnly(t.getAttribute("data-t"));});});'
+    'if(sections.length)showOnly(sections[0].id);'
+    # hover spotlight (per svg)
     'document.querySelectorAll("section svg").forEach(function(svg){'
     'var nodes=[].slice.call(svg.querySelectorAll(".nd")),edges=[].slice.call(svg.querySelectorAll(".ed"));'
     'nodes.forEach(function(nd){'
@@ -703,12 +943,13 @@ html.append(
     'nd.addEventListener("mouseleave",function(){svg.classList.remove("hot");'
     'nodes.forEach(function(x){x.classList.remove("on");});'
     'edges.forEach(function(x){x.classList.remove("on");});});});});'
-    'var sb=document.getElementById("sb"),sc=document.getElementById("sc");'
+    # search: reveal all diagrams + highlight matches; clearing restores single view
     'sb.addEventListener("input",function(){var q=sb.value.trim().toLowerCase(),'
     'all=[].slice.call(document.querySelectorAll(".nd"));'
-    'if(!q){document.body.classList.remove("searching");sc.textContent="";'
-    'all.forEach(function(n){n.classList.remove("hit");});return;}'
-    'document.body.classList.add("searching");var first=null,c=0;'
+    'if(!q){document.body.classList.remove("searching");document.body.classList.remove("allvis");'
+    'sc.textContent="";all.forEach(function(n){n.classList.remove("hit");});'
+    'if(active)showOnly(active);return;}'
+    'document.body.classList.add("searching");document.body.classList.add("allvis");var first=null,c=0;'
     'all.forEach(function(n){if(n.getAttribute("data-name").indexOf(q)>=0){n.classList.add("hit");c++;'
     'if(!first)first=n;}else n.classList.remove("hit");});'
     'sc.textContent=c+" match"+(c===1?"":"es");'
@@ -733,5 +974,5 @@ for fn in ('diagrams.html', 'olympus-db-diagrams.drawio', '01_inventory.tsv'):
 print(f"Wrote {len(svgs)} SVGs to {IMG}")
 print(f"Wrote {os.path.join(OUT, 'diagrams.html')}")
 print(f"Published to static/db-diagrams/: {', '.join(published)}")
-for a, ti, nn, ne, _, _d, _s in svgs:
-    print(f"  {ti:<45} {nn} boxes, {ne} links")
+for a, ti, cl, _b, _d, _s in svgs:
+    print(f"  {ti:<45} {cl}")
