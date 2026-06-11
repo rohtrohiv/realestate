@@ -21,6 +21,13 @@
   font-size: 12px; font-family: inherit; cursor: pointer; font-weight: 600;
 }
 .df-regen-btn:hover { opacity: .85; }
+.df-add-btn {
+  display: inline-block; background: transparent; color: #1C2C4A;
+  border: 1px solid #1C2C4A; border-radius: 5px; padding: 4px 12px;
+  font-size: 12px; font-family: inherit; cursor: pointer; font-weight: 600;
+  text-decoration: none; margin-left: 6px;
+}
+.df-add-btn:hover { background: #1C2C4A; color: #59E6F6; }
 /* Modal */
 .df-modal-overlay {
   display: none; position: fixed; inset: 0;
@@ -89,6 +96,9 @@
         </td>
         <td onclick="event.stopPropagation();">
           <button class="df-regen-btn" onclick="regenerate({{ m.pk }}, this)">Regenerate</button>
+          {% if not m.is_cancelled %}
+          <a class="df-add-btn" href="{% url 'daily_focus_admin_my_intake' m.pk %}">Add to agenda</a>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

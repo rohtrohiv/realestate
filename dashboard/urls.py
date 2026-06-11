@@ -187,6 +187,7 @@ urlpatterns = [
     path('daily-focus/',                                      views.daily_focus_my_intake_view, name='daily_focus_my_intake'),
     path('daily-focus/admin/',                                views.daily_focus_admin_view,     name='daily_focus_admin'),
     path('api/daily-focus/admin/<int:meeting_id>/regenerate/', views.daily_focus_regenerate_api, name='daily_focus_regenerate'),
+    path('daily-focus/admin/<int:meeting_id>/add/',           views.daily_focus_admin_my_intake, name='daily_focus_admin_my_intake'),
     path('daily-focus/<str:token>/',                          views.daily_focus_intake_view,    name='daily_focus_intake'),
     path('api/daily-focus/<str:token>/submit/',               views.daily_focus_submit_api,     name='daily_focus_submit'),
     path('api/daily-focus/<str:token>/autosave/',             views.daily_focus_autosave_api,   name='daily_focus_autosave'),

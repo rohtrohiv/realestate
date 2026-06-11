@@ -59006,6 +59006,28 @@ def daily_focus_my_intake_view(request):
 		)
 		if sub:
 			return redirect('daily_focus_intake', token=sub.token)
+		# Self-heal: a meeting row exists but the user has no submission on it
+		# (e.g. they weren't on the dispatch list). Create one and go there.
+		from django.conf import settings as _s
+		from .models import DailyFocusMeeting
+		import uuid as _uuid
+		next_meeting = (
+			DailyFocusMeeting.objects
+			.filter(end_dt__gte=timezone.now(), is_cancelled=False)
+			.order_by('start_dt')
+			.first()
+		)
+		if next_meeting:
+			sub, _created = DailyFocusSubmission.objects.get_or_create(
+				meeting=next_meeting,
+				attendee_email=user_email,
+				defaults={
+					'attendee_name': request.user.get_full_name() or user_email.split('@')[0],
+					'attendee_role': 'organizer' if user_email == _s.DAILY_FOCUS_ORGANIZER_EMAIL.lower() else 'required',
+					'token': _uuid.uuid4().hex,
+				},
+			)
+			return redirect('daily_focus_intake', token=sub.token)
 	return redirect('daily_focus_admin')
 
 
@@ -59108,6 +59130,10 @@ def daily_focus_intake_view(request, token):
 		if all_saved and any_saved:
 			saved_topic_keys.append(key)
 
+	show_admin_link = request.user.is_authenticated and (
+		request.user.is_superuser or 'spdeveloper' in getattr(request, 'user_group_slugs', set())
+	)
+
 	return render(request, 'daily_focus/intake.html', {
 		'submission': submission,
 		'meeting': meeting,
@@ -59119,6 +59145,7 @@ def daily_focus_intake_view(request, token):
 		'olly_intake_enabled': getattr(_s, 'DAILY_FOCUS_OLLY_INTAKE_ENABLED', True),
 		'saved_topic_keys_json': json.dumps(saved_topic_keys),
 		'submitted_entries_json': json.dumps(submitted_entries),
+		'show_admin_link': show_admin_link,
 	})
 
 
@@ -59246,6 +59273,39 @@ def daily_focus_admin_view(request):
 		'past': past,
 		'meetings_json': meetings_json,
 	})
+
+
+@login_required
+def daily_focus_admin_my_intake(request, meeting_id):
+	"""Admin shortcut: jump to (or create) MY submission on a specific meeting."""
+	from django.http import HttpResponseForbidden
+	from django.shortcuts import get_object_or_404
+	from django.conf import settings as _s
+	from .models import DailyFocusMeeting, DailyFocusSubmission
+	import uuid as _uuid
+
+	user_groups = getattr(request, 'user_group_slugs', set())
+	if not (request.user.is_superuser or 'spdeveloper' in user_groups):
+		return HttpResponseForbidden('Access restricted to spdeveloper / superuser.')
+
+	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
+	if meeting.is_cancelled:
+		return redirect('daily_focus_admin')
+
+	email = (request.user.email or '').strip().lower()
+	if not email:
+		return redirect('daily_focus_admin')
+
+	sub, _created = DailyFocusSubmission.objects.get_or_create(
+		meeting=meeting,
+		attendee_email=email,
+		defaults={
+			'attendee_name': request.user.get_full_name() or email.split('@')[0],
+			'attendee_role': 'organizer' if email == _s.DAILY_FOCUS_ORGANIZER_EMAIL.lower() else 'required',
+			'token': _uuid.uuid4().hex,
+		},
+	)
+	return redirect('daily_focus_intake', token=sub.token)
 
 
 @login_required
