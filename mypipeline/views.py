@@ -34,6 +34,7 @@ from django.views.decorators.http import require_http_methods
 
 from .models import PipelineApprovalEvent, PipelineDraft, PipelineItemOrder
 from .readme_templates import render_readme, job_type_blurb
+from . import state as pipeline_state
 
 # Single source of truth is the WORKFLOW_ROOT env var (also read by
 # Z:\app\workflow\_common.py). Inlined here because Z:\app\workflow\_common.py
@@ -143,6 +144,87 @@ def _list_note_files(item_dir: Path) -> list[dict]:
     ]
 
 
+def _item_card(data: dict, *, stage_key: str, fallback_name: str,
+               summary: str, notes: list[dict]) -> dict:
+    """Build the per-item dict the navigator templates consume.
+
+    Shared by the file-glob path (_read_stage_folder) and the DB path
+    (_read_stages_db) so both backends render identical cards.
+    """
+    # Hold-state drift detector. Invariant:
+    # (held_ts AND NOT resumed_ts) ⇔ (status == "on_hold").
+    # If the stored state breaks this, log a WARNING and bucket the item
+    # as on_hold (the safer choice — held_ts being set is operator intent).
+    # Does NOT modify the stored item from a read path (concurrent-write race risk).
+    currently_held = bool(data.get("held_ts")) and not bool(data.get("resumed_ts"))
+    is_on_hold = data.get("status") == "on_hold"
+    if currently_held != is_on_hold:
+        log.warning(
+            "hold-state drift detected slug=%s status=%r held_ts=%r resumed_ts=%r — bucketing as on_hold",
+            data.get("slug") or fallback_name,
+            data.get("status"), data.get("held_ts"), data.get("resumed_ts"),
+        )
+        # Shallow copy with status overridden so any in-memory caches don't
+        # see the mutation.
+        data = {**data, "status": "on_hold"}
+
+    image_count = sum(1 for n in notes if n["is_image"])
+    # Carry full unanswered-question objects so the index view can build
+    # the per-page registry without re-loading the item.
+    unanswered = [
+        q for q in (data.get("claude_questions") or [])
+        if not q.get("answered_ts")
+    ]
+    return {
+        "slug":                       data.get("slug") or fallback_name,
+        "title":                      data.get("title") or fallback_name,
+        "created":                    data.get("created") or "",
+        "completed":                  (data.get("execution") or {}).get("completed_ts") or "",
+        "status":                     data.get("status") or "",
+        "tags":                       data.get("tags") or [],
+        "stage_dir":                  stage_key,
+        "summary":                    summary,
+        "notes":                      notes,
+        "image_count":                image_count,
+        "extra_image_count":          max(0, image_count - 3),
+        "unanswered_questions":       unanswered,
+        "unanswered_questions_count": len(unanswered),
+        # Default to "django" for legacy items missing the field — matches
+        # _common.py's new_item_json default and the form's default.
+        "work_type":                  data.get("work_type") or "django",
+        "hold_reason":                data.get("hold_reason") or "",
+        "hold_prev_status":           data.get("hold_prev_status") or "",
+        # QA fields surfaced to the UI (post-execution lifecycle)
+        "qa_email_sent_ts":           ((data.get("qa") or {}).get("email_sent_ts") or ""),
+        # Raw token only exists in json mode; DB mode stores a hash, so the
+        # template falls back to the owner-session checklist link.
+        "qa_email_token":             ((data.get("qa") or {}).get("email_token") or ""),
+        "qa_tester_approved_ts":      ((data.get("qa") or {}).get("tester_approved_ts") or ""),
+        "qa_merge_blocked_reason":    ((data.get("qa") or {}).get("merge_blocked_reason") or ""),
+        "qa_merge_commit_sha":        ((data.get("qa") or {}).get("merge_commit_sha") or ""),
+        "qa_rejected_reason":         ((data.get("qa") or {}).get("rejected_reason") or ""),
+        "qa_rejected_from_status":    ((data.get("qa") or {}).get("rejected_from_status") or ""),
+        "qa_force_complete_reason":   ((data.get("qa") or {}).get("force_complete_reason") or ""),
+        "qa_force_complete_by":       ((data.get("qa") or {}).get("force_complete_by") or ""),
+        "qa_force_complete_ts":       ((data.get("qa") or {}).get("force_complete_ts") or ""),
+        "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
+        "revision_rounds":            len(((data.get("qa") or {}).get("revision_history") or [])),
+        "tester_name":                ((data.get("tester") or {}).get("name") or ""),
+        "tester_email":               ((data.get("tester") or {}).get("email") or ""),
+        # Fan-out agent state surfaced to the UI (Phase 1.5).
+        "agent_pid_alive":            bool(
+            ((data.get("execution") or {}).get("agent") or {}).get("pid_alive")
+        ),
+        "agent_started_ts":           (
+            ((data.get("execution") or {}).get("agent") or {}).get("started_ts") or ""
+        ),
+        "agent_pid":                  (
+            ((data.get("execution") or {}).get("agent") or {}).get("pid") or 0
+        ),
+        "execution_error":            ((data.get("execution") or {}).get("error") or ""),
+    }
+
+
 def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
     if not base.is_dir():
         return []
@@ -159,79 +241,77 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             data = json.loads(item_json.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-
-        # Hold-state drift detector. Invariant:
-        # (held_ts AND NOT resumed_ts) ⇔ (status == "on_hold").
-        # If the on-disk state breaks this, log a WARNING and bucket the item
-        # as on_hold (the safer choice — held_ts being set is operator intent).
-        # Does NOT modify the file from a read path (concurrent-write race risk).
-        currently_held = bool(data.get("held_ts")) and not bool(data.get("resumed_ts"))
-        is_on_hold = data.get("status") == "on_hold"
-        if currently_held != is_on_hold:
-            log.warning(
-                "hold-state drift detected slug=%s status=%r held_ts=%r resumed_ts=%r — bucketing as on_hold",
-                data.get("slug") or entry.name,
-                data.get("status"), data.get("held_ts"), data.get("resumed_ts"),
-            )
-            # Shallow copy with status overridden so any in-memory caches don't
-            # see the mutation.
-            data = {**data, "status": "on_hold"}
-
-        notes = _list_note_files(entry)
-        image_count = sum(1 for n in notes if n["is_image"])
-        # Carry full unanswered-question objects so the index view can build
-        # the per-page registry without re-loading item.json from disk.
-        unanswered = [
-            q for q in (data.get("claude_questions") or [])
-            if not q.get("answered_ts")
-        ]
-        items.append({
-            "slug":                       data.get("slug") or entry.name,
-            "title":                      data.get("title") or entry.name,
-            "created":                    data.get("created") or "",
-            "completed":                  (data.get("execution") or {}).get("completed_ts") or "",
-            "status":                     data.get("status") or "",
-            "tags":                       data.get("tags") or [],
-            "stage_dir":                  stage_key,
-            "summary":                    _extract_problem_summary(entry / "README.md"),
-            "notes":                      notes,
-            "image_count":                image_count,
-            "extra_image_count":          max(0, image_count - 3),
-            "unanswered_questions":       unanswered,
-            "unanswered_questions_count": len(unanswered),
-            # Default to "django" for legacy items missing the field — matches
-            # _common.py's new_item_json default and the form's default.
-            "work_type":                  data.get("work_type") or "django",
-            "hold_reason":                data.get("hold_reason") or "",
-            "hold_prev_status":           data.get("hold_prev_status") or "",
-            # QA fields surfaced to the UI (post-execution lifecycle)
-            "qa_email_sent_ts":           ((data.get("qa") or {}).get("email_sent_ts") or ""),
-            "qa_email_token":             ((data.get("qa") or {}).get("email_token") or ""),
-            "qa_tester_approved_ts":      ((data.get("qa") or {}).get("tester_approved_ts") or ""),
-            "qa_merge_blocked_reason":    ((data.get("qa") or {}).get("merge_blocked_reason") or ""),
-            "qa_merge_commit_sha":        ((data.get("qa") or {}).get("merge_commit_sha") or ""),
-            "qa_rejected_reason":         ((data.get("qa") or {}).get("rejected_reason") or ""),
-            "qa_rejected_from_status":    ((data.get("qa") or {}).get("rejected_from_status") or ""),
-            "qa_force_complete_reason":   ((data.get("qa") or {}).get("force_complete_reason") or ""),
-            "qa_force_complete_by":       ((data.get("qa") or {}).get("force_complete_by") or ""),
-            "qa_force_complete_ts":       ((data.get("qa") or {}).get("force_complete_ts") or ""),
-            "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
-            "revision_rounds":            len(((data.get("qa") or {}).get("revision_history") or [])),
-            "tester_name":                ((data.get("tester") or {}).get("name") or ""),
-            "tester_email":               ((data.get("tester") or {}).get("email") or ""),
-            # Fan-out agent state surfaced to the UI (Phase 1.5).
-            "agent_pid_alive":            bool(
-                ((data.get("execution") or {}).get("agent") or {}).get("pid_alive")
-            ),
-            "agent_started_ts":           (
-                ((data.get("execution") or {}).get("agent") or {}).get("started_ts") or ""
-            ),
-            "agent_pid":                  (
-                ((data.get("execution") or {}).get("agent") or {}).get("pid") or 0
-            ),
-            "execution_error":            ((data.get("execution") or {}).get("error") or ""),
-        })
+        items.append(_item_card(
+            data,
+            stage_key=stage_key,
+            fallback_name=entry.name,
+            summary=_extract_problem_summary(entry / "README.md"),
+            notes=_list_note_files(entry),
+        ))
     return items
+
+
+# Statuses that bucket into Research\ — mirrors the physical-folder layout the
+# json backend uses, so DB-mode cards carry the same stage_dir values.
+_DB_RESEARCH_BUCKET = (
+    _RESEARCH_STATUSES | _IN_REVIEW_STATUSES | _BACKLOG_STATUSES
+)
+
+
+def _stage_key_for_status(data: dict) -> str:
+    status = data.get("status") or ""
+    if status == "on_hold":
+        status = data.get("hold_prev_status") or "research"
+    if status in _DB_RESEARCH_BUCKET:
+        return "research"
+    if status == "proposal":
+        return "proposals"
+    if status == "done":
+        return "done"
+    return "approved"
+
+
+def _read_stages_db() -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """DB-backend equivalent of the four _read_stage_folder calls.
+
+    Notes/summary still come from Z:\\ when it's readable (admin workstation);
+    on servers the cards fall back to the snapshotted problem_summary column
+    and an empty notes list.
+    """
+    from .models import PipelineItem
+
+    buckets: dict[str, list[dict]] = {
+        "research": [], "proposals": [], "approved": [], "done": [],
+    }
+    try:
+        z_readable = _STAGE_TO_DIR["research"].is_dir()
+    except OSError:
+        z_readable = False
+
+    for row in PipelineItem.objects.all():
+        data = row.doc or {}
+        if not data:
+            continue
+        stage_key = _stage_key_for_status(data)
+        summary = row.problem_summary or ""
+        notes: list[dict] = []
+        if z_readable:
+            readme_path = (data.get("readme_path") or "").strip()
+            if readme_path:
+                item_dir = Path(readme_path).parent
+                if item_dir.is_dir():
+                    notes = _list_note_files(item_dir)
+                    if not summary:
+                        summary = _extract_problem_summary(item_dir / "README.md")
+        buckets[stage_key].append(_item_card(
+            data,
+            stage_key=stage_key,
+            fallback_name=row.slug,
+            summary=summary,
+            notes=notes,
+        ))
+    return (buckets["research"], buckets["proposals"],
+            buckets["approved"], buckets["done"])
 
 
 def _sort_key_created(iso_str: str):
@@ -252,22 +332,29 @@ def _scan_stages() -> dict:
     if _STAGE_CACHE["data"] is not None and (now - _STAGE_CACHE["ts"]) < _STAGE_TTL_SECONDS:
         return _STAGE_CACHE["data"]
 
-    # Guard: WORKFLOW_ROOT (Z:\app) only exists on the admin workstation.
-    # On Linux servers (test/prod), return an explicit "use admin workstation"
-    # notice instead of scanning phantom relative paths.
-    if not _STAGE_TO_DIR["research"].is_dir():
-        data = {"un_researched": [], "in_review": [], "on_hold": [], "backlog": [],
-                "proposals": [], "approved": [], "awaiting_qa": [],
-                "awaiting_prod_confirmation": [], "closed": [],
-                "error": "Navigator only available on admin workstation (Z:\\app not accessible)"}
-        _STAGE_CACHE["ts"] = now
-        _STAGE_CACHE["data"] = data
-        return data
+    if pipeline_state.use_db():
+        # DB backend: works from any host that can reach Postgres — no Z:\
+        # dependency, so the old "Navigator only available on admin
+        # workstation" guard doesn't apply here.
+        research_items, proposals_items, approved_items, closed = _read_stages_db()
+    else:
+        # Guard (json backend only): WORKFLOW_ROOT (Z:\app) only exists on the
+        # admin workstation. On Linux servers (test/prod), return an explicit
+        # "use admin workstation" notice instead of scanning phantom relative
+        # paths.
+        if not _STAGE_TO_DIR["research"].is_dir():
+            data = {"un_researched": [], "in_review": [], "on_hold": [], "backlog": [],
+                    "proposals": [], "approved": [], "awaiting_qa": [],
+                    "awaiting_prod_confirmation": [], "closed": [],
+                    "error": "Navigator only available on admin workstation (Z:\\app not accessible)"}
+            _STAGE_CACHE["ts"] = now
+            _STAGE_CACHE["data"] = data
+            return data
 
-    research_items  = _read_stage_folder("research",  _STAGE_TO_DIR["research"])
-    proposals_items = _read_stage_folder("proposals", _STAGE_TO_DIR["proposals"])
-    approved_items  = _read_stage_folder("approved",  _STAGE_TO_DIR["approved"])
-    closed          = _read_stage_folder("done",      _STAGE_TO_DIR["done"])
+        research_items  = _read_stage_folder("research",  _STAGE_TO_DIR["research"])
+        proposals_items = _read_stage_folder("proposals", _STAGE_TO_DIR["proposals"])
+        approved_items  = _read_stage_folder("approved",  _STAGE_TO_DIR["approved"])
+        closed          = _read_stage_folder("done",      _STAGE_TO_DIR["done"])
 
     un_researched  = [it for it in research_items if it["status"] in _RESEARCH_STATUSES]
     in_review      = [it for it in research_items if it["status"] in _IN_REVIEW_STATUSES]
@@ -742,6 +829,13 @@ def promote(request, draft_id):
             draft.promoted_to_slug = slug
             draft.save(update_fields=["promoted_to_slug", "updated_ts"])
 
+        if pipeline_state.use_db():
+            try:
+                pipeline_state.save_item(
+                    item_json, readme_path=str(final_target / "README.md"))
+            except Exception:
+                log.exception("mypipeline.promote: db row create failed for %s", slug)
+
         log.info("mypipeline.promote draft=%s -> %s user=%s", draft.id, slug, email)
         _invalidate_stage_cache()
         return JsonResponse({"slug": slug})
@@ -825,6 +919,39 @@ def item_detail(request, stage, slug):
         raise Http404("unknown stage")
     if not SLUG_RE.match(slug):
         raise Http404("invalid slug")
+
+    if pipeline_state.use_db():
+        try:
+            item = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            raise Http404("not found")
+        # README / notes / feedback live on Z:\ — readable on the admin
+        # workstation, gracefully empty on servers.
+        readme = ""
+        notes: list[dict] = []
+        feedback = ""
+        readme_path = (item.get("readme_path") or "").strip()
+        if readme_path:
+            p = Path(readme_path)
+            try:
+                if p.is_file():
+                    readme = p.read_text(encoding="utf-8", errors="replace")
+                item_dir = p.parent
+                if item_dir.is_dir():
+                    notes = _list_note_files(item_dir)
+                    fb_path = item_dir / "notes" / "review_feedback.md"
+                    if fb_path.is_file():
+                        feedback = fb_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
+        return JsonResponse({
+            "slug": slug,
+            "stage": stage,
+            "item": item,
+            "readme": readme,
+            "notes": notes,
+            "feedback": feedback,
+        })
 
     base = _STAGE_TO_DIR[stage].resolve()
     item_dir = (base / slug).resolve()
@@ -1006,27 +1133,34 @@ def toggle_hold(request, slug):
     if not SLUG_RE.match(slug):
         return JsonResponse({"error": "invalid slug"}, status=400)
 
-    # Search all three working stage dirs — Research/, Proposals/, Approved/.
-    # First match wins (slugs are unique per directory by convention).
-    item_dir = None
-    for stage_key in ("research", "proposals", "approved"):
-        base = _STAGE_TO_DIR[stage_key].resolve()
-        candidate = (base / slug).resolve()
+    item_path = None
+    if pipeline_state.use_db():
         try:
-            candidate.relative_to(base)
-        except ValueError:
-            continue
-        if candidate.is_dir() and (candidate / "item.json").is_file():
-            item_dir = candidate
-            break
-    if item_dir is None:
-        return JsonResponse({"error": "not found"}, status=404)
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            return JsonResponse({"error": "not found"}, status=404)
+    else:
+        # Search all three working stage dirs — Research/, Proposals/, Approved/.
+        # First match wins (slugs are unique per directory by convention).
+        item_dir = None
+        for stage_key in ("research", "proposals", "approved"):
+            base = _STAGE_TO_DIR[stage_key].resolve()
+            candidate = (base / slug).resolve()
+            try:
+                candidate.relative_to(base)
+            except ValueError:
+                continue
+            if candidate.is_dir() and (candidate / "item.json").is_file():
+                item_dir = candidate
+                break
+        if item_dir is None:
+            return JsonResponse({"error": "not found"}, status=404)
 
-    item_path = item_dir / "item.json"
-    try:
-        data = json.loads(item_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+        item_path = item_dir / "item.json"
+        try:
+            data = json.loads(item_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
 
     current = data.get("status") or ""
     try:
@@ -1077,7 +1211,10 @@ def toggle_hold(request, slug):
             )
 
     try:
-        item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        if item_path is None:
+            pipeline_state.save_item(data)
+        else:
+            item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError as e:
         return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
 
@@ -1104,20 +1241,27 @@ def toggle_backlog(request, slug):
     if not SLUG_RE.match(slug):
         return JsonResponse({"error": "invalid slug"}, status=400)
 
-    base = _STAGE_TO_DIR["research"].resolve()
-    item_dir = (base / slug).resolve()
-    try:
-        item_dir.relative_to(base)
-    except ValueError:
-        return JsonResponse({"error": "path escape"}, status=400)
-    if not item_dir.is_dir():
-        return JsonResponse({"error": "not found"}, status=404)
+    item_path = None
+    if pipeline_state.use_db():
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            return JsonResponse({"error": "not found"}, status=404)
+    else:
+        base = _STAGE_TO_DIR["research"].resolve()
+        item_dir = (base / slug).resolve()
+        try:
+            item_dir.relative_to(base)
+        except ValueError:
+            return JsonResponse({"error": "path escape"}, status=400)
+        if not item_dir.is_dir():
+            return JsonResponse({"error": "not found"}, status=404)
 
-    item_path = item_dir / "item.json"
-    try:
-        data = json.loads(item_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+        item_path = item_dir / "item.json"
+        try:
+            data = json.loads(item_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
 
     current = data.get("status") or ""
     try:
@@ -1162,7 +1306,10 @@ def toggle_backlog(request, slug):
             )
 
     try:
-        item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        if item_path is None:
+            pipeline_state.save_item(data)
+        else:
+            item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError as e:
         return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
 
@@ -1188,11 +1335,29 @@ _PROD_CONFIRM_ALLOWED = {
 
 
 def _load_approved_item(slug: str):
-    """Locate item.json under Approved/<slug>/, parse it, and return
-    (data, item_dir, item_path). Raises Http404 / 400 via JsonResponse on
-    any failure — caller checks for the response sentinel."""
+    """Load a post-approval item's state dict and return
+    (data, item_dir, item_path, err).
+
+    json backend: locates item.json under Approved/<slug>/ (path-sandboxed).
+    db backend:   loads the dict from web_ai.pipeline_item; item_dir and
+                  item_path come back as None — _save_item_json understands
+                  that sentinel and writes through mypipeline.state instead.
+    Each endpoint's own status guard still applies either way.
+    """
     if not SLUG_RE.match(slug):
         return None, None, None, JsonResponse({"error": "invalid slug"}, status=400)
+
+    if pipeline_state.use_db():
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            return None, None, None, JsonResponse({"error": "not found in Approved/"}, status=404)
+        except Exception as e:
+            log.exception("_load_approved_item db read failed slug=%s", slug)
+            return None, None, None, JsonResponse(
+                {"error": f"cannot read pipeline item: {e}"}, status=500)
+        return data, None, None, None
+
     base = _STAGE_TO_DIR["approved"].resolve()
     item_dir = (base / slug).resolve()
     try:
@@ -1211,6 +1376,10 @@ def _load_approved_item(slug: str):
 
 
 def _save_item_json(item_path, data):
+    if item_path is None:
+        # db backend — _load_approved_item returned the None sentinel.
+        pipeline_state.save_item(data)
+        return
     item_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
@@ -1332,13 +1501,12 @@ def _owner_or_qa_token(request, data) -> str:
         return _require_owner(request)
     except PermissionDenied:
         token = (request.GET.get("token") or request.POST.get("token") or "").strip()
-        expected = ((data.get("qa") or {}).get("email_token") or "").strip()
-        if token and expected and token == expected:
+        if pipeline_state.qa_token_matches(data, token):
             return (getattr(request.user, "email", "") or "").strip().lower() or "tester-token"
         raise
 
 
-def _qa_prep_links(slug: str, data: dict, port: int) -> dict:
+def _qa_prep_links(slug: str, data: dict, port: int, raw_token: str = "") -> dict:
     """Ready-to-click links for a prepped test environment.
 
     The feature link points at the prep server's port; its landing page comes
@@ -1358,7 +1526,9 @@ def _qa_prep_links(slug: str, data: dict, port: int) -> dict:
         start_url = "/"
     if not start_url.startswith("/"):
         start_url = "/" + start_url
-    token = (qa.get("email_token") or "").strip()
+    # DB backend stores only the token hash, so the raw token (when the caller
+    # arrived via a tokened checklist link) is passed through instead.
+    token = (raw_token or qa.get("email_token") or "").strip()
     links = {
         "feature": f"http://localhost:{port}{start_url}",
         "feature_label": "Open the feature" if has_start_url else "Open the test site",
@@ -1403,7 +1573,8 @@ def qa_prep_status(request, slug):
     state = qa_prep.effective_state(slug, data)
     payload = {"ok": True, "slug": slug, **state}
     if state["state"] == "ready" and state.get("port"):
-        payload["links"] = _qa_prep_links(slug, data, state["port"])
+        raw_token = (request.GET.get("token") or request.POST.get("token") or "").strip()
+        payload["links"] = _qa_prep_links(slug, data, state["port"], raw_token=raw_token)
     return JsonResponse(payload)
 
 
@@ -1429,9 +1600,12 @@ def qa_prep_stop(request, slug):
 def _escalate_to_human_review(slug: str, data: dict, item_dir: Path) -> None:
     """Flip status to needs_human_review and email Theresa with the full
     rejection history. Called when the retry cap is exceeded."""
-    from mypipeline.agent_runner import _save_item
     data["status"] = "needs_human_review"
-    _save_item(data, item_dir)
+    if item_dir is None:
+        pipeline_state.save_item(data)
+    else:
+        from mypipeline.agent_runner import _save_item
+        _save_item(data, item_dir)
     _invalidate_stage_cache()
 
     history = (data.get("qa") or {}).get("revision_history") or []
@@ -1480,6 +1654,71 @@ def _run_reject_sync(slug: str, reason: str, user_email: str) -> bool:
     except Exception as exc:
         log.exception("reject_to_research.py error slug=%s: %s", slug, exc)
         return False
+
+
+# Mirrors reject_to_research.py's REJECTABLE_STATUSES.
+_REJECTABLE_STATUSES = {
+    "awaiting_qa", "tester_approved", "awaiting_prod_confirmation", "merge_blocked",
+}
+
+
+def _reject_item_db(slug: str, reason: str, user_email: str) -> bool:
+    """DB-inline equivalent of reject_to_research.py's state effects, for
+    servers that can't spawn the Z:\\ script. Records qa.rejected_*, appends
+    to qa.revision_history, resets the QA cycle fields, and flips status to
+    needs_revision. The physical folder move (Approved → Research on Z:\\)
+    is skipped — folders are cosmetic in the db backend and the workstation
+    reconciles them next time it touches the item."""
+    try:
+        data = pipeline_state.load_item(slug)
+    except pipeline_state.ItemNotFound:
+        log.warning("_reject_item_db: no row for slug=%s", slug)
+        return False
+
+    current = data.get("status") or ""
+    if current not in _REJECTABLE_STATUSES:
+        log.warning("_reject_item_db: cannot reject %s from status=%r", slug, current)
+        return False
+
+    now = _now_iso()
+    qa = data.setdefault("qa", {})
+    qa["rejected_ts"] = now
+    qa["rejected_by"] = user_email
+    qa["rejected_reason"] = reason
+    qa["rejected_from_status"] = current
+    qa.setdefault("revision_history", []).append({
+        "from_status": current, "reason": reason, "ts": now, "by": user_email,
+    })
+    qa["email_sent_ts"] = None
+    qa["email_token"] = None
+    qa["email_token_hash"] = None
+    qa["tester_approved_ts"] = None
+    qa["tester_approved_by"] = None
+    qa["merge_to_ui_improvements_ts"] = None
+    qa["merge_commit_sha"] = None
+    qa["merge_blocked_reason"] = None
+    qa["prod_confirmed_ts"] = None
+    qa["prod_confirmed_by"] = None
+    data["status"] = "needs_revision"
+    pipeline_state.save_item(data)
+    return True
+
+
+def _reject_item(slug: str, reason: str, user_email: str) -> bool:
+    """Route a QA rejection to reject_to_research.py when the workstation
+    script is reachable (it also moves the folder + emails Theresa), else to
+    the DB-inline path. Returns True on success."""
+    script = Path(r"Z:\app\workflow") / "reject_to_research.py"
+    try:
+        script_available = script.is_file()
+    except OSError:
+        script_available = False
+    if script_available:
+        return _run_reject_sync(slug, reason, user_email)
+    if pipeline_state.use_db():
+        return _reject_item_db(slug, reason, user_email)
+    log.warning("_reject_item: no reject path available for slug=%s", slug)
+    return False
 
 
 def _maybe_auto_relaunch(slug: str) -> dict | None:
@@ -1561,8 +1800,8 @@ def qa_reject(request, slug):
 
     user_email = getattr(request.user, "email", "") or "manual-button"
 
-    # Run reject synchronously so auto-relaunch can read updated item.json.
-    ok = _run_reject_sync(slug, reason, user_email)
+    # Run reject synchronously so auto-relaunch can read updated state.
+    ok = _reject_item(slug, reason, user_email)
     _invalidate_stage_cache()
     log.info("mypipeline.qa_reject slug=%s by=%s reason=%r sync_ok=%s",
              slug, user_email, reason[:120], ok)
@@ -1594,8 +1833,8 @@ def qa_reject(request, slug):
 def _parse_section_6_from_readme(item_dir: Path) -> list[dict]:
     """Read the item's README.md and return parsed §6 items.
 
-    Delegates to Z:\\app\\workflow\\_common.parse_section_6_items. _common is
-    on a network-drive path, not a package — sys.path is patched on call.
+    Delegates to mypipeline.state.parse_section_6_items (same parser the
+    Z:\\app\\workflow scripts use via _common).
     """
     readme = item_dir / "README.md"
     if not readme.is_file():
@@ -1604,11 +1843,31 @@ def _parse_section_6_from_readme(item_dir: Path) -> list[dict]:
         text = readme.read_text(encoding="utf-8")
     except OSError:
         return []
-    workflow_dir = str(WORKFLOW_ROOT / "workflow")
-    if workflow_dir not in _sys.path:
-        _sys.path.insert(0, workflow_dir)
-    from _common import parse_section_6_items  # type: ignore
-    return parse_section_6_items(text)
+    return pipeline_state.parse_section_6_items(text)
+
+
+def _qa_checklist_items(data: dict, item_dir: Path | None) -> list[dict]:
+    """Checklist items for the QA page.
+
+    Prefers the qa.checklist_items snapshot (written at submit_for_qa time so
+    the page renders on servers that can't read the README on Z:\\); falls
+    back to parsing README §6 when the file is reachable.
+    """
+    items = list((data.get("qa") or {}).get("checklist_items") or [])
+    if items:
+        return items
+    if item_dir is not None:
+        return _parse_section_6_from_readme(item_dir)
+    readme_path = (data.get("readme_path") or "").strip()
+    if readme_path:
+        p = Path(readme_path)
+        try:
+            if p.is_file():
+                return pipeline_state.parse_section_6_items(
+                    p.read_text(encoding="utf-8"))
+        except OSError:
+            pass
+    return []
 
 
 @login_required
@@ -1617,9 +1876,15 @@ def qa_checklist(request, slug):
 
     URL: /my-pipeline/qa/<slug>/?token=<email_token>
 
+    Auth: the emailed token (compared against the stored hash in the db
+    backend, the raw value in the json backend), OR an owner session — so
+    Theresa can open the checklist from the navigator card, where the raw
+    token isn't available in the db backend.
+
     GET → renders qa_checklist.html with §6 items as Pass/Fail/Skip rows.
-    POST → persists checklist_results to item.json, then flips status via the
-           existing qa_approve / qa_reject logic.
+    POST → persists checklist_results, then flips status via the existing
+           qa_approve / qa_reject logic. Token-authed POSTs are rate-limited
+           to 10/hour per token (§2 token policy).
     """
     if not SLUG_RE.match(slug):
         raise Http404("invalid slug")
@@ -1629,9 +1894,25 @@ def qa_checklist(request, slug):
         raise Http404("item not found")
 
     token = (request.GET.get("token") or request.POST.get("token") or "").strip()
-    expected_token = ((data.get("qa") or {}).get("email_token") or "").strip()
-    if not token or not expected_token or token != expected_token:
-        raise Http404("invalid or missing token")
+    token_ok = pipeline_state.qa_token_matches(data, token)
+    if not token_ok:
+        try:
+            _require_owner(request)
+        except PermissionDenied:
+            raise Http404("invalid or missing token")
+
+    if request.method == "POST" and token_ok:
+        from django.core.cache import cache
+        rl_key = f"qa-checklist-rl:{pipeline_state.sha256_hex(token)[:32]}"
+        cache.add(rl_key, 0, 3600)
+        try:
+            submissions = cache.incr(rl_key)
+        except ValueError:
+            submissions = 1
+        if submissions > 10:
+            return JsonResponse(
+                {"error": "Too many checklist submissions for this token; "
+                          "try again in an hour."}, status=429)
 
     current = data.get("status") or ""
     if current != "awaiting_qa":
@@ -1641,7 +1922,7 @@ def qa_checklist(request, slug):
         )
         return redirect("mypipeline:index")
 
-    items = _parse_section_6_from_readme(item_dir)
+    items = _qa_checklist_items(data, item_dir)
 
     if request.method == "POST":
         return _qa_checklist_submit(request, slug, data, item_dir, item_path, items)
@@ -1707,7 +1988,7 @@ def _qa_checklist_submit(request, slug, data, item_dir, item_path, items):
                 reason_lines.append(f"  Tester note: {row['note']}")
         reason = "\n".join(reason_lines)
 
-        ok = _run_reject_sync(slug, reason, user_email)
+        ok = _reject_item(slug, reason, user_email)
         _invalidate_stage_cache()
         log.info("mypipeline.qa_checklist FAIL slug=%s by=%s n_fails=%d reject_ok=%s",
                  slug, user_email, len(fails), ok)
@@ -1888,7 +2169,7 @@ def reject_after_qa(request, slug):
     if not reason:
         return JsonResponse({"error": "reason is required"}, status=400)
 
-    ok = _run_reject_sync(slug, reason, user_email)
+    ok = _reject_item(slug, reason, user_email)
     _invalidate_stage_cache()
     log.info("mypipeline.reject_after_qa slug=%s by=%s reason=%r sync_ok=%s",
              slug, user_email, reason[:120], ok)
@@ -2081,29 +2362,48 @@ def delete_item(request, stage, slug):
     if not SLUG_RE.match(slug):
         return JsonResponse({"error": "invalid slug"}, status=400)
 
+    use_db = pipeline_state.use_db()
     base = _STAGE_TO_DIR[stage].resolve()
     item_dir = (base / slug).resolve()
     try:
         item_dir.relative_to(base)
     except ValueError:
         return JsonResponse({"error": "path escape"}, status=400)
-    if not item_dir.is_dir():
+    folder_exists = item_dir.is_dir()
+    if not folder_exists and not (use_db and pipeline_state.item_exists(slug)):
         return JsonResponse({"error": "not found"}, status=404)
 
     # Record a summary for the log before we delete
     title_for_log = slug
     status_for_log = ""
-    try:
-        data = json.loads((item_dir / "item.json").read_text(encoding="utf-8"))
-        title_for_log = data.get("title") or slug
-        status_for_log = data.get("status") or ""
-    except (OSError, json.JSONDecodeError):
-        pass
+    if use_db:
+        try:
+            db_doc = pipeline_state.load_item(slug)
+            title_for_log = db_doc.get("title") or slug
+            status_for_log = db_doc.get("status") or ""
+        except pipeline_state.ItemNotFound:
+            pass
+    if status_for_log == "":
+        try:
+            data = json.loads((item_dir / "item.json").read_text(encoding="utf-8"))
+            title_for_log = data.get("title") or slug
+            status_for_log = data.get("status") or ""
+        except (OSError, json.JSONDecodeError):
+            pass
 
+    if folder_exists:
+        try:
+            shutil.rmtree(str(item_dir))
+        except OSError as e:
+            return JsonResponse({"error": f"rmtree failed: {e}"}, status=500)
+
+    # Drop the DB row in BOTH backends — in json mode the row is a pre-cutover
+    # seed copy that would otherwise resurrect the item at cutover re-import.
     try:
-        shutil.rmtree(str(item_dir))
-    except OSError as e:
-        return JsonResponse({"error": f"rmtree failed: {e}"}, status=500)
+        pipeline_state.delete_item(slug)
+    except Exception:
+        # Tables may not exist yet (pre-migration environments) — non-fatal.
+        log.warning("delete_item: db row delete failed slug=%s", slug, exc_info=True)
 
     PipelineItemOrder.objects.filter(slug=slug).delete()
     _invalidate_stage_cache()
@@ -2223,15 +2523,24 @@ def answer_question(request, slug, question_id):
     if not (isinstance(question_id, str) and 6 < len(question_id) <= 64):
         return JsonResponse({"error": "invalid question_id"}, status=400)
 
-    item_dir = _find_item_dir_any_stage(slug)
-    if item_dir is None:
-        return JsonResponse({"error": "item not found"}, status=404)
+    item_path = None
+    if pipeline_state.use_db():
+        if not SLUG_RE.match(slug):
+            return JsonResponse({"error": "item not found"}, status=404)
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            return JsonResponse({"error": "item not found"}, status=404)
+    else:
+        item_dir = _find_item_dir_any_stage(slug)
+        if item_dir is None:
+            return JsonResponse({"error": "item not found"}, status=404)
 
-    item_path = item_dir / "item.json"
-    try:
-        data = json.loads(item_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
+        item_path = item_dir / "item.json"
+        try:
+            data = json.loads(item_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            return JsonResponse({"error": f"cannot read item.json: {e}"}, status=500)
 
     questions = data.get("claude_questions") or []
     target = next((q for q in questions if q.get("id") == question_id), None)
@@ -2267,12 +2576,15 @@ def answer_question(request, slug, question_id):
     target["answered_text"] = text or None
     target["answered_by"] = email
 
-    tmp = item_path.with_suffix(".json.tmp")
-    try:
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        tmp.replace(item_path)
-    except OSError as e:
-        return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
+    if item_path is None:
+        pipeline_state.save_item(data)
+    else:
+        tmp = item_path.with_suffix(".json.tmp")
+        try:
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            tmp.replace(item_path)
+        except OSError as e:
+            return JsonResponse({"error": f"failed to write item.json: {e}"}, status=500)
 
     remaining = sum(
         1 for q in (data.get("claude_questions") or [])
@@ -2356,12 +2668,23 @@ def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[
 
     Raises ``_LauncherError`` on validation/IO/render failure.
     """
-    item_dir = _resolve_approved_item_dir(slug)
-    item_path = item_dir / "item.json"
-    try:
-        data = json.loads(item_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        raise _LauncherError(500, {"error": f"cannot read item.json: {e}"})
+    if pipeline_state.use_db():
+        if not SLUG_RE.match(slug):
+            raise _LauncherError(400, {"error": "invalid slug"})
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            raise _LauncherError(404, {"error": "item not found in Approved/ or Research/"})
+        item_path = None
+        readme_path = (data.get("readme_path") or "").strip() or f"(README for {slug} on Z:\\)"
+    else:
+        item_dir = _resolve_approved_item_dir(slug)
+        item_path = item_dir / "item.json"
+        try:
+            data = json.loads(item_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise _LauncherError(500, {"error": f"cannot read item.json: {e}"})
+        readme_path = str(item_dir / "README.md")
 
     if stamp_in_progress:
         mutated = False
@@ -2374,10 +2697,13 @@ def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[
             mutated = True
         if mutated:
             try:
-                item_path.write_text(
-                    json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-                    encoding="utf-8",
-                )
+                if item_path is None:
+                    pipeline_state.save_item(data)
+                else:
+                    item_path.write_text(
+                        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
                 _invalidate_stage_cache()
             except OSError as e:
                 log.warning("_build_seeded_prompt: failed to stamp in_progress on %s: %s",
@@ -2387,7 +2713,6 @@ def _build_seeded_prompt(slug: str, *, stamp_in_progress: bool = True) -> tuple[
     if work_type not in {"django", "automation"}:
         work_type = "django"
     title = data.get("title") or slug
-    readme_path = str(item_dir / "README.md")
     branch = f"pipeline/{slug}"
     template_name = f"mypipeline/launch_prompts/{work_type}.txt"
 

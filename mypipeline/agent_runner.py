@@ -110,6 +110,18 @@ def _find_item_dir(slug: str) -> Path:
 
 
 def _load_item(slug: str) -> tuple[dict, Path]:
+    from . import state as pipeline_state
+    if pipeline_state.use_db():
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound as e:
+            raise FileNotFoundError(str(e)) from e
+        try:
+            item_dir = _find_item_dir(slug)
+        except FileNotFoundError:
+            item_dir = None
+        return data, item_dir
+
     item_dir = _find_item_dir(slug)
     item_path = item_dir / "item.json"
     with item_path.open("r", encoding="utf-8") as f:
@@ -117,6 +129,11 @@ def _load_item(slug: str) -> tuple[dict, Path]:
 
 
 def _save_item(data: dict, item_dir: Path) -> None:
+    from . import state as pipeline_state
+    if pipeline_state.use_db():
+        pipeline_state.save_item(data)
+        return
+
     item_path = item_dir / "item.json"
     tmp = item_path.with_suffix(".json.tmp")
     with tmp.open("w", encoding="utf-8") as f:
@@ -125,8 +142,23 @@ def _save_item(data: dict, item_dir: Path) -> None:
 
 
 def _items_with_agents() -> list[tuple[dict, Path]]:
-    """Scan Approved/ for items with ``execution.agent`` set. Excludes Done/."""
+    """Items with ``execution.agent`` set (Approved/, excludes Done/)."""
+    from . import state as pipeline_state
     out: list[tuple[dict, Path]] = []
+
+    if pipeline_state.use_db():
+        for row in pipeline_state.list_rows():
+            data = row.doc or {}
+            if data.get("status") == "done":
+                continue
+            agent = (data.get("execution") or {}).get("agent")
+            if not agent:
+                continue
+            readme = (data.get("readme_path") or "").strip()
+            entry = Path(readme).parent if readme else (APPROVED_DIR / row.slug)
+            out.append((data, entry))
+        return out
+
     if not APPROVED_DIR.is_dir():
         return out
     for entry in APPROVED_DIR.iterdir():
