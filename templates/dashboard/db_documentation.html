@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Database Documentation | Olympus{% endblock %}
+
+{% block content %}
+<div style="max-width:1500px;margin:-16px auto 0;padding:0 16px;">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 0 10px;">
+    <div>
+      <h1 style="margin:0;color:#1C2C4A;font-weight:700;letter-spacing:-.01em;">Database Documentation</h1>
+      <p style="margin:6px 0 0;color:#6D6A63;max-width:760px;line-height:1.5;">
+        Visual map of the <code>analytics</code> &amp; <code>web_ai</code> schemas — how every table connects.
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:13px;">
+      <a href="{% static 'db-diagrams/diagrams.html' %}" target="_blank" rel="noopener"
+         style="background:#1C2C4A;color:#fff;padding:9px 15px;border-radius:10px;text-decoration:none;font-weight:600;box-shadow:0 2px 8px rgba(28,44,74,.18);">↗ Open full screen</a>
+      <a href="{% static 'db-diagrams/olympus-db-diagrams.drawio' %}" download
+         style="background:#fff;color:#1C2C4A;border:1px solid #D5D3CD;padding:9px 15px;border-radius:10px;text-decoration:none;font-weight:600;">⬇ draw.io file</a>
+      <a href="{% static 'db-diagrams/01_inventory.tsv' %}" download
+         style="background:#fff;color:#1C2C4A;border:1px solid #D5D3CD;padding:9px 15px;border-radius:10px;text-decoration:none;font-weight:600;">⬇ Table inventory (TSV)</a>
+    </div>
+  </div>
+
+  <iframe src="{% static 'db-diagrams/diagrams.html' %}" title="Olympus database diagrams"
+          style="width:100%;height:calc(100vh - 188px);min-height:520px;border:1px solid #ECEAE5;
+                 border-radius:14px;background:#FDFCFA;box-shadow:0 2px 14px rgba(28,44,74,.06);"></iframe>
+
+  <p style="margin:10px 0 24px;color:#A8A49D;font-size:12px;">
+    Generated from the live database by <code>Scripts/build_db_images.py</code>. Re-run that script and
+    <code>collectstatic</code> to refresh after schema changes.
+  </p>
+</div>
+{% endblock %}

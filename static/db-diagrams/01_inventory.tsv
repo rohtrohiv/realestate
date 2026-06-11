@@ -1,0 +1,276 @@
+Schema	Table	Type	Domain	Diagram #	Grain	Approx Rows	Lineage Group
+analytics	dim_employee_listing	table	Reporting Rollups/Other	0	-	0	employee_listing
+analytics	dim_info_property_history	table	Reporting Rollups/Other	0	Property,Date	0	info_property
+analytics	dim_weekly_missing_property_ids	table	Reporting Rollups/Other	0	Property	0	weekly_missing_property_ids
+analytics	etl_latest_table_snapshot	view	Reporting Rollups/Other	0	-	0	etl_latest_table
+analytics	etl_latest_view_snapshot	view	Reporting Rollups/Other	0	-	0	etl_latest_view
+analytics	etl_pipeline_run	table	Reporting Rollups/Other	0	-	23	etl_pipeline_run
+analytics	etl_table_log	table	Reporting Rollups/Other	0	-	3294	etl_table_log
+analytics	etl_view_health_log	table	Reporting Rollups/Other	0	-	730	etl_view_health_log
+analytics	fact_weekly_report	table	Reporting Rollups/Other	0	Property	26511	weekly_report
+analytics	fact_weekly_stats_monday_reports	table	Reporting Rollups/Other	0	Property,Date	0	weekly_stats_monday_reports
+analytics	vw_bi_weekly_stats_report	matview	Reporting Rollups/Other	0	-	21790	weekly_stats_report
+analytics	vw_kpi_export	view	Reporting Rollups/Other	0	Property	0	kpi_export
+analytics	vw_monday_reports_saturday_friday	matview	Reporting Rollups/Other	0	-	7728	monday_reports_saturday_friday
+web_ai	dq_audit_log	table	Reporting Rollups/Other	0	-	11	dq_audit_log
+web_ai	dq_run_summary	table	Reporting Rollups/Other	0	-	1	dq_run_summary
+web_ai	employee_listing	matview	Reporting Rollups/Other	0	-	3428	employee_listing
+web_ai	etl_run_log	table	Reporting Rollups/Other	0	-	0	etl_run_log
+web_ai	livcor_weekly_report	table	Reporting Rollups/Other	0	Property	1014	livcor_weekly_report
+web_ai	pipeline_execution	table	Reporting Rollups/Other	0	-	0	pipeline_execution
+web_ai	portfolio_digest_subscriber	table	Reporting Rollups/Other	0	-	4	portfolio_digest_subscriber
+web_ai	trend_chart_cache	table	Reporting Rollups/Other	0	Property,Date	10	trend_chart_cache
+web_ai	vw_dq_failure_summary	view	Reporting Rollups/Other	0	-	0	dq_failure_summary
+web_ai	vw_dq_latest_check_status	view	Reporting Rollups/Other	0	-	0	dq_latest_check_status
+analytics	dim_card_transaction	table	Conformed Dimension	1	GL,Date	51777	card_transaction
+analytics	dim_contact_level_details	table	Conformed Dimension	1	Property,Unit,Resident,Lease,Date	211070	contact_level_details
+analytics	dim_income_budget_category	table	Conformed Dimension	1	GL	9	income_budget_category
+analytics	dim_info_property	table	Conformed Dimension	1	Property,Date	476	info_property
+analytics	dim_move_out_reason_category	table	Conformed Dimension	1	Date	0	move_out_reason_category
+analytics	dim_real_estate_owned_managed_property_stage	table	Conformed Dimension	1	Property	225	real_estate_owned_managed_property_stage
+analytics	dim_requests	table	Conformed Dimension	1	Property,Unit,Date	736632	requests
+analytics	dim_resident_demographics	table	Conformed Dimension	1	Property,Unit,Resident,Date	0	resident_demographics
+analytics	dim_unit	table	Conformed Dimension	1	Property,Unit,Date	36686	unit
+analytics	dim_unit_amenties_hist	table	Conformed Dimension	1	Unit,Date	164371	unit_amenties
+analytics	dimdate	table	Conformed Dimension	1	Date	0	dimdate
+analytics	property_map_ids	table	Conformed Dimension	1	Property	0	property_map_ids
+analytics	revenue_management_property_info	table	Conformed Dimension	1	Property	141	revenue_management_property_info
+analytics	vw_bi_dim_income_budget_categories	matview	Conformed Dimension	1	-	663	income_budget_categories
+analytics	vw_bi_dim_info_property	view	Conformed Dimension	1	Property,Date	0	info_property
+analytics	vw_bi_dim_requests	matview	Conformed Dimension	1	-	563831	requests
+analytics	vw_bi_dim_unit	view	Conformed Dimension	1	Property,Unit,Date	0	unit
+analytics	vw_bi_dim_unit_amenities_hist	matview	Conformed Dimension	1	-	54280	unit_amenities
+web_ai	property_market_submarket	table	Conformed Dimension	1	-	126	property_market_submarket
+web_ai	property_master	table	Conformed Dimension	1	Property	0	property_master
+web_ai	real_estate_owned_managed_properties_loan_details	table	Conformed Dimension	1	Property	136	real_estate_owned_managed_properties_loan_details
+web_ai	vw_bi_dim_unit	view	Conformed Dimension	1	Property,Unit,Date	0	unit
+web_ai	vw_property_source_of_truth	view	Conformed Dimension	1	Property	0	property_source_of_truth
+web_ai	vw_property_timeline	view	Conformed Dimension	1	Property	0	property_timeline
+analytics	card_transactions	table	Finance/GL	2	GL,Date	0	card_transactions
+analytics	dim_map_recap_finincials_property	table	Finance/GL	2	Property	0	map_recap_finincials_property
+analytics	fact_banners_assigned_invoices	table	Finance/GL	2	Property,Date	0	banners_assigned_invoices
+analytics	fact_banners_pending_invoices	table	Finance/GL	2	Property,Date	0	banners_pending_invoices
+analytics	fact_bi_banner_report	table	Finance/GL	2	Property,Date	0	bi_banner_report
+analytics	fact_budget_statement	table	Finance/GL	2	GL,Date	4169952	budget_statement
+analytics	fact_income_statement	table	Finance/GL	2	GL,Date	10325071	income_statement
+analytics	vw_bi_fact_income_budget_statements	matview	Finance/GL	2	-	9820825	income_budget_statements
+analytics	vw_fact_income_budget	matview	Finance/GL	2	-	8491038	income_budget
+web_ai	budget_builder_entry	table	Finance/GL	2	Property,Date	0	budget_builder_entry
+web_ai	budget_line_item	table	Finance/GL	2	Property,GL,Date	1343042	budget_line_item
+web_ai	card_drillthrough	matview	Finance/GL	2	-	6914309	card_drillthrough
+web_ai	card_transactions	matview	Finance/GL	2	-	51777	card_transactions
+web_ai	comparative_balance_sheet	table	Finance/GL	2	Property,GL,Date	7855	comparative_balance_sheet
+web_ai	finance_drill_through	matview	Finance/GL	2	-	893473	finance
+web_ai	finance_drill_through_card_base	matview	Finance/GL	2	-	6922975	finance
+web_ai	finance_drill_through_parent_month	matview	Finance/GL	2	-	92571	finance
+web_ai	finance_drill_through_parent_quarter	matview	Finance/GL	2	-	34546	finance
+web_ai	finance_drill_through_revenue_totals	matview	Finance/GL	2	-	8413	finance
+web_ai	finance_drill_through_revenue_totals_quarter	matview	Finance/GL	2	-	3138	finance
+web_ai	finance_drill_through_sub_cat_month	matview	Finance/GL	2	-	1835155	finance
+web_ai	finance_drill_through_sub_cat_quarter	matview	Finance/GL	2	-	680845	finance
+web_ai	finance_drill_through_sub_sub_cat_quarter	matview	Finance/GL	2	-	1542573	finance
+web_ai	finance_kpi_scorecard	matview	Finance/GL	2	-	6900964	finance_kpi_scorecard
+web_ai	finance_kpi_scorecard_renewal_conv_incrs	matview	Finance/GL	2	-	1738	finance_kpi_scorecard_renewal_conv_incrs
+web_ai	forecast_history	table	Finance/GL	2	-	30	forecast
+web_ai	income_statement_actual	table	Finance/GL	2	Property,GL,Date	1151094	income_statement_actual
+web_ai	income_statement_summary	table	Finance/GL	2	Property,Date	25312	income_statement_summary
+web_ai	management_fee_collected	table	Finance/GL	2	Property,Date	7906	management_fee_collected
+web_ai	map_recap_finincials_property	matview	Finance/GL	2	-	32	map_recap_finincials_property
+web_ai	occupancy_revenue_drill_through	matview	Finance/GL	2	-	5158	occupancy_revenue
+web_ai	private_rental_income_property	table	Finance/GL	2	Property	2074	private_rental_income_property
+web_ai	rental_income_pivot	table	Finance/GL	2	-	10	rental_income_pivot
+web_ai	rental_income_property	table	Finance/GL	2	-	167	rental_income_property
+web_ai	trade_out_renewal_scorecard_drill_through	matview	Finance/GL	2	-	4974	trade_out_renewal_scorecard
+analytics	central_flats_lease_details_raw	table	Leasing & Renewals	3	Unit,Resident,Lease	0	central_flats_lease_details_raw
+analytics	fact_lease	table	Leasing & Renewals	3	Unit,Resident,Lease,Date	197618	lease
+analytics	fact_lease_activity_detail	table	Leasing & Renewals	3	Property,Date	5182379	lease_activity_detail
+analytics	fact_lease_all_units	table	Leasing & Renewals	3	Unit,Lease,Date	36489	lease_all_units
+analytics	fact_lease_expiration_renewal	table	Leasing & Renewals	3	Unit,Lease,Date	380480	lease_expiration_renewal
+analytics	fact_lease_expiration_renewal_hist	table	Leasing & Renewals	3	Unit,Lease,Date	0	lease_expiration_renewal
+analytics	fact_lease_report	table	Leasing & Renewals	3	Unit,Resident,Lease,Date	251077	lease_report
+analytics	fact_lease_trade_out_report	table	Leasing & Renewals	3	Property,Unit,Lease,Date	211771	lease_trade_out_report
+analytics	fact_pending_renewals_history	table	Leasing & Renewals	3	Unit,Lease,Date	0	pending_renewals
+analytics	fact_unit_renewel_offer_analysis	table	Leasing & Renewals	3	Property,Unit,Lease,Date	80492	unit_renewel_offer_analysis
+analytics	fact_unit_renewel_offer_analysis_snapshot	table	Leasing & Renewals	3	Property,Unit,Lease,Date	8294718	unit_renewel_offer_analysis
+analytics	fact_unit_type_market_rates	table	Leasing & Renewals	3	Date	982384	unit_type_market_rates
+analytics	olympus_lease_kpis_trend_monthly	table	Leasing & Renewals	3	Property	5671	lease_kpis_trend
+analytics	olympus_lease_moveout_reasons_trend_monthly	table	Leasing & Renewals	3	Property	35129	lease_moveout_reasons_trend
+analytics	olympus_lease_trend_analysis	table	Leasing & Renewals	3	Property,Date	170017	lease_trend_analysis
+analytics	realpage_rent_roll_lease_charges	table	Leasing & Renewals	3	-	19670	realpage_rent_roll_lease_charges
+analytics	vw_bi_fact_lease_activity_detail	view	Leasing & Renewals	3	-	0	lease_activity_detail
+analytics	vw_bi_fact_lease_all_units	matview	Leasing & Renewals	3	-	30906	lease_all_units
+analytics	vw_bi_fact_lease_expiration_renewal	view	Leasing & Renewals	3	Unit,Lease	0	lease_expiration_renewal
+analytics	vw_bi_fact_lease_onesite	matview	Leasing & Renewals	3	-	195966	lease_onesite
+analytics	vw_bi_fact_lease_report	matview	Leasing & Renewals	3	-	223429	lease_report
+analytics	vw_bi_fact_lease_tradeout_report	matview	Leasing & Renewals	3	-	106509	lease_tradeout_report
+analytics	vw_bi_olympus_lease_trend_analysis	matview	Leasing & Renewals	3	-	168280	olympus_lease_trend_analysis
+analytics	vw_fact_lease_detail	matview	Leasing & Renewals	3	-	195966	lease_detail
+analytics	vw_fact_lease_expiration_renewal	matview	Leasing & Renewals	3	-	255024	lease_expiration_renewal
+analytics	vw_fact_lease_report	matview	Leasing & Renewals	3	-	223429	lease_report
+analytics	yardi_rent_roll_lease_charges	table	Leasing & Renewals	3	-	18033	yardi_rent_roll_lease_charges
+web_ai	concession_by_unit	table	Leasing & Renewals	3	Property,Unit,Lease,Date	3604	concession_by_unit
+web_ai	concession_projection_by_unit	table	Leasing & Renewals	3	Property,Unit,Date	10456	concession_projection_by_unit
+web_ai	fact_lease	matview	Leasing & Renewals	3	-	197618	lease
+web_ai	fact_lease_expiration_renewal	matview	Leasing & Renewals	3	-	380480	lease_expiration_renewal
+web_ai	fact_lease_report	matview	Leasing & Renewals	3	-	251077	lease_report
+web_ai	fact_lease_trade_out	matview	Leasing & Renewals	3	-	106509	lease_trade_out
+web_ai	fact_unit_renewel_offer_analysis_snapshot	matview	Leasing & Renewals	3	-	80492	unit_renewel_offer_analysis
+web_ai	lease_trend_summary	matview	Leasing & Renewals	3	-	569	lease_trend_summary
+web_ai	market_rent_research	table	Leasing & Renewals	3	Property	303	market_rent_research
+web_ai	move_out_reasons_drill_through	matview	Leasing & Renewals	3	-	194905	move_out_reasons
+web_ai	olympus_lease_kpis_trend_monthly	table	Leasing & Renewals	3	Property	5166	lease_kpis_trend
+web_ai	olympus_lease_moveout_reasons_trend_monthly	table	Leasing & Renewals	3	Property	31325	lease_moveout_reasons_trend
+web_ai	olympus_lease_trend_analysis	table	Leasing & Renewals	3	Property,Date	155077	lease_trend_analysis
+web_ai	olympus_lease_trend_summary_monthly	matview	Leasing & Renewals	3	-	5243	lease_trend_summary
+web_ai	olympus_lease_trend_summary_quarterly	matview	Leasing & Renewals	3	-	1835	lease_trend_summary
+web_ai	olympus_lease_trend_summary_yearly	matview	Leasing & Renewals	3	-	569	lease_trend_summary
+web_ai	renewal_tracking_override	table	Leasing & Renewals	3	Unit	3	renewal_tracking_override
+web_ai	renewal_workbook_row	table	Leasing & Renewals	3	Property,Lease,Date	937	renewal_workbook_row
+web_ai	renewal_workbook_sync_state	table	Leasing & Renewals	3	Property	13	renewal_workbook_sync_state
+web_ai	trade_out_drill_through	matview	Leasing & Renewals	3	-	123972	trade_out
+web_ai	unit_lease_detail	matview	Leasing & Renewals	3	-	221873	unit_lease_detail
+web_ai	vw_bi_fact_lease_report	matview	Leasing & Renewals	3	-	222050	lease_report
+web_ai	vw_bi_olympus_lease_trend_analysis	matview	Leasing & Renewals	3	-	155828	olympus_lease_trend_analysis
+web_ai	vw_fact_lease	view	Leasing & Renewals	3	Property,Unit,Resident,Lease,Date	0	lease
+web_ai	vw_fact_lease_all_units	view	Leasing & Renewals	3	Property,Unit,Lease,Date	0	lease_all_units
+web_ai	vw_fact_lease_expiration_renewal	matview	Leasing & Renewals	3	-	380480	lease_expiration_renewal
+web_ai	vw_renewal_tracking_drillthrough	matview	Leasing & Renewals	3	-	112776	renewal_tracking_drillthrough
+analytics	fact_availability_history	table	Occupancy & Availability	4	Unit,Date	2432170	availability
+analytics	fact_availability_history_snapshot	table	Occupancy & Availability	4	Unit,Date	2391965	availability_history
+analytics	olympus_unit_trend_analysis_month_end	table	Occupancy & Availability	4	Property,Unit	662971	unit_trend_analysis
+analytics	vw_availbility_as_of_today	matview	Occupancy & Availability	4	-	0	availbility_as_of_today
+analytics	vw_bi_fact_availbility_history	matview	Occupancy & Availability	4	-	2590	availbility
+web_ai	exposure_drill_through_v2	matview	Occupancy & Availability	4	-	1832069	exposure
+web_ai	occupancy_drill_through	matview	Occupancy & Availability	4	-	36141	occupancy
+web_ai	olympus_unit_trend_analysis_month_end	table	Occupancy & Availability	4	Property,Unit,Date	628539	unit_trend_analysis
+web_ai	total_unit_occupancy_drill_through	matview	Occupancy & Availability	4	-	23046	total_unit_occupancy
+web_ai	unit_level_details	matview	Occupancy & Availability	4	-	36686	unit_level_details
+web_ai	unit_level_drill_through_updated_7_04	matview	Occupancy & Availability	4	-	35017	unit_level
+analytics	fact_turnover_history	table	Maintenance & Turns	5	Unit,Date	954794	turnover
+analytics	fact_unit_turn_capx_report	table	Maintenance & Turns	5	Property,Unit	79344	unit_turn_capx_report
+analytics	fact_unit_turn_rehab_report	table	Maintenance & Turns	5	Property,Unit	14416	unit_turn_rehab_report
+analytics	fact_unit_turn_standard_report	table	Maintenance & Turns	5	Property,Unit	98048	unit_turn_standard_report
+analytics	vw_bi_fact_rehab_standard_cost	matview	Maintenance & Turns	5	-	191808	rehab_standard_cost
+analytics	vw_fact_turn_over_history	matview	Maintenance & Turns	5	-	22729	turn_over
+analytics	vw_fact_unit_turn_cost	view	Maintenance & Turns	5	Property,Unit	0	unit_turn_cost
+web_ai	avg_turn_time_drill_through	matview	Maintenance & Turns	5	-	150075	avg_turn_time
+web_ai	service_request_drill_through	matview	Maintenance & Turns	5	-	327872	service_request
+web_ai	unit_amenity_details	matview	Maintenance & Turns	5	-	54280	unit_amenity_details
+web_ai	unit_service_request_history	matview	Maintenance & Turns	5	-	563460	unit_service_request
+web_ai	vw_bi_fact_rehab_standard_cost	matview	Maintenance & Turns	5	-	191138	rehab_standard_cost
+analytics	fact_delinquent_history	table	Collections/Delinquency	6	Property,Unit,Date	17339875	delinquent
+analytics	vw_bi_fact_delinquent_history	matview	Collections/Delinquency	6	-	314510	delinquent
+analytics	vw_fact_delinquency_bi	matview	Collections/Delinquency	6	-	314510	delinquency_bi
+web_ai	delinquency_drill_through	matview	Collections/Delinquency	6	-	265905	delinquency
+web_ai	delinquency_drill_through_v2	matview	Collections/Delinquency	6	-	281932	delinquency
+web_ai	loop_tie_email_settings	table	Collections/Delinquency	6	-	1	loop_tie_email_settings
+web_ai	loop_tie_history	table	Collections/Delinquency	6	Property,Unit,Resident	25413	loop_tie
+web_ai	vw_bi_fact_delinquent_history	matview	Collections/Delinquency	6	-	311473	delinquent
+web_ai	vw_to_update_delinquency_column	matview	Collections/Delinquency	6	-	0	to_update_delinquency_column
+web_ai	vw_to_update_delinquency_column_part1	matview	Collections/Delinquency	6	-	0	to_update_delinquency_column_part1
+analytics	fact_bi_ellis_loyality_feed_stage_monthly	table	Marketing & Leads	7	Property,Date	4771	bi_ellis_loyality_feed_stage
+analytics	fact_bi_ellis_loyality_feed_stage_weekly	table	Marketing & Leads	7	Property,Date	16519	bi_ellis_loyality_feed_stage
+analytics	fact_daily_rent_grata_report	table	Marketing & Leads	7	Property,Date	0	daily_rent_grata_report
+analytics	fact_ellis_kpi_feed_stage_monthly	table	Marketing & Leads	7	Property,Date	16909	ellis_kpi_feed_stage
+analytics	fact_ellis_kpi_feed_stage_weekly	table	Marketing & Leads	7	Property,Date	29049	ellis_kpi_feed_stage
+analytics	fact_ellis_survey_report	table	Marketing & Leads	7	Property,Unit,Lease,Date	0	ellis_survey_report
+analytics	fact_knock_activity_feed_stage	table	Marketing & Leads	7	Property,Date	433258	knock_activity_feed_stage
+analytics	fact_knock_activity_feed_stage_weekly	table	Marketing & Leads	7	Property,Date	32729	knock_activity_feed_stage
+analytics	fact_knock_conversion_feed_stage	table	Marketing & Leads	7	Property,Date	7338	knock_conversion_feed_stage
+analytics	fact_knock_engagement_feed	table	Marketing & Leads	7	Property,Date	17764	knock_engagement_feed
+analytics	fact_monthly_rent_grata_report_history	table	Marketing & Leads	7	Property,Date	0	monthly_rent_grata_report
+analytics	fact_rent_grata_unpaid_rewards	table	Marketing & Leads	7	Property,Unit,Date	0	rent_grata_unpaid_rewards
+analytics	fact_soci_details_snapshot	table	Marketing & Leads	7	Property,Date	0	soci_details
+analytics	fact_soci_review_feed_details	table	Marketing & Leads	7	Property,Date	33836	soci_review_feed_details
+analytics	fact_weekly_rent_grata_report	table	Marketing & Leads	7	Property,Date	0	weekly_rent_grata_report
+analytics	property_google_review	table	Marketing & Leads	7	Property,Date	0	property_google_review
+analytics	vw_bi_fact_property_visits	matview	Marketing & Leads	7	-	1	property_visits
+analytics	vw_bi_fact_soci_review_feed_details	matview	Marketing & Leads	7	-	33836	soci_review_feed_details
+web_ai	elise_ai_metrics	table	Marketing & Leads	7	Property	526	elise_ai_metrics
+web_ai	fact_knock_activity_feed_stage_weekly	matview	Marketing & Leads	7	-	32729	knock_activity_feed_stage
+web_ai	fact_knock_conversion_feed_stage	matview	Marketing & Leads	7	-	138202	knock_conversion_feed_stage
+web_ai	fact_knock_engagement_feed	matview	Marketing & Leads	7	-	17764	knock_engagement_feed
+web_ai	property_google_review	matview	Marketing & Leads	7	-	10674	property_google_review
+web_ai	realpage_activity_report	table	Marketing & Leads	7	Property	1006676	realpage_activity_report
+web_ai	realpage_activity_report_sync_state	table	Marketing & Leads	7	-	77	realpage_activity_report_sync_state
+web_ai	demographics	matview	Resident & Demographics	8	-	166108	demographics
+web_ai	jobs_summary_weekly	table	Resident & Demographics	8	-	6290	jobs_summary
+web_ai	yardi_resident_activity	table	Resident & Demographics	8	Property	192	yardi_resident_activity
+web_ai	yardi_resident_directory	table	Resident & Demographics	8	Property,Resident	1819	yardi_resident_directory
+web_ai	access_change_log	table	Auth/RBAC & Access	9	-	230	access_change_log
+web_ai	auth_group	table	Auth/RBAC & Access	9	-	213	auth_group
+web_ai	auth_group_permissions	table	Auth/RBAC & Access	9	-	0	auth_group_permissions
+web_ai	auth_permission	table	Auth/RBAC & Access	9	-	456	auth_permission
+web_ai	auth_user	table	Auth/RBAC & Access	9	-	55	auth_user
+web_ai	auth_user_groups	table	Auth/RBAC & Access	9	-	587	auth_user_groups
+web_ai	auth_user_user_permissions	table	Auth/RBAC & Access	9	-	0	auth_user_user_permissions
+web_ai	azure_group_cache	table	Auth/RBAC & Access	9	-	85	azure_group_cache
+web_ai	dashboard_accessauditlog	table	Auth/RBAC & Access	9	-	0	dashboard_accessauditlog
+web_ai	dashboard_accessrole	table	Auth/RBAC & Access	9	-	3	dashboard_accessrole
+web_ai	dashboard_accessrole_pages	table	Auth/RBAC & Access	9	-	59	dashboard_accessrole_pages
+web_ai	dashboard_pagepermission	table	Auth/RBAC & Access	9	-	23	dashboard_pagepermission
+web_ai	dashboard_useraccess	table	Auth/RBAC & Access	9	-	0	dashboard_useraccess
+web_ai	dashboard_useraccess_extra_pages	table	Auth/RBAC & Access	9	-	0	dashboard_useraccess_extra_pages
+web_ai	dashboard_userpropertymapping	table	Auth/RBAC & Access	9	Property	8524	dashboard_userpropertymapping
+web_ai	django_admin_log	table	Auth/RBAC & Access	9	-	0	django_admin_log
+web_ai	django_cache	table	Auth/RBAC & Access	9	-	402	django_cache
+web_ai	django_content_type	table	Auth/RBAC & Access	9	-	114	django_content_type
+web_ai	django_migrations	table	Auth/RBAC & Access	9	-	115	django_migrations
+web_ai	django_session	table	Auth/RBAC & Access	9	-	1154	django_session
+web_ai	group_access_policy	table	Auth/RBAC & Access	9	-	185	group_access_policy
+web_ai	impersonation_log	table	Auth/RBAC & Access	9	-	80	impersonation_log
+web_ai	olly_access_tier	table	Auth/RBAC & Access	9	Property	4	olly_access_tier
+web_ai	sms_phone_registry	table	Auth/RBAC & Access	9	-	5	sms_phone_registry
+web_ai	user_access_override	table	Auth/RBAC & Access	9	-	6	user_access_override
+web_ai	user_activity_log	table	Auth/RBAC & Access	9	-	1	user_activity_log
+web_ai	user_roles	view	Auth/RBAC & Access	9	Property	0	user_roles
+web_ai	expense	table	Expense Management	10	Property	36	expense
+web_ai	expense_action_token	table	Expense Management	10	-	24	expense_action_token
+web_ai	expense_alloc_template	table	Expense Management	10	-	0	expense_alloc_template
+web_ai	expense_approval_settings	table	Expense Management	10	-	1	expense_approval_settings
+web_ai	expense_attachment	table	Expense Management	10	-	9	expense_attachment
+web_ai	expense_audit_log	table	Expense Management	10	-	94	expense_audit_log
+web_ai	expense_category	table	Expense Management	10	GL	10	expense_category
+web_ai	expense_comment	table	Expense Management	10	-	2	expense_comment
+web_ai	expense_custom_field	table	Expense Management	10	-	0	expense_custom_field
+web_ai	expense_custom_field_value	table	Expense Management	10	-	0	expense_custom_field_value
+web_ai	expense_delegation	table	Expense Management	10	-	0	expense_delegation
+web_ai	expense_export_mapping	table	Expense Management	10	Property,GL	0	expense_export_mapping
+web_ai	expense_gl_account	table	Expense Management	10	-	0	expense_gl_account
+web_ai	expense_report	table	Expense Management	10	-	16	expense_report
+web_ai	expense_template	table	Expense Management	10	Property	0	expense_template
+web_ai	expense_trip	table	Expense Management	10	-	0	expense_trip
+web_ai	expense_user_role	table	Expense Management	10	Property	3	expense_user_role
+web_ai	unassigned_receipt	table	Expense Management	10	-	3	unassigned_receipt
+analytics	property_file_audit	table	Olly / Daily Focus / Site Visits / Ops	11	-	10152	property_file_audit
+analytics	property_file_audit_latest	view	Olly / Daily Focus / Site Visits / Ops	11	Property	0	property_file_audit_latest
+web_ai	acquisition_pipeline	table	Olly / Daily Focus / Site Visits / Ops	11	-	4	acquisition_pipeline
+web_ai	contractor_presence_snapshot	table	Olly / Daily Focus / Site Visits / Ops	11	Date	1237	contractor_presence
+web_ai	critical_incident	table	Olly / Daily Focus / Site Visits / Ops	11	Property	2369	critical_incident
+web_ai	daily_focus_attachment	table	Olly / Daily Focus / Site Visits / Ops	11	-	0	daily_focus_attachment
+web_ai	daily_focus_meeting	table	Olly / Daily Focus / Site Visits / Ops	11	-	7	daily_focus_meeting
+web_ai	daily_focus_submission	table	Olly / Daily Focus / Site Visits / Ops	11	-	6	daily_focus_submission
+web_ai	disposition_pipeline	table	Olly / Daily Focus / Site Visits / Ops	11	-	0	disposition_pipeline
+web_ai	monitored_contractor	table	Olly / Daily Focus / Site Visits / Ops	11	-	17	monitored_contractor
+web_ai	mypipeline_pipelineapprovalevent	table	Olly / Daily Focus / Site Visits / Ops	11	-	51	mypipeline_pipelineapprovalevent
+web_ai	mypipeline_pipelinedraft	table	Olly / Daily Focus / Site Visits / Ops	11	-	25	mypipeline_pipelinedraft
+web_ai	mypipeline_pipelineitemorder	table	Olly / Daily Focus / Site Visits / Ops	11	-	1	mypipeline_pipelineitemorder
+web_ai	olly_bot_conversation	table	Olly / Daily Focus / Site Visits / Ops	11	-	2	olly_bot_conversation
+web_ai	olly_conversation	table	Olly / Daily Focus / Site Visits / Ops	11	Date	100	olly_conversation
+web_ai	olly_employee	table	Olly / Daily Focus / Site Visits / Ops	11	Property	3683	olly_employee
+web_ai	olly_knowledge	table	Olly / Daily Focus / Site Visits / Ops	11	-	136	olly_knowledge
+web_ai	olly_message	table	Olly / Daily Focus / Site Visits / Ops	11	-	720	olly_message
+web_ai	olly_monitor_job	table	Olly / Daily Focus / Site Visits / Ops	11	-	0	olly_monitor_job
+web_ai	olly_reminder	table	Olly / Daily Focus / Site Visits / Ops	11	-	15	olly_reminder
+web_ai	olly_user_profile	table	Olly / Daily Focus / Site Visits / Ops	11	-	4	olly_user_profile
+web_ai	ops_property_audit	table	Olly / Daily Focus / Site Visits / Ops	11	Property	151	ops_property_audit
+web_ai	site_visit	table	Olly / Daily Focus / Site Visits / Ops	11	Property	1306	site_visit
+web_ai	site_visit_alias	table	Olly / Daily Focus / Site Visits / Ops	11	Property	0	site_visit_alias
+web_ai	site_visit_alias_audit	table	Olly / Daily Focus / Site Visits / Ops	11	-	0	site_visit_alias_audit
+web_ai	site_visit_cadence_audit	table	Olly / Daily Focus / Site Visits / Ops	11	-	1	site_visit_cadence_audit
+web_ai	site_visit_cadence_rule	table	Olly / Daily Focus / Site Visits / Ops	11	-	8	site_visit_cadence_rule
+web_ai	site_visit_day	table	Olly / Daily Focus / Site Visits / Ops	11	Property	559	site_visit_day
+web_ai	site_visit_red_list	table	Olly / Daily Focus / Site Visits / Ops	11	Property	19	site_visit_red_list
+web_ai	site_visit_red_list_audit	table	Olly / Daily Focus / Site Visits / Ops	11	-	19	site_visit_red_list_audit
+web_ai	site_visit_sync_state	table	Olly / Daily Focus / Site Visits / Ops	11	-	31	site_visit_sync_state
+web_ai	site_visit_unmatched	table	Olly / Daily Focus / Site Visits / Ops	11	-	562	site_visit_unmatched
