@@ -341,6 +341,11 @@
     }
   </script>
   {% endif %}
+  {% if show_admin_link %}
+  <div style="text-align:right;margin:0 0 6px;">
+    <a href="{% url 'daily_focus_admin' %}" style="font-size:12px;color:#6B7280;text-decoration:none;">Meeting history &rarr;</a>
+  </div>
+  {% endif %}
   <div class="df-hero">
     <h1>{{ meeting.subject }}</h1>
     <p>
