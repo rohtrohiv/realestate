@@ -194,8 +194,13 @@
         failCount + ' item' + (failCount === 1 ? '' : 's') + ' marked as failed. ' +
         'Submitting will move this item back to Research and auto-scaffold a follow-up. Continue?'
       );
-      if (!ok) e.preventDefault();
+      if (!ok) { e.preventDefault(); return; }
     }
+    // The POST renders a confirmation page instead of redirecting (no PRG),
+    // so block double-clicks here. Server side, qa_checklist() re-checks
+    // status == "awaiting_qa", making a refresh-resubmit a no-op anyway.
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Submitting…';
   });
 })();
 
