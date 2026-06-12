@@ -151,7 +151,8 @@ class Command(BaseCommand):
         """Import the Excel file into CriticalIncident table."""
         import openpyxl
         from dashboard.management.commands.import_incidents import (
-            COLUMN_MAP, parse_datetime_str, parse_date_str, clean_text, parse_state,
+            build_column_map, clamp_field_lengths, empty_fields,
+            parse_datetime_str, parse_date_str, clean_text, parse_state,
         )
         from dashboard.models import CriticalIncident
 
@@ -170,6 +171,7 @@ class Command(BaseCommand):
 
         data_start = header_row + 1
         batch_id = date.today().isoformat()
+        column_map = build_column_map(ws, header_row)
         today = date.today()
         cutoff = today - timedelta(days=7)
 
@@ -182,8 +184,8 @@ class Command(BaseCommand):
                 skipped += 1
                 continue
 
-            fields = {}
-            for col_idx, field_name in COLUMN_MAP.items():
+            fields = empty_fields()
+            for col_idx, field_name in column_map.items():
                 val = row[col_idx - 1] if col_idx <= len(row) else None
                 if field_name in ('incident_datetime', 'reported_datetime'):
                     fields[field_name] = parse_datetime_str(val)
@@ -207,6 +209,7 @@ class Command(BaseCommand):
                 fields.get('is_critical_user', '').strip().lower() == 'yes'
             )
             fields['import_batch'] = batch_id
+            clamp_field_lengths(fields)
 
             # Duplicate check: match on property address + datetime + issue type
             lookup = {
@@ -214,6 +217,10 @@ class Command(BaseCommand):
                 'incident_datetime': fields['incident_datetime'],
                 'critical_issue_type': fields.get('critical_issue_type', ''),
             }
+            # Layouts without an address column (LivCor) need the property
+            # name in the match key or same-time incidents would collide
+            if not fields['property_address']:
+                lookup['property_name'] = fields['property_name']
             inc_dt = fields.get('incident_datetime')
             fields['is_new'] = bool(inc_dt and inc_dt.date() >= cutoff)
 
