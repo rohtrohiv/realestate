@@ -52360,6 +52360,302 @@ def lease_audit(request):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  Rent Roll – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _rent_roll_charge_bucket(code):
+	"""Normalize a PMS charge code (Yardi or RealPage) into a friendly bucket."""
+	c = (code or '').lower()
+	if 'trash' in c or 'valet' in c:
+		return 'Valet Trash'
+	if 'pet' in c:
+		return 'Pet'
+	if 'park' in c or 'garage' in c or 'carport' in c:
+		return 'Parking'
+	if 'subsid' in c:
+		return 'Subsidy'
+	if 'rent' in c:
+		return 'Base Rent'
+	return 'Other fees'
+
+
+@register_page('rent_roll', 'Rent Roll', url_prefix='/insights/rent-roll/')
+@login_required
+def rent_roll(request):
+	"""Rent Roll — unit-level lease charges across the portfolio (Yardi + RealPage)."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup (mirror of lease_audit) ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	if rls_active and not allowed_names:
+		return render(request, 'dashboard/rent_roll.html', {'no_access': True})
+
+	# ── Source filter (?source=yardi|realpage|all) ──
+	source = (request.GET.get('source') or 'all').lower()
+	if source not in ('all', 'yardi', 'realpage'):
+		source = 'all'
+
+	# ── Community filter from dashboard filter panel + Property dropdown ──
+	comm_filter = [c for c in request.GET.getlist('community') if c] if hasattr(request.GET, 'getlist') else []
+	selected_property = (request.GET.get('property') or '').strip()
+
+	def _name_clause(prefix, params):
+		"""Build a property_name filter combining RLS + community + property dropdown."""
+		clause = ''
+		names = None
+		if rls_active and allowed_names:
+			names = set(allowed_names)
+		if comm_filter:
+			names = (names & set(comm_filter)) if names is not None else set(comm_filter)
+		if selected_property:
+			names = (names & {selected_property}) if names is not None else {selected_property}
+		if names is not None:
+			clause = f' AND {prefix}property_name = ANY(%s)'
+			params.append(list(names))
+		return clause
+
+	def _to_float(v):
+		try:
+			return float(v) if v is not None else 0.0
+		except (ValueError, TypeError):
+			return 0.0
+
+	def _parse_charges(v):
+		"""charges_json may arrive as a dict (psycopg jsonb) or a JSON string."""
+		if isinstance(v, dict):
+			return v
+		if isinstance(v, str) and v.strip():
+			try:
+				d = json.loads(v)
+				return d if isinstance(d, dict) else {}
+			except (ValueError, TypeError):
+				return {}
+		return {}
+
+	def _leased_rent(charges):
+		"""In-place lease (contract) rent = base rent + any subsidy/HAP portion.
+		Excludes ancillary fees (valet trash, pet, parking, package, facilities).
+		This is the figure compared against market rent for loss-to-lease."""
+		return sum(
+			_to_float(val) for code, val in (charges or {}).items()
+			if _rent_roll_charge_bucket(code) in ('Base Rent', 'Subsidy')
+		)
+
+	rows = []          # unified unit dicts
+	charge_totals = {} # bucket -> $
+	latest_dates = {}
+
+	# ── Property dropdown options (all accessible properties for current source,
+	#    NOT narrowed by the selected property itself) ──
+	def _opt_clause(params):
+		names = None
+		if rls_active and allowed_names:
+			names = set(allowed_names)
+		if comm_filter:
+			names = (names & set(comm_filter)) if names is not None else set(comm_filter)
+		if names is not None:
+			params.append(list(names))
+			return ' AND property_name = ANY(%s)'
+		return ''
+
+	try:
+		prop_opts = set()
+		with connection.cursor() as cur:
+			if source in ('all', 'yardi'):
+				op = []
+				cur.execute(f"SELECT DISTINCT property_name FROM analytics.yardi_rent_roll_lease_charges WHERE is_active='Y'{_opt_clause(op)}", op)
+				prop_opts.update(r[0] for r in cur.fetchall() if r[0])
+			if source in ('all', 'realpage'):
+				op = []
+				cur.execute(f"SELECT DISTINCT property_name FROM analytics.realpage_rent_roll_lease_charges WHERE is_active='Y'{_opt_clause(op)}", op)
+				prop_opts.update(r[0] for r in cur.fetchall() if r[0])
+		property_options = sorted(prop_opts)
+		# Suppress a stale property selection that isn't in the current source
+		# (e.g. a Yardi-only property after toggling to RealPage) → treat as All.
+		if selected_property and selected_property not in prop_opts:
+			selected_property = ''
+
+		with connection.cursor() as cur:
+			# ── Yardi ──
+			if source in ('all', 'yardi'):
+				cur.execute("SELECT MAX(as_of_date) FROM analytics.yardi_rent_roll_lease_charges WHERE is_active='Y'")
+				y_asof = cur.fetchone()[0]
+				latest_dates['yardi'] = y_asof
+				if y_asof:
+					p = []
+					nc = _name_clause('', p)
+					# is_active='Y' is the SCD current-row flag (full current rent roll);
+					# as_of_date varies by load batch, so do NOT filter on it.
+					cur.execute(f"""
+						SELECT property_name, unit, unit_type, unit_sq_ft, resident_name,
+						       market_rent, balance, move_out, lease_expiration, charges_json
+						FROM analytics.yardi_rent_roll_lease_charges
+						WHERE is_active='Y' {nc}
+					""", p)
+					for r in cur.fetchall():
+						resident = (r[4] or '').strip()
+						move_out = r[7]
+						market = _to_float(r[5])
+						charges = _parse_charges(r[9])
+						actual = sum(_to_float(v) for v in charges.values())
+						leased = _leased_rent(charges)
+						if not resident:
+							status = 'Vacant'
+						elif move_out and hasattr(move_out, 'year') and move_out >= date.today():
+							status = 'Notice'
+						else:
+							status = 'Occupied'
+						rows.append({
+							'source': 'Y', 'property': r[0] or '', 'unit': r[1] or '',
+							'plan': r[2] or '', 'sqft': r[3] or 0, 'status': status,
+							'resident': resident, 'market': market, 'actual': actual,
+							'leased': leased, 'gap': market - leased, 'balance': _to_float(r[6]),
+							'lease_end': r[8], 'charges': charges,
+						})
+
+			# ── RealPage ──
+			if source in ('all', 'realpage'):
+				cur.execute("SELECT MAX(as_of_date) FROM analytics.realpage_rent_roll_lease_charges WHERE is_active='Y'")
+				rp_asof = cur.fetchone()[0]
+				latest_dates['realpage'] = rp_asof
+				if rp_asof:
+					p = []
+					nc = _name_clause('', p)
+					# is_active='Y' = SCD current-row flag (full current rent roll across load batches).
+					cur.execute(f"""
+						SELECT property_name, unit, floor_plan, sqft, unit_lease_status,
+						       resident_name, market_rent, balance, total_charges, lease_end, charges_json
+						FROM analytics.realpage_rent_roll_lease_charges
+						WHERE is_active='Y' {nc}
+					""", p)
+					for r in cur.fetchall():
+						lease_status = (r[4] or '').lower()
+						market = _to_float(r[6])
+						charges = _parse_charges(r[10])
+						actual = sum(_to_float(v) for v in charges.values()) or _to_float(r[8])
+						leased = _leased_rent(charges)
+						if 'vacant' in lease_status:
+							status = 'Vacant'
+						elif 'ntv' in lease_status or 'notice' in lease_status:
+							status = 'Notice'
+						else:
+							status = 'Occupied'
+						rows.append({
+							'source': 'RP', 'property': r[0] or '', 'unit': r[1] or '',
+							'plan': r[2] or '', 'sqft': r[3] or 0, 'status': status,
+							'resident': (r[5] or '').strip(), 'market': market, 'actual': actual,
+							'leased': leased, 'gap': market - leased, 'balance': _to_float(r[7]),
+							'lease_end': r[9], 'charges': charges,
+						})
+
+		# ── Charge composition (normalized buckets) ──
+		for row in rows:
+			for code, val in (row['charges'] or {}).items():
+				b = _rent_roll_charge_bucket(code)
+				charge_totals[b] = charge_totals.get(b, 0.0) + _to_float(val)
+		bucket_order = ['Base Rent', 'Valet Trash', 'Pet', 'Parking', 'Subsidy', 'Other fees']
+		total_charges_all = sum(charge_totals.values()) or 1.0
+		charge_comp = [
+			{'label': b, 'value': charge_totals[b],
+			 'pct': round(charge_totals[b] / total_charges_all * 100, 1)}
+			for b in bucket_order if charge_totals.get(b)
+		]
+
+		# ── KPIs ──
+		total_units = len(rows)
+		occupied = sum(1 for r in rows if r['status'] == 'Occupied')
+		notice = sum(1 for r in rows if r['status'] == 'Notice')
+		vacant = sum(1 for r in rows if r['status'] == 'Vacant')
+		occ_pct = round((occupied + notice) / total_units * 100, 1) if total_units else 0.0
+		total_market = sum(r['market'] for r in rows)
+		total_actual = sum(r['actual'] for r in rows)           # total billed (incl. fees)
+		# In-place lease rent on occupied/leased units only (units with a real rent line).
+		leased_rows = [r for r in rows if r['status'] in ('Occupied', 'Notice') and r['leased'] > 0]
+		total_leased = sum(r['leased'] for r in leased_rows)
+		leased_market = sum(r['market'] for r in leased_rows)
+		# Loss-to-lease = market − in-place lease rent (NOT minus ancillary charges).
+		loss_to_lease = sum(r['gap'] for r in leased_rows if r['gap'] > 0)
+		rent_capture = round(total_leased / leased_market * 100, 1) if leased_market else 0.0
+		open_balance = sum(r['balance'] for r in rows if r['balance'] > 0)
+		bal_units = sum(1 for r in rows if r['balance'] > 0)
+
+		# ── Lease expirations (next 90 days, by month) ──
+		today = date.today()
+		exp_buckets = {}
+		for r in rows:
+			le = r['lease_end']
+			if le and hasattr(le, 'year') and today <= le <= (today + timedelta(days=90)):
+				key = le.strftime('%b %Y')
+				exp_buckets[key] = exp_buckets.get(key, 0) + 1
+		expirations = [{'label': k, 'count': v} for k, v in sorted(
+			exp_buckets.items(), key=lambda kv: datetime.strptime(kv[0], '%b %Y'))]
+
+		# ── Detail table (cap for DOM; natural rent-roll order: property then unit) ──
+		# Full portfolio is capped; selecting a community in the subheader filter
+		# drills to a single property (well under the cap) and shows all its units.
+		DETAIL_CAP = 1000
+		rows.sort(key=lambda r: (r['property'], r['unit']))
+		detail_rows = []
+		for r in rows[:DETAIL_CAP]:
+			le = r['lease_end']
+			# LTL only applies to leased units with a real rent line; otherwise show "—".
+			ltl_applies = r['status'] in ('Occupied', 'Notice') and r['leased'] > 0
+			detail_rows.append({
+				'source': r['source'], 'property': r['property'], 'unit': r['unit'],
+				'plan': r['plan'], 'sqft': r['sqft'], 'status': r['status'],
+				'resident': r['resident'] or '— vacant —',
+				'market': r['market'], 'leased': r['leased'], 'actual': r['actual'],
+				'gap': r['gap'], 'ltl_applies': ltl_applies, 'balance': r['balance'],
+				'lease_end': le.strftime('%b %d, %Y') if le and hasattr(le, 'strftime') else '—',
+				'charges': sorted(
+					[{'code': k, 'amt': _to_float(v)} for k, v in (r['charges'] or {}).items()],
+					key=lambda c: c['amt'], reverse=True),
+			})
+
+		as_of = latest_dates.get('yardi') or latest_dates.get('realpage')
+		context = {
+			'source': source,
+			'as_of_display': as_of.strftime('%b %d, %Y') if as_of and hasattr(as_of, 'strftime') else '—',
+			'total_units': total_units, 'occupied': occupied, 'notice': notice, 'vacant': vacant,
+			'occ_pct': occ_pct, 'total_market': total_market, 'total_actual': total_actual,
+			'total_leased': total_leased, 'rent_capture': rent_capture, 'loss_to_lease': loss_to_lease,
+			'open_balance': open_balance, 'bal_units': bal_units,
+			'charge_comp': charge_comp, 'expirations': expirations,
+			'detail_rows': detail_rows, 'detail_count': total_units,
+			'detail_capped': total_units > DETAIL_CAP, 'detail_cap': DETAIL_CAP,
+			'property_options': property_options, 'selected_property': selected_property,
+		}
+		context.update(_get_insights_subheader(request))
+		return render(request, 'dashboard/rent_roll.html', context)
+
+	except Exception:
+		import traceback; traceback.print_exc()
+		return render(request, 'dashboard/rent_roll.html', {'no_data': True})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  Investor Asset Summary – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 

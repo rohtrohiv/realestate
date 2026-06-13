@@ -224,6 +224,7 @@ urlpatterns = [
     path('insights/concessions/', views.concessions_dashboard, name='concessions_dashboard'),
     path('insights/concessions/month-detail/', views.concessions_month_detail, name='concessions_month_detail'),
     path('insights/lease-audit/', views.lease_audit, name='lease_audit'),
+    path('insights/rent-roll/', views.rent_roll, name='rent_roll'),
     path('insights/investor/', views.investor_asset_summary, name='investor_asset_summary'),
     path('insights/payroll/', views.payroll_staffing, name='payroll_staffing'),
     # Site Visit PWA
