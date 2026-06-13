@@ -18522,49 +18522,36 @@ def dashboard(request):
 			if _rc_date_clauses and not _rc_is_current_month:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
 			elif not _rc_date_clauses or _rc_is_current_month:
-				# Default (no period selected = current month): per-property KPI + FLER
-				# confirmation — same methodology as the popup drill-through so the
-				# card header and popup totals always agree.
-				from django.db.models import Max as _RcMax
-				_rc_latest = OlympusLeaseKpisTrendMonthly.objects.exclude(
-					investor__iexact='BLACKSTONE/LIVCOR'
-				).exclude(investor__iexact='Livcor').aggregate(_m=_RcMax('enddateofmonth'))['_m']
-				if _rc_latest:
-					# KPI per-property expirations/renewed (expanded codes)
-					_rc_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
-						investor__iexact='BLACKSTONE/LIVCOR'
-					).exclude(investor__iexact='Livcor').filter(
-						enddateofmonth=_rc_latest,
-						property_number__in=_prop_nums,
-					)
-					_rc_kpi_by_prop = {}
-					for _kb in _rc_kpi_qs.values('property_number', 'expirations', 'renewed'):
-						_pn = int(_kb['property_number'])
-						# Map old recap code to new
-						_pn = _rc_active.recap_map.get(_pn, _pn) if _rc_active else _pn
-						_rc_kpi_by_prop[_pn] = (int(_kb['expirations'] or 0), int(_kb['renewed'] or 0))
-					# Authoritative renewal conversion - shared with the Renewal Tracker.
-					# Source: web_ai.vw_fact_lease_expiration_renewal (import_type='Current').
-					# FLER decision counts primary; KPI table fallback for codes with no
-					# decision rows; vw_fact_lease.renewal_start_date catch. Early move-outs
-					# excluded (Theresa rule). See dashboard/renewal_metrics.py.
-					_rc_res = _renewal_conversion(
-						_prop_nums, _rc_latest.replace(day=1), _rc_latest,
-						exclude_early_moveouts=True,
-						kpi_fallback=_rc_kpi_by_prop,
-						vfl_fallback=True,
-						recap_map=(_rc_active.recap_map if _rc_active else None),
-					)
-					_rc_kpi_exp = _rc_res['expirations']
-					_rc_kpi_ren = _rc_res['renewed']
-				else:
-					_rc_kpi_exp = 0
-					_rc_kpi_ren = 0
+				# Default (no period selected) or the current calendar month: report the
+				# LIVE current month via the shared authoritative LER calc
+				# (renewal_metrics) over the actual month-to-date window — IDENTICAL
+				# method, filters, and date range as the Renewal Tracker drill-through,
+				# so the card and the drill-through always agree on the same month.
+				#
+				# Previously this anchored to the KPI table's latest *complete* month
+				# (MAX(enddateofmonth)), which silently reported the PRIOR month's
+				# conversion under a current-month header (e.g. showing May while the
+				# header said "As of Jun"). The current month is intentionally a
+				# month-to-date (partial) figure, matching the Tracker.
+				import calendar as _rc_calx
+				_rc_today = date.today()
+				_rc_cm_start = _rc_today.replace(day=1)
+				_rc_cm_end = date(_rc_today.year, _rc_today.month,
+				                  _rc_calx.monthrange(_rc_today.year, _rc_today.month)[1])
+				_rc_latest = _rc_cm_end  # anchor for the YoY pill below
+				_rc_res = _renewal_conversion(
+					_prop_nums, _rc_cm_start, _rc_cm_end,
+					exclude_early_moveouts=True,
+					vfl_fallback=True,
+					recap_map=(_rc_active.recap_map if _rc_active else None),
+				)
+				_rc_kpi_exp = _rc_res['expirations']
+				_rc_kpi_ren = _rc_res['renewed']
 				if _rc_kpi_exp > 0:
 					kpi_overrides['renewal_conversion'] = round(_rc_kpi_ren / _rc_kpi_exp * 100, 1)
 					kpi_overrides['renewal_renewed_count'] = _rc_kpi_ren
 					kpi_overrides['renewal_expirations_count'] = _rc_kpi_exp
-					print(f'[RENEWAL_CONV] KPI+FLER (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
+					print(f'[RENEWAL_CONV] live current month: renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
 				_rc_use_kpi_table = True
 
 			if not _rc_use_kpi_table:
