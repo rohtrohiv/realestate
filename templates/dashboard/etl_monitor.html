@@ -5,13 +5,22 @@
 {% block content %}
 <style>
   .etl-wrap { font-family: 'Inter', 'DM Sans', system-ui, sans-serif; }
-  .etl-page-hdr { background: #1C2B4A; color: #fff; padding: 14px 32px; display: flex; align-items: center; justify-content: space-between; margin: -20px -32px 0; }
-  .etl-page-hdr-left .etl-tag { font-size: 11px; font-weight: 700; color: #59E6F6; text-transform: uppercase; letter-spacing: 1px; }
-  .etl-page-hdr-left h1 { font-size: 20px; font-weight: 800; letter-spacing: .3px; margin: 2px 0; }
-  .etl-hdr-meta { font-size: 12px; color: #94A3B8; margin-top: 3px; }
-  .etl-hdr-meta span { margin-right: 12px; }
-  .etl-hdr-meta strong { color: #CBD5E1; }
-  .etl-hdr-actions { display: flex; align-items: center; gap: 10px; }
+  /* base.html applies an 80px top padding to <body> (via JS) to clear the fixed topbar,
+     AND .container carries its own 96px top padding — together they stacked into a ~96px
+     empty band below the topbar. The Overview page solves this by zeroing the container's
+     top padding so only the body padding clears the topbar; we do the same here. */
+  .container { padding-top: 0 !important; }
+  /* Light page header mimicking the Portfolio Overview page: white bar, bottom border,
+     small gold eyebrow title, muted meta line. Sticky under the topbar; full-bleed by
+     cancelling the container's 16px side padding. */
+  .etl-page-hdr { background: #fff; border-bottom: 1px solid var(--bdr); padding: 10px 32px; margin: 0 -16px 0; position: sticky; top: 0; z-index: 50; }
+  .etl-page-hdr-inner { display: flex; align-items: center; width: 100%; justify-content: space-between; }
+  .etl-page-title { font-size: 13px; font-weight: 700; color: var(--accent-gold); text-transform: uppercase; letter-spacing: .06em; }
+  .etl-hdr-meta { font-size: 12px; color: var(--t2); margin-top: 2px; }
+  .etl-hdr-meta strong { color: var(--t1); font-weight: 700; }
+  /* Actions sit centered with an empty flex spacer to their right, so the fixed gold
+     "Olympus AI" button (top-right) never collides with them — same approach as Overview. */
+  .etl-hdr-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 
   :root {
     --etl-navy: #1C2B4A; --etl-aqua: #0EA5C9; --etl-bg: #F4F5F7;
@@ -21,8 +30,8 @@
   }
   .etl-wrap * { box-sizing: border-box; }
 
-  .etl-refresh-btn { background: #0EA5C9; color: #1C2B4A; border: none; border-radius: 6px; padding: 8px 18px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: inherit; }
-  .etl-refresh-btn:hover { opacity: .88; }
+  .etl-refresh-btn { display: flex; align-items: center; gap: 5px; padding: 6px 14px; background: #fff; border: 1px solid var(--bdr); border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--t2); cursor: pointer; font-family: 'DM Sans', system-ui, sans-serif; transition: border-color .15s, color .15s; }
+  .etl-refresh-btn:hover { border-color: #273B56; color: #273B56; }
 
   .etl-main { padding: 24px 32px; max-width: 1520px; margin: 0 auto; }
 
@@ -197,20 +206,22 @@
 
 <div class="etl-wrap">
 
-<!-- Page header -->
+<!-- Page header — mimics the Portfolio Overview header (light bar, gold eyebrow title) -->
 <div class="etl-page-hdr">
-  <div class="etl-page-hdr-left">
-    <div class="etl-tag">Olympus Property</div>
-    <h1>ETL Pipeline Monitor</h1>
-    <div class="etl-hdr-meta">
-      <span id="hdr-tables-count"><strong>—</strong> Tables</span>
-      <span id="hdr-views-count"><strong>—</strong> Views</span>
-      <span>As of <strong id="hdr-date">—</strong></span>
+  <div class="etl-page-hdr-inner">
+    <div style="flex:1;">
+      <div class="etl-page-title">ETL Pipeline Monitor</div>
+      <div class="etl-hdr-meta">
+        <span id="hdr-tables-count"><strong>—</strong> Tables</span>
+        &nbsp;&middot;&nbsp; <span id="hdr-views-count"><strong>—</strong> Views</span>
+        &nbsp;&middot;&nbsp; <span>As of <strong id="hdr-date">—</strong></span>
+      </div>
     </div>
-  </div>
-  <div class="etl-hdr-actions">
-    <span id="last-refresh-label" style="font-size:12px;color:#94A3B8"></span>
-    <button class="etl-refresh-btn" onclick="loadAll()">&#8635; Refresh</button>
+    <div class="etl-hdr-actions">
+      <span id="last-refresh-label" style="font-size:12px;color:var(--t3)"></span>
+      <button class="etl-refresh-btn" onclick="loadAll()">&#8635; Refresh</button>
+    </div>
+    <div style="flex:1;"></div>
   </div>
 </div>
 
