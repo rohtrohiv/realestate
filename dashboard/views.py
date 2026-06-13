@@ -44211,11 +44211,13 @@ def _assess_incident_criticality():
 
 
 def _find_incident_file():
-    """Return all .xlsx/.xls files in the incident report folder, newest first.
+    """Return the Olympus incident spreadsheet(s) in the report folder, newest first.
 
-    There are two source spreadsheets (Olympus Account + LivCor Account); both
-    must be imported. Returning a single max-mtime file silently dropped one
-    whenever they shared an mtime (saved in the same minute).
+    Leonardo drops two files here — an "Olympus Account" file and a separate
+    "LivCor Account" file. The Critical Incident report is Olympus-only
+    (Theresa, 2026-06-13): LivCor-owned properties are reported through a
+    different channel and must not inflate the report totals, so the LivCor
+    Account file is excluded here.
     """
     import os
     if not os.path.isdir(INCIDENT_REPORT_DIR):
@@ -44223,7 +44225,7 @@ def _find_incident_file():
     xlsx_files = [
         os.path.join(INCIDENT_REPORT_DIR, f)
         for f in os.listdir(INCIDENT_REPORT_DIR)
-        if f.endswith(('.xlsx', '.xls'))
+        if f.endswith(('.xlsx', '.xls')) and 'livcor' not in f.lower()
     ]
     return sorted(xlsx_files, key=os.path.getmtime, reverse=True)
 
