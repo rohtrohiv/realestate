@@ -107,27 +107,6 @@
             </table>
           </td>
         </tr>
-        {% if signal.quadrants %}
-        <tr>
-          <td style="background:#FFFFFF; padding:0 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
-              <tr>
-                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Communities by Quadrant</td>
-                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Trend</td>
-                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Count</td>
-              </tr>
-              {% for q in signal.quadrants %}
-              <tr>
-                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ q.label }}</td>
-                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ q.cond }}</td>
-                <td align="right" style="padding:7px 0; font-weight:700; border-bottom:1px solid #F4F2ED; {% if q.tone == 'good' %}color:#22915A;{% elif q.tone == 'bad' %}color:#D44040;{% elif q.tone == 'warn' %}color:#B07D1E;{% else %}color:#1D1B18;{% endif %}">{{ q.count }}</td>
-              </tr>
-              {% endfor %}
-            </table>
-            <div style="font-size:10px; color:#6D6A63; margin-top:8px; line-height:1.4;">{{ signal.analyzed }} communities with full year-over-year history (same-store).</div>
-          </td>
-        </tr>
-        {% endif %}
         {% endif %}
 
         <!-- ── KPI cards grid (2 columns) ── -->
@@ -161,6 +140,103 @@
             </table>
           </td>
         </tr>
+
+        <!-- ── Communities by quadrant (rent vs occupancy) ── -->
+        {% if signal.quadrants %}
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Communities by Quadrant
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">Rent vs occupancy year-over-year &#8212; same-store</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Quadrant</td>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Trend</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Count</td>
+              </tr>
+              {% for q in signal.quadrants %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ q.label }}</td>
+                <td style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ q.cond }}</td>
+                <td align="right" style="padding:7px 0; font-weight:700; border-bottom:1px solid #F4F2ED; {% if q.tone == 'good' %}color:#22915A;{% elif q.tone == 'bad' %}color:#D44040;{% elif q.tone == 'warn' %}color:#B07D1E;{% else %}color:#1D1B18;{% endif %}">{{ q.count }}</td>
+              </tr>
+              {% endfor %}
+            </table>
+            <div style="font-size:10px; color:#6D6A63; margin-top:8px; line-height:1.4;">{{ signal.analyzed }} communities with full year-over-year history (same-store).{% if signal.excluded %} {{ signal.excluded }} excluded — recent acquisitions without a prior-year comparison.{% endif %}</div>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- ── Same-store vs prior year ── -->
+        {% if ss_yoy %}
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Same-Store vs Prior Year
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">YTD growth vs the same period in 2025 &#8212; real growth, not budget</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Metric</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">2026 YTD</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">2025 YTD</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Growth</td>
+              </tr>
+              {% for r in ss_yoy.rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.metric }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">{{ r.cur }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.prior }}</td>
+                <td align="right" style="padding:7px 0; font-weight:700; border-bottom:1px solid #F4F2ED; {% if r.tone == 'good' %}color:#22915A;{% elif r.tone == 'bad' %}color:#D44040;{% else %}color:#1D1B18;{% endif %}">{{ r.growth }}</td>
+              </tr>
+              {% endfor %}
+            </table>
+            <div style="font-size:10px; color:#6D6A63; margin-top:8px; line-height:1.4;">{{ ss_yoy.count }} communities with a comparable prior year (same-store).</div>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- ── Month in focus (MTD) ── -->
+        {% if mtd %}
+        <tr>
+          <td style="background:#FFFFFF; padding:24px 28px 4px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:14px; font-weight:700; color:#1C2C4A; text-transform:uppercase; letter-spacing:1px;">
+              Month in Focus
+            </div>
+            <div style="font-size:11px; color:#6D6A63; margin-top:4px;">{{ mtd.month }} alone &#8212; actual vs budget for the month</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FFFFFF; padding:10px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
+              <tr>
+                <td style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Metric</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Actual</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Budget</td>
+                <td align="right" style="padding:6px 0; font-size:10px; font-weight:700; color:#6D6A63; letter-spacing:1px; text-transform:uppercase; border-bottom:2px solid #59E6F6;">Variance</td>
+              </tr>
+              {% for r in mtd.rows %}
+              <tr>
+                <td style="padding:7px 0; color:#1D1B18; font-weight:600; border-bottom:1px solid #F4F2ED;">{{ r.metric }}</td>
+                <td align="right" style="padding:7px 0; color:#1D1B18; border-bottom:1px solid #F4F2ED;">{{ r.actual }}</td>
+                <td align="right" style="padding:7px 0; color:#6D6A63; border-bottom:1px solid #F4F2ED;">{{ r.budget }}</td>
+                <td align="right" style="padding:7px 0; font-weight:700; border-bottom:1px solid #F4F2ED; {% if r.tone == 'good' %}color:#22915A;{% elif r.tone == 'bad' %}color:#D44040;{% else %}color:#1D1B18;{% endif %}">{{ r.variance }}</td>
+              </tr>
+              {% endfor %}
+            </table>
+            <div style="font-size:10px; color:#6D6A63; margin-top:8px; line-height:1.4;">Single-month figures &#8212; the KPI cards and Actual vs Budget above are cumulative YTD.</div>
+          </td>
+        </tr>
+        {% endif %}
 
         <!-- ── Watch list ── -->
         <tr>

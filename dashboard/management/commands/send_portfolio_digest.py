@@ -435,8 +435,7 @@ class Command(BaseCommand):
 
         # Row 1: Occupancy, Exposure
         # Row 2: Trade Out, Renewal Conversion
-        # Row 3: Service Requests, Avg Turn Time
-        # Row 4: Delinquency
+        # Row 3: Avg Turn Time, Delinquency
         cards = [
             {'label': 'Avg Occupancy',      'value': fmt(ctx.get('avg_occupancy'), suffix='%', decimals=1), 'sub': 'Portfolio average', 'yoy': None},
             {'label': 'Exposure (8 wks)',   'value': fmt(ctx.get('avg_exposure'), suffix='%', decimals=2), 'sub': None,
@@ -444,14 +443,11 @@ class Command(BaseCommand):
             {'label': 'Trade Out',          'value': ('+' if to_float(ctx.get('avg_trade_out')) >= 0 else '') + fmt(ctx.get('avg_trade_out'), prefix='$', decimals=0),
              'sub': f"{int(to_float(ctx.get('trade_out_positive'))):,} of {int(to_float(ctx.get('trade_out_count'))):,} leases positive" if ctx.get('trade_out_count') else None,
              'yoy': None},
-            {'label': 'Renewal Conv.',      'value': fmt(ctx.get('avg_renewal_conversion'), suffix='%', decimals=1),
+            {'label': 'Renewal Conversion', 'value': fmt(ctx.get('avg_renewal_conversion'), suffix='%', decimals=1),
              'sub': f"{ctx.get('rc_renewed', 0):,} of {ctx.get('rc_expirations', 0):,} leases renewed" if ctx.get('rc_expirations') else None,
              'yoy': yoy_pill('renewal_conversion', lower_is_better=False, unit='%')},
-            {'label': 'Service Requests',   'value': fmt_int(ctx.get('total_service')), 'sub': None,
-             'yoy': yoy_pill('service_requests', lower_is_better=True, unit='%')},
             {'label': 'Avg Turn Time',      'value': fmt(ctx.get('avg_turn'), suffix=' days', decimals=1), 'sub': None, 'yoy': None},
-            {'label': 'Delinquency',        'value': fmt(ctx.get('avg_delinquency'), suffix='%', decimals=2),
-             'sub': f"{fmt_money_int(ctx.get('delinquency_total_dollars'))} past due" if ctx.get('delinquency_total_dollars') else None,
+            {'label': 'Delinquency',        'value': fmt(ctx.get('avg_delinquency'), suffix='%', decimals=2), 'sub': None,
              'yoy': yoy_pill('delinquency', lower_is_better=True, unit='%')},
         ]
         return cards

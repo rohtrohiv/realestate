@@ -171,6 +171,8 @@ class Command(BaseCommand):
         ytd_a_portfolio, _ = self._ytd_actuals(codes, sel_month)
         snap_meta = self._snapshot_meta()
         signal = self._rent_occ_signal(codes, sel_month, snap_meta)
+        mtd = self._mtd_block(codes, sel_month)
+        ss_yoy = self._same_store_yoy(codes, sel_month)
 
         # ── Headline KPIs (portfolio actual vs budget, both YTD) ──
         rev = portfolio.get('total_rev', 0)
@@ -361,6 +363,8 @@ class Command(BaseCommand):
             'total_units': units,
             'exec_summary': exec_summary,
             'signal': signal,
+            'mtd': mtd,
+            'ss_yoy': ss_yoy,
             'kpis': kpis,
             'avb_rows': avb_rows,
             'rev_rows': rev_rows,
@@ -391,15 +395,23 @@ class Command(BaseCommand):
         dict using the same account-code→KPI mapping the builder applies. Works for
         both BudgetLineItem and IncomeStatementActual (pass is_mtd=False for actuals).
         """
+        upto = sel_month or 12
+        return self._period_summary(model, codes, 2026, range(1, upto + 1), **extra)
+
+    def _period_summary(self, model, codes, year, months, **extra):
+        """Sum a model's summary lines for `year` over `months` (an iterable of month
+        numbers). Returns (portfolio_totals, by_code), each a {kpi_key: amount} dict
+        using the builder's account-code→KPI mapping. is_mtd=False rows are monthly
+        (the builder sums them across months for YTD), so a single-month range gives
+        that month's MTD figure."""
         from dashboard.financial_data_builder import _SUMMARY_KPI_MAP
 
-        upto = sel_month or 12
         portfolio = defaultdict(float)
         by_code = defaultdict(lambda: defaultdict(float))
         if not codes:
             return portfolio, by_code
         rows = (model.objects
-                .filter(property_code__in=codes, year=2026, month__lte=upto,
+                .filter(property_code__in=codes, year=year, month__in=list(months),
                         is_summary_line=True, **extra)
                 .values_list('property_code', 'account_code', 'amount'))
         for pcode, acode, amount in rows:
@@ -413,6 +425,70 @@ class Command(BaseCommand):
             by_code[str(pcode)][key] += val
             portfolio[key] += val
         return portfolio, by_code
+
+    def _mtd_block(self, codes, sel_month):
+        """Current-month (MTD) revenue & NOI, actual vs budget. YTD totals can bury a
+        weak month; this surfaces the latest month on its own. Returns None when no
+        month is selected (full-year run) or the month has no actuals yet."""
+        from dashboard.models import IncomeStatementActual, BudgetLineItem
+
+        if not codes or not sel_month:
+            return None
+        a, _ = self._period_summary(IncomeStatementActual, codes, 2026, [sel_month], is_mtd=False)
+        rev, noi = a.get('rev', 0), a.get('noi', 0)
+        if not rev and not noi:
+            return None
+        b, _ = self._period_summary(BudgetLineItem, codes, 2026, [sel_month])
+        b_rev, b_noi = b.get('rev', 0), b.get('noi', 0)
+
+        def _row(label, act, bud, fav_over=True):
+            var = act - bud
+            pct = _pct(var, bud)
+            tone = 'good' if (var >= 0) == fav_over else 'bad'
+            return {'metric': label, 'actual': _money(act), 'budget': _money(bud),
+                    'variance': _signed_money(var)
+                                + (f' ({_pct_str(pct)})' if pct is not None else ''),
+                    'tone': tone}
+
+        return {
+            'month': datetime(2026, sel_month, 1).strftime('%B'),
+            'rows': [_row('Revenue', rev, b_rev),
+                     _row('Net Operating Income', noi, b_noi)],
+        }
+
+    def _same_store_yoy(self, codes, sel_month):
+        """Same-store revenue & NOI growth, YTD 2026 vs 2025 (months 1..sel_month).
+
+        Same-store = properties carrying prior-year NOI, so acquisitions and
+        dispositions don't distort the rate. vs-budget can be flattered by a soft
+        plan; year-over-year is the real growth number. Returns None if no property
+        has a comparable prior year."""
+        from dashboard.models import IncomeStatementActual
+
+        if not codes:
+            return None
+        upto = sel_month or 12
+        months = range(1, upto + 1)
+        _, cur = self._period_summary(IncomeStatementActual, codes, 2026, months, is_mtd=False)
+        _, pri = self._period_summary(IncomeStatementActual, codes, 2025, months, is_mtd=False)
+        ss = [c for c in cur if c in pri and pri[c].get('noi')]
+        if not ss:
+            return None
+
+        def _sum(bc, key):
+            return sum(bc[c].get(key, 0) for c in ss)
+
+        def _row(label, c, p):
+            pct = _pct(c - p, p)
+            return {'metric': label, 'cur': _money(c), 'prior': _money(p),
+                    'growth': _pct_str(pct),
+                    'tone': ('good' if pct >= 0 else 'bad') if pct is not None else 'neutral'}
+
+        return {
+            'count': len(ss),
+            'rows': [_row('Revenue', _sum(cur, 'rev'), _sum(pri, 'rev')),
+                     _row('Net Operating Income', _sum(cur, 'noi'), _sum(pri, 'noi'))],
+        }
 
     def _snapshot_meta(self):
         """code → {ram, occupied, units} from the latest OlympusLeaseTrendAnalysis
@@ -567,6 +643,7 @@ class Command(BaseCommand):
                      f'and YTD-{upto}mo 2025 rental income',
             'quadrants': quadrants,
             'analyzed': analyzed,
+            'excluded': len(codeset) - analyzed,
         }
 
     def _rm_rollup(self, props, ytd_b_by_code, snap_meta):

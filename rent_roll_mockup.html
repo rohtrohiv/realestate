@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rent Roll — Olympus Dashboard (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#1C2C4A; --aqua:#59E6F6; --bg:#FDFCFA; --card:#FFFFFF;
+    --ink:#1C2C4A; --muted:#6B7686; --line:#E7E9EE;
+    --good:#16A34A; --warn:#D97706; --bad:#DC2626; --shadow:0 1px 3px rgba(28,44,74,.08),0 1px 2px rgba(28,44,74,.04);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1320px;margin:0 auto;padding:28px 32px 60px}
+
+  /* Header */
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+  h1{font-size:26px;font-weight:700;letter-spacing:-.4px}
+  .sub{color:var(--muted);font-size:13.5px;margin-top:2px}
+  .asof{display:inline-flex;align-items:center;gap:7px;background:#EAF0F6;color:var(--navy);font-size:12.5px;font-weight:600;padding:7px 13px;border-radius:999px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--good)}
+
+  /* Filters */
+  .filters{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin:22px 0 20px}
+  .fld{display:flex;flex-direction:column;gap:5px}
+  .fld label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+  select,input[type=search]{font-family:inherit;font-size:13.5px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 12px;min-width:190px;outline:none}
+  select:focus,input:focus{border-color:var(--aqua);box-shadow:0 0 0 3px rgba(89,230,246,.25)}
+  .seg{display:inline-flex;background:#EEF1F5;border-radius:10px;padding:3px}
+  .seg button{font-family:inherit;font-size:13px;font-weight:600;border:none;background:transparent;color:var(--muted);padding:8px 16px;border-radius:8px;cursor:pointer;transition:.15s}
+  .seg button.on{background:var(--navy);color:#fff;box-shadow:var(--shadow)}
+  .spacer{flex:1}
+  .btn{font-family:inherit;font-size:13px;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--navy);padding:9px 15px;border-radius:9px;cursor:pointer;display:inline-flex;gap:7px;align-items:center}
+  .btn.primary{background:var(--navy);color:#fff;border-color:var(--navy)}
+
+  /* KPI cards */
+  .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-bottom:24px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 16px 15px;box-shadow:var(--shadow)}
+  .kpi .k-label{font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+  .kpi .k-val{font-size:24px;font-weight:700;letter-spacing:-.5px;margin-top:8px}
+  .kpi .k-sub{font-size:12px;color:var(--muted);margin-top:4px}
+  .kpi .k-val.aqua{color:#0E9FB3}
+  .pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
+  .pill.up{background:#E7F6EC;color:var(--good)} .pill.dn{background:#FBEAEA;color:var(--bad)}
+
+  /* Two-column body */
+  .grid{display:grid;grid-template-columns:1fr 320px;gap:20px;align-items:start}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .card-h{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line)}
+  .card-h h2{font-size:15px;font-weight:700}
+  .card-h .muted{font-size:12.5px;color:var(--muted);font-weight:500}
+
+  /* Table */
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  thead th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:700;padding:11px 14px;border-bottom:1px solid var(--line);background:#FAFBFC;position:sticky;top:0}
+  th.num,td.num{text-align:right}
+  tbody td{padding:11px 14px;border-bottom:1px solid #F1F3F6;vertical-align:middle}
+  tbody tr:hover{background:#FAFCFD}
+  .unit{font-weight:700}
+  .res{color:var(--ink)} .res.vac{color:var(--muted);font-style:italic}
+  .mono{font-variant-numeric:tabular-nums}
+  .stat{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .stat.occ{background:#E7F6EC;color:var(--good)}
+  .stat.vac{background:#FBEAEA;color:var(--bad)}
+  .stat.ntv{background:#FEF3E2;color:var(--warn)}
+  .chev{cursor:pointer;color:var(--muted);font-size:12px;user-select:none}
+  .chg-row td{background:#F7FAFC;padding:0}
+  .chg-inner{padding:12px 18px 14px 46px;display:flex;flex-wrap:wrap;gap:10px}
+  .chg{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:9px;padding:8px 12px;min-width:120px}
+  .chg .ct{font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:700}
+  .chg .cv{font-size:14px;font-weight:700;margin-top:3px}
+  .delta{font-size:12px;font-weight:700}
+  .delta.pos{color:var(--good)} .delta.neg{color:var(--bad)}
+
+  /* Sidebar charge composition */
+  .legend{padding:6px 18px 18px}
+  .lrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #F1F3F6}
+  .lrow:last-child{border-bottom:none}
+  .swatch{width:11px;height:11px;border-radius:3px;flex:0 0 auto}
+  .lname{font-size:13px;font-weight:600;flex:1}
+  .lval{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+  .lpct{font-size:11.5px;color:var(--muted);width:42px;text-align:right}
+  .bar{height:10px;border-radius:6px;display:flex;overflow:hidden;margin:4px 18px 16px}
+  .bar span{display:block;height:100%}
+  .foot{padding:13px 18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:13px}
+  .foot b{font-weight:700}
+  .src-tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:#EAF0F6;color:var(--navy)}
+  .note{font-size:11.5px;color:var(--muted);padding:0 18px 16px;line-height:1.5}
+  .mock-banner{background:linear-gradient(90deg,#1C2C4A,#33507f);color:#fff;font-size:12px;padding:6px 14px;border-radius:8px;display:inline-flex;gap:8px;align-items:center;margin-bottom:18px}
+  .mock-banner b{color:var(--aqua)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="mock-banner"><b>MOCKUP</b> Rent Roll page — static sample data from <code>analytics.{yardi,realpage}_rent_roll_lease_charges</code></div>
+
+  <div class="topbar">
+    <div>
+      <h1>Rent Roll</h1>
+      <div class="sub">Unit-level lease charges across the portfolio · sourced from Yardi & RealPage rent rolls</div>
+    </div>
+    <span class="asof"><span class="dot"></span> Snapshot as of Jun 10, 2026</span>
+  </div>
+
+  <!-- Filters -->
+  <div class="filters">
+    <div class="fld">
+      <label>Source</label>
+      <div class="seg">
+        <button class="on">All</button>
+        <button>Yardi</button>
+        <button>RealPage</button>
+      </div>
+    </div>
+    <div class="fld">
+      <label>Property</label>
+      <select>
+        <option>All properties (133)</option>
+        <option>206 Apartments</option>
+        <option>Ocio Plaza Del Rio</option>
+        <option>The Hadley</option>
+      </select>
+    </div>
+    <div class="fld">
+      <label>Lease status</label>
+      <select><option>All statuses</option><option>Occupied</option><option>Vacant</option><option>Notice (NTV)</option></select>
+    </div>
+    <div class="fld">
+      <label>Search unit / resident</label>
+      <input type="search" placeholder="e.g. A-103 or Wilken">
+    </div>
+    <div class="spacer"></div>
+    <button class="btn">⬇ Export CSV</button>
+  </div>
+
+  <!-- KPIs -->
+  <div class="kpis">
+    <div class="kpi"><div class="k-label">Total Units</div><div class="k-val">37,703</div><div class="k-sub">133 properties</div></div>
+    <div class="kpi"><div class="k-label">Occupancy</div><div class="k-val aqua">93.8%</div><div class="k-sub"><span class="pill up">▲ 0.4 pt</span> vs prior</div></div>
+    <div class="kpi"><div class="k-label">Occupied</div><div class="k-val">35,366</div><div class="k-sub">2,337 vacant</div></div>
+    <div class="kpi"><div class="k-label">Market Rent</div><div class="k-val">$57.9M</div><div class="k-sub">monthly potential</div></div>
+    <div class="kpi"><div class="k-label">Actual Charges</div><div class="k-val">$53.1M</div><div class="k-sub">91.7% of market</div></div>
+    <div class="kpi"><div class="k-label">Open Balance</div><div class="k-val" style="color:var(--bad)">$412K</div><div class="k-sub">1,184 units w/ balance</div></div>
+  </div>
+
+  <!-- Body -->
+  <div class="grid">
+
+    <!-- Unit table -->
+    <div class="card">
+      <div class="card-h">
+        <h2>Unit Detail</h2>
+        <span class="muted">Showing 8 of 37,703 · click ▸ to expand charges</span>
+      </div>
+      <div style="overflow:auto;max-height:560px">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:26px"></th>
+              <th>Property</th>
+              <th>Unit</th>
+              <th>Plan</th>
+              <th class="num">SqFt</th>
+              <th>Status</th>
+              <th>Resident</th>
+              <th class="num">Market</th>
+              <th class="num">Charges</th>
+              <th class="num">Δ Loss/Gain</th>
+              <th class="num">Balance</th>
+              <th>Lease End</th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- Row 1 expandable -->
+            <tr>
+              <td><span class="chev" onclick="toggle('r1')">▸</span></td>
+              <td>206 Apartments <span class="src-tag">Y</span></td>
+              <td class="unit">A-103</td><td>AAE1A</td><td class="num mono">410</td>
+              <td><span class="stat occ">Occupied</span></td>
+              <td class="res">Janice Wilken</td>
+              <td class="num mono">$1,759</td><td class="num mono">$1,297</td>
+              <td class="num"><span class="delta neg">−$462</span></td>
+              <td class="num mono">$0</td><td>Jun 14, 2026</td>
+            </tr>
+            <tr id="r1" class="chg-row" style="display:none"><td colspan="12"><div class="chg-inner">
+              <div class="chg"><span class="ct">ResRent</span><span class="cv">$1,197</span></div>
+              <div class="chg"><span class="ct">Parking</span><span class="cv">$100</span></div>
+              <div class="chg" style="border-style:dashed"><span class="ct">Loss-to-lease</span><span class="cv" style="color:var(--bad)">−$462</span></div>
+            </div></td></tr>
+
+            <tr>
+              <td><span class="chev" onclick="toggle('r2')">▸</span></td>
+              <td>206 Apartments <span class="src-tag">Y</span></td>
+              <td class="unit">A-105</td><td>AAA16-A7</td><td class="num mono">675</td>
+              <td><span class="stat occ">Occupied</span></td>
+              <td class="res">Joshua Weisenbach</td>
+              <td class="num mono">$1,742</td><td class="num mono">$1,719</td>
+              <td class="num"><span class="delta neg">−$23</span></td>
+              <td class="num mono">$0</td><td>Feb 7, 2027</td>
+            </tr>
+            <tr id="r2" class="chg-row" style="display:none"><td colspan="12"><div class="chg-inner">
+              <div class="chg"><span class="ct">Subsidy</span><span class="cv">$1,621</span></div>
+              <div class="chg"><span class="ct">ResRent</span><span class="cv">$98</span></div>
+            </div></td></tr>
+
+            <tr>
+              <td><span class="chev" onclick="toggle('r3')">▸</span></td>
+              <td>Ocio Plaza Del Rio <span class="src-tag" style="background:#E8F0EA;color:#16734A">RP</span></td>
+              <td class="unit">1007</td><td>B1</td><td class="num mono">1,089</td>
+              <td><span class="stat occ">Occupied</span></td>
+              <td class="res">Thera Dum</td>
+              <td class="num mono">$1,705</td><td class="num mono">$1,644</td>
+              <td class="num"><span class="delta neg">−$61</span></td>
+              <td class="num mono">$0</td><td>Mar 21, 2027</td>
+            </tr>
+            <tr id="r3" class="chg-row" style="display:none"><td colspan="12"><div class="chg-inner">
+              <div class="chg"><span class="ct">Rent</span><span class="cv">$1,589</span></div>
+              <div class="chg"><span class="ct">Valet Trash</span><span class="cv">$25</span></div>
+              <div class="chg"><span class="ct">Package Room</span><span class="cv">$20</span></div>
+              <div class="chg"><span class="ct">Bldg Facilities</span><span class="cv">$9.95</span></div>
+            </div></td></tr>
+
+            <tr>
+              <td><span class="chev" onclick="toggle('r4')">▸</span></td>
+              <td>Ocio Plaza Del Rio <span class="src-tag" style="background:#E8F0EA;color:#16734A">RP</span></td>
+              <td class="unit">1006</td><td>A2</td><td class="num mono">780</td>
+              <td><span class="stat ntv">Notice</span></td>
+              <td class="res">Austin Burrow</td>
+              <td class="num mono">$1,418</td><td class="num mono">$1,798</td>
+              <td class="num"><span class="delta pos">+$380</span></td>
+              <td class="num mono">$0</td><td>Jul 19, 2026</td>
+            </tr>
+            <tr id="r4" class="chg-row" style="display:none"><td colspan="12"><div class="chg-inner">
+              <div class="chg"><span class="ct">Rent</span><span class="cv">$1,703</span></div>
+              <div class="chg"><span class="ct">Pet Rent</span><span class="cv">$40</span></div>
+              <div class="chg"><span class="ct">Valet Trash</span><span class="cv">$25</span></div>
+              <div class="chg"><span class="ct">Package Room</span><span class="cv">$20</span></div>
+              <div class="chg"><span class="ct">Bldg Facilities</span><span class="cv">$9.95</span></div>
+            </div></td></tr>
+
+            <tr>
+              <td></td>
+              <td>Ocio Plaza Del Rio <span class="src-tag" style="background:#E8F0EA;color:#16734A">RP</span></td>
+              <td class="unit">1030</td><td>A2</td><td class="num mono">780</td>
+              <td><span class="stat vac">Vacant</span></td>
+              <td class="res vac">— vacant —</td>
+              <td class="num mono">$1,448</td><td class="num mono">$0</td>
+              <td class="num"><span class="delta neg">−$1,448</span></td>
+              <td class="num mono">$0</td><td>—</td>
+            </tr>
+
+            <tr>
+              <td></td>
+              <td>206 Apartments <span class="src-tag">Y</span></td>
+              <td class="unit">A-101</td><td>AAB1B</td><td class="num mono">860</td>
+              <td><span class="stat occ">Occupied</span></td>
+              <td class="res">Karsen Coelho</td>
+              <td class="num mono">$1,761</td><td class="num mono">$1,726</td>
+              <td class="num"><span class="delta neg">−$35</span></td>
+              <td class="num mono">$0</td><td>Aug 23, 2026</td>
+            </tr>
+
+            <tr>
+              <td></td>
+              <td>The Hadley <span class="src-tag">Y</span></td>
+              <td class="unit">214</td><td>B2</td><td class="num mono">1,020</td>
+              <td><span class="stat occ">Occupied</span></td>
+              <td class="res">Marcus Reilly</td>
+              <td class="num mono">$2,140</td><td class="num mono">$2,205</td>
+              <td class="num"><span class="delta pos">+$65</span></td>
+              <td class="num mono" style="color:var(--bad)">$1,240</td><td>Nov 30, 2026</td>
+            </tr>
+
+            <tr>
+              <td></td>
+              <td>The Hadley <span class="src-tag">Y</span></td>
+              <td class="unit">301</td><td>A1</td><td class="num mono">695</td>
+              <td><span class="stat ntv">Notice</span></td>
+              <td class="res">Dana Okafor</td>
+              <td class="num mono">$1,615</td><td class="num mono">$1,615</td>
+              <td class="num"><span class="delta">$0</span></td>
+              <td class="num mono">$0</td><td>Jun 28, 2026</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Sidebar: charge composition -->
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div class="card">
+        <div class="card-h"><h2>Charge Composition</h2></div>
+        <div class="bar" style="margin-top:14px">
+          <span style="width:84%;background:#1C2C4A"></span>
+          <span style="width:7%;background:#59E6F6"></span>
+          <span style="width:5%;background:#7C9CC4"></span>
+          <span style="width:4%;background:#C7D3E2"></span>
+        </div>
+        <div class="legend">
+          <div class="lrow"><span class="swatch" style="background:#1C2C4A"></span><span class="lname">Base / ResRent</span><span class="lval">$44.6M</span><span class="lpct">84%</span></div>
+          <div class="lrow"><span class="swatch" style="background:#59E6F6"></span><span class="lname">Valet Trash</span><span class="lval">$3.7M</span><span class="lpct">7%</span></div>
+          <div class="lrow"><span class="swatch" style="background:#7C9CC4"></span><span class="lname">Pet / Parking</span><span class="lval">$2.6M</span><span class="lpct">5%</span></div>
+          <div class="lrow"><span class="swatch" style="background:#C7D3E2"></span><span class="lname">Other fees</span><span class="lval">$2.2M</span><span class="lpct">4%</span></div>
+        </div>
+        <div class="foot"><span>Total actual charges</span><b>$53.1M</b></div>
+        <p class="note">Charge types are aggregated from each unit's <code>charges_json</code> — line items differ by PMS (e.g. Yardi <i>ResRent/Subsidy</i> vs RealPage <i>RENT/VALET TRASH</i>) and are normalized into these buckets.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><h2>Lease Expirations</h2><span class="muted">next 90 days</span></div>
+        <div class="legend">
+          <div class="lrow"><span class="lname">Jun 2026</span><span class="lval">412 units</span></div>
+          <div class="lrow"><span class="lname">Jul 2026</span><span class="lval">688 units</span></div>
+          <div class="lrow"><span class="lname">Aug 2026</span><span class="lval">731 units</span></div>
+        </div>
+        <div class="foot"><span>On notice (NTV)</span><b style="color:var(--warn)">906 units</b></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  function toggle(id){
+    var r=document.getElementById(id);
+    var chev=event.target;
+    if(r.style.display==='none'){r.style.display='table-row';chev.textContent='▾';}
+    else{r.style.display='none';chev.textContent='▸';}
+  }
+  // segmented control demo
+  document.querySelectorAll('.seg button').forEach(function(b){
+    b.addEventListener('click',function(){
+      this.parentNode.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
+      this.classList.add('on');
+    });
+  });
+</script>
+</body>
+</html>
