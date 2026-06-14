@@ -585,6 +585,30 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: var
 .page-title-text { font-size:13px; font-weight:700; color:var(--accent-gold); text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
 .dash-sub { font-size:12px; color:var(--t2); margin-top:2px; }
 
+/* ── Horizontal filter bar (replaces left slide-out pane) ── */
+.fbar {
+    display:flex; align-items:flex-end; flex-wrap:wrap; gap:14px;
+    background:#fff; border:1px solid var(--bdr); border-radius:12px;
+    padding:14px 16px; margin:0 0 24px;
+}
+.fbar-field { display:flex; flex-direction:column; gap:6px; flex:1 1 200px; min-width:170px; }
+.fbar-field.fbar-month { flex:0 1 180px; min-width:150px; }
+.fbar-label { font-size:10px; font-weight:700; color:var(--t3); text-transform:uppercase; letter-spacing:.07em; }
+.fbar-actions { display:flex; gap:8px; align-items:flex-end; margin-left:auto; }
+.fbar-apply {
+    padding:10px 18px; border:none; border-radius:8px; cursor:pointer;
+    background:#273B56; color:#fff; font-weight:700; font-size:12px; letter-spacing:.03em;
+    font-family:'DM Sans',system-ui,sans-serif; white-space:nowrap; transition:background .15s;
+}
+.fbar-apply:hover { background:#1C2E47; }
+.fbar-clear {
+    padding:10px 16px; border:1px solid var(--bdr); border-radius:8px; cursor:pointer;
+    background:#fff; color:var(--t2); font-weight:600; font-size:12px;
+    font-family:'DM Sans',system-ui,sans-serif; white-space:nowrap; transition:border-color .15s,color .15s;
+}
+.fbar-clear:hover { border-color:#273B56; color:#273B56; }
+@media (max-width:640px){ .fbar-actions{ margin-left:0; width:100%; } .fbar-actions button{ flex:1; } }
+
 /* ── Portfolio Summary ── */
 .portfolio-summary {
   background: #FDFCFA; border: 1px solid #ECEAE5; border-radius: 10px;
@@ -603,7 +627,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif !important; background: var
 
 
 /* ── Main div — becomes a column so header sits above KPI grid ── */
-.main { flex-direction:column !important; align-items:stretch !important; padding-top:64px !important; }
+.main { flex-direction:column !important; align-items:stretch !important; padding-top:0 !important; }
 
 /* ── KPI sidebar → 6-column fixed grid ── */
 .sidebar {
@@ -891,214 +915,177 @@ a.card.kpi:hover, div.card.kpi:hover {
         </div>
     </div>
 
-    <!-- Floating filter toggle button (distinct from hamburger) -->
-    <button id="filterToggle" class="filter-toggle-floating" aria-label="Open filters" title="Open filters">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <span class="filter-btn-label">Filters</span>
-    </button>
-    {% comment %}Page Health button removed per user request{% endcomment %}
-
-        <!-- FILTER PANE (inserted) -->
-        <aside class="filter-pane" id="filterPane" aria-hidden="true">
-
-            <!-- Header (AI pull-out style) -->
-            <div class="filter-panel-header">
-                <div style="display:flex;align-items:center;gap:10px;">
-                    <div style="width:34px;height:34px;border-radius:8px;background:rgba(89,230,246,.12);border:1px solid rgba(89,230,246,.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#59E6F6" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-                    </div>
-                    <div>
-                        <div class="filter-panel-title">Filters</div>
-                        <div class="filter-panel-sub">Refine your portfolio view</div>
-                    </div>
-                </div>
-                <button class="filter-close" id="filterClose" aria-label="Close filters">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                </button>
-            </div>
-
-            <!-- Top Action Buttons -->
-            <div class="filter-actions" style="padding:12px 16px 8px;gap:8px;">
-                <button type="button" id="applyFiltersTop" class="filter-apply-btn">Apply Filters</button>
-                <button type="button" id="clearFiltersTop" class="filter-clear-btn">Clear All</button>
-            </div>
-
-            <div style="padding:0 12px 12px;">
-
-            <div class="filter-section">
-                <span class="filter-section-label">As-of Month</span>
-
-                <form method="get" action="/dashboard" id="filter-period-form">
-                    <!-- Month custom dropdown (single select) -->
-                    <div id="monthDropdownContainer" class="custom-dropdown" style="display:block;">
-                        <button type="button" class="dropdown-toggle" id="monthDropdownToggle">
-                            <span class="placeholder">Select a month...</span>
-                        </button>
-                        <div class="dropdown-menu" id="monthDropdownMenu">
-                            <div class="dropdown-search">
-                                <input type="text" placeholder="Search months..." id="monthSearchInput">
-                            </div>
-                            <div id="monthDropdownItems">
-                                {% for mo in month_options_desc %}
-                                <div class="dropdown-menu-item">
-                                    <input type="radio" name="period_month_radio" id="month-{{ mo }}" value="{{ mo }}"
-                                        {% if selected_months and mo in selected_months %}checked{% endif %}>
-                                    <label for="month-{{ mo }}">{{ mo }}</label>
-                                </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-                        <select name="period_month" id="filterPeriodMonth" style="display:none;">
-                            {% for mo in month_options_desc %}
-                            <option value="{{ mo }}"
-                                {% if selected_months and mo in selected_months %}selected{% endif %}>{{ mo }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div id="monthChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
-                </form>
-            </div>
-            <div class="filter-section">
-                <span class="filter-section-label">Investor</span>
-                <form method="get" action="/dashboard" id="filter-investor-form">
-                    <div id="investorDropdownContainer" class="custom-dropdown">
-                        <button type="button" class="dropdown-toggle" id="investorDropdownToggle">
-                            <span class="placeholder">Select investors...</span>
-                        </button>
-                        <div class="dropdown-menu" id="investorDropdownMenu">
-                            <div class="dropdown-search">
-                                <input type="text" placeholder="Search investors..." id="investorSearchInput">
-                            </div>
-                            <div id="investorDropdownItems">
-                                {% for inv in investors %}
-                                <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="investor-{{ forloop.counter }}" value="{{ inv }}" {% if selected_investors and inv in selected_investors %}checked{% endif %}>
-                                    <label for="investor-{{ forloop.counter }}">{{ inv }}</label>
-                                </div>
-                                {% endfor %}
-                            </div>
-                            <div class="dropdown-actions">
-                                <button type="button" class="select-all-btn" data-dropdown="investor">Select All</button>
-                                <button type="button" class="clear-all-btn" data-dropdown="investor">Clear All</button>
-                            </div>
-                        </div>
-                        <select name="investor" id="filterInvestor" multiple style="display:none;">
-                            {% for inv in investors %}
-                                <option value="{{ inv }}" {% if selected_investors and inv in selected_investors %}selected{% endif %}>{{ inv }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div id="investorChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
-                </form>
-            </div>
-            <div class="filter-section">
-                <span class="filter-section-label">Regional Manager</span>
-                <form method="get" action="/dashboard" id="filter-regional-form">
-                    <div id="regionalDropdownContainer" class="custom-dropdown">
-                        <button type="button" class="dropdown-toggle" id="regionalDropdownToggle">
-                            <span class="placeholder">Select regional managers...</span>
-                        </button>
-                        <div class="dropdown-menu" id="regionalDropdownMenu">
-                            <div class="dropdown-search">
-                                <input type="text" placeholder="Search regional managers..." id="regionalSearchInput">
-                            </div>
-                            <div id="regionalDropdownItems">
-                                {% for rm in regional_managers %}
-                                <div class="dropdown-menu-item">
-                                    <input type="checkbox" id="regional-{{ forloop.counter }}" value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}checked{% endif %}>
-                                    <label for="regional-{{ forloop.counter }}">{{ rm }}</label>
-                                </div>
-                                {% endfor %}
-                            </div>
-                            <div class="dropdown-actions">
-                                <button type="button" class="select-all-btn" data-dropdown="regional">Select All</button>
-                                <button type="button" class="clear-all-btn" data-dropdown="regional">Clear All</button>
-                            </div>
-                        </div>
-                        <select name="regional_manager" id="filterRegional" multiple style="display:none;">
-                            {% for rm in regional_managers %}
-                                <option value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}selected{% endif %}>{{ rm }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div id="regionalChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
-                </form>
-            </div>
-            <div class="filter-section">
-                <span class="filter-section-label">Community</span>
-                <form method="get" action="/dashboard" id="filter-community-form">
-                    <div id="communityDropdownContainer" class="custom-dropdown">
-                        <button type="button" class="dropdown-toggle" id="communityDropdownToggle">
-                            <span class="placeholder">Select communities...</span>
-                        </button>
-                        <div class="dropdown-menu" id="communityDropdownMenu">
-                            <div class="dropdown-search">
-                                <input type="text" placeholder="Search communities..." id="communitySearchInput">
-                            </div>
-                            <div id="communityDropdownItems">
-                                {% for c in communities %}
-                                <div class="dropdown-menu-item">
-                                    {% if c.community_name %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community_name }}" {% if selected_communities and c.community_name in selected_communities %}checked{% endif %}>
-                                        <label for="community-{{ forloop.counter }}">{{ c.community_name }}</label>
-                                    {% elif c.name %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.name }}" {% if selected_communities and c.name in selected_communities %}checked{% endif %}>
-                                        <label for="community-{{ forloop.counter }}">{{ c.name }}</label>
-                                    {% elif c.community %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community }}" {% if selected_communities and c.community in selected_communities %}checked{% endif %}>
-                                        <label for="community-{{ forloop.counter }}">{{ c.community }}</label>
-                                    {% elif c.property_name %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.property_name }}" {% if selected_communities and c.property_name in selected_communities %}checked{% endif %}>
-                                        <label for="community-{{ forloop.counter }}">{{ c.property_name }}</label>
-                                    {% else %}
-                                        <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c }}" {% if selected_communities and c in selected_communities %}checked{% endif %}>
-                                        <label for="community-{{ forloop.counter }}">{{ c }}</label>
-                                    {% endif %}
-                                </div>
-                                {% endfor %}
-                            </div>
-                            <div class="dropdown-actions">
-                                <button type="button" class="select-all-btn" data-dropdown="community">Select All</button>
-                                <button type="button" class="clear-all-btn" data-dropdown="community">Clear All</button>
-                            </div>
-                        </div>
-                        <select name="community" id="filterCommunity" multiple style="display:none;">
-                            {% for c in communities %}
-                                {% if c.community_name %}
-                                    <option value="{{ c.community_name }}" {% if selected_communities and c.community_name in selected_communities %}selected{% endif %}>{{ c.community_name }}</option>
-                                {% elif c.name %}
-                                    <option value="{{ c.name }}" {% if selected_communities and c.name in selected_communities %}selected{% endif %}>{{ c.name }}</option>
-                                {% elif c.community %}
-                                    <option value="{{ c.community }}" {% if selected_communities and c.community in selected_communities %}selected{% endif %}>{{ c.community }}</option>
-                                {% elif c.property_name %}
-                                    <option value="{{ c.property_name }}" {% if selected_communities and c.property_name in selected_communities %}selected{% endif %}>{{ c.property_name }}</option>
-                                {% else %}
-                                    <option value="{{ c }}" {% if selected_communities and c in selected_communities %}selected{% endif %}>{{ c }}</option>
-                                {% endif %}
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div id="communityChips" class="filter-chips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
-                </form>
-            </div>
-            <div class="filter-actions" style="margin-top:6px;gap:8px;">
-                <button type="button" id="applyFilters" class="filter-apply-btn">Apply Filters</button>
-                <button type="button" id="clearFilters" class="filter-clear-btn">Clear All</button>
-            </div>
-
-            </div><!-- end inner padding wrapper -->
-        </aside>
-
         <!-- ===== MAIN: column layout — header + KPI grid ===== -->
         <div class="main">
 
           <!-- Page header -->
           <div class="dash-header">
             <div>
-              <div class="page-crumb"><a href="/overview/">Portfolio</a><span class="page-crumb-sep">›</span>Property Overview</div>
               <div class="page-title-text">Property Overview</div>
-            </div>
               {% include 'dashboard/partials/_insights_subheader.html' %}
+            </div>
+            </div>
+          </div>
+
+          <!-- Filter bar (replaces left slide-out pane) -->
+          <div class="fbar" role="search">
+            <div class="fbar-field">
+              <span class="fbar-label">Community</span>
+              <form method="get" action="/dashboard" id="filter-community-form">
+                <div id="communityDropdownContainer" class="custom-dropdown">
+                  <button type="button" class="dropdown-toggle" id="communityDropdownToggle">
+                    <span class="placeholder">Select communities...</span>
+                  </button>
+                  <div class="dropdown-menu" id="communityDropdownMenu">
+                    <div class="dropdown-search">
+                      <input type="text" placeholder="Search communities..." id="communitySearchInput">
+                    </div>
+                    <div id="communityDropdownItems">
+                      {% for c in communities %}
+                      <div class="dropdown-menu-item">
+                        {% if c.community_name %}
+                          <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community_name }}" {% if selected_communities and c.community_name in selected_communities %}checked{% endif %}>
+                          <label for="community-{{ forloop.counter }}">{{ c.community_name }}</label>
+                        {% elif c.name %}
+                          <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.name }}" {% if selected_communities and c.name in selected_communities %}checked{% endif %}>
+                          <label for="community-{{ forloop.counter }}">{{ c.name }}</label>
+                        {% elif c.community %}
+                          <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.community }}" {% if selected_communities and c.community in selected_communities %}checked{% endif %}>
+                          <label for="community-{{ forloop.counter }}">{{ c.community }}</label>
+                        {% elif c.property_name %}
+                          <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c.property_name }}" {% if selected_communities and c.property_name in selected_communities %}checked{% endif %}>
+                          <label for="community-{{ forloop.counter }}">{{ c.property_name }}</label>
+                        {% else %}
+                          <input type="checkbox" id="community-{{ forloop.counter }}" value="{{ c }}" {% if selected_communities and c in selected_communities %}checked{% endif %}>
+                          <label for="community-{{ forloop.counter }}">{{ c }}</label>
+                        {% endif %}
+                      </div>
+                      {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                      <button type="button" class="select-all-btn" data-dropdown="community">Select All</button>
+                      <button type="button" class="clear-all-btn" data-dropdown="community">Clear All</button>
+                    </div>
+                  </div>
+                  <select name="community" id="filterCommunity" multiple style="display:none;">
+                    {% for c in communities %}
+                      {% if c.community_name %}
+                        <option value="{{ c.community_name }}" {% if selected_communities and c.community_name in selected_communities %}selected{% endif %}>{{ c.community_name }}</option>
+                      {% elif c.name %}
+                        <option value="{{ c.name }}" {% if selected_communities and c.name in selected_communities %}selected{% endif %}>{{ c.name }}</option>
+                      {% elif c.community %}
+                        <option value="{{ c.community }}" {% if selected_communities and c.community in selected_communities %}selected{% endif %}>{{ c.community }}</option>
+                      {% elif c.property_name %}
+                        <option value="{{ c.property_name }}" {% if selected_communities and c.property_name in selected_communities %}selected{% endif %}>{{ c.property_name }}</option>
+                      {% else %}
+                        <option value="{{ c }}" {% if selected_communities and c in selected_communities %}selected{% endif %}>{{ c }}</option>
+                      {% endif %}
+                    {% endfor %}
+                  </select>
+                </div>
+              </form>
+            </div>
+
+            <div class="fbar-field fbar-month">
+              <span class="fbar-label">As-of Month</span>
+              <form method="get" action="/dashboard" id="filter-period-form">
+                <div id="monthDropdownContainer" class="custom-dropdown" style="display:block;">
+                  <button type="button" class="dropdown-toggle" id="monthDropdownToggle">
+                    <span class="placeholder">Select a month...</span>
+                  </button>
+                  <div class="dropdown-menu" id="monthDropdownMenu">
+                    <div class="dropdown-search">
+                      <input type="text" placeholder="Search months..." id="monthSearchInput">
+                    </div>
+                    <div id="monthDropdownItems">
+                      {% for mo in month_options_desc %}
+                      <div class="dropdown-menu-item">
+                        <input type="radio" name="period_month_radio" id="month-{{ mo }}" value="{{ mo }}"
+                          {% if selected_months and mo in selected_months %}checked{% endif %}>
+                        <label for="month-{{ mo }}">{{ mo }}</label>
+                      </div>
+                      {% endfor %}
+                    </div>
+                  </div>
+                  <select name="period_month" id="filterPeriodMonth" style="display:none;">
+                    {% for mo in month_options_desc %}
+                    <option value="{{ mo }}"
+                      {% if selected_months and mo in selected_months %}selected{% endif %}>{{ mo }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </form>
+            </div>
+
+            <div class="fbar-field">
+              <span class="fbar-label">Regional Manager</span>
+              <form method="get" action="/dashboard" id="filter-regional-form">
+                <div id="regionalDropdownContainer" class="custom-dropdown">
+                  <button type="button" class="dropdown-toggle" id="regionalDropdownToggle">
+                    <span class="placeholder">Select regional managers...</span>
+                  </button>
+                  <div class="dropdown-menu" id="regionalDropdownMenu">
+                    <div class="dropdown-search">
+                      <input type="text" placeholder="Search regional managers..." id="regionalSearchInput">
+                    </div>
+                    <div id="regionalDropdownItems">
+                      {% for rm in regional_managers %}
+                      <div class="dropdown-menu-item">
+                        <input type="checkbox" id="regional-{{ forloop.counter }}" value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}checked{% endif %}>
+                        <label for="regional-{{ forloop.counter }}">{{ rm }}</label>
+                      </div>
+                      {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                      <button type="button" class="select-all-btn" data-dropdown="regional">Select All</button>
+                      <button type="button" class="clear-all-btn" data-dropdown="regional">Clear All</button>
+                    </div>
+                  </div>
+                  <select name="regional_manager" id="filterRegional" multiple style="display:none;">
+                    {% for rm in regional_managers %}
+                      <option value="{{ rm }}" {% if selected_regional_managers and rm in selected_regional_managers %}selected{% endif %}>{{ rm }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </form>
+            </div>
+
+            <div class="fbar-field">
+              <span class="fbar-label">Investor</span>
+              <form method="get" action="/dashboard" id="filter-investor-form">
+                <div id="investorDropdownContainer" class="custom-dropdown">
+                  <button type="button" class="dropdown-toggle" id="investorDropdownToggle">
+                    <span class="placeholder">Select investors...</span>
+                  </button>
+                  <div class="dropdown-menu" id="investorDropdownMenu">
+                    <div class="dropdown-search">
+                      <input type="text" placeholder="Search investors..." id="investorSearchInput">
+                    </div>
+                    <div id="investorDropdownItems">
+                      {% for inv in investors %}
+                      <div class="dropdown-menu-item">
+                        <input type="checkbox" id="investor-{{ forloop.counter }}" value="{{ inv }}" {% if selected_investors and inv in selected_investors %}checked{% endif %}>
+                        <label for="investor-{{ forloop.counter }}">{{ inv }}</label>
+                      </div>
+                      {% endfor %}
+                    </div>
+                    <div class="dropdown-actions">
+                      <button type="button" class="select-all-btn" data-dropdown="investor">Select All</button>
+                      <button type="button" class="clear-all-btn" data-dropdown="investor">Clear All</button>
+                    </div>
+                  </div>
+                  <select name="investor" id="filterInvestor" multiple style="display:none;">
+                    {% for inv in investors %}
+                      <option value="{{ inv }}" {% if selected_investors and inv in selected_investors %}selected{% endif %}>{{ inv }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </form>
+            </div>
+
+            <div class="fbar-actions">
+              <button type="button" id="applyFilters" class="fbar-apply">Apply Filters</button>
+              <button type="button" id="clearFilters" class="fbar-clear">Clear All</button>
             </div>
           </div>
 
@@ -1726,7 +1713,7 @@ a.card.kpi:hover, div.card.kpi:hover {
     if(filterClose){ filterClose.addEventListener('click', e=>{ e.stopPropagation(); setFilter(false); }); }
 
     // Close on Escape
-    document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ if(filterPane.classList.contains('open')) setFilter(false) } });
+    document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ if(filterPane && filterPane.classList.contains('open')) setFilter(false) } });
 
     // Multi-select chips rendering and removal
     function renderChips(selectEl, chipsContainerId){
