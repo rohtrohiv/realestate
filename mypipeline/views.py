@@ -1657,7 +1657,7 @@ def qa_checklist(request, slug):
     context = {
         "slug": slug,
         "title": data.get("title", slug),
-        "branch": data.get("target_branch") or f"pipeline/{slug}",
+        "branch": f"pipeline/{slug}",
         "tester_email": (data.get("tester") or {}).get("email") or "",
         "items": items,
         "token": token,
