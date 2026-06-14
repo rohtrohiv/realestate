@@ -366,6 +366,13 @@ PIPELINE_FANOUT_DEPLOY_LOCK = Path(os.environ.get("PIPELINE_FANOUT_DEPLOY_LOCK",
 PIPELINE_AUTO_RELAUNCH_ON_REJECT = os.environ.get(
     "PIPELINE_AUTO_RELAUNCH_ON_REJECT", "0"
 ).strip() in ("1", "true", "True")
+# qa-flow-for-pipeline-tooling-items (2026-06-14): canonical test-server host
+# for tooling-item QA links. Same env var + same default the Z:\app
+# submit_for_qa.py script reads, but Django can't import from Z:\ so it lives
+# here too. Default confirmed against deploy.py --test output.
+PIPELINE_TEST_HOST = os.environ.get(
+    "PIPELINE_TEST_HOST", "https://10.200.155.15:8000"
+)
 PIPELINE_MAX_REVISION_ROUNDS = int(
     os.environ.get("PIPELINE_MAX_REVISION_ROUNDS", "3")
 )
