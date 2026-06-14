@@ -215,6 +215,9 @@ def _read_stage_folder(stage_key: str, base: Path) -> list[dict]:
             "qa_force_complete_reason":   ((data.get("qa") or {}).get("force_complete_reason") or ""),
             "qa_force_complete_by":       ((data.get("qa") or {}).get("force_complete_by") or ""),
             "qa_force_complete_ts":       ((data.get("qa") or {}).get("force_complete_ts") or ""),
+            # qa-flow-for-pipeline-tooling-items: "branch" (default) or
+            # "test_server" — controls Prepare-my-test button visibility.
+            "qa_surface":                 data.get("qa_surface") or "branch",
             "qa_revision_history":        list((data.get("qa") or {}).get("revision_history") or []),
             "revision_rounds":            len(((data.get("qa") or {}).get("revision_history") or [])),
             "tester_name":                ((data.get("tester") or {}).get("name") or ""),
