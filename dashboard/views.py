@@ -58960,6 +58960,34 @@ def _annotate_subscribers_for_viewer(subs, viewer_email: str) -> list:
 PORTFOLIO_DIGEST_TOKEN_SALT = 'portfolio-digest-subscriber-manage-v2'
 PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
 
+# Property Daily Digest manage-page token. Separate salt so a portfolio token
+# can't be replayed against the property-digest manage page (and vice-versa).
+PROPERTY_DIGEST_TOKEN_SALT = 'property-digest-subscriber-manage-v1'
+PROPERTY_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
+
+
+def make_property_digest_token(recipient_email: str) -> str:
+	"""Sign a token granting the named recipient access to the property-digest manage page."""
+	from django.core.signing import TimestampSigner
+	signer = TimestampSigner(salt=PROPERTY_DIGEST_TOKEN_SALT)
+	payload = f'manage:{(recipient_email or "").strip().lower()}'
+	return signer.sign(payload)
+
+
+def _verify_property_digest_token(token: str) -> str | None:
+	"""Return the embedded recipient email if the property-digest token is valid+unexpired, else None."""
+	from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+	if not token:
+		return None
+	signer = TimestampSigner(salt=PROPERTY_DIGEST_TOKEN_SALT)
+	try:
+		payload = signer.unsign(token, max_age=PROPERTY_DIGEST_TOKEN_MAX_AGE_SEC)
+	except (BadSignature, SignatureExpired):
+		return None
+	if not payload.startswith('manage:'):
+		return None
+	return payload[len('manage:'):] or None
+
 
 def make_portfolio_digest_token(recipient_email: str) -> str:
 	"""Sign a token that grants the named recipient access to the manage page.

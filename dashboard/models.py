@@ -2923,6 +2923,53 @@ class PortfolioDigestSubscriber(models.Model):
         return self.email
 
 
+class PropertyDigestSubscriber(models.Model):
+    """Self-service subscriber for the daily Property Digest email.
+
+    Unlike PortfolioDigestSubscriber (whole-portfolio), each subscriber here
+    picks specific communities via the related PropertyDigestSubscription rows.
+    Managed via /property-digest/manage/<token>/. Soft-delete (is_active=False)
+    preserves the audit trail; never hard-delete rows."""
+    CADENCE_CHOICES = [('daily', 'Daily'), ('weekly', 'Weekly')]
+
+    email = models.EmailField(unique=True, db_index=True)
+    cadence = models.CharField(max_length=10, choices=CADENCE_CHOICES, default='daily')
+    added_by = models.CharField(max_length=254, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+    removed_ts = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"web_ai"."property_digest_subscriber"'
+        ordering = ['email']
+
+    def __str__(self):
+        return self.email
+
+
+class PropertyDigestSubscription(models.Model):
+    """One community a PropertyDigestSubscriber wants updates for.
+
+    property_name is cached at subscribe-time for display/labeling; the canonical
+    join key is property_number. Access is re-checked against the subscriber's
+    RLS scope at send-time, so a stored row never leaks data if access is revoked.
+    """
+    subscriber = models.ForeignKey(
+        PropertyDigestSubscriber, on_delete=models.CASCADE, related_name='subscriptions'
+    )
+    property_number = models.IntegerField(db_index=True)
+    property_name = models.CharField(max_length=255, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."property_digest_subscription"'
+        unique_together = [('subscriber', 'property_number')]
+        ordering = ['property_name']
+
+    def __str__(self):
+        return f'{self.subscriber.email} → {self.property_name or self.property_number}'
+
+
 # ── Daily Focus Meeting ───────────────────────────────────────────────────────
 
 class DailyFocusMeeting(models.Model):
