@@ -1220,20 +1220,52 @@ def _save_item_json(item_path, data):
 def _fire_workflow_subprocess(script_name: str, *args: str) -> None:
     """Spawn one of the Z:\\app\\workflow\\ helpers in the background. Logs
     failures but doesn't raise — the endpoint already returned by the time
-    this kicks off."""
+    this kicks off.
+
+    qa-pass-merge-trigger-reliability (2026-06-14): redirects child stdout +
+    stderr to a per-spawn file under Z:\\app\\logs\\spawns\\ instead of
+    DEVNULL, so a child that dies before reaching its own error handling
+    (bad interpreter, missing module, wrong host) leaves a diagnosable
+    trace. Falls back to DEVNULL only when Z:\\ is unreachable so we never
+    block a click on a transient SMB issue.
+    """
+    import datetime as _dt
     import subprocess
     from pathlib import Path as _P
     script = _P(r"Z:\app\workflow") / script_name
     cmd = [_sys.executable, str(script), *args]
+    spawn_log_path = None
+    log_handle = None
+    try:
+        spawn_dir = _P(r"Z:\app\logs\spawns")
+        spawn_dir.mkdir(parents=True, exist_ok=True)
+        ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        slug_arg = (args[0] if args else "noargs")
+        safe_slug = "".join(c if (c.isalnum() or c in "-_") else "_" for c in slug_arg)[:80]
+        spawn_log_path = spawn_dir / f"{script_name.replace('.py','')}-{safe_slug}-{ts}.log"
+        log_handle = open(spawn_log_path, "w", encoding="utf-8")
+    except (OSError, PermissionError) as exc:
+        log.warning(
+            "mypipeline: spawn-log redirect failed (%s); falling back to DEVNULL "
+            "for %s — child failures will be silent.", exc, script_name,
+        )
     try:
         subprocess.Popen(
             cmd,
             cwd=str(_P(r"c:\Users\Administrator\OneDrive - Olympus Property\Desktop\olympus-django-app")),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=(log_handle if log_handle else subprocess.DEVNULL),
+            stderr=subprocess.STDOUT if log_handle else subprocess.DEVNULL,
         )
-        log.info("mypipeline: spawned %s", " ".join(cmd))
+        if spawn_log_path:
+            log.info("mypipeline: spawned %s (log: %s)", " ".join(cmd), spawn_log_path)
+        else:
+            log.info("mypipeline: spawned %s", " ".join(cmd))
     except Exception as exc:
+        if log_handle:
+            try:
+                log_handle.close()
+            except Exception:
+                pass
         log.exception("mypipeline: failed to spawn %s: %s", script_name, exc)
 
 
