@@ -269,7 +269,12 @@ def _stage_key_for_status(data: dict) -> str:
         return "research"
     if status == "proposal":
         return "proposals"
-    if status == "done":
+    # Terminal states bucket into "done" so the navigator doesn't surface them
+    # in active flows. "rejected" was previously listed in _IN_REVIEW_STATUSES
+    # (which made it appear under IN REVIEW); removing it from that set without
+    # a dedicated branch here would let it default to "approved" (the wrong
+    # bucket). Treat it as a terminal state alongside "done".
+    if status in ("done", "rejected"):
         return "done"
     return "approved"
 
