@@ -202,6 +202,74 @@
   .info-popup .pop-label { font-weight: 600; color: var(--etl-muted); min-width: 90px; text-transform: uppercase; font-size: 10px; letter-spacing: .4px; padding-top: 1px; }
   .info-popup .pop-val { color: var(--etl-text); word-break: break-word; }
   .info-popup .pop-error { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #B91C1C; word-break: break-word; margin-top: 8px; }
+
+  /* Clickable KPI card affordance */
+  .kpi-card.clickable { cursor: pointer; }
+  .kpi-card.clickable:hover { box-shadow: 0 4px 14px rgba(0,0,0,.12); border-color: #BFD3EE; }
+  .kpi-card .kpi-hint { position: absolute; top: 14px; right: 14px; font-size: 11px; color: var(--etl-muted); opacity: 0; transition: opacity .15s; }
+  .kpi-card.clickable:hover .kpi-hint { opacity: 1; }
+
+  /* Modal (centered overlay) — used by the Pipeline Runs card drill-in */
+  .etl-modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(17,24,39,.45); z-index: 9998; }
+  .etl-modal-backdrop.open { display: block; }
+  .etl-modal { display: none; position: fixed; z-index: 9999; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    width: min(940px, calc(100vw - 48px)); max-height: calc(100vh - 80px); background: #fff; border: 1px solid var(--etl-border);
+    border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.28); overflow: hidden; flex-direction: column; }
+  .etl-modal.open { display: flex; }
+  .etl-modal-head { padding: 16px 22px; border-bottom: 1px solid var(--etl-border); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+  .etl-modal-head h3 { font-size: 15px; font-weight: 700; color: var(--etl-navy); margin: 0; }
+  .etl-modal-head .modal-sub { font-size: 12px; color: var(--etl-muted); margin-top: 3px; font-weight: 400; }
+  .etl-modal-close { background: none; border: none; cursor: pointer; font-size: 20px; color: var(--etl-muted); line-height: 1; font-family: inherit; padding: 2px 6px; border-radius: 6px; }
+  .etl-modal-close:hover { background: #F1F5F9; color: var(--etl-text); }
+  .etl-modal-body { overflow-y: auto; padding: 0; }
+  .etl-modal-body .etl-loading { padding: 32px; }
+  /* Run rows inside the modal */
+  .run-item { border-bottom: 1px solid #F3F4F6; }
+  .run-item:last-child { border-bottom: none; }
+  .run-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 14px; align-items: center; padding: 13px 22px; cursor: pointer; }
+  .run-row:hover { background: #F8FAFF; }
+  .run-row .run-name { font-weight: 700; font-size: 13px; color: var(--etl-text); }
+  .run-row .run-flow { font-size: 11px; color: var(--etl-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+  .run-row .run-meta { font-size: 11px; color: var(--etl-muted); text-align: right; white-space: nowrap; }
+  .run-row .run-meta strong { color: var(--etl-text); font-weight: 600; }
+  .run-row .run-chev { font-size: 11px; color: var(--etl-blue); transition: transform .15s; }
+  .run-item.open .run-chev { transform: rotate(180deg); }
+  .run-tables { display: none; background: #F8FAFC; border-top: 1px solid #EEF2F7; padding: 12px 22px 16px; }
+  .run-item.open .run-tables { display: block; }
+  .run-tables table { width: 100%; border-collapse: collapse; }
+  .run-tables th { background: #EFF6FF; font-size: 9px; }
+  .run-tables td { font-size: 12px; padding: 7px 12px; }
+  /* Failure reason block — shown for any failed/partial run */
+  .run-error { margin: 0 22px 13px; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 10px 12px; }
+  .run-error.muted { background: #F8FAFC; border-color: var(--etl-border); color: var(--etl-muted); font-size: 12px; }
+  .run-error-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: #B91C1C; margin-bottom: 5px; }
+  .run-error-msg { font-size: 12.5px; color: #7F1D1D; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
+  .run-error-detail { margin-top: 8px; }
+  .run-error-detail summary { cursor: pointer; font-size: 11px; color: #B91C1C; font-weight: 600; outline: none; }
+  .run-error-detail pre { margin: 8px 0 0; background: #fff; border: 1px solid #FECACA; border-radius: 6px; padding: 10px;
+    font-size: 11px; line-height: 1.45; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    color: #7F1D1D; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  /* Fixed tools row (search) inside a modal, above the scrolling body */
+  .etl-modal-tools { padding: 10px 22px; border-bottom: 1px solid var(--etl-border); display: flex; gap: 10px; align-items: center; flex-shrink: 0; }
+  .etl-modal-tools input { flex: 1; border: 1px solid var(--etl-border); border-radius: 6px; padding: 6px 10px; font-size: 12px; outline: none; font-family: inherit; }
+  .etl-modal-tools input:focus { border-color: var(--etl-aqua); }
+  /* Generic list table inside a modal body */
+  .modal-table { width: 100%; border-collapse: collapse; }
+  .modal-table th { position: sticky; top: 0; background: #F9FAFB; font-size: 10px; font-weight: 700; color: var(--etl-muted);
+    text-transform: uppercase; letter-spacing: .5px; padding: 9px 22px; text-align: left; border-bottom: 1px solid var(--etl-border); white-space: nowrap; }
+  .modal-table td { padding: 8px 22px; border-bottom: 1px solid #F3F4F6; font-size: 12.5px; vertical-align: middle; }
+  .modal-table tr:last-child td { border-bottom: none; }
+  .modal-table tr:hover td { background: #F8FAFF; }
+  .modal-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* Failed-table list (error-forward layout) */
+  .fail-item { border-bottom: 1px solid #F3F4F6; padding: 14px 22px; }
+  .fail-item:last-child { border-bottom: none; }
+  .fail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+  .fail-head .fail-name { font-size: 13.5px; font-weight: 700; color: var(--etl-text); }
+  .fail-head .fail-meta { font-size: 11px; color: var(--etl-muted); white-space: nowrap; }
+  .fail-err { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 9px 12px; font-size: 12.5px;
+    color: #7F1D1D; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .fail-err.none { background: #F8FAFC; border-color: var(--etl-border); color: var(--etl-muted); }
 </style>
 
 <div class="etl-wrap">
@@ -235,17 +303,20 @@
 
   <!-- KPI Row 1 -->
   <div class="kpi-grid-5">
-    <div class="kpi-card c-blue" id="kc-runs">
+    <div class="kpi-card c-blue clickable" id="kc-runs" onclick="openRunsModal()" title="Click to see the runs from the last 24 hours">
+      <span class="kpi-hint">View runs &#8599;</span>
       <div class="kpi-label">Pipeline Runs (24h)</div>
       <div class="kpi-value v-blue" id="tile-runs">—</div>
       <div class="kpi-sub" id="tile-runs-sub"></div>
     </div>
-    <div class="kpi-card c-green" id="kc-tables-ok">
+    <div class="kpi-card c-green clickable" id="kc-tables-ok" onclick="openTablesModal()" title="Click to see the tables that loaded OK">
+      <span class="kpi-hint">View tables &#8599;</span>
       <div class="kpi-label">Tables Loaded OK</div>
       <div class="kpi-value v-green" id="tile-tables-ok">—</div>
       <div class="kpi-sub" id="tile-tables-sub"></div>
     </div>
-    <div class="kpi-card c-red" id="kc-failed">
+    <div class="kpi-card c-red clickable" id="kc-failed" onclick="openFailedModal()" title="Click to see the tables that failed and why">
+      <span class="kpi-hint">View tables &#8599;</span>
       <div class="kpi-label">Tables Failed</div>
       <div class="kpi-value" id="tile-tables-failed">—</div>
       <div class="kpi-sub" id="tile-tables-failed-sub"></div>
@@ -625,6 +696,57 @@
   </div>
 </div>
 
+<!-- Pipeline Runs (24h) modal -->
+<div class="etl-modal-backdrop" id="runs-modal-backdrop" onclick="closeRunsModal()"></div>
+<div class="etl-modal" id="runs-modal" role="dialog" aria-modal="true" aria-labelledby="runs-modal-title">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="runs-modal-title">Pipeline Runs &mdash; Last 24 Hours</h3>
+      <div class="modal-sub" id="runs-modal-sub">&nbsp;</div>
+    </div>
+    <button class="etl-modal-close" onclick="closeRunsModal()" aria-label="Close">&#10005;</button>
+  </div>
+  <div class="etl-modal-body" id="runs-modal-body">
+    <div class="etl-loading">Loading runs...</div>
+  </div>
+</div>
+
+<!-- Tables Loaded OK modal -->
+<div class="etl-modal-backdrop" id="tables-modal-backdrop" onclick="closeTablesModal()"></div>
+<div class="etl-modal" id="tables-modal" role="dialog" aria-modal="true" aria-labelledby="tables-modal-title">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="tables-modal-title">Tables Loaded OK &mdash; Latest Snapshot</h3>
+      <div class="modal-sub" id="tables-modal-sub">&nbsp;</div>
+    </div>
+    <button class="etl-modal-close" onclick="closeTablesModal()" aria-label="Close">&#10005;</button>
+  </div>
+  <div class="etl-modal-tools">
+    <input id="tables-modal-search" placeholder="Filter by schema, table, or category..." oninput="filterTablesModal()">
+  </div>
+  <div class="etl-modal-body" id="tables-modal-body">
+    <div class="etl-loading">Loading tables...</div>
+  </div>
+</div>
+
+<!-- Tables Failed modal -->
+<div class="etl-modal-backdrop" id="failed-modal-backdrop" onclick="closeFailedModal()"></div>
+<div class="etl-modal" id="failed-modal" role="dialog" aria-modal="true" aria-labelledby="failed-modal-title">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="failed-modal-title">Tables Failed &mdash; Latest Snapshot</h3>
+      <div class="modal-sub" id="failed-modal-sub">&nbsp;</div>
+    </div>
+    <button class="etl-modal-close" onclick="closeFailedModal()" aria-label="Close">&#10005;</button>
+  </div>
+  <div class="etl-modal-tools">
+    <input id="failed-modal-search" placeholder="Filter by schema, table, category, or error..." oninput="filterFailedModal()">
+  </div>
+  <div class="etl-modal-body" id="failed-modal-body">
+    <div class="etl-loading">Loading tables...</div>
+  </div>
+</div>
+
 </div><!-- /.etl-wrap -->
 
 <script>
@@ -710,8 +832,11 @@ function dur(secs) {
   return (s/60).toFixed(1)+'m';
 }
 function num(n) { return n!=null ? n.toLocaleString() : '—'; }
+function escHtml(s){return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
 let _rankTableData = [], _rankMode = 'duration';
+let _runData = [];
+let _tableData = [];
 
 async function loadSummary() {
   const r = await fetch('/etl-monitor/api/summary/').then(r=>r.json());
@@ -740,7 +865,7 @@ async function loadSummary() {
   failEl.textContent=tFailed; failEl.className='kpi-value '+(tFailed>0?'v-red':'v-green');
   document.getElementById('tile-tables-failed-sub').innerHTML=tFailed>0
     ?`<span class="kpi-badge">Needs attention</span>`:`<span class="kpi-badge ok">All clear</span>`;
-  document.getElementById('kc-failed').className='kpi-card '+(tFailed>0?'c-red':'c-green');
+  document.getElementById('kc-failed').className='kpi-card clickable '+(tFailed>0?'c-red':'c-green');
 
   const vOkEl=document.getElementById('tile-views-ok');
   vOkEl.textContent=vHealthy; vOkEl.className='kpi-value '+(vIssues>0?'v-amber':'v-green');
@@ -885,6 +1010,8 @@ function _doRenderRankings(){
 
 async function loadRuns(){
   const rows=await fetch('/etl-monitor/api/pipeline-runs/').then(r=>r.json());
+  _runData=Array.isArray(rows)?rows:[];
+  if(document.getElementById('runs-modal').classList.contains('open'))renderRunsModal();
   const tbody=document.getElementById('runs-body');
   if(!rows.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return rows;}
   tbody.innerHTML=rows.map(r=>`
@@ -917,8 +1044,194 @@ async function toggleDrilldown(runId){
   }
 }
 
+// ── Pipeline Runs (24h) modal ────────────────────────────────────────────────────
+function openRunsModal(){
+  document.getElementById('runs-modal-backdrop').classList.add('open');
+  document.getElementById('runs-modal').classList.add('open');
+  if(_runData.length){renderRunsModal();}
+  else{
+    document.getElementById('runs-modal-body').innerHTML='<div class="etl-loading">Loading runs...</div>';
+    loadRuns().then(renderRunsModal);
+  }
+}
+function closeRunsModal(){
+  document.getElementById('runs-modal-backdrop').classList.remove('open');
+  document.getElementById('runs-modal').classList.remove('open');
+}
+function renderRunsModal(){
+  // Match the card: only runs started within the last 24 hours.
+  const runs=_runData.filter(r=>{const h=_isoToHoursAgo(r.started_at);return h!==null&&h<=24;});
+  const sub=document.getElementById('runs-modal-sub');
+  const body=document.getElementById('runs-modal-body');
+  if(!runs.length){
+    sub.textContent='No pipeline runs in the last 24 hours.';
+    body.innerHTML='<div class="etl-loading">No runs in the last 24 hours. Open the Pipeline Runs tab for the full history.</div>';
+    return;
+  }
+  const ok=runs.filter(r=>r.status==='success').length;
+  const failed=runs.filter(r=>r.status==='failed').length;
+  const partial=runs.filter(r=>r.status==='partial').length;
+  const parts=[`<span class="sum-ok">${ok} successful</span>`];
+  if(partial)parts.push(`<span class="sum-warn">${partial} partial</span>`);
+  parts.push(`<span style="color:${failed?'#DC2626':'#6B7280'};font-weight:${failed?600:400}">${failed} failed</span>`);
+  sub.innerHTML=`${runs.length} run${runs.length>1?'s':''} &middot; `+parts.join(' &middot; ');
+  body.innerHTML=runs.map(r=>{
+    const tOk=r.tables_success||0,tFl=r.tables_failed||0,tTot=r.total_tables||0;
+    const tablesSummary=`<strong>${tTot}</strong> tables · <span style="color:#16A34A">${tOk} ok</span>${tFl?` · <span style="color:#DC2626">${tFl} failed</span>`:''}`;
+    const isBad=r.status==='failed'||r.status==='partial';
+    let errHtml='';
+    if(r.error_message){
+      const detail=r.error_detail?`<details class="run-error-detail"><summary>Show full traceback</summary><pre>${escHtml(r.error_detail)}</pre></details>`:'';
+      errHtml=`<div class="run-error"><div class="run-error-label">&#9888; Why it failed</div><div class="run-error-msg">${escHtml(r.error_message)}</div>${detail}</div>`;
+    }else if(isBad){
+      errHtml=`<div class="run-error muted">No failure reason was recorded for this run. The pipeline started capturing flow-level errors recently, so older failed runs may not have a reason.</div>`;
+    }
+    return `<div class="run-item" id="modal-run-${r.pipeline_run_id}">
+      <div class="run-row" onclick="toggleModalRun('${r.pipeline_run_id}')">
+        <div>
+          <div class="run-name">${r.pipeline_label||'(unnamed run)'} &nbsp;${badge(r.status)}</div>
+          <div class="run-flow" title="${r.prefect_flow_run_name||''}">${r.prefect_flow_run_name||'—'}</div>
+        </div>
+        <div class="run-meta">${tablesSummary}</div>
+        <div class="run-meta">
+          <div><strong title="${r.started_at||''}">${r.started_at_label||'—'}</strong></div>
+          <div>${dur(r.duration_secs)} · ${r.triggered_by||'—'}</div>
+        </div>
+        <div class="run-chev">&#9660;</div>
+      </div>
+      ${errHtml}
+      <div class="run-tables" id="modal-run-tables-${r.pipeline_run_id}"><em style="font-size:12px;color:var(--etl-muted)">Loading tables...</em></div>
+    </div>`;
+  }).join('');
+}
+async function toggleModalRun(runId){
+  const item=document.getElementById(`modal-run-${runId}`);
+  const inner=document.getElementById(`modal-run-tables-${runId}`);
+  const opening=item.classList.toggle('open');
+  if(opening&&!inner.dataset.loaded){
+    const tables=await fetch(`/etl-monitor/api/pipeline-runs/${runId}/tables/`).then(r=>r.json()).catch(()=>[]);
+    inner.dataset.loaded='1';
+    if(!tables.length){inner.innerHTML='<em style="font-size:12px;color:var(--etl-muted)">No table-level detail recorded for this run.</em>';return;}
+    inner.innerHTML=`<table><thead><tr><th>Schema</th><th>Table</th><th>Category</th><th>Status</th><th>Rows Loaded</th><th>Duration</th><th>Error</th></tr></thead>
+      <tbody>${tables.map(t=>`<tr><td>${t.target_schema}</td><td>${t.target_table}</td><td style="color:var(--etl-muted)">${t.etl_category||'—'}</td><td>${badge(t.status)}</td><td>${num(t.rows_loaded)}</td><td>${dur(t.duration_secs)}</td><td class="err-text" title="${(t.error_message||'').replace(/"/g,'&quot;')}">${t.error_message||''}</td></tr>`).join('')}</tbody></table>`;
+  }
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('runs-modal').classList.contains('open'))closeRunsModal();});
+
+// ── Tables Loaded OK modal ───────────────────────────────────────────────────────
+function openTablesModal(){
+  document.getElementById('tables-modal-backdrop').classList.add('open');
+  document.getElementById('tables-modal').classList.add('open');
+  const s=document.getElementById('tables-modal-search'); if(s)s.value='';
+  if(_tableData.length){renderTablesModal();}
+  else{
+    document.getElementById('tables-modal-body').innerHTML='<div class="etl-loading">Loading tables...</div>';
+    loadTables().then(renderTablesModal);
+  }
+}
+function closeTablesModal(){
+  document.getElementById('tables-modal-backdrop').classList.remove('open');
+  document.getElementById('tables-modal').classList.remove('open');
+}
+function renderTablesModal(){
+  // Match the card: tables whose latest snapshot loaded successfully.
+  const ok=(_tableData||[]).filter(r=>r.status==='success');
+  const body=document.getElementById('tables-modal-body');
+  if(!ok.length){
+    document.getElementById('tables-modal-sub').textContent='No tables with a successful latest load.';
+    body.innerHTML='<div class="etl-loading">No tables loaded OK.</div>';
+    return;
+  }
+  const rows=[...ok].sort((a,b)=>(a.target_schema+'.'+a.target_table).localeCompare(b.target_schema+'.'+b.target_table));
+  body.innerHTML=`<table class="modal-table" id="tables-modal-table"><thead><tr>
+      <th>Schema</th><th>Table</th><th>Category</th><th class="num">Rows Loaded</th><th class="num">Duration</th><th>Last Snapshot</th>
+    </tr></thead><tbody>${rows.map(r=>{
+      const search=`${r.target_schema} ${r.target_table} ${r.etl_category||''}`.toLowerCase();
+      return `<tr data-search="${escHtml(search)}">
+        <td><span class="schema-tag">${escHtml(r.target_schema||'')}</span></td>
+        <td style="font-weight:600">${escHtml(r.target_table||'')}</td>
+        <td style="color:var(--etl-muted)">${escHtml(r.etl_category||'—')}</td>
+        <td class="num">${num(r.rows_after)}</td>
+        <td class="num" style="color:var(--etl-muted)">${dur(r.duration_secs)}</td>
+        <td style="color:var(--etl-muted);white-space:nowrap" title="${r.started_at||''}">${escHtml(r.age_label||'—')}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  filterTablesModal();
+}
+function filterTablesModal(){
+  const tbody=document.querySelector('#tables-modal-table tbody');
+  if(!tbody)return;
+  const q=(document.getElementById('tables-modal-search').value||'').toLowerCase().trim();
+  const all=tbody.querySelectorAll('tr');
+  let visible=0;
+  all.forEach(tr=>{const show=!q||(tr.dataset.search||'').includes(q);tr.style.display=show?'':'none';if(show)visible++;});
+  const sub=document.getElementById('tables-modal-sub');
+  sub.innerHTML=q
+    ? `Showing <span class="sum-ok">${visible}</span> of ${all.length} tables`
+    : `<span class="sum-ok">${all.length}</span> table${all.length>1?'s':''} with a successful latest load`;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('tables-modal').classList.contains('open'))closeTablesModal();});
+
+// ── Tables Failed modal ──────────────────────────────────────────────────────────
+function openFailedModal(){
+  document.getElementById('failed-modal-backdrop').classList.add('open');
+  document.getElementById('failed-modal').classList.add('open');
+  const s=document.getElementById('failed-modal-search'); if(s)s.value='';
+  if(_tableData.length){renderFailedModal();}
+  else{
+    document.getElementById('failed-modal-body').innerHTML='<div class="etl-loading">Loading tables...</div>';
+    loadTables().then(renderFailedModal);
+  }
+}
+function closeFailedModal(){
+  document.getElementById('failed-modal-backdrop').classList.remove('open');
+  document.getElementById('failed-modal').classList.remove('open');
+}
+function renderFailedModal(){
+  // Match the card: tables whose latest snapshot failed.
+  const failed=(_tableData||[]).filter(r=>r.status==='failed');
+  const body=document.getElementById('failed-modal-body');
+  if(!failed.length){
+    document.getElementById('failed-modal-sub').textContent='No tables failed on their latest load.';
+    body.innerHTML='<div class="etl-loading">No failed tables. &#127881;</div>';
+    return;
+  }
+  const rows=[...failed].sort((a,b)=>(a.target_schema+'.'+a.target_table).localeCompare(b.target_schema+'.'+b.target_table));
+  body.innerHTML=rows.map(r=>{
+    const search=`${r.target_schema} ${r.target_table} ${r.etl_category||''} ${r.error_message||''}`.toLowerCase();
+    const meta=`${r.etl_category||'—'} · ${r.age_label||'—'}`;
+    const err=r.error_message
+      ? `<div class="fail-err">${escHtml(r.error_message)}</div>`
+      : `<div class="fail-err none">No error message was recorded for this table.</div>`;
+    return `<div class="fail-item" data-search="${escHtml(search)}">
+      <div class="fail-head">
+        <div class="fail-name"><span class="schema-tag">${escHtml(r.target_schema||'')}</span> ${escHtml(r.target_table||'')}</div>
+        <div class="fail-meta">${escHtml(meta)}</div>
+      </div>
+      ${err}
+    </div>`;
+  }).join('');
+  filterFailedModal();
+}
+function filterFailedModal(){
+  const body=document.getElementById('failed-modal-body');
+  const items=body.querySelectorAll('.fail-item');
+  if(!items.length)return;
+  const q=(document.getElementById('failed-modal-search').value||'').toLowerCase().trim();
+  let visible=0;
+  items.forEach(it=>{const show=!q||(it.dataset.search||'').includes(q);it.style.display=show?'':'none';if(show)visible++;});
+  const sub=document.getElementById('failed-modal-sub');
+  sub.innerHTML=q
+    ? `Showing <span class="sum-bad">${visible}</span> of ${items.length} failed tables`
+    : `<span class="sum-bad">${items.length}</span> table${items.length>1?'s':''} failed on their latest load`;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('failed-modal').classList.contains('open'))closeFailedModal();});
+
 async function loadTables(){
   const rows=await fetch('/etl-monitor/api/table-status/').then(r=>r.json());
+  _tableData=Array.isArray(rows)?rows:[];
+  if(document.getElementById('tables-modal').classList.contains('open'))renderTablesModal();
+  if(document.getElementById('failed-modal').classList.contains('open'))renderFailedModal();
   const tbody=document.getElementById('tables-body');
   if(!rows.length){tbody.innerHTML='<tr><td colspan="11" class="etl-loading">No data yet.</td></tr>';return rows;}
   const DOT_COLOR={success:'#16A34A',failed:'#DC2626',running:'#3B82F6',partial:'#D97706',skipped:'#94A3B8'};

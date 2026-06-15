@@ -60454,7 +60454,21 @@ def etl_monitor_pipeline_runs_api(request):
         return denied
     try:
         with connection.cursor() as cur:
+            # error_message / error_detail are populated by the pipeline flow on failure.
+            # They may not exist yet on older DBs, so include them only when present and
+            # fall back to NULL otherwise — keeps this endpoint working pre-migration.
             cur.execute("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'analytics' AND table_name = 'etl_pipeline_run'
+                  AND column_name IN ('error_message', 'error_detail')
+            """)
+            have = {row[0] for row in cur.fetchall()}
+            err_cols = (
+                ("error_message" if 'error_message' in have else "NULL::text AS error_message")
+                + ", "
+                + ("error_detail" if 'error_detail' in have else "NULL::text AS error_detail")
+            )
+            cur.execute(f"""
                 SELECT
                     pipeline_run_id::text,
                     pipeline_label,
@@ -60466,7 +60480,8 @@ def etl_monitor_pipeline_runs_api(request):
                     triggered_by,
                     started_at,
                     finished_at,
-                    duration_secs
+                    duration_secs,
+                    {err_cols}
                 FROM analytics.etl_pipeline_run
                 ORDER BY started_at DESC
                 LIMIT 20
