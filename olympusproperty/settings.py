@@ -366,6 +366,15 @@ PIPELINE_FANOUT_DEPLOY_LOCK = Path(os.environ.get("PIPELINE_FANOUT_DEPLOY_LOCK",
 PIPELINE_AUTO_RELAUNCH_ON_REJECT = os.environ.get(
     "PIPELINE_AUTO_RELAUNCH_ON_REJECT", "0"
 ).strip() in ("1", "true", "True")
+# In-process pipeline back-half tick (mypipeline.apps). Drives tester-approved
+# merges + fan-out reconcile from inside the WORKSTATION web process, because
+# the remote Z:\app scheduler is on another machine that can't import this
+# project or reach this runserver. Default OFF — enabled ONLY in the
+# workstation .env so it never spawns on the test/prod app servers.
+PIPELINE_INPROCESS_TICK_ENABLED = os.environ.get(
+    "PIPELINE_INPROCESS_TICK_ENABLED", "0"
+).strip() in ("1", "true", "True")
+PIPELINE_INPROCESS_TICK_SECONDS = int(os.environ.get("PIPELINE_INPROCESS_TICK_SECONDS", "120"))
 # qa-flow-for-pipeline-tooling-items (2026-06-14): canonical test-server host
 # for tooling-item QA links. Same env var + same default the Z:\app
 # submit_for_qa.py script reads, but Django can't import from Z:\ so it lives

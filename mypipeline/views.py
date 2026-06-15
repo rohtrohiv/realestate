@@ -29,7 +29,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.text import slugify
-from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 
 from .models import PipelineApprovalEvent, PipelineDraft, PipelineItemOrder
@@ -2937,3 +2937,144 @@ def agent_log(request, slug):
     resp = HttpResponse("\n".join(lines), content_type="text/plain; charset=utf-8")
     resp["Cache-Control"] = "no-cache"
     return resp
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cron endpoints — pipeline back-half, triggered by the Z:\app scheduler runners
+#
+# The scheduler runs its runners under system Python from a non-interactive
+# context that cannot import this project (it lives under OneDrive; the files
+# are cloud-only placeholders → ModuleNotFoundError: olympusproperty). So the
+# runners (process_tester_approved.py, fanout_reconcile.py) crash-looped for
+# days. Fix: the runners are now thin HTTP callers that POST here; the real
+# work runs INSIDE the web process, where the venv + project import correctly.
+#
+# Auth: localhost-only + shared secret (same shape as
+# dashboard.views.scheduler_notify). No session/CSRF — the runner has no login.
+# ─────────────────────────────────────────────────────────────────────────────
+_CRON_SECRET = "oly-pipeline-cron-2026"
+_LOCALHOST_ADDRS = {"127.0.0.1", "::1"}
+
+
+def _cron_authorized(request) -> bool:
+    """True only for a localhost POST carrying the shared cron secret."""
+    if request.META.get("REMOTE_ADDR") not in _LOCALHOST_ADDRS:
+        return False
+    try:
+        data = json.loads(request.body or b"{}")
+    except (json.JSONDecodeError, ValueError):
+        return False
+    return data.get("secret") == _CRON_SECRET
+
+
+def _clear_merge_lock(slug: str, expected_ts: str, reason: str) -> None:
+    """Compare-and-swap clear of qa.merge_started_ts so the next tick retries,
+    without clobbering a concurrent writer's lock."""
+    try:
+        d2 = pipeline_state.load_item(slug)
+        q2 = d2.get("qa") or {}
+        if q2.get("merge_started_ts") == expected_ts:
+            q2["merge_started_ts"] = None
+            q2.setdefault("merge_blocked_reason", f"{reason}; see web log")
+            d2["qa"] = q2
+            pipeline_state.save_item(d2)
+    except Exception as e:
+        log.warning("cron merge: cannot clear lock for %s: %s", slug, e)
+
+
+def run_tester_approved_merges() -> dict:
+    """Merge every tester-approved item into feature/ui-improvements + deploy
+    --test. Shared by the cron HTTP endpoint AND the in-process tick (see
+    mypipeline.apps). Same lock-and-spawn logic the old
+    process_tester_approved.py runner had, but it runs in the web process so
+    merge_to_ui_improvements.py is invoked with the venv Python
+    (``sys.executable``) that can actually import the project. Returns a
+    summary: ``{"processed": [...], "failed": [...], "skipped": [...]}``.
+    """
+    import subprocess
+
+    merge_script = WORKFLOW_ROOT / "workflow" / "merge_to_ui_improvements.py"
+    stale_lock_minutes = 30
+    processed, failed, skipped = [], [], []
+
+    def _now_iso():
+        return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+    def _age_minutes(iso_ts):
+        try:
+            dt = datetime.fromisoformat(iso_ts)
+        except (TypeError, ValueError):
+            return 9999.0
+        return (datetime.now(dt.tzinfo) - dt).total_seconds() / 60.0
+
+    for data in pipeline_state.list_by_status("tester_approved"):
+        slug = data.get("slug")
+        if not slug:
+            continue
+        qa = data.get("qa") or {}
+        if qa.get("merge_to_ui_improvements_ts"):
+            continue  # already merged
+        started = qa.get("merge_started_ts")
+        if started and _age_minutes(started) < stale_lock_minutes:
+            skipped.append(slug)  # another tick is still working on it
+            continue
+
+        # Lock before spawning so a concurrent tick sees it.
+        lock_ts = _now_iso()
+        qa["merge_started_ts"] = lock_ts
+        data["qa"] = qa
+        try:
+            pipeline_state.save_item(data)
+        except Exception as e:
+            log.error("cron merge: lock-write failed for %s: %s", slug, e)
+            failed.append(slug)
+            continue
+
+        try:
+            rc = subprocess.run(
+                [_sys.executable, str(merge_script), slug],
+                capture_output=True, text=True, timeout=600,
+            )
+        except Exception as e:
+            log.exception("cron merge: subprocess failed for %s", slug)
+            _clear_merge_lock(slug, lock_ts, f"{type(e).__name__}: {e}")
+            failed.append(slug)
+            continue
+
+        if rc.returncode == 0:
+            processed.append(slug)
+        else:
+            log.warning("cron merge: %s rc=%s stderr=%s",
+                        slug, rc.returncode, (rc.stderr or "")[-1000:])
+            _clear_merge_lock(slug, lock_ts, f"merge exit {rc.returncode}")
+            failed.append(slug)
+
+    return {"processed": processed, "failed": failed, "skipped": skipped}
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def cron_process_tester_approved(request):
+    """HTTP wrapper around run_tester_approved_merges() (localhost + secret)."""
+    if not _cron_authorized(request):
+        return JsonResponse({"error": "unauthorized"}, status=403)
+    return JsonResponse({"ok": True, **run_tester_approved_merges()})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def cron_reconcile_agents(request):
+    """Run the fan-out agent reconcile (PID liveness + per-agent timeout).
+
+    Replacement for the crash-looping
+    Z:\\app\\scheduler\\runners\\fanout_reconcile.py import.
+    """
+    if not _cron_authorized(request):
+        return JsonResponse({"error": "unauthorized"}, status=403)
+    from .agent_runner import reconcile_agents
+    try:
+        actions = reconcile_agents()
+    except Exception as e:
+        log.exception("cron reconcile failed")
+        return JsonResponse({"ok": False, "error": str(e)}, status=500)
+    return JsonResponse({"ok": True, "actions": actions})
