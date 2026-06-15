@@ -60615,41 +60615,64 @@ def etl_monitor_stale_alerts_api(request):
     if denied:
         return denied
     try:
+        import re
         from datetime import datetime, timezone
+        # Exclude backup / test / temp / dated-snapshot tables — these are artifacts
+        # that never load (or aren't part of the active pipeline), so they aren't
+        # meaningfully "stale". Matches names like *_bkp, *_sav_2025_03_15,
+        # *_test, *_03_19, *_20260308, *_2025, testtable, etc.
+        exclude_re = re.compile(
+            r'(_bkp|_backup|_bak|_sav|_test|test_|testtable|_tst|_old|_tmp|_temp'
+            r'|_copy|_deprecated|_\d{2}_\d{2}|_\d{6,8}|_\d{4}_\d{2}_\d{2}|_20\d{2})',
+            re.IGNORECASE,
+        )
         with connection.cursor() as cur:
             cur.execute("""
-                SELECT
-                    target_schema || '.' || target_table AS full_name,
-                    MAX(started_at) AS last_run
+                SELECT target_schema, target_table, MAX(started_at) AS last_run
                 FROM analytics.etl_table_log
                 WHERE status = 'success'
                 GROUP BY target_schema, target_table
             """)
-            cols = [c[0] for c in cur.description]
-            loaded_rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+            loaded_map = {(r[0], r[1]): r[2] for r in cur.fetchall()}
             cur.execute("""
-                SELECT DISTINCT target_schema || '.' || target_table AS full_name
+                SELECT DISTINCT target_schema, target_table
                 FROM analytics.etl_table_log
             """)
-            all_tables = [row[0] for row in cur.fetchall()]
-        loaded_map = {r['full_name']: r['last_run'] for r in loaded_rows}
+            all_tables = [(r[0], r[1]) for r in cur.fetchall()]
         now = datetime.now(timezone.utc)
         alerts = []
-        for full_name in all_tables:
-            last = loaded_map.get(full_name)
+        for schema, table in all_tables:
+            if exclude_re.search(table):
+                continue
+            # web_ai tables that have NEVER loaded successfully are Django app-managed
+            # shadow tables (auth_*, expense_*, dashboard_*, django_*, …) that the ETL logs
+            # but does not actually feed — not real targets, so they aren't meaningfully
+            # "stale". (Real web_ai targets like fact_lease/income_statement_actual DO have a
+            # success history and are still watched for going overdue.)
+            ever_loaded = (schema, table) in loaded_map
+            if schema == 'web_ai' and not ever_loaded:
+                continue
+            last = loaded_map.get((schema, table))
             if last:
                 if last.tzinfo is None:
                     last = last.replace(tzinfo=timezone.utc)
                 diff_h = (now - last).total_seconds() / 3600
                 stale = diff_h > _ETL_STALE_HOURS
+                never = False
             else:
                 stale = True
+                never = True
             if stale:
                 alerts.append({
-                    'table':    full_name,
-                    'last_run': last.isoformat() if last else None,
-                    'age':      _etl_age_label(last),
+                    'schema':    schema,
+                    'table':     table,
+                    'full_name': f"{schema}.{table}",
+                    'never':     never,
+                    'last_run':  last.isoformat() if last else None,
+                    'age':       _etl_age_label(last) if last else None,
                 })
+        # Overdue-but-previously-loaded first (most actionable), then never-loaded.
+        alerts.sort(key=lambda a: (a['never'], a['full_name']))
         return JsonResponse(alerts, safe=False)
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
