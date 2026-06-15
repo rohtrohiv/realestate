@@ -188,6 +188,15 @@
            title="Open the same Pass/Fail checklist page the QA email links to">
           📋 Open QA checklist
         </a>
+      {% elif it.qa_email_sent_ts %}
+        {% comment %}DB backend stores only the token hash — owners open the
+        checklist via their session; testers use the tokened email link.{% endcomment %}
+        <a class="mp-qa-checklist-link"
+           href="{% url 'mypipeline:qa_checklist' it.slug %}"
+           target="_blank" rel="noopener"
+           title="Open the same Pass/Fail checklist page the QA email links to">
+          📋 Open QA checklist
+        </a>
       {% endif %}
       {% if it.qa_surface == "test_server" %}
         {% comment %}Pipeline-tooling item: change lives on Z:\app and is already

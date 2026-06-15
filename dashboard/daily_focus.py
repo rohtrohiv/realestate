@@ -192,11 +192,33 @@ def build_olly_context(submission, topic_key: str, field_key: str = '') -> dict:
         except Exception as e:
             warnings.append(f'calendar: {e}')
 
-    # Open research items (Z:\app\Research\*\item.json — bounded)
+    # Open research items (db backend: web_ai.pipeline_item; json backend:
+    # Z:\app\Research\*\item.json — bounded)
     if _time.monotonic() < deadline:
+        _use_db_items = False
+        try:
+            from mypipeline import state as _pipeline_state
+            _use_db_items = _pipeline_state.use_db()
+        except Exception:
+            pass
+        if _use_db_items:
+            try:
+                for item in _pipeline_state.list_by_status(
+                        'research', 'validating', 'needs_revision',
+                        'pending_gpt', 'pending_claude', 'rejected', 'backlog'):
+                    if submission.attendee_email.lower() in _json.dumps(item).lower():
+                        context['open_research_items'].append({
+                            'slug': item.get('slug', ''),
+                            'title': str(item.get('title') or item.get('slug') or '')[:120],
+                            'status': item.get('status', ''),
+                        })
+                    if len(context['open_research_items']) >= 10:
+                        break
+            except Exception as e:
+                warnings.append(f'research(db): {e}')
         try:
             research_root = r'Z:\app\Research'
-            if os.path.isdir(research_root):
+            if not _use_db_items and os.path.isdir(research_root):
                 seen = 0
                 for entry in os.listdir(research_root):
                     if seen >= 200:

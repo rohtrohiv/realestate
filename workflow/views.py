@@ -35,10 +35,36 @@ def _render_response(request, *, title: str, body_html: str, status: int = 200):
     )
 
 
-def _verify_token(token: str, expected_action: str):
-    c = _common()
+def _verify_token_local(token: str, max_age_seconds: int = 30 * 24 * 3600) -> dict:
+    """Server-safe duplicate of _common.verify_approval_token — same secret,
+    salt, and TTL, but with no Z:\\ import so approval links also work on
+    hosts that can't see the network share (db backend)."""
+    import os
+    from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+    secret = os.environ.get("WORKFLOW_APPROVAL_SECRET")
+    if not secret:
+        raise ValueError("WORKFLOW_APPROVAL_SECRET is not set in the environment")
+    serializer = URLSafeTimedSerializer(secret_key=secret, salt="zapp-workflow-approval-v1")
     try:
-        payload = c.verify_approval_token(token)
+        payload = serializer.loads(token, max_age=max_age_seconds)
+    except SignatureExpired as e:
+        raise ValueError(f"Token expired: {e}") from e
+    except BadSignature as e:
+        raise ValueError(f"Bad token signature: {e}") from e
+    if not isinstance(payload, dict) or "slug" not in payload or "action" not in payload:
+        raise ValueError("Malformed token payload")
+    return payload
+
+
+def _verify_token(token: str, expected_action: str):
+    try:
+        try:
+            c = _common()
+            payload = c.verify_approval_token(token)
+        except ImportError:
+            # Z:\app\workflow not importable (server) — verify locally.
+            payload = _verify_token_local(token)
     except ValueError as e:
         return None, str(e)
     if payload.get("action") != expected_action:
@@ -90,10 +116,13 @@ def reject(request, token: str):
             status=400,
         )
     slug = payload["slug"]
-    c = _common()
+    from mypipeline import state as pipeline_state
     try:
-        data, _ = c.load_item(slug)
-    except FileNotFoundError:
+        if pipeline_state.use_db():
+            data = pipeline_state.load_item(slug)
+        else:
+            data, _ = _common().load_item(slug)
+    except (FileNotFoundError, pipeline_state.ItemNotFound):
         return _render_response(
             request,
             title="Item not found",
