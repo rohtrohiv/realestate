@@ -321,13 +321,15 @@
       <div class="kpi-value" id="tile-tables-failed">—</div>
       <div class="kpi-sub" id="tile-tables-failed-sub"></div>
     </div>
-    <div class="kpi-card c-green" id="kc-views">
+    <div class="kpi-card c-green" id="kc-views"
+         title="Monitored views & materialized views passing their latest health check, out of all monitored views. The breakdown counts the ones that didn't pass.">
       <div class="kpi-label">Views Healthy</div>
       <div class="kpi-value v-green" id="tile-views-ok">—</div>
       <div class="kpi-sub" id="tile-views-sub"></div>
     </div>
-    <div class="kpi-card c-amber" id="kc-stale">
-      <div class="kpi-label">Stale / Failed</div>
+    <div class="kpi-card c-amber" id="kc-stale"
+         title="Total items needing attention: failed table loads plus unhealthy views (stale, error, or empty). A roll-up of the Tables Failed and Views Healthy breakdowns.">
+      <div class="kpi-label">Needs Attention</div>
       <div class="kpi-value" id="tile-alerts">—</div>
       <div class="kpi-sub" id="tile-alerts-sub"></div>
     </div>
@@ -868,7 +870,8 @@ async function loadSummary() {
   document.getElementById('kc-failed').className='kpi-card clickable '+(tFailed>0?'c-red':'c-green');
 
   const vOkEl=document.getElementById('tile-views-ok');
-  vOkEl.textContent=vHealthy; vOkEl.className='kpi-value '+(vIssues>0?'v-amber':'v-green');
+  vOkEl.innerHTML=totalViews?`${vHealthy}<span style="font-size:18px;font-weight:700;color:var(--etl-muted)"> / ${totalViews}</span>`:String(vHealthy);
+  vOkEl.className='kpi-value '+(vIssues>0?'v-amber':'v-green');
   document.getElementById('tile-views-sub').innerHTML=`${v.stale||0} stale · ${v.error||0} error · ${v.empty||0} empty`;
 
   document.getElementById('tile-alerts').textContent=alerts;
