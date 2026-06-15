@@ -75,7 +75,7 @@ _STAGE_TO_DIR = {
 }
 
 _RESEARCH_STATUSES  = {"research"}
-_IN_REVIEW_STATUSES = {"validating", "needs_revision", "pending_gpt", "pending_claude", "rejected"}
+_IN_REVIEW_STATUSES = {"validating", "needs_revision", "pending_gpt", "pending_claude"}
 _ON_HOLD_STATUSES   = {"on_hold"}
 # Backlog: items that have a written-up direction but aren't actively scoped.
 # Lives in Research/<slug>/ on disk (same shape as research items) — only the

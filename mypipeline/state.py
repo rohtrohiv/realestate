@@ -369,9 +369,12 @@ def list_by_status(*statuses: str) -> list[dict]:
 
 
 def list_active() -> list[dict]:
-    """Every item not closed (status != done)."""
+    """Every item not in a terminal state (excludes done + rejected)."""
     from .models import PipelineItem
-    return [copy.deepcopy(r.doc) for r in PipelineItem.objects.exclude(status="done")]
+    return [
+        copy.deepcopy(r.doc)
+        for r in PipelineItem.objects.exclude(status__in=["done", "rejected"])
+    ]
 
 
 def delete_item(slug: str) -> bool:
