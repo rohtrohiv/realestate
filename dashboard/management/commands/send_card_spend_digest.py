@@ -87,6 +87,9 @@ class Command(BaseCommand):
                             help='CC email(s), space-separated. Optional.')
         parser.add_argument('--from-email', default=None,
                             help='Send-as mailbox. Default: DIGEST_FROM_EMAIL setting, else the dashboard owner.')
+        parser.add_argument('--site-url', default=None,
+                            help='Override the base URL used for the dashboard button '
+                                 '(e.g. a test server). Default: https://olympusproperty.ai.')
         parser.add_argument('--dry-run', action='store_true',
                             help='Print subject + summary to stdout. No send, no preview file.')
         parser.add_argument('--week-of', default=None,
@@ -99,7 +102,7 @@ class Command(BaseCommand):
         start, end = self._week_bounds(opts['week_of'])
 
         self.stdout.write(f'Building card-spend digest for {start} … {end} (Mon–Sun)')
-        ctx = self._build_context(start, end)
+        ctx = self._build_context(start, end, site_url_override=opts.get('site_url'))
         subject = f"Weekly Card Spend — {ctx['week_range_display']}"
 
         if opts['dry_run']:
@@ -186,7 +189,7 @@ class Command(BaseCommand):
             cols = [d.name for d in c.description]
             return [dict(zip(cols, r)) for r in c.fetchall()]
 
-    def _build_context(self, start, end) -> dict:
+    def _build_context(self, start, end, site_url_override=None) -> dict:
         txns = self._load(start, end)
 
         def total(rows):
@@ -255,7 +258,7 @@ class Command(BaseCommand):
             f"<strong>{n:,}</strong> transactions this week ({trend}), {cat_phrase}. "
             f"The top 10 merchants account for {top10_merch_share:.0f}% of spend. {review}")
 
-        site_url = getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
+        site_url = site_url_override or getattr(settings, 'SITE_URL', 'https://olympusproperty.ai')
         now = datetime.now()
         generated = now.strftime('%a %b %d, %Y · %#I:%M %p') if os.name == 'nt' else now.strftime('%a %b %d, %Y · %-I:%M %p')
 
