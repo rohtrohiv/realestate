@@ -63,11 +63,14 @@ SUMMARIES = {
     'Big Picture': "The 30,000-foot view. The core things Olympus tracks — Property, Unit, Lease, Resident — "
                    "and the business areas built on top of them. Read each arrow as a sentence "
                    "(e.g. “a Property has many Units”).",
-    'Dim Build Flow': "How the two most-used dimension tables get built, left to right: each raw source "
+    'Dim Build Flow': "How the main dimension tables get built, left to right: each raw source "
                       "report is loaded into a staging table, combined and cleaned in temporary tables, then "
                       "merged into the final dim. dim_info_property is built from 3 sources (entities, "
                       "acquisitions, RevenueManagement property info); dim_unit from the unit / rent-roll "
-                      "exports. The dashed line shows dim_unit looking up its property number from dim_info_property.",
+                      "exports; dim_unit_amenties_hist from the unit-amenities export; and "
+                      "dim_income_budget_category from the income-statement and budget feeds. Dashed lines "
+                      "show cross-dim lookups (e.g. amenities resolving its onsite ID and unit key from "
+                      "dim_info_property and dim_unit).",
     'Master Map': "The whole database on one page. The shared tables that everything joins to sit in the "
                   "center; each business area is a cluster around them. The spokes show every area connects "
                   "through the same handful of shared keys — that's what makes it one connected database. "
@@ -620,10 +623,11 @@ def master_map_model():
 
 
 def dim_pipeline_model():
-    """ETL build flow for the two main dimension tables:
+    """ETL build flow for the main dimension tables:
     raw source report -> staging table -> temp table (clean/merge) -> final dim table.
-    Reverse-engineered from staging.sp_insert_update_dim_info_property() and
-    staging.sp_insert_dim_unit()."""
+    Reverse-engineered from staging.sp_insert_update_dim_info_property(),
+    staging.sp_insert_dim_unit(), staging.sp_insert_unit_amenities_hist() and
+    staging.sp_populate_income_budget_categories()."""
     SRC, STG, TMP, FIN = 30, 330, 640, 950
     nodes, edges = [], []
 
@@ -669,6 +673,32 @@ def dim_pipeline_model():
     link('b_tmp', 'b_dim', 'merge')
     # dim_unit resolves its property number from dim_info_property
     link('a_dim', 'b_tmp', 'property # lookup', dashed=True)
+
+    # dim_unit_amenties_hist (amenities swimlane) — sp_insert_unit_amenities_hist()
+    box('c_s1', 'Unit Amenities export', 'amenities export (.csv)', SRC, 910, 'src')
+    box('c_g1', 'Unit Amenities', 'staging.unit_amenties_report_stage', STG, 910, 'stg')
+    box('c_t1', 'Resolve onsite ID', 'temp_get_onsite_id', TMP, 864, 'tmp', w=195)
+    box('c_t2', 'Clean + match unit', 'tmp_unit_amenties_report', TMP, 952, 'tmp', w=195)
+    box('c_dim', 'dim_unit_amenties_hist', 'analytics.dim_unit_amenties_hist', FIN, 910, 'final', w=188, h=68)
+    link('c_s1', 'c_g1')
+    link('c_g1', 'c_t1'); link('c_g1', 'c_t2'); link('c_t1', 'c_t2')
+    link('c_t2', 'c_dim', 'merge')
+    # amenities resolves onsite id from dim_info_property and the unit key from dim_unit
+    link('a_dim', 'c_t1', 'onsiteid', dashed=True)
+    link('b_dim', 'c_t2', 'unit match', dashed=True)
+
+    # dim_income_budget_category (GL category swimlane) — sp_populate_income_budget_categories()
+    box('d_s1', 'Income Statement', 'income statement (.csv)', SRC, 1076, 'src')
+    box('d_s2', 'Budget', 'budget statement (.csv)', SRC, 1168, 'src')
+    box('d_g1', 'Income Statement', 'staging.income_statement_stage', STG, 1076, 'stg')
+    box('d_g2', 'Budget', 'staging.budget_statement_stage', STG, 1168, 'stg')
+    box('d_t1', 'Distinct categories', 'temp_category', TMP, 1078, 'tmp', w=195)
+    box('d_t2', 'Assign id + parent', 'wrk_new_income_budget_categories', TMP, 1166, 'tmp', w=195)
+    box('d_dim', 'dim_income_budget_category', 'analytics.dim_income_budget_category', FIN, 1122, 'final', w=188, h=68)
+    link('d_s1', 'd_g1'); link('d_s2', 'd_g2')
+    link('d_g1', 'd_t1'); link('d_g2', 'd_t1')
+    link('d_t1', 'd_t2')
+    link('d_t2', 'd_dim', 'merge')
     return nodes, edges
 
 
@@ -870,6 +900,10 @@ STYLE = (
     "display:none}"
     "section.show{display:block}body.allvis section{display:block}"
     "section.tall svg{max-height:none}"
+    # when embedded in an auto-sizing iframe, size the SVG by width only — the
+    # vh-based max-height would otherwise depend on the iframe height we set from
+    # the content, creating a feedback loop that collapses the frame
+    "html.embedded svg{max-height:none}"
     # lineage table (Data Flow view)
     ".lin{width:100%;border-collapse:separate;border-spacing:0 7px;font-size:13px}"
     ".lin th{text-align:left;color:var(--t2);font-weight:700;font-size:11.5px;text-transform:uppercase;"
@@ -916,6 +950,9 @@ for a, ti, cl, body, desc, sh in svgs:
                 f'{desc_html}{body}</section>')
 html.append(
     '<script>(function(){'
+    # detect iframe embedding up front (drives width-only sizing + height reporting)
+    'var embedded=window.parent!==window;'
+    'if(embedded)document.documentElement.classList.add("embedded");'
     # one-at-a-time diagram filter
     'var sections=[].slice.call(document.querySelectorAll("section"));'
     'var tabs=[].slice.call(document.querySelectorAll(".tab"));'
@@ -923,7 +960,9 @@ html.append(
     'function showOnly(id){active=id;'
     'sections.forEach(function(s){s.classList.toggle("show",s.id===id);});'
     'tabs.forEach(function(t){t.classList.toggle("sel",t.getAttribute("data-t")===id);});'
-    'window.scrollTo({top:0,behavior:"smooth"});}'
+    'window.scrollTo({top:0,behavior:"smooth"});'
+    # switching diagrams changes the page height — tell the host iframe right away
+    'postHeight();requestAnimationFrame(postHeight);setTimeout(postHeight,250);}'
     'var sb=document.getElementById("sb"),sc=document.getElementById("sc");'
     'function clearSearch(){if(sb)sb.value="";sc.textContent="";document.body.classList.remove("searching");'
     'document.body.classList.remove("allvis");'
@@ -954,6 +993,14 @@ html.append(
     'if(!first)first=n;}else n.classList.remove("hit");});'
     'sc.textContent=c+" match"+(c===1?"":"es");'
     'if(first)first.closest("section").scrollIntoView({behavior:"smooth",block:"start"});});'
+    # when embedded in an iframe, report content height to the parent so the host
+    # page can grow the iframe to fit the whole diagram (no inner scrollbar)
+    'function postHeight(){if(!embedded)return;try{var h=Math.max(document.body.scrollHeight,'
+    'document.documentElement.scrollHeight);parent.postMessage({type:"olydiag-height",height:h},"*");}catch(e){}}'
+    'if(embedded){'
+    'if(window.ResizeObserver){new ResizeObserver(postHeight).observe(document.body);}'
+    'window.addEventListener("load",postHeight);window.addEventListener("resize",postHeight);'
+    'postHeight();}'
     '})();</script>')
 html.append('</body></html>')
 with open(os.path.join(OUT, 'diagrams.html'), 'w', encoding='utf-8') as f:

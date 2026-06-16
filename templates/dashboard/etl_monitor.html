@@ -674,7 +674,7 @@
       <a href="{% static 'db-diagrams/diagrams.html' %}" target="_blank" rel="noopener"
          style="background:#1C2B4A;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap">↗ Open full screen</a>
     </div>
-    <iframe id="datamodel-frame" data-src="{% static 'db-diagrams/diagrams.html' %}" title="Database diagrams"
+    <iframe id="datamodel-frame" data-src="{% static 'db-diagrams/diagrams.html' %}?v=20260616b" title="Database diagrams"
             style="width:100%;height:calc(100vh - 240px);min-height:520px;border:1px solid var(--etl-border);border-radius:10px;background:#FDFCFA"></iframe>
   </div>
 
@@ -1689,6 +1689,16 @@ function switchTab(name,event){
   // lazy-load the Data Model diagrams iframe the first time the tab is opened
   if(name==='datamodel'){var f=document.getElementById('datamodel-frame'); if(f && !f.src){f.src=f.dataset.src;}}
 }
+
+// grow the Data Model iframe to fit its content so the whole diagram is visible
+// (the diagrams page reports its height via postMessage when embedded)
+window.addEventListener('message',function(e){
+  if(e&&e.data&&e.data.type==='olydiag-height'&&e.data.height){
+    var f=document.getElementById('datamodel-frame');
+    var h=e.data.height+4;
+    if(f&&Math.abs((parseInt(f.style.height,10)||0)-h)>2){f.style.height=h+'px';}
+  }
+});
 
 // ── Source File Audit ──────────────────────────────────────────────────────────
 let _srcData=[],_srcSortKey=null,_srcSortAsc=true;
