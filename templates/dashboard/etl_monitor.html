@@ -203,7 +203,10 @@
   .charts-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
   .chart-card { background: var(--etl-card); border: 1px solid var(--etl-border); border-radius: 10px; padding: 18px 20px; }
   .chart-card h3 { font-size: 13px; font-weight: 600; color: var(--etl-text); margin-bottom: 14px; }
+  .chart-card h3 .chart-sub { font-size: 11px; font-weight: 500; color: var(--etl-muted); margin-left: 8px; }
   .chart-card canvas { display: block; }
+  .chart-box { position: relative; height: 250px; }
+  .chart-box.tall { height: 300px; }
 
   /* Summary box */
   .etl-summary-box { background: #fff; border: 1px solid var(--etl-border); border-radius: 10px; padding: 16px 22px; margin-bottom: 20px; }
@@ -685,18 +688,35 @@
 
   <!-- Analytics (Charts) -->
   <div class="etl-tab-panel" id="tab-charts">
-    <div class="charts-grid-3">
-      <div class="chart-card"><h3>Table Load Status</h3><canvas id="chart-table-status" height="220"></canvas></div>
-      <div class="chart-card"><h3>View Health Distribution</h3><canvas id="chart-view-health" height="220"></canvas></div>
-      <div class="chart-card"><h3>Pipeline Run Results (Last 10)</h3><canvas id="chart-pipeline-status" height="220"></canvas></div>
+    <div class="charts-grid-2">
+      <div class="chart-card">
+        <h3>Nightly Load Reliability <span class="chart-sub">real tables, last 14 runs</span></h3>
+        <div class="chart-box"><canvas id="chart-reliability"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>Run Duration Trend <span class="chart-sub">total load time per run</span></h3>
+        <div class="chart-box"><canvas id="chart-duration"></canvas></div>
+      </div>
     </div>
     <div class="charts-grid-2">
-      <div class="chart-card"><h3>Pipeline Run Duration (minutes)</h3><canvas id="chart-duration" height="240"></canvas></div>
-      <div class="chart-card"><h3>Tables Loaded by Category</h3><canvas id="chart-category" height="240"></canvas></div>
+      <div class="chart-card">
+        <h3>Data Freshness <span class="chart-sub">tables by time since last load</span></h3>
+        <div class="chart-box"><canvas id="chart-freshness"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>Health by Data Domain <span class="chart-sub">tables per ETL category</span></h3>
+        <div class="chart-box"><canvas id="chart-domain"></canvas></div>
+      </div>
     </div>
-    <div class="chart-card" style="margin-bottom:16px">
-      <h3>Tables Success vs Failed — per Pipeline Run</h3>
-      <canvas id="chart-trend" height="120"></canvas>
+    <div class="charts-grid-2">
+      <div class="chart-card">
+        <h3>Source Feed Health <span class="chart-sub">% of properties per feed · green = delivered &amp; fresh</span></h3>
+        <div class="chart-box tall"><canvas id="chart-feed-health"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>Load Volume by Domain <span class="chart-sub">rows currently held per category</span></h3>
+        <div class="chart-box tall"><canvas id="chart-volume"></canvas></div>
+      </div>
     </div>
   </div>
 
@@ -1731,47 +1751,127 @@ async function loadStaleAlerts(){
 }
 
 // ── Charts ─────────────────────────────────────────────────────────────────────
-function renderTableStatusPie(tableData){
-  _destroyChart('table-status');
-  const counts={};tableData.forEach(r=>{counts[r.status]=(counts[r.status]||0)+1;});
-  const labels=Object.keys(counts),values=Object.values(counts);
-  const colours=labels.map(l=>({success:'#10B981',failed:'#F43F5E',running:'#3B82F6',skipped:'#94A3B8',partial:'#F59E0B'}[l]||'#94A3B8'));
-  _charts['table-status']=new Chart(document.getElementById('chart-table-status'),{type:'pie',data:{labels,datasets:[{data:values,backgroundColor:colours,borderWidth:2,borderColor:'#fff'}]},options:{plugins:{legend:{position:'bottom',labels:{font:{size:12},padding:12,usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:ctx=>` ${ctx.label}: ${ctx.parsed} tables`}}}}});
+// Olympus-cohesive palette: navy + aqua for neutral/volume series, branded
+// green/amber/red (the page's own --etl-* tokens) for semantic health.
+const OLY={navy:'#1C2B4A',aqua:'#0EA5C9',aquaLt:'#59E6F6',gold:'#C99A2E',
+  green:'#16A34A',amber:'#D97706',red:'#DC2626',slate:'#94A3B8',grid:'#EEF1F4'};
+const _legendOpts={position:'bottom',labels:{font:{size:11},padding:12,usePointStyle:true,pointStyle:'circle',boxWidth:8}};
+if(window.Chart){Chart.defaults.font.family="'Inter','DM Sans',system-ui,sans-serif";Chart.defaults.color='#475569';}
+function _runLabel(r){return r.started_at_label||(r.prefect_flow_run_name?r.prefect_flow_run_name.slice(-12):'run');}
+const CAT_LABEL={financials:'Financials',leasing:'Leasing',property:'Property',occupancy:'Occupancy',
+  turn:'Turns',service_req:'Service Req.',delinquency:'Delinquency',reviews:'Reviews',leads:'Leads',
+  weekly:'Weekly',market:'Market',dimension:'Dimensions',other:'Other'};
+const _catLabel=c=>CAT_LABEL[c]||(c?c.replace(/_/g,' ').replace(/\b\w/g,m=>m.toUpperCase()):'Other');
+
+// 1 — Nightly load reliability: real tables succeeded vs failed, last 14 runs
+function renderReliability(runData){
+  _destroyChart('reliability');
+  const last=runData.slice(0,14).reverse();
+  const labels=last.map(_runLabel);
+  _charts['reliability']=new Chart(document.getElementById('chart-reliability'),{type:'bar',
+    data:{labels,datasets:[
+      {label:'Loaded',data:last.map(r=>r.tables_success||0),backgroundColor:OLY.green,borderRadius:3,stack:'t'},
+      {label:'Failed',data:last.map(r=>r.tables_failed||0),backgroundColor:OLY.red,borderRadius:3,stack:'t'}]},
+    options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      scales:{x:{stacked:true,grid:{display:false},ticks:{font:{size:10},maxRotation:40,minRotation:0}},
+              y:{stacked:true,beginAtZero:true,grid:{color:OLY.grid}}},
+      plugins:{legend:_legendOpts,tooltip:{callbacks:{footer:items=>{const r=last[items[0].dataIndex];const t=(r.tables_success||0)+(r.tables_failed||0);return t?`${Math.round(100*(r.tables_success||0)/t)}% success`:'';}}}}}});
 }
-function renderViewHealthDoughnut(viewData){
-  _destroyChart('view-health');
-  const counts={};viewData.forEach(r=>{counts[r.status]=(counts[r.status]||0)+1;});
-  const labels=Object.keys(counts),values=Object.values(counts);
-  const colours=labels.map(l=>({healthy:'#10B981',stale:'#F59E0B',empty:'#F43F5E',error:'#7C3AED'}[l]||C.slate));
-  _charts['view-health']=new Chart(document.getElementById('chart-view-health'),{type:'doughnut',data:{labels,datasets:[{data:values,backgroundColor:colours,borderWidth:2,borderColor:'#fff'}]},options:{cutout:'60%',plugins:{legend:{position:'bottom',labels:{font:{size:12},padding:12,usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:ctx=>` ${ctx.label}: ${ctx.parsed} views`}}}}});
-}
-function renderPipelineStatusBar(runData){
-  _destroyChart('pipeline-status');
-  const last=runData.slice(0,10).reverse();
-  const labels=last.map(r=>r.prefect_flow_run_name?r.prefect_flow_run_name.slice(-14):r.started_at_label);
-  _charts['pipeline-status']=new Chart(document.getElementById('chart-pipeline-status'),{type:'bar',data:{labels,datasets:[{label:'Success',data:last.map(r=>r.tables_success||0),backgroundColor:'#10B981CC',borderRadius:4},{label:'Failed',data:last.map(r=>r.tables_failed||0),backgroundColor:'#F43F5ECC',borderRadius:4}]},options:{scales:{x:{stacked:true,ticks:{font:{size:10},maxRotation:35}},y:{stacked:true,beginAtZero:true,ticks:{stepSize:5}}},plugins:{legend:{position:'bottom',labels:{font:{size:12},usePointStyle:true,pointStyle:'circle'}}}}});
-}
-function renderDurationBar(runData){
+
+// 2 — Run duration trend: total load minutes per run, points colored by status
+function renderDurationTrend(runData){
   _destroyChart('duration');
-  const last=runData.slice(0,8).reverse();
-  const labels=last.map(r=>r.prefect_flow_run_name?r.prefect_flow_run_name.slice(-14):r.started_at_label);
-  const mins=last.map(r=>r.duration_secs?+(r.duration_secs/60).toFixed(1):0);
-  const colours=last.map(r=>({success:'#10B981',failed:'#F43F5E',partial:'#F59E0B'}[r.status]||'#3B82F6'));
-  _charts['duration']=new Chart(document.getElementById('chart-duration'),{type:'bar',data:{labels,datasets:[{label:'Duration (min)',data:mins,backgroundColor:colours.map(c=>c+'CC'),borderColor:colours,borderWidth:1,borderRadius:5}]},options:{plugins:{legend:{display:false}},scales:{x:{ticks:{font:{size:11},maxRotation:35}},y:{beginAtZero:true}}}});
+  const last=runData.slice(0,14).reverse();
+  const labels=last.map(_runLabel);
+  const mins=last.map(r=>r.duration_secs?+(r.duration_secs/60).toFixed(1):null);
+  const ptC=last.map(r=>({success:OLY.green,failed:OLY.red,partial:OLY.amber}[r.status]||OLY.aqua));
+  _charts['duration']=new Chart(document.getElementById('chart-duration'),{type:'line',
+    data:{labels,datasets:[{label:'Duration (min)',data:mins,borderColor:OLY.navy,
+      backgroundColor:'rgba(14,165,201,.14)',fill:true,tension:.35,spanGaps:true,
+      pointRadius:5,pointHoverRadius:7,pointBackgroundColor:ptC,pointBorderColor:'#fff',pointBorderWidth:1.5}]},
+    options:{maintainAspectRatio:false,plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:ctx=>` ${ctx.parsed.y} min`,footer:items=>last[items[0].dataIndex].status}}},
+      scales:{x:{grid:{display:false},ticks:{font:{size:10},maxRotation:40}},
+              y:{beginAtZero:true,grid:{color:OLY.grid},title:{display:true,text:'minutes',font:{size:10},color:OLY.slate}}}}});
 }
-function renderCategoryBar(tableData){
-  _destroyChart('category');
-  const catMap={};
-  tableData.forEach(r=>{const cat=r.etl_category||'other';if(!catMap[cat])catMap[cat]={total:0,failed:0};catMap[cat].total++;if(r.status==='failed')catMap[cat].failed++;});
-  const cats=Object.keys(catMap).sort();
-  _charts['category']=new Chart(document.getElementById('chart-category'),{type:'bar',data:{labels:cats,datasets:[{label:'Loaded',data:cats.map(c=>catMap[c].total),backgroundColor:cats.map(c=>(CAT_COLORS[c]||C.slate)+'CC'),borderRadius:4},{label:'Failed',data:cats.map(c=>catMap[c].failed),backgroundColor:C.red+'CC',borderRadius:4}]},options:{indexAxis:'y',scales:{x:{stacked:true,beginAtZero:true,ticks:{precision:0}},y:{stacked:true}},plugins:{legend:{position:'bottom',labels:{font:{size:12},usePointStyle:true,pointStyle:'circle'}}}}});
+
+// 3 — Data freshness: tables bucketed by time since last load
+function renderFreshness(tableData){
+  _destroyChart('freshness');
+  const B=[{k:'≤ 24h',c:OLY.green},{k:'1–2 days',c:OLY.aqua},{k:'3–7 days',c:OLY.amber},
+           {k:'> 7 days',c:OLY.red},{k:'Never loaded',c:OLY.slate}];
+  const v=[0,0,0,0,0];
+  tableData.forEach(r=>{const h=_isoToHoursAgo(r.started_at);
+    if(h===null)v[4]++;else if(h<=24)v[0]++;else if(h<=48)v[1]++;else if(h<=168)v[2]++;else v[3]++;});
+  _charts['freshness']=new Chart(document.getElementById('chart-freshness'),{type:'bar',
+    data:{labels:B.map(b=>b.k),datasets:[{label:'Tables',data:v,backgroundColor:B.map(b=>b.c),borderRadius:4}]},
+    options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:ctx=>` ${ctx.parsed.x} tables`}}},
+      scales:{x:{beginAtZero:true,grid:{color:OLY.grid},ticks:{precision:0}},y:{grid:{display:false}}}}});
 }
-function renderTrendLine(runData){
-  _destroyChart('trend');
-  const last=runData.slice(0,10).reverse();
-  const labels=last.map(r=>r.started_at_label);
-  _charts['trend']=new Chart(document.getElementById('chart-trend'),{type:'line',data:{labels,datasets:[{label:'Total Tables',data:last.map(r=>r.total_tables||0),borderColor:'#3B82F6',backgroundColor:'#3B82F622',fill:true,tension:0.4,pointRadius:5},{label:'Success',data:last.map(r=>r.tables_success||0),borderColor:'#10B981',backgroundColor:'#10B98122',fill:false,tension:0.4,pointRadius:5},{label:'Failed',data:last.map(r=>r.tables_failed||0),borderColor:'#F43F5E',backgroundColor:'#F43F5E22',fill:false,tension:0.4,pointRadius:5,borderDash:[5,3]}]},options:{responsive:true,interaction:{mode:'index',intersect:false},plugins:{legend:{position:'bottom',labels:{font:{size:12},usePointStyle:true,pointStyle:'circle'}}},scales:{x:{ticks:{font:{size:11}}},y:{beginAtZero:true,ticks:{stepSize:5}}}}});
+
+// 4 — Health by data domain: healthy / stale / failed tables per ETL category
+function renderDomainHealth(tableData){
+  _destroyChart('domain');
+  const m={};
+  tableData.forEach(r=>{const c=r.etl_category||'other';m[c]=m[c]||{healthy:0,stale:0,failed:0};
+    if(r.status==='failed')m[c].failed++;else if(r.is_stale)m[c].stale++;else m[c].healthy++;});
+  const cats=Object.keys(m).sort((a,b)=>(m[b].failed+m[b].stale)-(m[a].failed+m[a].stale)||a.localeCompare(b));
+  _charts['domain']=new Chart(document.getElementById('chart-domain'),{type:'bar',
+    data:{labels:cats.map(_catLabel),datasets:[
+      {label:'Healthy',data:cats.map(c=>m[c].healthy),backgroundColor:OLY.green,borderRadius:3,stack:'h'},
+      {label:'Stale',data:cats.map(c=>m[c].stale),backgroundColor:OLY.amber,borderRadius:3,stack:'h'},
+      {label:'Failed',data:cats.map(c=>m[c].failed),backgroundColor:OLY.red,borderRadius:3,stack:'h'}]},
+    options:{indexAxis:'y',maintainAspectRatio:false,
+      scales:{x:{stacked:true,beginAtZero:true,grid:{color:OLY.grid},ticks:{precision:0}},
+              y:{stacked:true,grid:{display:false},ticks:{font:{size:11}}}},
+      plugins:{legend:_legendOpts}}});
 }
+
+// 5 — Source feed health: 100% stacked composition of each feed's files across all
+// properties. Bars are normalised to % (every feed covers the same 78 properties, so
+// raw length carries no signal) — the colour split is the message. Sorted healthiest
+// first; amber/red (actionable) sit next to green, grey "not validated" trails.
+function renderFeedHealth(srcRows){
+  _destroyChart('feed-health');
+  const m={};
+  srcRows.forEach(r=>{const g=r.report_group||'?';m[g]=m[g]||{ok:0,stale:0,bad:0,nv:0,total:0};
+    m[g].total++;
+    if(r.health==='ok')m[g].ok++;else if(r.health==='stale')m[g].stale++;
+    else if(r.health==='missing'||r.health==='empty')m[g].bad++;else m[g].nv++;});
+  const feeds=Object.keys(m).sort((a,b)=>(m[b].ok/m[b].total)-(m[a].ok/m[a].total)||a.localeCompare(b));
+  const tot=feeds.map(f=>m[f].total);
+  const seg=(key,label,color)=>({label,backgroundColor:color,borderRadius:3,stack:'s',
+    data:feeds.map(f=>+(100*m[f][key]/m[f].total).toFixed(1)),
+    _raw:feeds.map(f=>m[f][key])});
+  _charts['feed-health']=new Chart(document.getElementById('chart-feed-health'),{type:'bar',
+    data:{labels:feeds,datasets:[
+      seg('ok','OK',OLY.green),seg('stale','Stale',OLY.amber),
+      seg('bad','Missing',OLY.red),seg('nv','Not validated',OLY.slate)]},
+    options:{indexAxis:'y',maintainAspectRatio:false,
+      scales:{x:{stacked:true,min:0,max:100,grid:{color:OLY.grid},ticks:{callback:v=>v+'%'}},
+              y:{stacked:true,grid:{display:false},ticks:{font:{size:10}}}},
+      plugins:{legend:_legendOpts,tooltip:{callbacks:{
+        label:ctx=>` ${ctx.dataset.label}: ${ctx.dataset._raw[ctx.dataIndex]} of ${tot[ctx.dataIndex]} (${ctx.parsed.x}%)`}}}}});
+}
+
+// 6 — Load volume by domain: rows currently held per ETL category
+function renderVolume(tableData){
+  _destroyChart('volume');
+  const m={};
+  tableData.forEach(r=>{const c=r.etl_category||'other';m[c]=(m[c]||0)+(Number(r.rows_after)||0);});
+  const cats=Object.keys(m).sort((a,b)=>m[b]-m[a]);
+  // navy→aqua gradient by rank so the biggest domains read as the deepest navy
+  const col=cats.map((_,i)=>cats.length<2?OLY.navy:_mix(OLY.navy,OLY.aqua,i/(cats.length-1)));
+  _charts['volume']=new Chart(document.getElementById('chart-volume'),{type:'bar',
+    data:{labels:cats.map(_catLabel),datasets:[{label:'Rows',data:cats.map(c=>m[c]),backgroundColor:col,borderRadius:4}]},
+    options:{indexAxis:'y',maintainAspectRatio:false,plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:ctx=>' '+Number(ctx.parsed.x).toLocaleString()+' rows'}}},
+      scales:{x:{beginAtZero:true,grid:{color:OLY.grid},ticks:{callback:v=>v>=1e6?(v/1e6)+'M':v>=1e3?(v/1e3)+'k':v}},
+              y:{grid:{display:false},ticks:{font:{size:11}}}}}});
+}
+function _mix(a,b,t){const p=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+  const x=p(a),y=p(b);return`rgb(${x.map((c,i)=>Math.round(c+(y[i]-c)*t)).join(',')})`;}
 
 // ── Filters ────────────────────────────────────────────────────────────────────
 function _val(id){return(document.getElementById(id)?.value||'').toLowerCase().trim();}
@@ -2147,9 +2247,11 @@ async function loadAll(){
     loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded(),loadProcesses()
   ]).then(results=>results.map(r=>r.status==='fulfilled'?r.value:null));
   try{if(summaryResult)_buildSummary(summaryResult,runData);}catch(e){console.error('Summary error:',e);}
-  if(tableData&&tableData.length){renderTableStatusPie(tableData);renderCategoryBar(tableData);}
-  if(viewData&&viewData.length){renderViewHealthDoughnut(viewData);}
-  if(runData&&runData.length){renderPipelineStatusBar(runData);renderDurationBar(runData);renderTrendLine(runData);}
+  try{
+    if(runData&&runData.length){renderReliability(runData);renderDurationTrend(runData);}
+    if(tableData&&tableData.length){renderFreshness(tableData);renderDomainHealth(tableData);renderVolume(tableData);}
+    if(_srcRows&&_srcRows.length){renderFeedHealth(_srcRows);}
+  }catch(e){console.error('Chart error:',e);}
   document.getElementById('last-refresh-label').textContent='Last refreshed: '+new Date().toLocaleTimeString();
 }
 
