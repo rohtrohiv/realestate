@@ -71,6 +71,15 @@ SUMMARIES = {
                       "dim_income_budget_category from the income-statement and budget feeds. Dashed lines "
                       "show cross-dim lookups (e.g. amenities resolving its onsite ID and unit key from "
                       "dim_info_property and dim_unit).",
+    'Fact Build Flow': "How the fact tables get built, in the same left-to-right shape as the dimensions: "
+                       "each raw source report loads into a staging table, gets cleaned and combined in "
+                       "temporary tables, then merged into the final fact. fact_availability_history is "
+                       "built from three unit / rent-roll exports — the Unit Availability board, the All "
+                       "Units export (floor plan), and the Unit Availability Report (UAR, pricing) — and "
+                       "only rows that differ from each unit's latest snapshot are appended. Dashed lines "
+                       "show cross-dim lookups: the onsite ID comes from dim_info_property and the unit key "
+                       "from dim_unit — the dims sit in their own level, between the temp tables and the "
+                       "fact. (More fact tables will be added here over time.)",
     'Master Map': "The whole database on one page. The shared tables that everything joins to sit in the "
                   "center; each business area is a cluster around them. The spokes show every area connects "
                   "through the same handful of shared keys — that's what makes it one connected database. "
@@ -243,9 +252,12 @@ COLOR = {'fact': ('#dae8fc', '#6c8ebf'), 'dim': ('#d5e8d4', '#82b366'), 'app': (
          'bridge': ('#ece3fb', '#8a63c9'),
          # dim-build pipeline stages
          'src': ('#ede4fa', '#9673a6'), 'stg': ('#e6f4e4', '#5a9e5a'),
-         'tmp': ('#ffeccc', '#d79b00'), 'final': ('#1C2C4A', '#1C2C4A')}
+         'tmp': ('#ffeccc', '#d79b00'), 'final': ('#1C2C4A', '#1C2C4A'),
+         # fact-build pipeline: the final fact table (navy) vs the dims it joins (lighter slate-navy)
+         'factf': ('#1C2C4A', '#1C2C4A'), 'dimref': ('#48648E', '#48648E')}
 # per-kind text colors: (title, tech subtitle, link line)
-TEXT = {'core': ('#ffffff', '#cdd9ea', '#9fe9f5'), 'final': ('#ffffff', '#cdd9ea', '#9fe9f5')}
+TEXT = {'core': ('#ffffff', '#cdd9ea', '#9fe9f5'), 'final': ('#ffffff', '#cdd9ea', '#9fe9f5'),
+        'factf': ('#ffffff', '#cdd9ea', '#9fe9f5'), 'dimref': ('#ffffff', '#dde6f3', '#9fe9f5')}
 TEXT_DEFAULT = ('#1C2C4A', '#7a7a7a', '#2a8aa0')
 # friendly label per box color, for the in-diagram legend
 KIND_LABEL = {'core': 'Core business concept', 'topic': 'Business area', 'dim': 'Shared reference table',
@@ -254,7 +266,8 @@ KIND_LABEL = {'core': 'Core business concept', 'topic': 'Business area', 'dim': 
               'serve': 'App serving copy', 'drill': 'Drill-through (page) layer',
               'bridge': 'Connects to another area',
               'src': 'Raw source report', 'stg': 'Staging table',
-              'tmp': 'Temp table (clean & merge)', 'final': 'Final dim table'}
+              'tmp': 'Temp table (clean & merge)', 'final': 'Final dim table',
+              'factf': 'Final fact table', 'dimref': 'Shared dim table'}
 
 GRAIN_WORDS = {'Prop': 'Property', 'Unit': 'Unit', 'Res': 'Resident', 'Lease': 'Lease',
                'GL': 'GL', 'Date': 'Month'}
@@ -702,6 +715,59 @@ def dim_pipeline_model():
     return nodes, edges
 
 
+def fact_pipeline_model():
+    """ETL build flow for the fact tables:
+    raw source report -> staging table -> temp table (clean/merge) -> final fact table.
+    Reverse-engineered from staging.sp_insert_fact_availability_history().
+    fact_availability_history is built from 3 unit/rent-roll exports: the Unit Availability
+    board, the All Units export (floor plan), and the Unit Availability Report (UAR, pricing).
+    Each lands in a staging table, gets cleaned/merged in temp tables (with the onsite ID and
+    unit key resolved from dim_info_property / dim_unit), then merged into the fact (only rows
+    that differ from each unit's latest snapshot are appended). The dims sit in their own level
+    between the temp tables and the fact; dashed lines are the cross-dim lookups."""
+    # 5 columns: source -> staging -> temp -> dim -> fact
+    SRC, STG, TMP, DIM, FIN = 30, 330, 640, 950, 1240
+    nodes, edges = [], []
+
+    def box(nid, title, tech, x, y, kind, w=195, h=58):
+        nodes.append({'id': nid, 'title': title, 'tech': tech, 'tfs': 8, 'links': [],
+                      'fs': 10.5, 'x': x, 'y': y, 'w': w, 'h': h, 'kind': kind})
+
+    def link(a, b, label='', dashed=False):
+        edges.append({'src': a, 'tgt': b, 'label': label, 'dashed': dashed})
+
+    # fact_availability_history (single swimlane for now; more facts to be added later)
+    # --- sources -> staging ---
+    box('av_s1', 'Unit Availability', 'unit / rent-roll export', SRC, 60, 'src')
+    box('av_s2', 'All Units export', 'unit / rent-roll export', SRC, 156, 'src')
+    box('av_s3', 'Unit Availability Report', 'UAR pricing export', SRC, 300, 'src')
+    box('av_g1', 'Unit Availability', 'staging.unit_availability_data_stage', STG, 60, 'stg')
+    box('av_g2', 'All Units', 'staging.all_units_stage', STG, 156, 'stg')
+    box('av_g3', 'Unit Availability Report', 'staging.unit_availbility_report_stage', STG, 300, 'stg')
+    link('av_s1', 'av_g1'); link('av_s2', 'av_g2'); link('av_s3', 'av_g3')
+
+    # --- temp tables (clean + merge) ---
+    box('av_t1', 'Clean availability', 'availability_stage_temp_table', TMP, 108, 'tmp')
+    box('av_t2', 'Resolve onsite ID', 'temp_get_onsite_id', TMP, 252, 'tmp')
+    box('av_t3', 'Match pricing', 'temp_unit_availability_report_price', TMP, 348, 'tmp')
+    link('av_g1', 'av_t1'); link('av_g2', 'av_t1')          # availability + floor plan
+    link('av_g3', 'av_t2')                                  # distinct property names -> onsite id
+    link('av_g3', 'av_t3'); link('av_t2', 'av_t3')          # report rows, keyed by onsite id
+
+    # --- conformed dims (own level; built in the Dim Build Flow) feeding the temps ---
+    box('av_dimp', 'dim_info_property', 'analytics.dim_info_property', DIM, 60, 'dimref', w=188)
+    box('av_dimu', 'dim_unit', 'analytics.dim_unit', DIM, 348, 'dimref', w=188)
+    link('av_dimp', 'av_t2', 'onsite ID', dashed=True)      # entity name -> onsiteid
+    link('av_dimu', 'av_t1', 'unit key', dashed=True)       # resolve site_id_property_unit_number
+    link('av_dimu', 'av_t3', 'unit match', dashed=True)
+
+    # --- final fact (after the dim level) ---
+    box('av_fact', 'fact_availability_history', 'analytics.fact_availability_history', FIN, 192, 'factf', w=188, h=68)
+    link('av_t1', 'av_fact', 'merge')
+    link('av_t3', 'av_fact', 'merge')
+    return nodes, edges
+
+
 # ---------- SVG renderer ----------
 def esc(x):
     return (str(x).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;'))
@@ -715,7 +781,7 @@ def build_legend(kinds, W, lfs=20):
     """A compact color key drawn in the top band of each diagram (only colors it uses).
     lfs = legend label font size; everything else scales off it."""
     order = ['core', 'topic', 'dim', 'fact', 'app', 'hub', 'ext', 'raw', 'bi', 'serve', 'drill',
-             'src', 'stg', 'tmp', 'final']
+             'src', 'stg', 'tmp', 'final', 'dimref', 'factf']
     entries = [(KIND_LABEL[k], COLOR[k][0], COLOR[k][1]) for k in order if k in kinds]
     if not entries:
         return [], 0
@@ -832,7 +898,8 @@ def render_svg(nodes, edges, stretch=True, edge_fs=9.5, legend_fs=20, target_rat
 
 # Active diagrams. The rest are parked below — uncomment to bring any back.
 PAGE_DEFS = [('Big Picture', 'Big Picture — How It All Connects', conceptual_model()),
-             ('Dim Build Flow', 'How the Main Dimension Tables Are Built', dim_pipeline_model())]
+             ('Dim Build Flow', 'How the Main Dimension Tables Are Built', dim_pipeline_model()),
+             ('Fact Build Flow', 'How the Fact Tables Are Built', fact_pipeline_model())]
 # --- parked for later ---
 # PAGE_DEFS.append(('Master Map', 'Master Map — The Whole Database on One Page', master_map_model()))
 # PAGE_DEFS.append(('Data Flow', 'Data Flow & Lineage (technical view)', lineage_model()))
@@ -857,9 +924,11 @@ for i, (short, title, model) in enumerate(PAGE_DEFS):
         body, count_label = fk_table_html(APP_TABLE[short])
     else:
         nodes, edges = model
-        svg, W, H = render_svg(nodes, edges, stretch=(short not in ('Master Map', 'Dim Build Flow')),
+        svg, W, H = render_svg(nodes, edges,
+                               stretch=(short not in ('Master Map', 'Dim Build Flow', 'Fact Build Flow')),
                                edge_fs=(18 if short == 'Big Picture' else 9.5),
-                               legend_fs=(32 if short == 'Big Picture' else 13 if short == 'Dim Build Flow' else 20),
+                               legend_fs=(32 if short == 'Big Picture'
+                                          else 13 if short in ('Dim Build Flow', 'Fact Build Flow') else 20),
                                target_ratio=(3.3 if short == 'Big Picture' else 2.8),
                                box_rx=(14 if short == 'Big Picture' else 6),
                                box_sw=(2.8 if short == 'Big Picture' else 1.6))
@@ -944,7 +1013,7 @@ html = ['<!doctype html><html><head><meta charset="utf-8"><title>Olympus Databas
         f'<div class="jump"><span class="lbl">Show diagram:</span> {nav}</div></div>']
 for a, ti, cl, body, desc, sh in svgs:
     desc_html = f'<p class="desc">{esc(desc)}</p>' if desc else ''
-    cls = ' class="tall"' if sh == 'Dim Build Flow' else ''
+    cls = ' class="tall"' if sh in ('Dim Build Flow', 'Fact Build Flow') else ''
     html.append(f'<section id="{a}"{cls}><h2>{esc(ti)} '
                 f'<span class="ct">· {esc(cl)}</span></h2>'
                 f'{desc_html}{body}</section>')
