@@ -97,6 +97,9 @@ class Command(BaseCommand):
         parser.add_argument('--week-of', default=None,
                             help='Report the calendar week (Mon-Sun) containing this date (YYYY-MM-DD). '
                                  'Default: most recent complete Mon-Sun week in the data.')
+        parser.add_argument('--force', action='store_true',
+                            help='Bypass the data-freshness guard and send even if the database '
+                                 'is not current through the end of the reporting week.')
 
     def handle(self, *args, **opts):
         recipients = opts['to'] or [DEFAULT_RECIPIENT]
@@ -130,12 +133,42 @@ class Command(BaseCommand):
             webbrowser.open(f'file:///{path.replace(os.sep, "/")}')
             return
 
-        # Real send via Microsoft Graph. One email to all recipients (so they share the
-        # thread and can reply-all), with optional CC.
         from dashboard.graph_api import send_mail as graph_send_mail
         from_email = (opts['from_email']
                       or getattr(settings, 'DIGEST_FROM_EMAIL', None)
                       or 'theresa.morgan@olympusproperty.com')
+
+        # ── Data-freshness guard ──────────────────────────────────────────
+        # Never email a stale/incomplete week to executives. If the database
+        # isn't current through the end of the reporting week (i.e. the JPM
+        # daily pull/import hasn't caught up), SKIP the send and alert the
+        # monitor(s) instead. --force bypasses.
+        latest = self._latest_data_date()
+        if not opts['force'] and (latest is None or latest < end):
+            alert_to = bcc or [from_email]
+            warn = (f"Weekly Card Spend digest for {start:%b %d}–{end:%b %d, %Y} was "
+                    f"NOT sent: card data is only current through "
+                    f"{latest.strftime('%b %d, %Y') if latest else 'no data found'}, "
+                    f"but the reporting week runs through {end:%b %d, %Y}. The JPM daily "
+                    f"pull/import has not refreshed the database. No email went to the "
+                    f"recipients. Re-run with --force to send anyway once data is loaded.")
+            self.stderr.write(self.style.ERROR(warn))
+            alert_html = (
+                f'<div style="font-family:DM Sans,Segoe UI,Arial,sans-serif;color:#1C2C4A;'
+                f'font-size:14px;line-height:1.5;">'
+                f'<p><strong>⚠ Weekly Card Spend digest was skipped — stale data.</strong></p>'
+                f'<p>{warn}</p>'
+                f'<p style="color:#6b7280;font-size:12px;">Automated guard on '
+                f'<code>send_card_spend_digest</code>. Once the JPM pull/import is current, '
+                f'the next scheduled run will send normally.</p></div>')
+            graph_send_mail(from_email=from_email, to_emails=alert_to,
+                            subject=f'[Card Spend] Weekly digest SKIPPED — data stale (through '
+                                    f'{latest.strftime("%b %d") if latest else "n/a"})',
+                            body_html=alert_html)
+            return
+
+        # Real send via Microsoft Graph. One email to all recipients (so they share the
+        # thread and can reply-all), with optional CC.
         html = render_to_string('email/card_spend_digest.html', ctx)
         self.stdout.write(f'Sending from: {from_email}')
         self.stdout.write(f'Sending to:   {", ".join(recipients)}')
@@ -176,6 +209,13 @@ class Command(BaseCommand):
         monday = this_monday - timedelta(days=7)               # prior week's Monday
         sunday = this_monday - timedelta(days=1)               # prior week's Sunday
         return monday, sunday
+
+    def _latest_data_date(self):
+        """Most recent transaction_date in the card_transactions view (or None)."""
+        with connection.cursor() as c:
+            c.execute("SELECT MAX(transaction_date) FROM web_ai.card_transactions "
+                      "WHERE transaction_amount IS NOT NULL")
+            return c.fetchone()[0]
 
     def _load(self, start, end):
         # Include ALL posted transactions in the date range — both finalized
