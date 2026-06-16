@@ -144,6 +144,60 @@
   .filter-clear:hover { background: var(--etl-border); color: var(--etl-text); }
   .filter-count { font-size: 12px; color: var(--etl-muted); white-space: nowrap; }
 
+  /* ── Source Files (feed-grouped tracing view) ───────────────────────────── */
+  .sf-subhead { font-size: 12px; color: var(--etl-muted); margin-top: 3px; }
+  .sf-subhead strong { color: var(--etl-text); font-weight: 700; }
+  .sf-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .sf-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 20px;
+    font-size: 11px; font-weight: 600; border: 1px solid var(--etl-border); background: #fff; color: var(--etl-muted);
+    cursor: pointer; font-family: inherit; transition: border-color .12s, color .12s, background .12s; }
+  .sf-chip:hover { border-color: var(--etl-aqua); }
+  .sf-chip .sf-chip-n { font-variant-numeric: tabular-nums; opacity: .85; }
+  .sf-chip .sf-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .sf-chip.active { background: var(--etl-navy); color: #fff; border-color: var(--etl-navy); }
+  .sf-dot-ok { background: #16A34A; } .sf-dot-stale { background: #D97706; }
+  .sf-dot-unreadable { background: #94A3B8; } .sf-dot-combined { background: #94A3B8; }
+  .sf-dot-missing { background: #DC2626; } .sf-dot-empty { background: #DC2626; }
+
+  .sf-groups { padding: 6px 0 2px; }
+  .sf-feed { border-bottom: 1px solid var(--etl-border); }
+  .sf-feed:last-child { border-bottom: none; }
+  .sf-feed-head { display: flex; align-items: center; gap: 14px; padding: 11px 18px; cursor: pointer; }
+  .sf-feed-head:hover { background: #F8FAFF; }
+  .sf-caret { color: var(--etl-muted); font-size: 11px; width: 10px; transition: transform .12s; flex-shrink: 0; }
+  .sf-feed.open .sf-caret { transform: rotate(90deg); }
+  .sf-feed-name { font-size: 13.5px; font-weight: 700; color: var(--etl-navy); min-width: 210px; }
+  .sf-health { display: flex; gap: 9px; align-items: center; font-size: 11.5px; color: var(--etl-muted); white-space: nowrap; }
+  .sf-health b { font-weight: 700; color: var(--etl-text); }
+  .sf-health .hc { display: inline-flex; align-items: center; gap: 4px; }
+  .sf-feeds-to { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-left: auto; font-size: 11px; color: var(--etl-muted); }
+  .tbl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 5px; font-size: 11px;
+    font-weight: 600; font-family: 'SFMono-Regular', Menlo, Consolas, monospace; cursor: pointer; border: 1px solid transparent; }
+  .tbl-chip.kind-fact { background: #EEF3FB; color: #2B5797; }
+  .tbl-chip.kind-dim  { background: #EFF7EC; color: #3E7B36; }
+  .tbl-chip:hover { border-color: currentColor; }
+  .tbl-chip.unmapped { background: #F8FAFC; color: var(--etl-muted); cursor: default; font-style: italic; font-family: inherit; }
+  .sf-loc { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .sf-loc code { font-size: 11px; color: var(--etl-muted); background: #F3F4F6; padding: 2px 7px; border-radius: 5px;
+    max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sf-feed-body { display: none; padding: 0 18px 12px; }
+  .sf-feed.open .sf-feed-body { display: block; }
+  .sf-feed-body table { width: 100%; }
+  .sf-feed-body th { background: #fff; padding: 7px 12px; border-bottom: 1px solid var(--etl-border); }
+  .sf-feed-body td { padding: 8px 12px; }
+  .sf-file { display: flex; align-items: center; gap: 6px; }
+  .sf-file code { font-size: 11px; color: var(--etl-muted); max-width: 230px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; }
+  .sf-note { font-size: 11px; color: var(--etl-muted); }
+  .sf-note.real { color: var(--etl-amber); }
+
+  .sf-lineage-strip { margin: 0; padding: 0; }
+  .sf-lineage-strip.show { padding: 12px 18px; background: #F0F9FF; border-bottom: 1px solid #BAE6FD; }
+  .sf-lineage-strip .sl-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--etl-text); }
+  .sf-lineage-strip .sl-arrow { color: #0284C7; font-weight: 700; }
+  .sf-lineage-strip code { font-size: 11.5px; background: #fff; border: 1px solid #BAE6FD; padding: 2px 7px; border-radius: 5px; color: #075985; }
+  .sf-lineage-strip .sl-hint { font-size: 11px; color: var(--etl-muted); margin-top: 5px; }
+
   /* Charts */
   .charts-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
   .charts-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
@@ -650,42 +704,24 @@
   <div class="etl-tab-panel" id="tab-srcfiles">
     <div class="etl-card">
       <div class="etl-card-head">
-        <h2>Source File Audit — Latest Data per Property</h2>
-        <div style="display:flex;gap:8px;align-items:center">
-          <span class="filter-count" id="srcfiles-count"></span>
-          <input class="etl-search-box" id="srcfiles-search" placeholder="Search property / file..." oninput="applySrcFilters()">
+        <div>
+          <h2>Source File Audit — Trace Files to Tables</h2>
+          <div class="sf-subhead" id="sf-subhead">Loading…</div>
         </div>
+        <input class="etl-search-box" id="srcfiles-search" placeholder="Search property / file…" oninput="applySrcFilters()">
       </div>
       <div class="filter-bar">
+        <label>Feeds table</label>
+        <select class="filter-select" id="sf-table" onchange="applySrcFilters()"><option value="">Any table</option></select>
         <label>Folder</label>
-        <select class="filter-select" id="sf-folder" onchange="applySrcFilters()"><option value="">All Folders</option></select>
-        <label>Report Group</label>
-        <select class="filter-select" id="sf-group" onchange="applySrcFilters()"><option value="">All Groups</option></select>
-        <label>Status</label>
-        <select class="filter-select" id="sf-status" onchange="applySrcFilters()">
-          <option value="">All</option><option value="found">Found</option><option value="missing">Missing</option>
-          <option value="date_invalid">Date Invalid</option><option value="empty">Empty</option>
-        </select>
+        <select class="filter-select" id="sf-folder" onchange="applySrcFilters()"><option value="">All folders</option></select>
+        <div class="sf-chips" id="sf-status-chips"></div>
         <button class="filter-clear" onclick="clearSrcFilters()">Clear</button>
       </div>
-      <table id="srcfiles-table">
-        <thead>
-          <tr>
-            <th class="sort-th" onclick="sortSrcTable('property',this)">Property <span class="sort-arrow">▼</span></th>
-            <th class="sort-th" onclick="sortSrcTable('group',this)">Report Group <span class="sort-arrow">▼</span></th>
-            <th class="sort-th" onclick="sortSrcTable('status',this)">Status <span class="sort-arrow">▼</span></th>
-            <th>Date Valid</th>
-            <th class="sort-th num-head" onclick="sortSrcTable('rows',this)">Row Count <span class="sort-arrow">▼</span></th>
-            <th class="sort-th" onclick="sortSrcTable('modified',this)">Last Modified <span class="sort-arrow">▼</span></th>
-            <th class="sort-th" onclick="sortSrcTable('checked',this)">Checked At <span class="sort-arrow">▼</span></th>
-            <th>File Name</th>
-            <th>Notes</th>
-          </tr>
-        </thead>
-        <tbody id="srcfiles-body">
-          <tr><td colspan="9" class="etl-loading">Loading source file audit...</td></tr>
-        </tbody>
-      </table>
+      <div id="sf-lineage-strip"></div>
+      <div id="srcfiles-groups" class="sf-groups">
+        <div class="etl-loading">Loading source file audit…</div>
+      </div>
     </div>
   </div>
 
@@ -1903,52 +1939,146 @@ window.addEventListener('message',function(e){
   }
 });
 
-// ── Source File Audit ──────────────────────────────────────────────────────────
-let _srcData=[],_srcSortKey=null,_srcSortAsc=true;
-const SF_STATUS_BADGE={found:'<span class="badge badge-success">Found</span>',missing:'<span class="badge badge-failed">Missing</span>',date_invalid:'<span class="badge badge-partial">Date Invalid</span>',empty:'<span class="badge badge-empty">Empty</span>'};
+// ── Source File Audit — feed-grouped tracing view ────────────────────────────────
+let _srcRows=[],_srcLineage={},_sfStatus='',_sfOpen=new Set();
+const SF_HEALTH={
+  ok:        {label:'OK',            badge:'badge-success', dot:'sf-dot-ok'},
+  stale:     {label:'Stale date',    badge:'badge-partial', dot:'sf-dot-stale'},
+  unreadable:{label:'Not validated', badge:'badge-skipped', dot:'sf-dot-unreadable'},
+  combined:  {label:'Combined file', badge:'badge-skipped', dot:'sf-dot-combined'},
+  empty:     {label:'Empty',         badge:'badge-empty',   dot:'sf-dot-empty'},
+  missing:   {label:'Missing',       badge:'badge-failed',  dot:'sf-dot-missing'},
+};
+const SF_SEV=['missing','stale','empty','unreadable','combined','ok'];  // severity order (worst first)
 
 async function loadSrcFiles(){
-  const data=await fetch('/etl-monitor/api/source-file-audit/').then(r=>r.json());
-  _srcData=data;
-  const folderSel=document.getElementById('sf-folder');
-  const folders=[...new Set(data.map(r=>r.folder_path))].sort();
-  folderSel.innerHTML='<option value="">All Folders</option>'+folders.map(f=>`<option value="${f}">${f.split('\\').pop()}</option>`).join('');
-  const groupSel=document.getElementById('sf-group');
-  const groups=[...new Set(data.map(r=>r.report_group))].sort();
-  groupSel.innerHTML='<option value="">All Groups</option>'+groups.map(g=>`<option value="${g}">${g}</option>`).join('');
-  _renderSrcRows(data); return data;
+  const resp=await fetch('/etl-monitor/api/source-file-audit/').then(r=>r.json());
+  if(resp&&resp.error){document.getElementById('srcfiles-groups').innerHTML=`<div class="etl-loading">Error: ${escHtml(resp.error)}</div>`;return;}
+  _srcRows=resp.rows||[]; _srcLineage=resp.lineage||{};
+  // folder dropdown (label = leaf folder)
+  const folders=[...new Set(_srcRows.map(r=>r.folder_path).filter(Boolean))].sort();
+  document.getElementById('sf-folder').innerHTML='<option value="">All folders</option>'+
+    folders.map(f=>`<option value="${escHtml(f)}">${escHtml(f.split('\\').pop())}</option>`).join('');
+  // "feeds table" dropdown, grouped fact / dim
+  const tset={};
+  Object.values(_srcLineage).forEach(l=>(l.tables||[]).forEach(t=>{tset[t.name]={short:t.short,kind:t.kind};}));
+  const facts=Object.entries(tset).filter(([,v])=>v.kind==='fact').sort();
+  const dims =Object.entries(tset).filter(([,v])=>v.kind==='dim').sort();
+  const opt=(n,v)=>`<option value="${escHtml(n)}">${escHtml(v.short)}</option>`;
+  document.getElementById('sf-table').innerHTML='<option value="">Any table</option>'+
+    (facts.length?`<optgroup label="Fact tables">${facts.map(([n,v])=>opt(n,v)).join('')}</optgroup>`:'')+
+    (dims.length ?`<optgroup label="Dim tables">${dims.map(([n,v])=>opt(n,v)).join('')}</optgroup>`:'');
+  // subhead
+  const props=new Set(_srcRows.map(r=>r.property_name)).size;
+  const feeds=new Set(_srcRows.map(r=>r.report_group)).size;
+  const aud=resp.audited_at?new Date(resp.audited_at).toLocaleString():'—';
+  document.getElementById('sf-subhead').innerHTML=`<strong>${feeds}</strong> source feeds · <strong>${props}</strong> properties · audited ${aud}`;
+  applySrcFilters();
+  return _srcRows;
 }
-function _renderSrcRows(rows){
-  const tbody=document.getElementById('srcfiles-body');
-  if(!rows.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No data found. Run property_file_auditor.py first.</td></tr>';document.getElementById('srcfiles-count').textContent='0 rows';return;}
-  tbody.innerHTML=rows.map(r=>{
-    const bdg=SF_STATUS_BADGE[r.status]||`<span class="badge badge-skipped">${r.status}</span>`;
-    const dateValid=r.date_valid?'<span style="color:#16A34A;font-weight:600">✓ Yes</span>':'<span style="color:#DC2626;font-weight:600">✗ No</span>';
-    const rowClass=r.status==='missing'?'style="background:#FFF5F5"':r.status==='date_invalid'?'style="background:#FFFBEB"':'';
-    return `<tr ${rowClass} data-property="${(r.property_name||'').toLowerCase()}" data-group="${(r.report_group||'').toLowerCase()}" data-status="${r.status||''}" data-rows="${r.row_count||0}" data-modified="${r.last_modified_at||''}" data-checked="${r.checked_at||''}">
-      <td style="font-weight:600">${r.property_name||'—'}</td><td>${r.report_group||'—'}</td><td>${bdg}</td><td>${dateValid}</td>
-      <td class="num-cell bold-num">${r.row_count!=null?Number(r.row_count).toLocaleString():'—'}</td>
-      <td style="font-size:12px;color:var(--etl-muted)">${r.last_modified_at?new Date(r.last_modified_at).toLocaleString():'—'}</td>
-      <td style="font-size:12px;color:var(--etl-muted)">${r.checked_at?new Date(r.checked_at).toLocaleString():'—'}</td>
-      <td>${r.file_name?`<span title="${r.file_name}" style="font-size:11px;color:var(--etl-muted);max-width:200px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.file_name}</span>`:'<span style="color:var(--etl-muted)">—</span>'}</td>
-      <td>${r.notes?`<span class="err-pill" title="${r.notes}">${r.notes}</span>`:'<span style="color:var(--etl-muted)">—</span>'}</td>
-    </tr>`;
-  }).join('');
-  document.getElementById('srcfiles-count').textContent=`${rows.length} rows`;
-}
+
+function _sfHealthBadge(h){const m=SF_HEALTH[h]||SF_HEALTH.ok;return `<span class="badge ${m.badge}">${m.label}</span>`;}
+function selectSfTable(name){document.getElementById('sf-table').value=name;applySrcFilters();}
+function toggleFeed(grp){if(_sfOpen.has(grp))_sfOpen.delete(grp);else _sfOpen.add(grp);applySrcFilters();}
+function setSfStatus(s){_sfStatus=(_sfStatus===s?'':s);applySrcFilters();}
+
 function applySrcFilters(){
   const q=(document.getElementById('srcfiles-search').value||'').toLowerCase().trim();
-  const folder=document.getElementById('sf-folder').value,group=document.getElementById('sf-group').value,status=document.getElementById('sf-status').value;
-  let filtered=_srcData.filter(r=>{
-    const matchQ=!q||(r.property_name||'').toLowerCase().includes(q)||(r.file_name||'').toLowerCase().includes(q);
-    return matchQ&&(!folder||r.folder_path===folder)&&(!group||r.report_group===group)&&(!status||r.status===status);
-  });
-  if(_srcSortKey)_sortSrcArr(filtered);
-  _renderSrcRows(filtered);
+  const folder=document.getElementById('sf-folder').value;
+  const table=document.getElementById('sf-table').value;
+  const matchQ=r=>!q||(r.property_name||'').toLowerCase().includes(q)||(r.file_name||'').toLowerCase().includes(q);
+
+  // group rows by report_group
+  const byFeed={};
+  _srcRows.forEach(r=>{(byFeed[r.report_group]=byFeed[r.report_group]||[]).push(r);});
+
+  // ── status chips (counts over everything matching q + folder + table, ignoring the status filter itself)
+  const chipPool=_srcRows.filter(r=>matchQ(r)
+    &&(!folder||r.folder_path===folder)
+    &&(!table||((_srcLineage[r.report_group]||{}).tables||[]).some(t=>t.name===table)));
+  const counts={}; SF_SEV.forEach(s=>counts[s]=0); chipPool.forEach(r=>{counts[r.health]=(counts[r.health]||0)+1;});
+  const chip=(s,lbl,dot)=>`<span class="sf-chip ${_sfStatus===s?'active':''}" onclick="setSfStatus('${s}')">`+
+    (dot?`<span class="sf-dot ${dot}"></span>`:'')+`${lbl} <span class="sf-chip-n">${s===''?chipPool.length:counts[s]||0}</span></span>`;
+  document.getElementById('sf-status-chips').innerHTML=
+    chip('','All','')+SF_SEV.filter(s=>counts[s]>0).map(s=>chip(s,SF_HEALTH[s].label,SF_HEALTH[s].dot)).join('');
+
+  // ── lineage strip (when a table is selected)
+  const strip=document.getElementById('sf-lineage-strip');
+  if(table){
+    const short=table.split('.').pop();
+    const feedingGroups=Object.keys(_srcLineage).filter(g=>(_srcLineage[g].tables||[]).some(t=>t.name===table));
+    const stg=[...new Set(feedingGroups.flatMap(g=>_srcLineage[g].staging||[]))];
+    const kind=((Object.values(_srcLineage).flatMap(l=>l.tables||[]).find(t=>t.name===table))||{}).kind||'dim';
+    strip.className='sf-lineage-strip show';
+    strip.innerHTML=`<div class="sl-row">
+        <span class="tbl-chip kind-${kind}">${escHtml(short)}</span>
+        <span class="sl-arrow">◄ built from ►</span>
+        ${stg.length?stg.map(s=>`<code>${escHtml(s)}</code>`).join(' '):'<span class="sf-note">staging not yet mapped</span>'}
+        <span class="sl-arrow">◄</span>
+        <span><strong>${feedingGroups.length}</strong> source feed${feedingGroups.length===1?'':'s'}: ${escHtml(feedingGroups.join(', '))||'—'}</span>
+      </div>
+      <div class="sl-hint">Showing only the source feeds that build this table. See the full picture under <b>Data Model → Build Flow</b>.</div>`;
+  }else{strip.className='sf-lineage-strip';strip.innerHTML='';}
+
+  // ── feeds
+  const feedNames=Object.keys(byFeed).sort();
+  const filtering=!!(q||_sfStatus);
+  const html=feedNames.map(grp=>{
+    const lin=_srcLineage[grp]||{tables:[],staging:[]};
+    if(folder && (byFeed[grp][0]||{}).folder_path!==folder) return '';
+    if(table && !(lin.tables||[]).some(t=>t.name===table)) return '';
+    // rows for the body: match search; counts (header) computed over q-matched rows
+    const qRows=byFeed[grp].filter(matchQ);
+    if(!qRows.length && q) return '';
+    const cnt={}; SF_SEV.forEach(s=>cnt[s]=0); qRows.forEach(r=>cnt[r.health]++);
+    const bodyRows=qRows.filter(r=>!_sfStatus||r.health===_sfStatus)
+      .sort((a,b)=>SF_SEV.indexOf(a.health)-SF_SEV.indexOf(b.health)||(a.property_name||'').localeCompare(b.property_name||''));
+    if(!bodyRows.length && filtering) return '';
+    const open=_sfOpen.has(grp)||(filtering&&bodyRows.length);   // auto-open when actively filtering
+    const folderPath=(byFeed[grp][0]||{}).folder_path||'';
+    // health summary (header)
+    const summ=SF_SEV.filter(s=>cnt[s]>0).map(s=>
+      `<span class="hc"><span class="sf-dot ${SF_HEALTH[s].dot}"></span><b>${cnt[s]}</b> ${SF_HEALTH[s].label}</span>`).join('');
+    // feeds-to chips
+    const chips=(lin.tables&&lin.tables.length)
+      ? lin.tables.map(t=>`<span class="tbl-chip kind-${t.kind}" onclick="event.stopPropagation();selectSfTable('${escHtml(t.name)}')" title="${escHtml(t.name)}">${escHtml(t.short)}</span>`).join('')
+      : '<span class="tbl-chip unmapped" title="lineage not yet mapped">not yet mapped</span>';
+    const body=bodyRows.map(r=>{
+      const note=r.notes?`<span class="sf-note ${r.health==='stale'||r.health==='missing'?'real':''}" title="${escHtml(r.notes)}">${escHtml(r.notes)}</span>`:'<span style="color:var(--etl-muted)">—</span>';
+      const file=r.full_path
+        ? `<div class="sf-file"><code title="${escHtml(r.full_path)}">${escHtml(r.file_name||'')}</code><button class="copy-btn" data-copy="${escHtml(r.full_path)}" onclick="_copySource(this)" title="Copy full path">⎘</button></div>`
+        : '<span style="color:var(--etl-muted)">—</span>';
+      return `<tr>
+        <td style="font-weight:600">${escHtml(r.property_name||'—')}</td>
+        <td>${_sfHealthBadge(r.health)}</td>
+        <td class="num-cell">${r.row_count!=null?Number(r.row_count).toLocaleString():'—'}</td>
+        <td style="font-size:12px;color:var(--etl-muted);white-space:nowrap">${r.last_modified_at?new Date(r.last_modified_at).toLocaleString():'—'}</td>
+        <td>${file}</td>
+        <td>${note}</td></tr>`;
+    }).join('');
+    return `<div class="sf-feed ${open?'open':''}">
+      <div class="sf-feed-head" onclick="toggleFeed('${escHtml(grp).replace(/'/g,"\\'")}')">
+        <span class="sf-caret">▸</span>
+        <span class="sf-feed-name">${escHtml(grp)}</span>
+        <span class="sf-health">${summ||'<span class="hc">—</span>'}</span>
+        <span class="sf-feeds-to">Feeds: ${chips}</span>
+        <span class="sf-loc"><code title="${escHtml(folderPath)}">${escHtml(folderPath.split('\\').pop()||folderPath)}</code>
+          <button class="copy-btn" data-copy="${escHtml(folderPath)}" onclick="event.stopPropagation();_copySource(this)" title="Copy folder path">⎘</button></span>
+      </div>
+      <div class="sf-feed-body">
+        <table><thead><tr><th>Property</th><th>Status</th><th class="num-head">Rows</th><th>Last Modified</th><th>File</th><th>Detail</th></tr></thead>
+        <tbody>${body}</tbody></table>
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('srcfiles-groups').innerHTML=html||'<div class="etl-loading">No source files match the current filters.</div>';
 }
-function clearSrcFilters(){document.getElementById('srcfiles-search').value='';document.getElementById('sf-folder').value='';document.getElementById('sf-group').value='';document.getElementById('sf-status').value='';applySrcFilters();}
-function _sortSrcArr(arr){arr.sort((a,b)=>{let av,bv;if(_srcSortKey==='property'){av=(a.property_name||'').toLowerCase();bv=(b.property_name||'').toLowerCase();}else if(_srcSortKey==='group'){av=(a.report_group||'').toLowerCase();bv=(b.report_group||'').toLowerCase();}else if(_srcSortKey==='status'){av=a.status||'';bv=b.status||'';}else if(_srcSortKey==='rows'){av=a.row_count||0;bv=b.row_count||0;}else if(_srcSortKey==='modified'){av=a.last_modified_at||'';bv=b.last_modified_at||'';}else if(_srcSortKey==='checked'){av=a.checked_at||'';bv=b.checked_at||'';}if(av<bv)return _srcSortAsc?-1:1;if(av>bv)return _srcSortAsc?1:-1;return 0;});}
-function sortSrcTable(key,th){if(_srcSortKey===key){_srcSortAsc=!_srcSortAsc;}else{_srcSortKey=key;_srcSortAsc=true;}document.querySelectorAll('#srcfiles-table thead .sort-th').forEach(el=>el.classList.remove('asc','desc'));if(th)th.classList.add(_srcSortAsc?'asc':'desc');applySrcFilters();}
+function clearSrcFilters(){
+  document.getElementById('srcfiles-search').value='';
+  document.getElementById('sf-folder').value='';
+  document.getElementById('sf-table').value='';
+  _sfStatus=''; _sfOpen.clear(); applySrcFilters();
+}
 
 // ── Excluded / inactive modal ────────────────────────────────────────────────────
 async function loadExcluded(){

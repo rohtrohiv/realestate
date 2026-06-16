@@ -61030,6 +61030,84 @@ def etl_monitor_processes_api(request):
         return JsonResponse({'error': str(exc)}, status=500)
 
 
+# ---------------------------------------------------------------------------
+# Source-file lineage: which raw source report (report_group) feeds which
+# staging table(s) and which analytics dim/fact table(s). Reverse-engineered
+# from the staging.sp_insert_* / sp_populate_* procedures (the same lineage the
+# Data Model "Build Flow" diagrams encode). dim_unit is intentionally wide: its
+# proc reads 9 of these staging tables. Entries marked "inferred" are 1:1 direct
+# loads not yet confirmed against a stored procedure; extend over time.
+SOURCE_FILE_LINEAGE = {
+    'All Units - Excel': {
+        'staging': ['staging.all_units_stage'],
+        'tables': [('analytics.dim_unit', 'dim'),
+                   ('analytics.fact_availability_history', 'fact')]},
+    'Availability': {
+        'staging': ['staging.unit_availability_data_stage', 'staging.unit_availbility_report_stage'],
+        'tables': [('analytics.dim_unit', 'dim'),
+                   ('analytics.fact_availability_history', 'fact')]},
+    'Contact Level Details': {
+        'staging': ['staging.contact_level_details'],
+        'tables': [('analytics.dim_contact_level_details', 'dim')]},          # inferred (direct load)
+    'Delinquent and Prepaid - Excel': {
+        'staging': ['staging.delinquent_report_stage'],
+        'tables': [('analytics.fact_delinquent_history', 'fact'),
+                   ('analytics.dim_unit', 'dim')]},
+    'Lease Details': {
+        'staging': ['staging.lease_details_stage'],
+        'tables': [('analytics.dim_unit', 'dim')]},
+    'Lease Expiration Renewal Detail - Excel Report': {
+        'staging': ['staging.lease_expiration_stage'],
+        'tables': [('analytics.dim_unit', 'dim')]},
+    'Leasing Activity Detail - Excel': {
+        'staging': ['staging.lease_activity_detail_stage'],
+        'tables': [('analytics.fact_lease_activity_detail', 'fact')]},
+    'Resident Demographics': {
+        'staging': ['staging.resident_demographics_stage'],
+        'tables': [('analytics.dim_unit', 'dim'),
+                   ('analytics.dim_resident_demographics', 'dim')]},          # demographics inferred
+    'Service Request Activity': {
+        'staging': ['staging.service_requests_report_stage'],
+        'tables': [('analytics.dim_requests_new', 'dim'),
+                   ('analytics.dim_unit', 'dim')]},
+    'Unit Scheduled Transactions': {
+        'staging': [],
+        'tables': []},                                                        # not yet mapped
+    'Unit Setup View': {
+        'staging': ['staging.unit_setup_view_stage'],
+        'tables': [('analytics.dim_unit', 'dim')]},
+    'Unit turnover': {
+        'staging': ['staging.unit_turnover_stage'],
+        'tables': [('analytics.fact_turnover_history', 'fact'),
+                   ('analytics.dim_unit', 'dim')]},
+}
+
+
+def _classify_file_health(status, notes, date_valid):
+    """Collapse the raw status/notes into a small set of honest health buckets so the
+    UI can stop painting known reader-limitations as hard errors.
+      missing    – no file on disk (real problem, red)
+      stale      – file present but its AS-OF date is old (real warning, amber)
+      unreadable – present but the auditor can't parse it as .xlsx (CSV/TXT — neutral)
+      combined   – this property's data lives in a combined multi-property file (info)
+      empty      – file present but zero rows
+      ok         – present, fresh, parsed
+    Order matters: a CSV often carries BOTH the zip note and date_invalid status; the
+    parse limitation is the real reason, so it wins over 'stale'."""
+    n = (notes or '').lower()
+    if status == 'missing' or 'no file found' in n:
+        return 'missing'
+    if 'covered by combined' in n:
+        return 'combined'
+    if 'not a zip file' in n or 'cannot read file' in n:
+        return 'unreadable'
+    if status == 'empty':
+        return 'empty'
+    if 'as of date' in n or status == 'date_invalid' or date_valid is False:
+        return 'stale'
+    return 'ok'
+
+
 def etl_monitor_source_file_api(request):
     denied = _require_developer(request)
     if denied:
@@ -61055,11 +61133,25 @@ def etl_monitor_source_file_api(request):
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        audited_at = None
         for r in rows:
             r['last_modified_at'] = r['last_modified_at'].isoformat() if r['last_modified_at'] else None
             r['checked_at']       = r['checked_at'].isoformat()       if r['checked_at']       else None
             r['row_count']        = int(r['row_count']) if r['row_count'] is not None else None
             r['file_size_bytes']  = int(r['file_size_bytes']) if r['file_size_bytes'] is not None else None
-        return JsonResponse(rows, safe=False)
+            r['health']           = _classify_file_health(r['status'], r['notes'], r['date_valid'])
+            # full path so users can paste straight into Explorer (Windows-style join)
+            fp, fn = r.get('folder_path'), r.get('file_name')
+            r['full_path'] = (fp.rstrip('\\/') + '\\' + fn) if (fp and fn) else (fp or fn or None)
+            if r['checked_at'] and (audited_at is None or r['checked_at'] > audited_at):
+                audited_at = r['checked_at']
+        # serialize the lineage map for the client (tables as {name, short, kind})
+        lineage = {}
+        for grp, info in SOURCE_FILE_LINEAGE.items():
+            lineage[grp] = {
+                'staging': info['staging'],
+                'tables': [{'name': t, 'short': t.split('.')[-1], 'kind': k} for t, k in info['tables']],
+            }
+        return JsonResponse({'audited_at': audited_at, 'rows': rows, 'lineage': lineage})
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
