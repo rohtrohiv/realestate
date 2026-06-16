@@ -33601,6 +33601,7 @@ DEEP_LINK_ALLOWED_PREFIXES = (
 	'/dashboard/',
 	'/my-pipeline/',
 	'/expenses/',
+	'/card-transactions/',
 )
 
 

@@ -20,8 +20,8 @@ Usage:
     python manage.py send_card_spend_digest --week-of 2026-05-20
 
 The reporting week is a calendar week, Monday through Sunday. With no --week-of,
-it defaults to the most recent COMPLETE Mon-Sun week in the data (a week isn't
-reported until its Sunday has passed).
+it defaults to the PRIOR calendar week (last Mon-Sun) relative to today's date.
+So a send on Monday reports the week that just ended the day before (Sunday).
 
 Notes:
   - Mirrors the dashboard flag rules (Disputed, Stalled approval, High Value
@@ -83,6 +83,10 @@ class Command(BaseCommand):
                             help='Render the email HTML to a temp file and open it in the browser. No send.')
         parser.add_argument('--to', nargs='*', default=None,
                             help='Recipient email(s), space-separated. Defaults to the dashboard owner.')
+        parser.add_argument('--cc', nargs='*', default=None,
+                            help='CC email(s), space-separated. Optional.')
+        parser.add_argument('--from-email', default=None,
+                            help='Send-as mailbox. Default: DIGEST_FROM_EMAIL setting, else the dashboard owner.')
         parser.add_argument('--dry-run', action='store_true',
                             help='Print subject + summary to stdout. No send, no preview file.')
         parser.add_argument('--week-of', default=None,
@@ -91,6 +95,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         recipients = opts['to'] or [DEFAULT_RECIPIENT]
+        cc = opts['cc'] or None
         start, end = self._week_bounds(opts['week_of'])
 
         self.stdout.write(f'Building card-spend digest for {start} … {end} (Mon–Sun)')
@@ -99,7 +104,10 @@ class Command(BaseCommand):
 
         if opts['dry_run']:
             self.stdout.write(self.style.WARNING(f'\n[DRY RUN] Subject: {subject}'))
+            self.stdout.write(f'  From: {opts["from_email"] or getattr(settings, "DIGEST_FROM_EMAIL", None) or "theresa.morgan@olympusproperty.com"}')
             self.stdout.write(f'  Recipients: {", ".join(recipients)}')
+            if cc:
+                self.stdout.write(f'  CC: {", ".join(cc)}')
             self.stdout.write(f'  Spend: ${ctx["_total"]:,.0f} · {ctx["total_transactions"]} txns · '
                               f'{ctx["unique_cardholders"]} cardholders · {ctx["flagged_count"]} flagged')
             self.stdout.write(f'  Summary: {re.sub(r"<[^>]+>", "", ctx["exec_summary"])}')
@@ -114,23 +122,22 @@ class Command(BaseCommand):
             webbrowser.open(f'file:///{path.replace(os.sep, "/")}')
             return
 
-        # Real send via Microsoft Graph.
+        # Real send via Microsoft Graph. One email to all recipients (so they share the
+        # thread and can reply-all), with optional CC.
         from dashboard.graph_api import send_mail as graph_send_mail
-        from_email = getattr(settings, 'DIGEST_FROM_EMAIL', None) or 'theresa.morgan@olympusproperty.com'
+        from_email = (opts['from_email']
+                      or getattr(settings, 'DIGEST_FROM_EMAIL', None)
+                      or 'theresa.morgan@olympusproperty.com')
         html = render_to_string('email/card_spend_digest.html', ctx)
         self.stdout.write(f'Sending from: {from_email}')
-        sent, failed = 0, 0
-        for recipient in recipients:
-            self.stdout.write(f'Sending to:   {recipient}')
-            ok = graph_send_mail(from_email=from_email, to_emails=[recipient],
-                                 subject=subject, body_html=html)
-            if ok:
-                sent += 1
-            else:
-                failed += 1
-                self.stderr.write(self.style.ERROR(f'  Failed: {recipient}'))
-        if failed == 0 and sent > 0:
-            self.stdout.write(self.style.SUCCESS(f'Send succeeded — {sent} email(s) delivered.'))
+        self.stdout.write(f'Sending to:   {", ".join(recipients)}')
+        if cc:
+            self.stdout.write(f'CC:           {", ".join(cc)}')
+        ok = graph_send_mail(from_email=from_email, to_emails=recipients,
+                             subject=subject, body_html=html, cc_emails=cc)
+        if ok:
+            self.stdout.write(self.style.SUCCESS(
+                f'Send succeeded — delivered to {len(recipients)} recipient(s).'))
         else:
             self.stderr.write(self.style.ERROR(
                 'Send failed — check the [Graph] send_mail error above. Most likely '
@@ -141,9 +148,10 @@ class Command(BaseCommand):
     def _week_bounds(self, week_of_opt):
         """Return (monday, sunday) for the reporting calendar week.
 
-        With --week-of, use the Mon-Sun week containing that date. Otherwise use
-        the most recent COMPLETE week in the data: the week containing the latest
-        data date if that week's Sunday has been reached, else the week before.
+        With --week-of, use the Mon-Sun week containing that date. Otherwise default
+        to the PRIOR calendar week relative to today: the most recently completed
+        Mon-Sun week (the one that ended on the most recent Sunday). A Monday send
+        therefore reports the week that ended the day before.
         """
         if week_of_opt:
             try:
@@ -153,25 +161,24 @@ class Command(BaseCommand):
             monday = d - timedelta(days=d.weekday())   # weekday(): Mon=0 … Sun=6
             return monday, monday + timedelta(days=6)
 
-        with connection.cursor() as c:
-            c.execute("SELECT MAX(transaction_date) FROM web_ai.card_transactions WHERE transaction_type != 'No'")
-            latest = c.fetchone()[0]
-        if not latest:
-            raise CommandError('No card transactions found in web_ai.card_transactions.')
-        monday = latest - timedelta(days=latest.weekday())
-        sunday = monday + timedelta(days=6)
-        if sunday > latest:                            # current week not finished -> step back
-            monday -= timedelta(days=7)
-            sunday -= timedelta(days=7)
+        today = date.today()
+        this_monday = today - timedelta(days=today.weekday())  # Monday of the current week
+        monday = this_monday - timedelta(days=7)               # prior week's Monday
+        sunday = this_monday - timedelta(days=1)               # prior week's Sunday
         return monday, sunday
 
     def _load(self, start, end):
+        # Include ALL posted transactions in the date range — both finalized
+        # ('Purchase') and not-yet-finalized ('No') — per the reporting rule
+        # "anything with a transaction date in the range". (Previously this
+        # excluded transaction_type='No', which understated recent weeks since
+        # most recent charges haven't been finalized by JPM yet.)
         sql = """
             SELECT transaction_date, transaction_amount, merchant_name, cardholder,
                    merchant_city, merchant_state_province, merchant_country,
                    mcc_description, dispute_indicator, transaction_approval_status
             FROM web_ai.card_transactions
-            WHERE transaction_type != 'No' AND transaction_amount IS NOT NULL
+            WHERE transaction_amount IS NOT NULL
               AND transaction_date BETWEEN %s AND %s
         """
         with connection.cursor() as c:
@@ -265,7 +272,11 @@ class Command(BaseCommand):
             'unique_cardholders': len(cardholders),
             'flagged_count': flagged_count,
             'flagged_total': flagged_total,
-            'dashboard_url': f'{site_url}/card-transactions/',
+            # Route through the /r/ deep-link trampoline so unauthenticated
+            # recipients are returned to the Corporate Card dashboard *after*
+            # SSO sign-in, instead of being dropped on the default landing page.
+            # (Requires '/card-transactions/' in DEEP_LINK_ALLOWED_PREFIXES.)
+            'dashboard_url': f'{site_url}/r/?to=/card-transactions/',
             'generated_at': generated,
             '_total': cur_total,  # for dry-run only
         }
