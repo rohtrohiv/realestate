@@ -339,26 +339,30 @@
 
   <!-- KPI Row 2 -->
   <div class="kpi-grid-6">
-    <div class="kpi-card c-green">
+    <div class="kpi-card c-green"
+         title="Share of tracked tables that loaded without failure. Tables that loaded empty (0 rows, no error) count as successful — only actual load failures lower this.">
       <div class="kpi-label">Table Success Rate</div>
       <div class="kpi-value" id="tile-success-rate">—</div>
-      <div class="kpi-sub">of all tracked tables</div>
+      <div class="kpi-sub">loaded without failure</div>
     </div>
     <div class="kpi-card c-aqua">
       <div class="kpi-label">View Health Rate</div>
       <div class="kpi-value" id="tile-view-rate">—</div>
       <div class="kpi-sub">of all monitored views</div>
     </div>
-    <div class="kpi-card c-navy">
-      <div class="kpi-label">Last Run Duration</div>
-      <div class="kpi-value" id="tile-last-dur">—</div>
-      <div class="kpi-sub" id="tile-last-dur-sub"></div>
+    <div class="kpi-card c-amber clickable" id="kc-empty" onclick="openEmptyModal()"
+         title="Tables that loaded without error but ended with 0 rows. Click to see which ones.">
+      <span class="kpi-hint">View tables &#8599;</span>
+      <div class="kpi-label">Empty Tables</div>
+      <div class="kpi-value" id="tile-empty">—</div>
+      <div class="kpi-sub">loaded with 0 rows</div>
     </div>
-    <div class="kpi-card c-blue" id="kc-last-status">
-      <div class="kpi-label">Last Run Status</div>
-      <div class="kpi-value" id="tile-last-status">—</div>
-      <div class="kpi-status-word" id="tile-last-status-word" style="color:var(--etl-muted)">—</div>
-      <div class="kpi-sub" id="tile-last-status-sub"></div>
+    <div class="kpi-card c-navy clickable" id="kc-excluded" onclick="openExcludedModal()"
+         title="Tables & views flagged as unused/inactive and held out of every count on this page. Click to see the full list.">
+      <span class="kpi-hint">View list &#8599;</span>
+      <div class="kpi-label">Excluded / Inactive</div>
+      <div class="kpi-value" id="tile-excluded" style="color:var(--etl-muted)">—</div>
+      <div class="kpi-sub">not monitored</div>
     </div>
     <div class="kpi-card c-amber clickable" id="kc-stale-tables" onclick="openStaleModal()"
          title="Tables with no successful load in {{ stale_hours }}h (backup/test/snapshot tables excluded). Click to see them.">
@@ -382,9 +386,8 @@
       <h3>&#9660; Rankings</h3>
       <div style="display:flex;align-items:center;gap:12px">
         <div class="rank-by-btns" id="rank-by-btns" onclick="event.stopPropagation()">
-          <button class="rank-by-btn active" data-mode="duration" onclick="setRankMode(this)">&#9201; Load Time</button>
-          <button class="rank-by-btn" data-mode="rows"     onclick="setRankMode(this)">&#8645; Rows Loaded</button>
-          <button class="rank-by-btn" data-mode="failed"   onclick="setRankMode(this)">&#9888; Failed Tables</button>
+          <button class="rank-by-btn active" data-mode="rows"   onclick="setRankMode(this)">&#8645; Rows Loaded</button>
+          <button class="rank-by-btn" data-mode="failed" onclick="setRankMode(this)">&#9888; Failed Tables</button>
         </div>
         <span class="toggle-icon" id="rank-toggle-icon">&#9650;</span>
       </div>
@@ -792,6 +795,44 @@
   </div>
 </div>
 
+<!-- Excluded / inactive modal -->
+<div class="etl-modal-backdrop" id="excluded-modal-backdrop" onclick="closeExcludedModal()"></div>
+<div class="etl-modal" id="excluded-modal" role="dialog" aria-modal="true" aria-labelledby="excluded-modal-title">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="excluded-modal-title">Excluded / Inactive &mdash; Not Monitored</h3>
+      <div class="modal-sub" id="excluded-modal-sub">&nbsp;</div>
+    </div>
+    <button class="etl-modal-close" onclick="closeExcludedModal()" aria-label="Close">&#10005;</button>
+  </div>
+  <div class="etl-modal-tools" style="flex-direction:column;align-items:stretch;gap:6px">
+    <input id="excluded-modal-search" placeholder="Filter by schema, table, or type..." oninput="filterExcludedModal()">
+    <span style="font-size:11px;color:var(--etl-muted)">Flagged as unused (no dependents, not read by app/scheduler/cron). They still exist in the database but are held out of every count on this page.</span>
+  </div>
+  <div class="etl-modal-body" id="excluded-modal-body">
+    <div class="etl-loading">Loading...</div>
+  </div>
+</div>
+
+<!-- Empty tables modal -->
+<div class="etl-modal-backdrop" id="empty-modal-backdrop" onclick="closeEmptyModal()"></div>
+<div class="etl-modal" id="empty-modal" role="dialog" aria-modal="true" aria-labelledby="empty-modal-title">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="empty-modal-title">Empty Tables &mdash; Loaded With 0 Rows</h3>
+      <div class="modal-sub" id="empty-modal-sub">&nbsp;</div>
+    </div>
+    <button class="etl-modal-close" onclick="closeEmptyModal()" aria-label="Close">&#10005;</button>
+  </div>
+  <div class="etl-modal-tools" style="flex-direction:column;align-items:stretch;gap:6px">
+    <input id="empty-modal-search" placeholder="Filter by schema, table, or category..." oninput="filterEmptyModal()">
+    <span style="font-size:11px;color:var(--etl-muted)">These tables loaded without error but ended with 0 rows — often expected (backups, snapshots, not-yet-populated), but worth a look.</span>
+  </div>
+  <div class="etl-modal-body" id="empty-modal-body">
+    <div class="etl-loading">Loading tables...</div>
+  </div>
+</div>
+
 </div><!-- /.etl-wrap -->
 
 <script>
@@ -879,12 +920,23 @@ function dur(secs) {
 function num(n) { return n!=null ? n.toLocaleString() : '—'; }
 function escHtml(s){return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
-let _rankTableData = [], _rankMode = 'duration';
+let _rankTableData = [], _rankMode = 'rows';
 let _runData = [];
 let _tableData = [];
 let _viewData = [];
 let _staleData = [];
+let _excludedData = [];
+let _tableStatusCounts = {};
 const STALE_HOURS = {{ stale_hours|default:25 }};
+
+// Tables Loaded OK sub-line: combines latest-snapshot status counts (from the
+// summary) with the filtered stale-table count (from the stale-alerts fetch).
+// Re-rendered by whichever of the two finishes — globals make ordering irrelevant.
+function renderTablesOkSub(){
+  const el=document.getElementById('tile-tables-sub'); if(!el)return;
+  const t=_tableStatusCounts||{};
+  el.innerHTML=`${t.empty||0} empty · ${(_staleData||[]).length} stale · ${t.running||0} running · ${t.skipped||0} skipped`;
+}
 
 async function loadSummary() {
   const r = await fetch('/etl-monitor/api/summary/').then(r=>r.json());
@@ -895,7 +947,9 @@ async function loadSummary() {
   const tFailed=t.failed||0, tSuccess=t.success||0;
   const vHealthy=v.healthy||0, vIssues=(v.stale||0)+(v.error||0)+(v.empty||0);
   const vFailed=v.error||0;
-  const successRate=totalTbl?Math.round(tSuccess/totalTbl*100):0;
+  // "empty" tables loaded without error (just 0 rows), so they count as a
+  // successful load — the rate reflects "loaded without failure".
+  const successRate=totalTbl?Math.round((tSuccess+(t.empty||0))/totalTbl*100):0;
   const viewRate=totalViews?Math.round(vHealthy/totalViews*100):0;
 
   document.getElementById('hdr-tables-count').innerHTML=`<strong>${totalTbl}</strong> Tables`;
@@ -906,8 +960,9 @@ async function loadSummary() {
   document.getElementById('tile-runs-sub').innerHTML=`<span class="kpi-trend-up">${p.success||0} successful</span> · ${p.failed||0} failed`;
 
   const tOkEl=document.getElementById('tile-tables-ok');
-  tOkEl.textContent=tSuccess; tOkEl.className='kpi-value '+(tFailed>0?'v-amber':'v-green');
-  document.getElementById('tile-tables-sub').innerHTML=`${t.running||0} running · ${t.skipped||0} skipped`;
+  tOkEl.innerHTML=totalTbl?`${tSuccess}<span style="font-size:18px;font-weight:700;color:var(--etl-muted)"> / ${totalTbl}</span>`:String(tSuccess);
+  tOkEl.className='kpi-value '+(tFailed>0?'v-amber':'v-green');
+  _tableStatusCounts=t; renderTablesOkSub();
 
   const failEl=document.getElementById('tile-tables-failed');
   failEl.textContent=tFailed; failEl.className='kpi-value '+(tFailed>0?'v-red':'v-green');
@@ -937,6 +992,12 @@ async function loadSummary() {
   const vStaleEl=document.getElementById('tile-stale-views');
   vStaleEl.textContent=vStale; vStaleEl.className='kpi-value '+(vStale>0?'v-amber':'v-green');
   document.getElementById('kc-stale-views').className='kpi-card clickable '+(vStale>0?'c-amber':'c-green');
+
+  // Empty Tables — loaded without error but 0 rows
+  const tEmpty=t.empty||0;
+  const teEl=document.getElementById('tile-empty');
+  teEl.textContent=tEmpty; teEl.className='kpi-value '+(tEmpty>0?'v-amber':'v-green');
+  document.getElementById('kc-empty').className='kpi-card clickable '+(tEmpty>0?'c-amber':'c-green');
   return {p,t,v,tFailed,tSuccess,vHealthy,vIssues,totalRuns,successRate,viewRate};
 }
 
@@ -945,23 +1006,6 @@ function _buildSummary(sumData, runData) {
   const lastRun=runData&&runData[0];
   const runAge=lastRun?lastRun.started_at_label:'unknown';
   const runStatus=lastRun?lastRun.status:'—';
-  if (lastRun) {
-    const statusColor={success:'v-green',partial:'v-amber',failed:'v-red'}[lastRun.status]||'v-blue';
-    const cardColor={success:'c-green',partial:'c-amber',failed:'c-red'}[lastRun.status]||'c-blue';
-    const durEl=document.getElementById('tile-last-dur');
-    durEl.textContent=dur(lastRun.duration_secs); durEl.className='kpi-value '+statusColor;
-    document.getElementById('tile-last-dur-sub').textContent=`started ${runAge}`;
-    const tOk=lastRun.tables_success||0, tFl=lastRun.tables_failed||0;
-    const wordEl=document.getElementById('tile-last-status-word');
-    wordEl.textContent=runStatus;
-    wordEl.style.color={success:'#16A34A',partial:'#D97706',failed:'#DC2626'}[runStatus]||'#6B7280';
-    const stEl=document.getElementById('tile-last-status');
-    stEl.textContent=tOk; stEl.className='kpi-value '+statusColor;
-    document.getElementById('tile-last-status-sub').innerHTML=
-      `<span style="color:#16A34A;font-weight:600">${tOk} ok</span> · <span style="color:${tFl>0?'#DC2626':'#6B7280'};font-weight:600">${tFl} failed</span>`;
-    const kcEl=document.getElementById('kc-last-status');
-    if(kcEl) kcEl.className='kpi-card '+cardColor;
-  }
   const pStatus=successRate>=95?`<span class="sum-ok">healthy (${successRate}%)</span>`
     :successRate>=80?`<span class="sum-warn">degraded (${successRate}%)</span>`
     :`<span class="sum-bad">critical (${successRate}%)</span>`;
@@ -1021,11 +1065,10 @@ function _doRenderRankings(){
   try{
     const data=_rankTableData||[];
     const LABELS={
-      duration:{top:'&#9650; Fastest Loads',btm:'&#9660; Slowest Loads',showBtm:true},
       rows:{top:'&#9650; Most Rows Loaded',btm:'&#9660; Fewest Rows',showBtm:true},
       failed:{top:'&#9888; Failed / Stale Tables',btm:'',showBtm:false},
     };
-    const lbl=LABELS[_rankMode]||LABELS.duration;
+    const lbl=LABELS[_rankMode]||LABELS.rows;
     document.querySelector('.rank-section-label.top').innerHTML=lbl.top;
     document.querySelector('.rank-section-label.btm').innerHTML=lbl.btm;
     document.querySelector('.rank-section.btm-section').style.display=lbl.showBtm?'':'none';
@@ -1034,13 +1077,7 @@ function _doRenderRankings(){
       document.getElementById('rank-btm').innerHTML=''; return;
     }
     let top4,btm4,topColor,btmColor,topValFn,btmValFn;
-    if(_rankMode==='duration'){
-      const withDur=data.filter(r=>r.duration_secs!=null&&parseFloat(r.duration_secs)>0);
-      if(!withDur.length){document.getElementById('rank-top').innerHTML='<div style="color:var(--etl-muted);font-size:13px;padding:8px 0">No duration data</div>';document.getElementById('rank-btm').innerHTML='';return;}
-      const sorted=[...withDur].sort((a,b)=>parseFloat(a.duration_secs)-parseFloat(b.duration_secs));
-      top4=sorted.slice(0,4);btm4=sorted.length>4?sorted.slice(-4).reverse():[];
-      topColor='v-green';btmColor='v-amber';topValFn=r=>dur(r.duration_secs);btmValFn=r=>dur(r.duration_secs);
-    }else if(_rankMode==='rows'){
+    if(_rankMode==='rows'){
       const withRows=data.filter(r=>r.rows_after!=null);
       const sorted=[...withRows].sort((a,b)=>(b.rows_after||0)-(a.rows_after||0));
       top4=sorted.slice(0,4);btm4=sorted.length>4?sorted.slice(-4).reverse():[];
@@ -1225,6 +1262,59 @@ function filterTablesModal(){
     : `<span class="sum-ok">${all.length}</span> table${all.length>1?'s':''} with a successful latest load`;
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('tables-modal').classList.contains('open'))closeTablesModal();});
+
+// ── Empty tables modal ───────────────────────────────────────────────────────────
+function openEmptyModal(){
+  document.getElementById('empty-modal-backdrop').classList.add('open');
+  document.getElementById('empty-modal').classList.add('open');
+  const s=document.getElementById('empty-modal-search'); if(s)s.value='';
+  if(_tableData.length){renderEmptyModal();}
+  else{
+    document.getElementById('empty-modal-body').innerHTML='<div class="etl-loading">Loading tables...</div>';
+    loadTables().then(renderEmptyModal);
+  }
+}
+function closeEmptyModal(){
+  document.getElementById('empty-modal-backdrop').classList.remove('open');
+  document.getElementById('empty-modal').classList.remove('open');
+}
+function renderEmptyModal(){
+  // Match the card: real tables whose latest snapshot loaded empty (0 rows, no error).
+  const empty=(_tableData||[]).filter(r=>r.status==='empty');
+  const body=document.getElementById('empty-modal-body');
+  if(!empty.length){
+    document.getElementById('empty-modal-sub').textContent='No empty tables — every table loaded with rows.';
+    body.innerHTML='<div class="etl-loading">No empty tables. &#127881;</div>';
+    return;
+  }
+  const rows=[...empty].sort((a,b)=>(a.target_schema+'.'+a.target_table).localeCompare(b.target_schema+'.'+b.target_table));
+  body.innerHTML=`<table class="modal-table" id="empty-modal-table"><thead><tr>
+      <th>Schema</th><th>Table</th><th>Category</th><th class="num">Rows</th><th>Last Snapshot</th>
+    </tr></thead><tbody>${rows.map(r=>{
+      const search=`${r.target_schema} ${r.target_table} ${r.etl_category||''}`.toLowerCase();
+      return `<tr data-search="${escHtml(search)}">
+        <td><span class="schema-tag">${escHtml(r.target_schema||'')}</span></td>
+        <td style="font-weight:600">${escHtml(r.target_table||'')}</td>
+        <td style="color:var(--etl-muted)">${escHtml(r.etl_category||'—')}</td>
+        <td class="num">${num(r.rows_after)}</td>
+        <td style="color:var(--etl-muted);white-space:nowrap" title="${r.started_at||''}">${escHtml(r.age_label||'—')}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  filterEmptyModal();
+}
+function filterEmptyModal(){
+  const tbody=document.querySelector('#empty-modal-table tbody');
+  if(!tbody)return;
+  const q=(document.getElementById('empty-modal-search').value||'').toLowerCase().trim();
+  const all=tbody.querySelectorAll('tr');
+  let visible=0;
+  all.forEach(tr=>{const show=!q||(tr.dataset.search||'').includes(q);tr.style.display=show?'':'none';if(show)visible++;});
+  const sub=document.getElementById('empty-modal-sub');
+  sub.innerHTML=q
+    ? `Showing <span class="sum-warn">${visible}</span> of ${all.length} empty tables`
+    : `<span class="sum-warn">${all.length}</span> table${all.length!==1?'s':''} loaded with 0 rows`;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('empty-modal').classList.contains('open'))closeEmptyModal();});
 
 // ── Tables Failed modal ──────────────────────────────────────────────────────────
 function openFailedModal(){
@@ -1507,6 +1597,7 @@ async function loadStaleAlerts(){
   _staleData=Array.isArray(rows)?rows:[];
   const el=document.getElementById('tile-stale-count');
   if(el){ el.textContent=_staleData.length; el.className='kpi-value '+(_staleData.length>0?'v-amber':'v-green'); }
+  renderTablesOkSub();  // refresh the Tables Loaded OK sub now that the stale count is known
   if(document.getElementById('stale-modal').classList.contains('open'))renderStaleModal();
   return _staleData;
 }
@@ -1767,11 +1858,71 @@ function clearSrcFilters(){document.getElementById('srcfiles-search').value='';d
 function _sortSrcArr(arr){arr.sort((a,b)=>{let av,bv;if(_srcSortKey==='property'){av=(a.property_name||'').toLowerCase();bv=(b.property_name||'').toLowerCase();}else if(_srcSortKey==='group'){av=(a.report_group||'').toLowerCase();bv=(b.report_group||'').toLowerCase();}else if(_srcSortKey==='status'){av=a.status||'';bv=b.status||'';}else if(_srcSortKey==='rows'){av=a.row_count||0;bv=b.row_count||0;}else if(_srcSortKey==='modified'){av=a.last_modified_at||'';bv=b.last_modified_at||'';}else if(_srcSortKey==='checked'){av=a.checked_at||'';bv=b.checked_at||'';}if(av<bv)return _srcSortAsc?-1:1;if(av>bv)return _srcSortAsc?1:-1;return 0;});}
 function sortSrcTable(key,th){if(_srcSortKey===key){_srcSortAsc=!_srcSortAsc;}else{_srcSortKey=key;_srcSortAsc=true;}document.querySelectorAll('#srcfiles-table thead .sort-th').forEach(el=>el.classList.remove('asc','desc'));if(th)th.classList.add(_srcSortAsc?'asc':'desc');applySrcFilters();}
 
+// ── Excluded / inactive modal ────────────────────────────────────────────────────
+async function loadExcluded(){
+  const data=await fetch('/etl-monitor/api/excluded/').then(r=>r.json()).catch(()=>[]);
+  _excludedData=Array.isArray(data)?data:[];
+  const el=document.getElementById('tile-excluded');
+  if(el)el.textContent=_excludedData.length;
+  return _excludedData;
+}
+function openExcludedModal(){
+  document.getElementById('excluded-modal-backdrop').classList.add('open');
+  document.getElementById('excluded-modal').classList.add('open');
+  const s=document.getElementById('excluded-modal-search'); if(s)s.value='';
+  if(_excludedData.length){renderExcludedModal();}
+  else{
+    document.getElementById('excluded-modal-body').innerHTML='<div class="etl-loading">Loading...</div>';
+    loadExcluded().then(renderExcludedModal);
+  }
+}
+function closeExcludedModal(){
+  document.getElementById('excluded-modal-backdrop').classList.remove('open');
+  document.getElementById('excluded-modal').classList.remove('open');
+}
+function renderExcludedModal(){
+  const body=document.getElementById('excluded-modal-body');
+  const rows=_excludedData||[];
+  if(!rows.length){
+    document.getElementById('excluded-modal-sub').textContent='No objects are excluded.';
+    body.innerHTML='<div class="etl-loading">Nothing excluded.</div>';
+    return;
+  }
+  body.innerHTML=`<table class="modal-table" id="excluded-modal-table"><thead><tr>
+      <th>Schema</th><th>Object</th><th>Type</th><th class="num">Rows</th><th>Last Seen</th>
+    </tr></thead><tbody>${rows.map(r=>{
+      const search=`${r.schema} ${r.table} ${r.obj_type||''}`.toLowerCase();
+      const isView=r.obj_type==='materialized'||r.obj_type==='view';
+      const typeTag=`<span class="schema-tag" style="background:${isView?'#EEF2FF':'#F0FDF4'};color:${isView?'#4338CA':'#15803D'}">${escHtml(r.obj_type||'—')}</span>`;
+      return `<tr data-search="${escHtml(search)}">
+        <td><span class="schema-tag">${escHtml(r.schema||'')}</span></td>
+        <td style="font-weight:600">${escHtml(r.table||'')}</td>
+        <td>${typeTag}</td>
+        <td class="num">${num(r.rows_after)}</td>
+        <td style="color:var(--etl-muted);white-space:nowrap">${escHtml(r.age_label||'—')}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  filterExcludedModal();
+}
+function filterExcludedModal(){
+  const tbody=document.querySelector('#excluded-modal-table tbody');
+  if(!tbody)return;
+  const q=(document.getElementById('excluded-modal-search').value||'').toLowerCase().trim();
+  const all=tbody.querySelectorAll('tr');
+  let visible=0;
+  all.forEach(tr=>{const show=!q||(tr.dataset.search||'').includes(q);tr.style.display=show?'':'none';if(show)visible++;});
+  const sub=document.getElementById('excluded-modal-sub');
+  sub.innerHTML=q
+    ? `Showing <span class="sum-info">${visible}</span> of ${all.length} excluded objects`
+    : `<span class="sum-info">${all.length}</span> object${all.length!==1?'s':''} excluded from the monitor (still in the database)`;
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('excluded-modal').classList.contains('open'))closeExcludedModal();});
+
 // ── Load all ───────────────────────────────────────────────────────────────────
 async function loadAll(){
   document.getElementById('last-refresh-label').textContent='Refreshing...';
   const [summaryResult,runData,tableData,viewData]=await Promise.allSettled([
-    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts()
+    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded()
   ]).then(results=>results.map(r=>r.status==='fulfilled'?r.value:null));
   try{if(summaryResult)_buildSummary(summaryResult,runData);}catch(e){console.error('Summary error:',e);}
   _rankTableData=(tableData&&tableData.length)?tableData:_rankTableData;

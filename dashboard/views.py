@@ -60392,8 +60392,68 @@ _ETL_STALE_HOURS = 25
 # the sole source of (e.g. plain views). This also corrects the long-standing
 # "Views Healthy 1/N" miscount as a side effect.
 
+# ── Excluded / inactive objects ───────────────────────────────────────────────
+# Materialized views & tables flagged as unused — no DB dependents, not read by
+# app code, scheduler, or cron (see Unused_MVtables.txt). They still exist in the
+# database, but are NOT part of the active pipeline, so they are excluded from
+# every count, list, and per-run tally on the ETL monitor. The "Excluded /
+# Inactive" card lists them so they stay visible, clearly marked as not monitored.
+# Once an object is dropped in the database, remove it here to stop listing it.
+_ETL_EXCLUDED_OBJECTS = [
+    ('web_ai',    'unit_level_drill_through_2026_04_22_not_used'),
+    ('analytics', 'vw_bi_dim_requests_test'),
+    ('analytics', 'vw_bi_fact_income_budget_statements_27_02'),
+    ('analytics', 'vw_fact_delinquency_bi'),
+    ('analytics', 'vw_fact_lease_detail'),
+    ('web_ai',    'test_finance_kpi_scorecard_renewal_conv_incrs'),
+    ('web_ai',    'vw_to_update_delinquency_column'),
+    ('web_ai',    'vw_to_update_delinquency_column_part1'),
+    ('web_ai',    'vw_bi_fact_delinquent_history'),
+    ('web_ai',    'delinquency_drill_through_v2'),
+    ('web_ai',    'fact_unit_renewel_offer_analysis_snapshot'),
+    ('web_ai',    'vw_renewal_tracking_drillthrough'),
+    ('analytics', 'vw_bi_fact_soci_review_feed_details'),
+    ('web_ai',    'vw_bi_fact_rehab_standard_cost'),
+    ('web_ai',    'vw_bi_olympus_lease_trend_analysis'),
+    ('web_ai',    'occupancy_drill_through'),
+    ('web_ai',    'occupancy_revenue_drill_through'),
+    ('web_ai',    'unit_level_drill_through_updated_7_04'),
+    ('web_ai',    'olympus_lease_trend_summary_monthly'),
+    ('web_ai',    'olympus_lease_trend_summary_quarterly'),
+    ('web_ai',    'olympus_lease_trend_summary_yearly'),
+    ('web_ai',    'trade_out_renewal_scorecard_drill_through'),
+    ('web_ai',    'finance_kpi_scorecard_renewal_conv_incrs'),
+    ('analytics', 'vw_bi_weekly_stats_report'),
+    ('analytics', 'vw_monday_reports_saturday_friday'),
+    ('analytics', 'vw_bi_fact_property_visits'),
+]
+
+
+def _etl_excluded_values_sql():
+    """Row-value list of the excluded (schema, name) pairs, lower-cased, for SQL.
+    Names are hard-coded constants, so direct interpolation is safe here."""
+    return ', '.join(
+        "('%s','%s')" % (s.lower(), t.lower()) for s, t in _ETL_EXCLUDED_OBJECTS)
+
+
+def _etl_not_excluded(schema_col, name_col):
+    """Predicate: the given schema/name columns are NOT an excluded object."""
+    if not _ETL_EXCLUDED_OBJECTS:
+        return 'TRUE'
+    return '(lower(%s), lower(%s)) NOT IN (%s)' % (
+        schema_col, name_col, _etl_excluded_values_sql())
+
+
+def _etl_is_excluded(schema_col, name_col):
+    """Predicate: the given schema/name columns ARE an excluded object."""
+    if not _ETL_EXCLUDED_OBJECTS:
+        return 'FALSE'
+    return '(lower(%s), lower(%s)) IN (%s)' % (
+        schema_col, name_col, _etl_excluded_values_sql())
+
+
 # WHERE fragment: keep only rows of analytics.etl_latest_table_snapshot aliased
-# `s` whose target is a real table (not a matview/view).
+# `s` whose target is a real table (not a matview/view) and not on the excluded list.
 _ETL_REAL_TABLE_WHERE = """
     NOT EXISTS (
         SELECT 1 FROM pg_class c
@@ -60402,11 +60462,12 @@ _ETL_REAL_TABLE_WHERE = """
           AND c.relname = s.target_table
           AND c.relkind IN ('m', 'v')
     )
-"""
+    AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + "\n"
 
 # SELECT producing the unified Views set in etl_latest_view_snapshot's shape:
 # all matviews/views from the table-load log (status mapped to view vocabulary),
-# plus any view-health rows for objects the table log does not cover.
+# plus any view-health rows for objects the table log does not cover. Excluded
+# objects are dropped from both branches.
 _ETL_MERGED_VIEWS_SQL = """
     SELECT s.target_schema AS view_schema,
            s.target_table  AS view_name,
@@ -60425,6 +60486,7 @@ _ETL_MERGED_VIEWS_SQL = """
     JOIN pg_namespace n ON n.nspname = s.target_schema
     JOIN pg_class c ON c.relname = s.target_table AND c.relnamespace = n.oid
     WHERE c.relkind IN ('m', 'v')
+      AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
     UNION ALL
     SELECT v.view_schema, v.view_name, v.view_type, v.status, v.row_count,
            v.expected_min_rows, v.last_refreshed, v.error_message, v.checked_at
@@ -60437,6 +60499,7 @@ _ETL_MERGED_VIEWS_SQL = """
           AND s2.target_schema = v.view_schema
           AND s2.target_table  = v.view_name
     )
+      AND """ + _etl_not_excluded('v.view_schema', 'v.view_name') + """
 """
 
 
@@ -60568,6 +60631,7 @@ def etl_monitor_pipeline_runs_api(request):
                         LEFT JOIN pg_class c ON c.relname = l.target_table
                                             AND c.relnamespace = n.oid
                         WHERE l.pipeline_run_id::text = ANY(%s)
+                          AND """ + _etl_not_excluded('l.target_schema', 'l.target_table') + """
                         ORDER BY l.pipeline_run_id, l.target_schema, l.target_table,
                                  l.started_at DESC
                     ) x
@@ -60633,6 +60697,7 @@ def etl_monitor_pipeline_tables_api(request, run_id):
                 LEFT JOIN pg_class c ON c.relname = l.target_table
                                     AND c.relnamespace = n.oid
                 WHERE l.pipeline_run_id = %s
+                  AND """ + _etl_not_excluded('l.target_schema', 'l.target_table') + """
                 ORDER BY l.started_at
             """, [run_id])
             cols = [c[0] for c in cur.description]
@@ -60739,12 +60804,14 @@ def etl_monitor_stale_alerts_api(request):
                 SELECT target_schema, target_table, MAX(started_at) AS last_run
                 FROM analytics.etl_table_log
                 WHERE status = 'success'
+                  AND """ + _etl_not_excluded('target_schema', 'target_table') + """
                 GROUP BY target_schema, target_table
             """)
             loaded_map = {(r[0], r[1]): r[2] for r in cur.fetchall()}
             cur.execute("""
                 SELECT DISTINCT target_schema, target_table
                 FROM analytics.etl_table_log
+                WHERE """ + _etl_not_excluded('target_schema', 'target_table') + """
             """)
             all_tables = [(r[0], r[1]) for r in cur.fetchall()]
         now = datetime.now(timezone.utc)
@@ -60782,6 +60849,61 @@ def etl_monitor_stale_alerts_api(request):
         # Overdue-but-previously-loaded first (most actionable), then never-loaded.
         alerts.sort(key=lambda a: (a['never'], a['full_name']))
         return JsonResponse(alerts, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
+def etl_monitor_excluded_api(request):
+    """Objects flagged unused/inactive and held out of every other monitor count.
+    Listed here so they stay visible, clearly marked as not monitored."""
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        rows = []
+        if _ETL_EXCLUDED_OBJECTS:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT s.target_schema,
+                           s.target_table,
+                           CASE c.relkind WHEN 'm' THEN 'materialized'
+                                          WHEN 'v' THEN 'view'
+                                          WHEN 'r' THEN 'table'
+                                          WHEN 'p' THEN 'table'
+                                          ELSE 'unknown' END AS obj_type,
+                           s.status,
+                           s.rows_after,
+                           s.started_at
+                    FROM analytics.etl_latest_table_snapshot s
+                    LEFT JOIN pg_namespace n ON n.nspname = s.target_schema
+                    LEFT JOIN pg_class c ON c.relname = s.target_table
+                                        AND c.relnamespace = n.oid
+                    WHERE """ + _etl_is_excluded('s.target_schema', 's.target_table') + """
+                """)
+                cols = [c[0] for c in cur.description]
+                found = {(r[0], r[1]): dict(zip(cols, r)) for r in cur.fetchall()}
+            # Emit every configured object, even if it never appears in the log.
+            for schema, table in _ETL_EXCLUDED_OBJECTS:
+                hit = found.get((schema, table))
+                if hit:
+                    rows.append({
+                        'schema':     hit['target_schema'],
+                        'table':      hit['target_table'],
+                        'full_name':  f"{hit['target_schema']}.{hit['target_table']}",
+                        'obj_type':   hit['obj_type'],
+                        'last_status': hit['status'],
+                        'rows_after': int(hit['rows_after']) if hit['rows_after'] is not None else None,
+                        'age_label':  _etl_age_label(hit['started_at']),
+                    })
+                else:
+                    rows.append({
+                        'schema': schema, 'table': table,
+                        'full_name': f"{schema}.{table}",
+                        'obj_type': 'unknown', 'last_status': None,
+                        'rows_after': None, 'age_label': None,
+                    })
+        rows.sort(key=lambda r: r['full_name'])
+        return JsonResponse(rows, safe=False)
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
 
