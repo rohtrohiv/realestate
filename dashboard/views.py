@@ -60908,6 +60908,128 @@ def etl_monitor_excluded_api(request):
         return JsonResponse({'error': str(exc)}, status=500)
 
 
+# Short, human summaries shown on hover over a process name. Keyed by process_name
+# (lower-case). Falls back to the scheduler task's display name when not listed here.
+_ETL_PROCESS_DESCRIPTIONS = {
+    'import_income_statement': (
+        "Imports the daily per-property Income Statement Trend CSV (RealPage actual "
+        "P&L) into web_ai.income_statement_actual. UPSERTs by property/month/account, "
+        "so re-runs and historical backfills are safe."
+    ),
+}
+
+
+def _etl_format_schedule(raw):
+    """Turn a scheduler tasks.json schedule string into a friendly time-of-day label.
+    Handles 'daily HH:MM', 'monthly DD HH:MM', 'every Nm ...', 'once DATE HH:MM'."""
+    if not raw:
+        return None
+    parts = str(raw).split()
+    kind = parts[0] if parts else ''
+
+    def t12(hhmm):
+        try:
+            h, m = hhmm.split(':')
+            h, m = int(h), int(m)
+            ap = 'AM' if h < 12 else 'PM'
+            return f'{(h % 12) or 12}:{m:02d} {ap}'
+        except Exception:
+            return hhmm
+
+    if kind == 'daily' and len(parts) >= 2:
+        return t12(parts[1])
+    if kind == 'monthly' and len(parts) >= 3:
+        return f'Monthly ({parts[1]}) · {t12(parts[2])}'
+    if kind == 'every' and len(parts) >= 2:
+        return f'Every {parts[1]}'
+    if kind == 'once' and len(parts) >= 3:
+        return f'Once · {parts[1]} {t12(parts[2])}'
+    return str(raw)
+
+
+def _etl_load_schedules():
+    """Map process_name -> {'schedule': friendly-time, 'name': task display name},
+    parsed from the scheduler's tasks.json (matched by script basename, which equals
+    the process_name). Best-effort: returns {} if the file can't be read (e.g. a host
+    that can't see the scheduler share). Path overridable via ETL_SCHEDULER_TASKS_JSON."""
+    import os
+    import json
+    from django.conf import settings
+    path = getattr(settings, 'ETL_SCHEDULER_TASKS_JSON', r'Z:\app\scheduler\tasks.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            tasks = data
+        elif isinstance(data, dict):
+            tasks = data.get('tasks', list(data.values()))
+        else:
+            tasks = []
+        out = {}
+        for t in tasks:
+            if not isinstance(t, dict):
+                continue
+            base = os.path.splitext(os.path.basename(t.get('script') or ''))[0].lower()
+            if not base or base in out:   # first match wins (daily before one-shots)
+                continue
+            out[base] = {
+                'schedule': _etl_format_schedule(t.get('schedule')),
+                'name': t.get('name'),
+            }
+        return out
+    except Exception:
+        return {}
+
+
+def etl_monitor_processes_api(request):
+    """Latest run of every tracked daily process (web_ai.process_run).
+
+    One row per process (its most recent run), for the ETL monitor's "Daily
+    Processes" table. Powered by the process_tracker helper that wraps each
+    scheduled job; the nightly Postgres load is shown separately by the
+    pipeline-runs cards.
+    """
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT ON (process_name)
+                    process_name, process_group, status, started_at, finished_at,
+                    duration_secs, rows_affected, exit_code, triggered_by, host,
+                    error_message
+                FROM web_ai.process_run
+                ORDER BY process_name, started_at DESC
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+            # how many times each process ran in the last 30 days (context column)
+            cur.execute("""
+                SELECT process_name, COUNT(*)
+                FROM web_ai.process_run
+                WHERE started_at >= NOW() - INTERVAL '30 days'
+                GROUP BY process_name
+            """)
+            counts = {r[0]: r[1] for r in cur.fetchall()}
+        meta = _etl_load_schedules()
+        for r in rows:
+            key = (r['process_name'] or '').lower()
+            m = meta.get(key, {})
+            r['age_label']     = _etl_age_label(r['started_at'])
+            r['started_at']    = r['started_at'].isoformat()  if r['started_at']  else None
+            r['finished_at']   = r['finished_at'].isoformat() if r['finished_at'] else None
+            r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+            r['rows_affected'] = int(r['rows_affected']) if r['rows_affected'] is not None else None
+            r['run_count_30d'] = counts.get(r['process_name'], 0)
+            r['scheduled']     = m.get('schedule')
+            r['description']   = _ETL_PROCESS_DESCRIPTIONS.get(key) or m.get('name')
+        rows.sort(key=lambda r: ((r['process_group'] or '~').lower(), r['process_name']))
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
 def etl_monitor_source_file_api(request):
     denied = _require_developer(request)
     if denied:

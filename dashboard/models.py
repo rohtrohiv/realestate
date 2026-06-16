@@ -11,6 +11,41 @@ class PropertyMaster(models.Model):
 		db_table = '"web_ai"."property_master"'
 
 
+class ProcessRun(models.Model):
+	"""One row per execution of a tracked daily process (import / refresh / send / …).
+
+	Written best-effort by the standalone ``process_tracker`` helper (psycopg2, no
+	Django — runs on the Z:\\app\\scheduler host) and by in-Django runs; read by the
+	ETL monitor's "Daily Processes" section. Tracking never blocks the underlying
+	process, so a row may briefly stay in ``running`` if a process is killed.
+	"""
+	STATUS_RUNNING = 'running'
+	STATUS_SUCCESS = 'success'
+	STATUS_PARTIAL = 'partial'
+	STATUS_FAILED = 'failed'
+
+	process_name = models.CharField(max_length=120)
+	process_group = models.CharField(max_length=60, blank=True, null=True)
+	status = models.CharField(max_length=20)  # running | success | partial | failed
+	started_at = models.DateTimeField()
+	finished_at = models.DateTimeField(blank=True, null=True)
+	duration_secs = models.FloatField(blank=True, null=True)
+	rows_affected = models.BigIntegerField(blank=True, null=True)
+	exit_code = models.IntegerField(blank=True, null=True)
+	triggered_by = models.CharField(max_length=60, blank=True, null=True)
+	host = models.CharField(max_length=120, blank=True, null=True)
+	error_message = models.TextField(blank=True, null=True)
+	log_tail = models.TextField(blank=True, null=True)
+	created_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		db_table = '"web_ai"."process_run"'
+		indexes = [
+			models.Index(fields=['process_name', '-started_at'], name='process_run_name_started_idx'),
+			models.Index(fields=['-started_at'], name='process_run_started_idx'),
+		]
+
+
 
 class OlympusLeaseTrendAnalysis(models.Model):
 	"""Unmanaged model for web_ai.olympus_lease_trend_analysis.

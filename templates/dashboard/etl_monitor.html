@@ -82,6 +82,24 @@
   .tbl-name-cell { min-width: 230px; max-width: 340px; }
   .tbl-name-text { font-weight: 600; font-size: 13px; color: var(--etl-text); line-height: 1.3; }
   .schema-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px; border-radius: 4px; background: #EEF2FF; }
+  /* process name carries a hover summary (styled tooltip below) */
+  .proc-name[data-desc] { border-bottom: 1px dotted #B8BCC4; cursor: help; }
+  .proc-tip { position: fixed; z-index: 10000; display: none; opacity: 0; max-width: 320px;
+    background: var(--etl-navy); color: #F8FAFC; padding: 9px 12px; border-radius: 8px;
+    font-size: 12px; line-height: 1.5; box-shadow: 0 8px 24px rgba(0,0,0,.22);
+    pointer-events: none; transition: opacity .12s ease; }
+  /* process detail modal — clean key/value layout, cohesive with the page */
+  .pd-desc { background: var(--etl-bg); border: 1px solid var(--etl-border); border-radius: 8px;
+    padding: 10px 12px; color: var(--etl-text); line-height: 1.55; font-size: 12.5px; margin-bottom: 14px; }
+  /* roomier padding on all four sides of the process-detail popup */
+  #proc-detail-modal .etl-modal-head { padding: 20px 26px; }
+  #proc-detail-body { padding: 22px 26px 26px; }
+  .proc-detail { display: grid; grid-template-columns: 150px 1fr; font-size: 13px; }
+  .proc-detail .pd-label { color: var(--etl-muted); font-weight: 600; padding: 9px 8px 9px 0; border-top: 1px solid #F1F2F4; }
+  .proc-detail .pd-val { color: var(--etl-text); padding: 9px 0; border-top: 1px solid #F1F2F4; word-break: break-word; }
+  .proc-detail .pd-label:nth-child(1), .proc-detail .pd-val:nth-child(2) { border-top: none; }
+  .pd-error { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 9px 11px;
+    font-size: 12px; color: #B91C1C; word-break: break-word; margin-top: 14px; white-space: pre-wrap; }
   .src-cell { }
   .src-wrap { display: flex; align-items: center; gap: 6px; }
   .src-wrap span { font-size: 11px; color: var(--etl-muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -380,26 +398,27 @@
     </div>
   </div>
 
-  <!-- Rankings -->
+  <!-- Daily Processes -->
   <div class="rankings-wrap">
     <div class="rankings-head" onclick="toggleRankings()">
-      <h3>&#9660; Rankings</h3>
+      <h3>&#9660; Daily Processes</h3>
       <div style="display:flex;align-items:center;gap:12px">
-        <div class="rank-by-btns" id="rank-by-btns" onclick="event.stopPropagation()">
-          <button class="rank-by-btn active" data-mode="rows"   onclick="setRankMode(this)">&#8645; Rows Loaded</button>
-          <button class="rank-by-btn" data-mode="failed" onclick="setRankMode(this)">&#9888; Failed Tables</button>
-        </div>
+        <span id="proc-summary" style="font-size:12px;color:var(--etl-muted)" onclick="event.stopPropagation()">&nbsp;</span>
         <span class="toggle-icon" id="rank-toggle-icon">&#9650;</span>
       </div>
     </div>
     <div class="rankings-body open" id="rankings-body">
-      <div class="rank-section">
-        <div class="rank-section-label top">&#9650; Top Performers</div>
-        <div class="rank-cards" id="rank-top"></div>
+      <div onclick="event.stopPropagation()" style="display:flex;gap:10px;align-items:center;padding:10px 0 14px;flex-wrap:wrap">
+        <input class="etl-search-box" id="proc-search" placeholder="Filter by name, group, or host…" oninput="filterProcesses()">
+        <select class="filter-select" id="proc-group-filter" onchange="filterProcesses()"><option value="">All groups</option></select>
+        <select class="filter-select" id="proc-status-filter" onchange="filterProcesses()">
+          <option value="">All statuses</option><option value="success">success</option>
+          <option value="failed">failed</option><option value="partial">partial</option><option value="running">running</option>
+        </select>
+        <span style="font-size:11.5px;color:var(--etl-muted)">Each scheduled process records its run here. The nightly Postgres load is shown in the cards above.</span>
       </div>
-      <div class="rank-section btm-section">
-        <div class="rank-section-label btm">&#9660; Needs Attention</div>
-        <div class="rank-cards" id="rank-btm"></div>
+      <div id="proc-table-wrap">
+        <div class="etl-loading">Loading processes…</div>
       </div>
     </div>
   </div>
@@ -833,6 +852,22 @@
   </div>
 </div>
 
+<!-- Daily process detail modal -->
+<div class="etl-modal-backdrop" id="proc-detail-backdrop" onclick="closeProcessDetail()"></div>
+<div class="etl-modal" id="proc-detail-modal" role="dialog" aria-modal="true" aria-labelledby="proc-detail-title" style="max-width:560px">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="proc-detail-title">Process</h3>
+      <div class="modal-sub">Most recent run</div>
+    </div>
+    <button class="etl-modal-close" onclick="closeProcessDetail()" aria-label="Close">&#10005;</button>
+  </div>
+  <div class="etl-modal-body" id="proc-detail-body"></div>
+</div>
+
+<!-- Hover summary tooltip for process names -->
+<div class="proc-tip" id="proc-tip"></div>
+
 </div><!-- /.etl-wrap -->
 
 <script>
@@ -920,7 +955,6 @@ function dur(secs) {
 function num(n) { return n!=null ? n.toLocaleString() : '—'; }
 function escHtml(s){return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
-let _rankTableData = [], _rankMode = 'rows';
 let _runData = [];
 let _tableData = [];
 let _viewData = [];
@@ -1022,10 +1056,108 @@ function _buildSummary(sumData, runData) {
     `View health is ${vStatus} at ${viewRate}%.`+failStr+viewStr;
 }
 
-function openRankInfo(btn) {
-  const r=_rankTableData.find(x=>x.target_schema===btn.dataset.schema&&x.target_table===btn.dataset.table);
-  if(r) showInfoPopup(btn,r);
+// ── Daily Processes ──────────────────────────────────────────────────────────────
+let _procData=[];
+async function loadProcesses(){
+  const data=await fetch('/etl-monitor/api/processes/').then(r=>r.json()).catch(()=>[]);
+  _procData=Array.isArray(data)?data:[];
+  const gsel=document.getElementById('proc-group-filter');
+  if(gsel){
+    const cur=gsel.value;
+    const groups=[...new Set(_procData.map(r=>r.process_group).filter(Boolean))].sort();
+    gsel.innerHTML='<option value="">All groups</option>'+groups.map(g=>`<option value="${escHtml(g)}">${escHtml(g)}</option>`).join('');
+    gsel.value=cur;
+  }
+  renderProcesses();
+  return _procData;
 }
+function renderProcesses(){
+  const wrap=document.getElementById('proc-table-wrap'); if(!wrap)return;
+  const data=_procData||[];
+  const ok=data.filter(r=>r.status==='success').length;
+  const fail=data.filter(r=>r.status==='failed').length;
+  const other=data.length-ok-fail;
+  const sum=document.getElementById('proc-summary');
+  if(sum)sum.innerHTML=data.length
+    ? `<span style="color:#16A34A">${ok} ok</span> · <span style="color:${fail?'#DC2626':'#6B7280'}">${fail} failed</span>${other?` · ${other} other`:''} · ${data.length} tracked`
+    : '';
+  if(!data.length){
+    wrap.innerHTML='<div class="etl-loading">No processes tracked yet. Instrumented jobs will appear here after their next run.</div>';
+    return;
+  }
+  const rows=[...data].sort((a,b)=>((a.process_group||'~')+a.process_name).localeCompare((b.process_group||'~')+b.process_name));
+  wrap.innerHTML=`<table id="proc-table"><thead><tr>
+      <th>Process</th><th>Group</th><th>Status</th><th>Last Run</th><th class="num">Duration</th><th>Scheduled</th><th class="num">Runs (30d)</th>
+    </tr></thead><tbody>${rows.map((r,i)=>{
+      const search=`${r.process_name} ${r.process_group||''} ${r.host||''} ${r.status||''}`.toLowerCase();
+      return `<tr data-search="${escHtml(search)}" data-group="${escHtml(r.process_group||'')}" data-status="${escHtml(r.status||'')}" style="cursor:pointer" onclick="openProcessDetail(${i})">
+        <td style="font-weight:600"><span class="proc-name"${r.description?` data-desc="${escHtml(r.description)}"`:''}>${escHtml(r.process_name)}</span></td>
+        <td style="color:var(--etl-muted)">${escHtml(r.process_group||'—')}</td>
+        <td>${badge(r.status)}</td>
+        <td style="color:var(--etl-muted);white-space:nowrap" title="${r.started_at||''}">${escHtml(r.age_label||'—')}</td>
+        <td class="num" style="color:var(--etl-muted)">${dur(r.duration_secs)}</td>
+        <td style="white-space:nowrap">${r.scheduled?escHtml(r.scheduled):'<span style="color:var(--etl-muted)">—</span>'}</td>
+        <td class="num" style="color:var(--etl-muted)">${r.run_count_30d||0}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  filterProcesses();
+}
+function filterProcesses(){
+  const tbody=document.querySelector('#proc-table tbody'); if(!tbody)return;
+  const q=(document.getElementById('proc-search').value||'').toLowerCase().trim();
+  const g=document.getElementById('proc-group-filter').value;
+  const st=document.getElementById('proc-status-filter').value;
+  tbody.querySelectorAll('tr').forEach(tr=>{
+    const show=(!q||(tr.dataset.search||'').includes(q))&&(!g||tr.dataset.group===g)&&(!st||tr.dataset.status===st);
+    tr.style.display=show?'':'none';
+  });
+}
+function openProcessDetail(i){
+  const r=_procData[i]; if(!r)return;
+  document.getElementById('proc-detail-title').textContent=r.process_name;
+  const fmt=iso=>{if(!iso)return '—';const d=new Date(iso);return isNaN(d)?'—':d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
+  const kv=(label,val)=>`<div class="pd-label">${label}</div><div class="pd-val">${val}</div>`;
+  const rowsTxt=r.rows_affected!=null?num(r.rows_affected):'—';
+  document.getElementById('proc-detail-body').innerHTML=
+    (r.description?`<div class="pd-desc">${escHtml(r.description)}</div>`:'')
+    +`<div class="proc-detail">`
+    +kv('Group',escHtml(r.process_group||'—'))
+    +kv('Scheduled',escHtml(r.scheduled||'—'))
+    +kv('Status',badge(r.status))
+    +kv('Last run',escHtml(r.age_label||'—'))
+    +kv('Started',escHtml(fmt(r.started_at)))
+    +kv('Finished',escHtml(fmt(r.finished_at)))
+    +kv('Duration',dur(r.duration_secs))
+    +kv('Rows affected',rowsTxt)
+    +kv('Exit code',r.exit_code!=null?r.exit_code:'—')
+    +kv('Triggered by',escHtml(r.triggered_by||'—'))
+    +`</div>`
+    +(r.error_message?`<div class="pd-error">${escHtml(r.error_message)}</div>`:'');
+  document.getElementById('proc-detail-backdrop').classList.add('open');
+  document.getElementById('proc-detail-modal').classList.add('open');
+}
+function closeProcessDetail(){
+  document.getElementById('proc-detail-backdrop').classList.remove('open');
+  document.getElementById('proc-detail-modal').classList.remove('open');
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('proc-detail-modal').classList.contains('open'))closeProcessDetail();});
+
+// Styled hover summary for process names (replaces the plain native tooltip)
+function _showProcTip(el){
+  const tip=document.getElementById('proc-tip'); if(!tip)return;
+  tip.textContent=el.dataset.desc||''; tip.style.display='block'; tip.style.opacity='0';
+  const r=el.getBoundingClientRect();
+  let left=r.left, top=r.bottom+6;
+  const tw=tip.offsetWidth||300;
+  if(left+tw>window.innerWidth-12)left=window.innerWidth-12-tw;
+  if(left<12)left=12;
+  if(top+tip.offsetHeight>window.innerHeight-12)top=r.top-tip.offsetHeight-6;
+  tip.style.left=left+'px'; tip.style.top=top+'px';
+  requestAnimationFrame(()=>{tip.style.opacity='1';});
+}
+function _hideProcTip(){const tip=document.getElementById('proc-tip');if(tip){tip.style.opacity='0';tip.style.display='none';}}
+document.addEventListener('mouseover',e=>{const el=e.target.closest&&e.target.closest('.proc-name[data-desc]');if(el)_showProcTip(el);});
+document.addEventListener('mouseout',e=>{const el=e.target.closest&&e.target.closest('.proc-name[data-desc]');if(el)_hideProcTip();});
 function showInfoPopup(btn,r) {
   const pop=document.getElementById('info-popup');
   document.getElementById('pop-title').textContent=r.target_schema+'.'+r.target_table;
@@ -1055,46 +1187,6 @@ document.addEventListener('click',e=>{
 function toggleRankings(){
   const body=document.getElementById('rankings-body'),icon=document.getElementById('rank-toggle-icon');
   body.classList.toggle('open'); icon.textContent=body.classList.contains('open')?'▲':'▼';
-}
-function setRankMode(btn){
-  _rankMode=btn.dataset.mode;
-  document.querySelectorAll('.rank-by-btn').forEach(b=>b.classList.remove('active'));
-  btn.classList.add('active'); _doRenderRankings();
-}
-function _doRenderRankings(){
-  try{
-    const data=_rankTableData||[];
-    const LABELS={
-      rows:{top:'&#9650; Most Rows Loaded',btm:'&#9660; Fewest Rows',showBtm:true},
-      failed:{top:'&#9888; Failed / Stale Tables',btm:'',showBtm:false},
-    };
-    const lbl=LABELS[_rankMode]||LABELS.rows;
-    document.querySelector('.rank-section-label.top').innerHTML=lbl.top;
-    document.querySelector('.rank-section-label.btm').innerHTML=lbl.btm;
-    document.querySelector('.rank-section.btm-section').style.display=lbl.showBtm?'':'none';
-    if(!data.length){
-      document.getElementById('rank-top').innerHTML='<div style="color:var(--etl-muted);font-size:13px;padding:8px 0">Loading data...</div>';
-      document.getElementById('rank-btm').innerHTML=''; return;
-    }
-    let top4,btm4,topColor,btmColor,topValFn,btmValFn;
-    if(_rankMode==='rows'){
-      const withRows=data.filter(r=>r.rows_after!=null);
-      const sorted=[...withRows].sort((a,b)=>(b.rows_after||0)-(a.rows_after||0));
-      top4=sorted.slice(0,4);btm4=sorted.length>4?sorted.slice(-4).reverse():[];
-      topColor='v-blue';btmColor='v-amber';topValFn=r=>num(r.rows_after);btmValFn=r=>num(r.rows_after);
-    }else{
-      const failed=data.filter(r=>r.status==='failed'||r.is_stale);
-      top4=[...failed].sort((a,b)=>(b.error_message||'').length-(a.error_message||'').length).slice(0,8);
-      btm4=[];topColor='v-red';btmColor='v-red';topValFn=r=>badge(r.status);btmValFn=r=>badge(r.status);
-    }
-    const makeCard=(r,cls,valFn,vColor)=>{
-      const errSnip=r.error_message?`<div style="font-size:10px;color:var(--etl-red);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${(r.error_message||'').replace(/"/g,'&quot;')}">&#9888; ${r.error_message}</div>`:'';
-      return `<div class="rank-card ${cls}"><div class="rc-header"><div class="rc-name" title="${r.target_schema}.${r.target_table}">${r.target_table}</div><button class="info-icon" data-schema="${r.target_schema}" data-table="${r.target_table}" onclick="openRankInfo(this)">&#9432;</button></div><div class="rc-val ${vColor}">${valFn(r)}</div><div class="rc-sub">${r.target_schema} · ${r.etl_category||'—'}</div>${errSnip}</div>`;
-    };
-    const noData='<div style="color:var(--etl-muted);font-size:13px;padding:8px 0">No data</div>';
-    document.getElementById('rank-top').innerHTML=top4.length?top4.map(r=>makeCard(r,'top-card',topValFn,topColor)).join(''):noData;
-    document.getElementById('rank-btm').innerHTML=(_rankMode==='failed'||!btm4.length)?'':btm4.map(r=>makeCard(r,'btm-card',btmValFn,btmColor)).join('');
-  }catch(e){console.error('Rankings error:',e);}
 }
 
 async function loadRuns(){
@@ -1922,11 +2014,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElement
 async function loadAll(){
   document.getElementById('last-refresh-label').textContent='Refreshing...';
   const [summaryResult,runData,tableData,viewData]=await Promise.allSettled([
-    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded()
+    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded(),loadProcesses()
   ]).then(results=>results.map(r=>r.status==='fulfilled'?r.value:null));
   try{if(summaryResult)_buildSummary(summaryResult,runData);}catch(e){console.error('Summary error:',e);}
-  _rankTableData=(tableData&&tableData.length)?tableData:_rankTableData;
-  _doRenderRankings();
   if(tableData&&tableData.length){renderTableStatusPie(tableData);renderCategoryBar(tableData);}
   if(viewData&&viewData.length){renderViewHealthDoughnut(viewData);}
   if(runData&&runData.length){renderPipelineStatusBar(runData);renderDurationBar(runData);renderTrendLine(runData);}
