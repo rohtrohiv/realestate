@@ -85,6 +85,8 @@ class Command(BaseCommand):
                             help='Recipient email(s), space-separated. Defaults to the dashboard owner.')
         parser.add_argument('--cc', nargs='*', default=None,
                             help='CC email(s), space-separated. Optional.')
+        parser.add_argument('--bcc', nargs='*', default=None,
+                            help='BCC email(s) — silent copy, not visible to other recipients. Optional.')
         parser.add_argument('--from-email', default=None,
                             help='Send-as mailbox. Default: DIGEST_FROM_EMAIL setting, else the dashboard owner.')
         parser.add_argument('--site-url', default=None,
@@ -99,6 +101,7 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         recipients = opts['to'] or [DEFAULT_RECIPIENT]
         cc = opts['cc'] or None
+        bcc = opts['bcc'] or None
         start, end = self._week_bounds(opts['week_of'])
 
         self.stdout.write(f'Building card-spend digest for {start} … {end} (Mon–Sun)')
@@ -111,6 +114,8 @@ class Command(BaseCommand):
             self.stdout.write(f'  Recipients: {", ".join(recipients)}')
             if cc:
                 self.stdout.write(f'  CC: {", ".join(cc)}')
+            if bcc:
+                self.stdout.write(f'  BCC (silent): {", ".join(bcc)}')
             self.stdout.write(f'  Spend: ${ctx["_total"]:,.0f} · {ctx["total_transactions"]} txns · '
                               f'{ctx["unique_cardholders"]} cardholders · {ctx["flagged_count"]} flagged')
             self.stdout.write(f'  Summary: {re.sub(r"<[^>]+>", "", ctx["exec_summary"])}')
@@ -136,8 +141,10 @@ class Command(BaseCommand):
         self.stdout.write(f'Sending to:   {", ".join(recipients)}')
         if cc:
             self.stdout.write(f'CC:           {", ".join(cc)}')
+        if bcc:
+            self.stdout.write(f'BCC (silent): {", ".join(bcc)}')
         ok = graph_send_mail(from_email=from_email, to_emails=recipients,
-                             subject=subject, body_html=html, cc_emails=cc)
+                             subject=subject, body_html=html, cc_emails=cc, bcc_emails=bcc)
         if ok:
             self.stdout.write(self.style.SUCCESS(
                 f'Send succeeded — delivered to {len(recipients)} recipient(s).'))
