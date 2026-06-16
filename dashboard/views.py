@@ -60378,6 +60378,67 @@ def synthetic_monitor_status(request):
 
 _ETL_STALE_HOURS = 25
 
+# ── Table vs. view classification ─────────────────────────────────────────────
+# The nightly ETL logs some materialized views in etl_table_log as if they were
+# table-load targets (and they "fail" with "matview has not been populated").
+# Those belong on the Views side of the monitor, not the Tables side. We classify
+# every logged target by its real Postgres relkind (r/p = table, m/v = view) so:
+#   • the Tables cards/modal count only real tables
+#   • the Views card/modal cover all matviews + views
+# For matviews the table-load log is the RELIABLE health signal; the view-health
+# checker currently mis-reports matviews as "error" (it reads a non-existent
+# pg_matviews.last_refresh), so for any object present in the table log we trust
+# that status and only fall back to the view-health snapshot for objects it is
+# the sole source of (e.g. plain views). This also corrects the long-standing
+# "Views Healthy 1/N" miscount as a side effect.
+
+# WHERE fragment: keep only rows of analytics.etl_latest_table_snapshot aliased
+# `s` whose target is a real table (not a matview/view).
+_ETL_REAL_TABLE_WHERE = """
+    NOT EXISTS (
+        SELECT 1 FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = s.target_schema
+          AND c.relname = s.target_table
+          AND c.relkind IN ('m', 'v')
+    )
+"""
+
+# SELECT producing the unified Views set in etl_latest_view_snapshot's shape:
+# all matviews/views from the table-load log (status mapped to view vocabulary),
+# plus any view-health rows for objects the table log does not cover.
+_ETL_MERGED_VIEWS_SQL = """
+    SELECT s.target_schema AS view_schema,
+           s.target_table  AS view_name,
+           CASE c.relkind WHEN 'v' THEN 'regular' ELSE 'materialized' END AS view_type,
+           CASE s.status WHEN 'success' THEN 'healthy'
+                         WHEN 'failed'  THEN 'error'
+                         WHEN 'partial' THEN 'error'
+                         WHEN 'empty'   THEN 'empty'
+                         ELSE s.status END AS status,
+           s.rows_after   AS row_count,
+           NULL::bigint   AS expected_min_rows,
+           s.started_at   AS last_refreshed,
+           s.error_message,
+           s.started_at   AS checked_at
+    FROM analytics.etl_latest_table_snapshot s
+    JOIN pg_namespace n ON n.nspname = s.target_schema
+    JOIN pg_class c ON c.relname = s.target_table AND c.relnamespace = n.oid
+    WHERE c.relkind IN ('m', 'v')
+    UNION ALL
+    SELECT v.view_schema, v.view_name, v.view_type, v.status, v.row_count,
+           v.expected_min_rows, v.last_refreshed, v.error_message, v.checked_at
+    FROM analytics.etl_latest_view_snapshot v
+    WHERE NOT EXISTS (
+        SELECT 1 FROM analytics.etl_latest_table_snapshot s2
+        JOIN pg_namespace n2 ON n2.nspname = s2.target_schema
+        JOIN pg_class c2 ON c2.relname = s2.target_table AND c2.relnamespace = n2.oid
+        WHERE c2.relkind IN ('m', 'v')
+          AND s2.target_schema = v.view_schema
+          AND s2.target_table  = v.view_name
+    )
+"""
+
 
 def _etl_age_label(dt):
     from datetime import datetime, timezone
@@ -60416,23 +60477,18 @@ def etl_monitor_summary_api(request):
                 GROUP BY status
             """)
             pipeline_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            # Tables card: real tables only (matviews/views are reclassified to Views).
             cur.execute("""
-                SELECT status, COUNT(*) AS cnt
-                FROM (
-                    SELECT DISTINCT ON (target_schema, target_table) status
-                    FROM analytics.etl_table_log
-                    ORDER BY target_schema, target_table, started_at DESC
-                ) t
-                GROUP BY status
+                SELECT s.status, COUNT(*) AS cnt
+                FROM analytics.etl_latest_table_snapshot s
+                WHERE """ + _ETL_REAL_TABLE_WHERE + """
+                GROUP BY s.status
             """)
             table_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            # Views card: all matviews/views (table-load log + view-health checker).
             cur.execute("""
                 SELECT status, COUNT(*) AS cnt
-                FROM (
-                    SELECT DISTINCT ON (view_schema, view_name) status
-                    FROM analytics.etl_view_health_log
-                    ORDER BY view_schema, view_name, checked_at DESC
-                ) v
+                FROM (""" + _ETL_MERGED_VIEWS_SQL + """) m
                 GROUP BY status
             """)
             view_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
@@ -60542,21 +60598,23 @@ def etl_monitor_table_status_api(request):
     try:
         from datetime import datetime, timezone
         with connection.cursor() as cur:
+            # Real tables only — matviews/views are shown on the Views side.
             cur.execute("""
                 SELECT
-                    target_schema,
-                    target_table,
-                    etl_category,
-                    load_type,
-                    status,
-                    rows_before,
-                    rows_loaded,
-                    rows_after,
-                    error_message,
-                    started_at,
-                    duration_secs
-                FROM analytics.etl_latest_table_snapshot
-                ORDER BY target_schema, target_table
+                    s.target_schema,
+                    s.target_table,
+                    s.etl_category,
+                    s.load_type,
+                    s.status,
+                    s.rows_before,
+                    s.rows_loaded,
+                    s.rows_after,
+                    s.error_message,
+                    s.started_at,
+                    s.duration_secs
+                FROM analytics.etl_latest_table_snapshot s
+                WHERE """ + _ETL_REAL_TABLE_WHERE + """
+                ORDER BY s.target_schema, s.target_table
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
@@ -60584,18 +60642,12 @@ def etl_monitor_view_health_api(request):
         return denied
     try:
         with connection.cursor() as cur:
+            # All matviews/views: table-load log (reliable matview health) merged
+            # with the view-health checker for objects only it tracks.
             cur.execute("""
-                SELECT
-                    view_schema,
-                    view_name,
-                    view_type,
-                    status,
-                    row_count,
-                    expected_min_rows,
-                    last_refreshed,
-                    error_message,
-                    checked_at
-                FROM analytics.etl_latest_view_snapshot
+                SELECT view_schema, view_name, view_type, status, row_count,
+                       expected_min_rows, last_refreshed, error_message, checked_at
+                FROM (""" + _ETL_MERGED_VIEWS_SQL + """) m
                 ORDER BY view_schema, view_name
             """)
             cols = [c[0] for c in cur.description]
