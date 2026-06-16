@@ -321,18 +321,19 @@
       <div class="kpi-value" id="tile-tables-failed">—</div>
       <div class="kpi-sub" id="tile-tables-failed-sub"></div>
     </div>
-    <div class="kpi-card c-green clickable" id="kc-views" onclick="openViewsModal()"
-         title="Monitored views & materialized views passing their latest health check, out of all monitored views. Click to see the ones needing attention.">
-      <span class="kpi-hint">View issues &#8599;</span>
-      <div class="kpi-label">Views Healthy</div>
+    <div class="kpi-card c-green clickable" id="kc-views-ok" onclick="openViewsOkModal()"
+         title="Materialized views & views that passed their latest load / health check. Click to see them.">
+      <span class="kpi-hint">View views &#8599;</span>
+      <div class="kpi-label">Views Loaded OK</div>
       <div class="kpi-value v-green" id="tile-views-ok">—</div>
       <div class="kpi-sub" id="tile-views-sub"></div>
     </div>
-    <div class="kpi-card c-amber" id="kc-stale"
-         title="Total items needing attention: failed table loads plus unhealthy views (stale, error, or empty). A roll-up of the Tables Failed and Views Healthy breakdowns.">
-      <div class="kpi-label">Needs Attention</div>
-      <div class="kpi-value" id="tile-alerts">—</div>
-      <div class="kpi-sub" id="tile-alerts-sub"></div>
+    <div class="kpi-card c-red clickable" id="kc-views-failed" onclick="openViewsFailedModal()"
+         title="Materialized views & views that failed their latest load / health check. Click to see them and why.">
+      <span class="kpi-hint">View views &#8599;</span>
+      <div class="kpi-label">Views Failed</div>
+      <div class="kpi-value" id="tile-views-failed">—</div>
+      <div class="kpi-sub" id="tile-views-failed-sub"></div>
     </div>
   </div>
 
@@ -366,10 +367,12 @@
       <div class="kpi-value" id="tile-stale-count">—</div>
       <div class="kpi-sub">not loaded in {{ stale_hours }}h</div>
     </div>
-    <div class="kpi-card c-red">
-      <div class="kpi-label">View Errors / Empty</div>
-      <div class="kpi-value" id="tile-view-issues">—</div>
-      <div class="kpi-sub" id="tile-view-issues-sub"></div>
+    <div class="kpi-card c-amber clickable" id="kc-stale-views" onclick="openViewsStaleModal()"
+         title="Views & materialized views whose data is stale — not refreshed recently. Click to see them.">
+      <span class="kpi-hint">View views &#8599;</span>
+      <div class="kpi-label">Stale Views</div>
+      <div class="kpi-value" id="tile-stale-views">—</div>
+      <div class="kpi-sub">not refreshed recently</div>
     </div>
   </div>
 
@@ -891,7 +894,7 @@ async function loadSummary() {
   const totalViews=Object.values(v).reduce((a,b)=>a+b,0);
   const tFailed=t.failed||0, tSuccess=t.success||0;
   const vHealthy=v.healthy||0, vIssues=(v.stale||0)+(v.error||0)+(v.empty||0);
-  const alerts=tFailed+vIssues;
+  const vFailed=v.error||0;
   const successRate=totalTbl?Math.round(tSuccess/totalTbl*100):0;
   const viewRate=totalViews?Math.round(vHealthy/totalViews*100):0;
 
@@ -912,24 +915,28 @@ async function loadSummary() {
     ?`<span class="kpi-badge">Needs attention</span>`:`<span class="kpi-badge ok">All clear</span>`;
   document.getElementById('kc-failed').className='kpi-card clickable '+(tFailed>0?'c-red':'c-green');
 
+  // Views Loaded OK — mirrors Tables Loaded OK
   const vOkEl=document.getElementById('tile-views-ok');
   vOkEl.innerHTML=totalViews?`${vHealthy}<span style="font-size:18px;font-weight:700;color:var(--etl-muted)"> / ${totalViews}</span>`:String(vHealthy);
-  vOkEl.className='kpi-value '+(vIssues>0?'v-amber':'v-green');
-  document.getElementById('tile-views-sub').innerHTML=`${v.stale||0} stale · ${v.error||0} error · ${v.empty||0} empty`;
+  vOkEl.className='kpi-value '+(vFailed>0?'v-amber':'v-green');
+  document.getElementById('tile-views-sub').innerHTML=`${v.stale||0} stale · ${v.empty||0} empty`;
 
-  document.getElementById('tile-alerts').textContent=alerts;
-  document.getElementById('tile-alerts').className='kpi-value '+(alerts>0?'v-red':'v-green');
-  document.getElementById('tile-alerts-sub').innerHTML=`${tFailed} table fail · ${vIssues} view issues`;
-  document.getElementById('kc-stale').className='kpi-card '+(alerts>0?'c-red':'c-green');
+  // Views Failed — mirrors Tables Failed
+  const vFailEl=document.getElementById('tile-views-failed');
+  vFailEl.textContent=vFailed; vFailEl.className='kpi-value '+(vFailed>0?'v-red':'v-green');
+  document.getElementById('tile-views-failed-sub').innerHTML=vFailed>0
+    ?`<span class="kpi-badge">Needs attention</span>`:`<span class="kpi-badge ok">All clear</span>`;
+  document.getElementById('kc-views-failed').className='kpi-card clickable '+(vFailed>0?'c-red':'c-green');
 
   const srEl=document.getElementById('tile-success-rate');
   srEl.textContent=successRate+'%'; srEl.className='kpi-value '+(successRate>=95?'v-green':successRate>=80?'v-amber':'v-red');
   const vrEl=document.getElementById('tile-view-rate');
   vrEl.textContent=viewRate+'%'; vrEl.className='kpi-value '+(viewRate>=90?'v-green':viewRate>=70?'v-amber':'v-red');
   // tile-stale-count is owned by loadStaleAlerts() (real "not loaded in Nh" tables, filtered).
-  document.getElementById('tile-view-issues').textContent=vIssues;
-  document.getElementById('tile-view-issues').className='kpi-value '+(vIssues>0?'v-red':'v-green');
-  document.getElementById('tile-view-issues-sub').innerHTML=`${v.error||0} error · ${v.empty||0} empty`;
+  const vStale=v.stale||0;
+  const vStaleEl=document.getElementById('tile-stale-views');
+  vStaleEl.textContent=vStale; vStaleEl.className='kpi-value '+(vStale>0?'v-amber':'v-green');
+  document.getElementById('kc-stale-views').className='kpi-card clickable '+(vStale>0?'c-amber':'c-green');
   return {p,t,v,tFailed,tSuccess,vHealthy,vIssues,totalRuns,successRate,viewRate};
 }
 
@@ -1122,7 +1129,9 @@ function renderRunsModal(){
   sub.innerHTML=`${runs.length} run${runs.length>1?'s':''} &middot; `+parts.join(' &middot; ');
   body.innerHTML=runs.map(r=>{
     const tOk=r.tables_success||0,tFl=r.tables_failed||0,tTot=r.total_tables||0;
-    const tablesSummary=`<strong>${tTot}</strong> tables · <span style="color:#16A34A">${tOk} ok</span>${tFl?` · <span style="color:#DC2626">${tFl} failed</span>`:''}`;
+    const vOk=r.views_success||0,vFl=r.views_failed||0,vTot=r.views_total||0;
+    const tablesSummary=`<strong>${tTot}</strong> tables · <span style="color:#16A34A">${tOk} ok</span>${tFl?` · <span style="color:#DC2626">${tFl} failed</span>`:''}`
+      +(vTot?`<span style="color:var(--etl-muted)"> &nbsp;|&nbsp; </span><strong>${vTot}</strong> views · <span style="color:#16A34A">${vOk} ok</span>${vFl?` · <span style="color:#DC2626">${vFl} failed</span>`:''}`:'');
     const isBad=r.status==='failed'||r.status==='partial';
     let errHtml='';
     if(r.error_message){
@@ -1157,8 +1166,8 @@ async function toggleModalRun(runId){
     const tables=await fetch(`/etl-monitor/api/pipeline-runs/${runId}/tables/`).then(r=>r.json()).catch(()=>[]);
     inner.dataset.loaded='1';
     if(!tables.length){inner.innerHTML='<em style="font-size:12px;color:var(--etl-muted)">No table-level detail recorded for this run.</em>';return;}
-    inner.innerHTML=`<table><thead><tr><th>Schema</th><th>Table</th><th>Category</th><th>Status</th><th>Rows Loaded</th><th>Duration</th><th>Error</th></tr></thead>
-      <tbody>${tables.map(t=>`<tr><td>${t.target_schema}</td><td>${t.target_table}</td><td style="color:var(--etl-muted)">${t.etl_category||'—'}</td><td>${badge(t.status)}</td><td>${num(t.rows_loaded)}</td><td>${dur(t.duration_secs)}</td><td class="err-text" title="${(t.error_message||'').replace(/"/g,'&quot;')}">${t.error_message||''}</td></tr>`).join('')}</tbody></table>`;
+    inner.innerHTML=`<table><thead><tr><th>Schema</th><th>Table</th><th>Type</th><th>Category</th><th>Status</th><th>Rows Loaded</th><th>Duration</th><th>Error</th></tr></thead>
+      <tbody>${tables.map(t=>{const isView=t.object_type==='view';const typeTag=`<span class="schema-tag" style="background:${isView?'#EEF2FF':'#F0FDF4'};color:${isView?'#4338CA':'#15803D'}">${isView?'view':'table'}</span>`;return `<tr><td>${t.target_schema}</td><td>${t.target_table}</td><td>${typeTag}</td><td style="color:var(--etl-muted)">${t.etl_category||'—'}</td><td>${badge(t.status)}</td><td>${num(t.rows_loaded)}</td><td>${dur(t.duration_secs)}</td><td class="err-text" title="${(t.error_message||'').replace(/"/g,'&quot;')}">${t.error_message||''}</td></tr>`;}).join('')}</tbody></table>`;
   }
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('runs-modal').classList.contains('open'))closeRunsModal();});
@@ -1273,7 +1282,11 @@ function filterFailedModal(){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('failed-modal').classList.contains('open'))closeFailedModal();});
 
 // ── Views needing attention modal ────────────────────────────────────────────────
-function openViewsModal(){
+let _viewsModalMode='failed';
+function openViewsOkModal(){_viewsModalMode='ok';_openViewsModal();}
+function openViewsFailedModal(){_viewsModalMode='failed';_openViewsModal();}
+function openViewsStaleModal(){_viewsModalMode='stale';_openViewsModal();}
+function _openViewsModal(){
   document.getElementById('views-modal-backdrop').classList.add('open');
   document.getElementById('views-modal').classList.add('open');
   const s=document.getElementById('views-modal-search'); if(s)s.value='';
@@ -1287,32 +1300,42 @@ function closeViewsModal(){
   document.getElementById('views-modal-backdrop').classList.remove('open');
   document.getElementById('views-modal').classList.remove('open');
 }
+// Config per views-modal mode: which view status it shows + its wording.
+const VIEWS_MODAL_MODES={
+  ok:    {status:'healthy', cls:'sum-ok',  title:'Views Loaded OK — Latest Snapshot',
+          empty:'No views with a successful latest load.', emptyBody:'No healthy views.',
+          phrase:'with a successful latest load'},
+  failed:{status:'error',   cls:'sum-bad', title:'Views Failed — Latest Snapshot',
+          empty:'No views failed on their latest check.', emptyBody:'No failed views. &#127881;',
+          phrase:'failed on their latest check'},
+  stale: {status:'stale',   cls:'sum-warn',title:'Stale Views — Latest Snapshot',
+          empty:'No stale views — all are refreshed recently.', emptyBody:'No stale views. &#127881;',
+          phrase:'with stale data'},
+};
 function renderViewsModal(){
-  // Everything that isn't healthy: error, stale, empty.
-  const issues=(_viewData||[]).filter(r=>r.status!=='healthy');
+  const cfg=VIEWS_MODAL_MODES[_viewsModalMode]||VIEWS_MODAL_MODES.failed;
+  const titleEl=document.getElementById('views-modal-title');
   const body=document.getElementById('views-modal-body');
-  if(!issues.length){
-    document.getElementById('views-modal-sub').textContent='All monitored views are healthy.';
-    body.innerHTML='<div class="etl-loading">No views need attention. &#127881;</div>';
+  const list=(_viewData||[]).filter(r=>r.status===cfg.status);
+  if(titleEl) titleEl.textContent=cfg.title;
+  if(!list.length){
+    document.getElementById('views-modal-sub').textContent=cfg.empty;
+    body.innerHTML=`<div class="etl-loading">${cfg.emptyBody}</div>`;
     return;
   }
-  const order={error:0,stale:1,empty:2};
-  const rows=[...issues].sort((a,b)=>{
-    const d=(order[a.status]??9)-(order[b.status]??9);
-    return d!==0?d:(a.view_schema+'.'+a.view_name).localeCompare(b.view_schema+'.'+b.view_name);
-  });
+  const rows=[...list].sort((a,b)=>(a.view_schema+'.'+a.view_name).localeCompare(b.view_schema+'.'+b.view_name));
   body.innerHTML=rows.map(r=>{
     const search=`${r.view_schema} ${r.view_name} ${r.view_type||''} ${r.status||''} ${r.error_message||''}`.toLowerCase();
     const meta=`${r.view_type||'—'} · checked ${r.age_label||'—'}`;
     let detail;
-    if(r.error_message){
-      detail=`<div class="fail-err">${escHtml(r.error_message)}</div>`;
-    }else if(r.status==='stale'){
+    if(_viewsModalMode==='ok'){
+      detail=`<div class="fail-err none">${num(r.row_count)} rows · refreshed ${escHtml(r.refresh_label||'—')}.</div>`;
+    }else if(_viewsModalMode==='stale'){
       detail=`<div class="fail-err none">Last refreshed ${escHtml(r.refresh_label||'—')} — older than the freshness threshold.</div>`;
-    }else if(r.status==='empty'){
-      detail=`<div class="fail-err none">Row count ${num(r.row_count)} (expected at least ${num(r.expected_min_rows)}).</div>`;
     }else{
-      detail=`<div class="fail-err none">No detail recorded for this view.</div>`;
+      detail=r.error_message
+        ? `<div class="fail-err">${escHtml(r.error_message)}</div>`
+        : `<div class="fail-err none">No error detail recorded for this view.</div>`;
     }
     return `<div class="fail-item" data-search="${escHtml(search)}">
       <div class="fail-head">
@@ -1328,18 +1351,15 @@ function filterViewsModal(){
   const body=document.getElementById('views-modal-body');
   const items=body.querySelectorAll('.fail-item');
   if(!items.length)return;
+  const cfg=VIEWS_MODAL_MODES[_viewsModalMode]||VIEWS_MODAL_MODES.failed;
   const q=(document.getElementById('views-modal-search').value||'').toLowerCase().trim();
   let visible=0;
   items.forEach(it=>{const show=!q||(it.dataset.search||'').includes(q);it.style.display=show?'':'none';if(show)visible++;});
   const sub=document.getElementById('views-modal-sub');
   if(q){
-    sub.innerHTML=`Showing <span class="sum-bad">${visible}</span> of ${items.length} views`;
+    sub.innerHTML=`Showing <span class="${cfg.cls}">${visible}</span> of ${items.length} views`;
   }else{
-    const issues=(_viewData||[]).filter(r=>r.status!=='healthy');
-    const e=issues.filter(r=>r.status==='error').length;
-    const s=issues.filter(r=>r.status==='stale').length;
-    const em=issues.filter(r=>r.status==='empty').length;
-    sub.innerHTML=`<span class="sum-bad">${issues.length}</span> view${issues.length!==1?'s':''} need attention &middot; ${e} error &middot; ${s} stale &middot; ${em} empty`;
+    sub.innerHTML=`<span class="${cfg.cls}">${items.length}</span> view${items.length!==1?'s':''} ${cfg.phrase}`;
   }
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('views-modal').classList.contains('open'))closeViewsModal();});

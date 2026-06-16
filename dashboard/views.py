@@ -60545,11 +60545,62 @@ def etl_monitor_pipeline_runs_api(request):
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+
+            # The stored total_tables/tables_success/tables_failed count matviews
+            # as tables, so a run with only failed matview refreshes shows "N failed
+            # tables" even though no real table failed. Recompute per-run counts from
+            # etl_table_log split by relkind (r/p = table, m/v = view), using each
+            # target's final status for the run. Real-table counts override the stored
+            # columns (so every per-run display is consistent); views are reported
+            # separately.
+            run_ids = [r['pipeline_run_id'] for r in rows]
+            breakdown = {}
+            if run_ids:
+                cur.execute("""
+                    SELECT rid, is_view, status, COUNT(*) AS cnt
+                    FROM (
+                        SELECT DISTINCT ON (l.pipeline_run_id, l.target_schema, l.target_table)
+                               l.pipeline_run_id::text AS rid,
+                               (c.relkind IN ('m', 'v')) AS is_view,
+                               l.status
+                        FROM analytics.etl_table_log l
+                        LEFT JOIN pg_namespace n ON n.nspname = l.target_schema
+                        LEFT JOIN pg_class c ON c.relname = l.target_table
+                                            AND c.relnamespace = n.oid
+                        WHERE l.pipeline_run_id::text = ANY(%s)
+                        ORDER BY l.pipeline_run_id, l.target_schema, l.target_table,
+                                 l.started_at DESC
+                    ) x
+                    GROUP BY rid, is_view, status
+                """, [run_ids])
+                for rid, is_view, status, cnt in cur.fetchall():
+                    b = breakdown.setdefault(rid, {
+                        'tables_total': 0, 'tables_success': 0, 'tables_failed': 0,
+                        'views_total': 0, 'views_success': 0, 'views_failed': 0,
+                    })
+                    pfx = 'views' if is_view else 'tables'
+                    b[f'{pfx}_total'] += cnt
+                    if status == 'success':
+                        b[f'{pfx}_success'] += cnt
+                    elif status == 'failed':
+                        b[f'{pfx}_failed'] += cnt
+
         for r in rows:
             r['started_at_label'] = _etl_age_label(r['started_at'])
             r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
             r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+            b = breakdown.get(r['pipeline_run_id'])
+            if b is not None:
+                # real-table counts replace the matview-inclusive stored values
+                r['total_tables']   = b['tables_total']
+                r['tables_success'] = b['tables_success']
+                r['tables_failed']  = b['tables_failed']
+                r['views_total']    = b['views_total']
+                r['views_success']  = b['views_success']
+                r['views_failed']   = b['views_failed']
+            else:
+                r['views_total'] = r['views_success'] = r['views_failed'] = 0
         return JsonResponse(rows, safe=False)
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
@@ -60563,22 +60614,26 @@ def etl_monitor_pipeline_tables_api(request, run_id):
         with connection.cursor() as cur:
             cur.execute("""
                 SELECT
-                    target_schema,
-                    target_table,
-                    etl_category,
-                    load_type,
-                    status,
-                    rows_before,
-                    rows_loaded,
-                    rows_after,
-                    rows_deleted,
-                    error_message,
-                    started_at,
-                    finished_at,
-                    duration_secs
-                FROM analytics.etl_table_log
-                WHERE pipeline_run_id = %s
-                ORDER BY started_at
+                    l.target_schema,
+                    l.target_table,
+                    l.etl_category,
+                    l.load_type,
+                    l.status,
+                    l.rows_before,
+                    l.rows_loaded,
+                    l.rows_after,
+                    l.rows_deleted,
+                    l.error_message,
+                    l.started_at,
+                    l.finished_at,
+                    l.duration_secs,
+                    CASE WHEN c.relkind IN ('m', 'v') THEN 'view' ELSE 'table' END AS object_type
+                FROM analytics.etl_table_log l
+                LEFT JOIN pg_namespace n ON n.nspname = l.target_schema
+                LEFT JOIN pg_class c ON c.relname = l.target_table
+                                    AND c.relnamespace = n.oid
+                WHERE l.pipeline_run_id = %s
+                ORDER BY l.started_at
             """, [run_id])
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
