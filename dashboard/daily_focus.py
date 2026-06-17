@@ -310,7 +310,7 @@ def _build_email_html(submission) -> str:
         'the day; it will auto-submit 5 minutes before the meeting.</p>'
         f'<a href="{cta_url}" style="display:inline-block;background:#1C2C4A;color:#59E6F6;'
         'padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:600;'
-        'font-size:15px;letter-spacing:.02em;">Open today\'s intake form &#8594;</a>'
+        'font-size:15px;letter-spacing:.02em;">Open tomorrow\'s intake form &#8594;</a>'
         '<p style="margin:20px 0 0;font-size:11px;color:#9CA3AF;">'
         'This link is unique to you. Form closes 5 minutes before the meeting.</p>'
         '</div>'
