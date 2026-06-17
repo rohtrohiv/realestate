@@ -29,6 +29,9 @@
 .sv-cal-event--ip{background:rgba(89,230,246,.14);border-left:3px solid var(--accent,#59E6F6)}
 .sv-cal-event--ip:hover{background:rgba(89,230,246,.26)}
 .sv-ipmatch-badge{display:inline-block;font-size:8px;font-weight:700;letter-spacing:.02em;color:#0E7C8B;background:rgba(89,230,246,.22);border-radius:3px;padding:0 3px;margin-right:3px;vertical-align:middle;text-transform:uppercase}
+.sv-cal-event--noip{background:rgba(214,69,69,.08);border-left:3px solid #D64545}
+.sv-cal-event--noip:hover{background:rgba(214,69,69,.16)}
+.sv-noip-flag{display:inline-block;font-weight:800;color:#D64545;margin-right:3px;vertical-align:middle}
 .sv-cal-legend{display:flex;gap:14px;align-items:center;font-size:10px;color:var(--t3);margin:0 2px 10px;flex-wrap:wrap}
 .sv-cal-legend .sv-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
 
@@ -253,6 +256,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       <div class="sv-cal-legend">
         <span><span class="sv-swatch" style="background:rgba(39,59,86,.18);border-left:3px solid var(--accent-gold);"></span>Planned (Outlook / manual)</span>
         <span><span class="sv-swatch" style="background:rgba(89,230,246,.22);border-left:3px solid var(--accent,#59E6F6);"></span>📶 Detected from on-site sign-in (IP match)</span>
+        <span><span class="sv-swatch" style="background:rgba(214,69,69,.10);border-left:3px solid #D64545;"></span><span style="color:#D64545;font-weight:800;">✗</span> Planned, no matching sign-in — research</span>
       </div>
       <div class="sv-cal-grid" id="calGrid"></div>
     </div>
@@ -786,6 +790,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     for (let d = 1; d <= daysInMonth; d++) {
       const dateStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const isToday = dateStr === todayStr;
+      const isPastOrToday = dateStr <= todayStr;
       // Sort each day's events by property so the same property groups
       // together (planned + 📶 sign-in adjacent), then by manager.
       const dayVisits = (visitsByDate[dateStr] || []).slice().sort((a, b) => {
@@ -796,15 +801,31 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         if (na !== nb) return na - nb;
         return (a.regional_manager || '').localeCompare(b.regional_manager || '');
       });
+      // Confirmed = a same-day IP sign-in by the same person at the same property.
+      // Match on email (preferred) or display name + property number.
+      const ipEmailKeys = new Set(), ipNameKeys = new Set();
+      dayVisits.forEach(v => {
+        if (v.source !== 'ip_match') return;
+        if (v.regional_manager_email) ipEmailKeys.add(v.regional_manager_email.toLowerCase() + '|' + v.property_number);
+        if (v.regional_manager) ipNameKeys.add(v.regional_manager.toLowerCase() + '|' + v.property_number);
+      });
       let eventsHtml = dayVisits.map(v => {
         const isIp = v.source === 'ip_match';
         const who = v.regional_manager ? v.regional_manager.split(' ')[0] : '';
-        const cls = isIp ? 'sv-cal-event sv-cal-event--ip' : 'sv-cal-event';
+        const emailKey = (v.regional_manager_email || '').toLowerCase() + '|' + v.property_number;
+        const nameKey = (v.regional_manager || '').toLowerCase() + '|' + v.property_number;
+        // Planned visit with no matching sign-in that day → flag for research.
+        const noIp = !isIp && isPastOrToday && !(ipEmailKeys.has(emailKey) || ipNameKeys.has(nameKey));
+        const cls = isIp ? 'sv-cal-event sv-cal-event--ip'
+                         : (noIp ? 'sv-cal-event sv-cal-event--noip' : 'sv-cal-event');
         const badge = isIp ? '<span class="sv-ipmatch-badge">📶 sign-in</span>' : '';
+        const flag = noIp ? '<span class="sv-noip-flag">✗</span>' : '';
         const tip = isIp
           ? `${v.regional_manager} — ${v.property_name} (#${v.property_number}) · detected from on-site Entra sign-in`
-          : `${v.regional_manager} - ${v.property_name} (#${v.property_number})`;
-        return `<div class="${cls}" title="${tip}">${badge}${who} - ${v.property_name}</div>`;
+          : (noIp
+              ? `${v.regional_manager} - ${v.property_name} (#${v.property_number}) · PLANNED — no matching sign-in detected. Research.`
+              : `${v.regional_manager} - ${v.property_name} (#${v.property_number})`);
+        return `<div class="${cls}" title="${tip}">${flag}${badge}${who} - ${v.property_name}</div>`;
       }).join('');
       html += `<div class="sv-cal-day${isToday ? ' today' : ''}"><div class="sv-cal-day-num">${d}</div>${eventsHtml}</div>`;
     }
