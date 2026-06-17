@@ -29,7 +29,7 @@
 .sv-cal-event--ip{background:rgba(89,230,246,.14);border-left:3px solid var(--accent,#59E6F6)}
 .sv-cal-event--ip:hover{background:rgba(89,230,246,.26)}
 .sv-ipmatch-badge{display:inline-block;font-size:8px;font-weight:700;letter-spacing:.02em;color:#0E7C8B;background:rgba(89,230,246,.22);border-radius:3px;padding:0 3px;margin-right:3px;vertical-align:middle;text-transform:uppercase}
-.sv-cal-legend{display:flex;gap:14px;align-items:center;font-size:10px;color:var(--t3);margin:6px 2px 0;flex-wrap:wrap}
+.sv-cal-legend{display:flex;gap:14px;align-items:center;font-size:10px;color:var(--t3);margin:0 2px 10px;flex-wrap:wrap}
 .sv-cal-legend .sv-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
 
 /* Table */
@@ -250,11 +250,11 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         <h3 id="calTitle">March 2026</h3>
         <div class="sv-cal-nav"><button onclick="calNav(1)">&rarr;</button></div>
       </div>
-      <div class="sv-cal-grid" id="calGrid"></div>
       <div class="sv-cal-legend">
         <span><span class="sv-swatch" style="background:rgba(39,59,86,.18);border-left:3px solid var(--accent-gold);"></span>Planned (Outlook / manual)</span>
         <span><span class="sv-swatch" style="background:rgba(89,230,246,.22);border-left:3px solid var(--accent,#59E6F6);"></span>📶 Detected from on-site sign-in (IP match)</span>
       </div>
+      <div class="sv-cal-grid" id="calGrid"></div>
     </div>
   </details>
 
