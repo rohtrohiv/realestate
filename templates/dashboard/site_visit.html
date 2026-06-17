@@ -786,7 +786,16 @@ table.sv-tbl tr:last-child td{border-bottom:none}
     for (let d = 1; d <= daysInMonth; d++) {
       const dateStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const isToday = dateStr === todayStr;
-      const dayVisits = visitsByDate[dateStr] || [];
+      // Sort each day's events by property so the same property groups
+      // together (planned + 📶 sign-in adjacent), then by manager.
+      const dayVisits = (visitsByDate[dateStr] || []).slice().sort((a, b) => {
+        const pa = (a.property_name || '').toLowerCase();
+        const pb = (b.property_name || '').toLowerCase();
+        if (pa !== pb) return pa < pb ? -1 : 1;
+        const na = (a.property_number || 0), nb = (b.property_number || 0);
+        if (na !== nb) return na - nb;
+        return (a.regional_manager || '').localeCompare(b.regional_manager || '');
+      });
       let eventsHtml = dayVisits.map(v => {
         const isIp = v.source === 'ip_match';
         const who = v.regional_manager ? v.regional_manager.split(' ')[0] : '';
