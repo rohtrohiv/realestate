@@ -55333,19 +55333,33 @@ def move_in_gifts_page(request):
     # Safe because t-prefixed codes are unique per resident; the numeric RealPage
     # member ids are reused across properties, so we do NOT apply this to them.
     history_yardi_tcodes = set()
-    for h in LoopTieHistory.objects.values_list('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date'):
+    # Name+property already-gifted set. Catches residents who were gifted under a
+    # DIFFERENT id than they now carry — the RealPage->Yardi migration (gift logged
+    # under a RealPage numeric id, resident now appears with a fresh Yardi tenant
+    # code + reset 2026 move-in) and Yardi re-leases (new tenant code). "resident
+    # since" does not survive the migration, so name+property is the only link.
+    # Applied to Yardi residents only: RealPage members already dedupe cleanly by
+    # their stable member id, and their numeric ids are reused across properties.
+    def _np(s): return ' '.join((s or '').strip().lower().split())
+    history_name_prop = set()
+    for h in LoopTieHistory.objects.values_list('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date', 'property_name'):
         history_keys.add((str(h[0]).strip(), str(h[1]).strip(), (h[2] or '').lower(), (h[3] or '').lower(), str(h[4] or '')))
         mid = str(h[1] or '').strip()
         if mid[:1] == 't' and mid[1:].isdigit():
             history_yardi_tcodes.add(mid)
+        history_name_prop.add((_np(h[5]), _np(h[2]), _np(h[3])))
 
     filtered = []
     for r in new_residents:
         key = (r['property_number'], r['member_id'], r['first_name'].lower(), r['last_name'].lower(), r['move_in'])
         if key in history_keys:
             continue
-        if r.get('source') == 'yardi' and str(r.get('member_id') or '').strip() in history_yardi_tcodes:
-            continue
+        if r.get('source') == 'yardi':
+            mid = str(r.get('member_id') or '').strip()
+            if mid in history_yardi_tcodes:
+                continue
+            if (_np(r['property_name']), _np(r['first_name']), _np(r['last_name'])) in history_name_prop:
+                continue
         filtered.append(r)
 
     prop_counts = {}
