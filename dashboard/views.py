@@ -55326,14 +55326,27 @@ def move_in_gifts_page(request):
 
     # Dedupe against history
     history_keys = set()
+    # Yardi tenant codes already gifted — suppress regardless of a changed
+    # move-in date. A Yardi resident keeps the same tenant code across lease /
+    # move-in-date changes, so if the code was ever gifted, re-surfacing it on a
+    # later move-in date (Yardi date correction or renewal) would double-gift.
+    # Safe because t-prefixed codes are unique per resident; the numeric RealPage
+    # member ids are reused across properties, so we do NOT apply this to them.
+    history_yardi_tcodes = set()
     for h in LoopTieHistory.objects.values_list('property_number', 'resident_member_id', 'first_name', 'last_name', 'move_in_date'):
         history_keys.add((str(h[0]).strip(), str(h[1]).strip(), (h[2] or '').lower(), (h[3] or '').lower(), str(h[4] or '')))
+        mid = str(h[1] or '').strip()
+        if mid[:1] == 't' and mid[1:].isdigit():
+            history_yardi_tcodes.add(mid)
 
     filtered = []
     for r in new_residents:
         key = (r['property_number'], r['member_id'], r['first_name'].lower(), r['last_name'].lower(), r['move_in'])
-        if key not in history_keys:
-            filtered.append(r)
+        if key in history_keys:
+            continue
+        if r.get('source') == 'yardi' and str(r.get('member_id') or '').strip() in history_yardi_tcodes:
+            continue
+        filtered.append(r)
 
     prop_counts = {}
     for r in filtered:
