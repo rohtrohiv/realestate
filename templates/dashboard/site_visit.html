@@ -26,6 +26,11 @@
 .sv-cal-day-num{font-size:12px;font-weight:600;color:var(--t2);margin-bottom:2px}
 .sv-cal-event{font-size:10px;padding:2px 4px;border-radius:3px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default;background:rgba(39,59,86,.08);color:#273B56;border-left:3px solid var(--accent-gold)}
 .sv-cal-event:hover{background:rgba(39,59,86,.15)}
+.sv-cal-event--ip{background:rgba(89,230,246,.14);border-left:3px solid var(--accent,#59E6F6)}
+.sv-cal-event--ip:hover{background:rgba(89,230,246,.26)}
+.sv-ipmatch-badge{display:inline-block;font-size:8px;font-weight:700;letter-spacing:.02em;color:#0E7C8B;background:rgba(89,230,246,.22);border-radius:3px;padding:0 3px;margin-right:3px;vertical-align:middle;text-transform:uppercase}
+.sv-cal-legend{display:flex;gap:14px;align-items:center;font-size:10px;color:var(--t3);margin:6px 2px 0;flex-wrap:wrap}
+.sv-cal-legend .sv-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
 
 /* Table */
 .sv-table-wrap{background:#fff;border:1px solid var(--bdr);border-radius:var(--radius);overflow:hidden}
@@ -246,6 +251,10 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         <div class="sv-cal-nav"><button onclick="calNav(1)">&rarr;</button></div>
       </div>
       <div class="sv-cal-grid" id="calGrid"></div>
+      <div class="sv-cal-legend">
+        <span><span class="sv-swatch" style="background:rgba(39,59,86,.18);border-left:3px solid var(--accent-gold);"></span>Planned (Outlook / manual)</span>
+        <span><span class="sv-swatch" style="background:rgba(89,230,246,.22);border-left:3px solid var(--accent,#59E6F6);"></span>📶 Detected from on-site sign-in (IP match)</span>
+      </div>
     </div>
   </details>
 
@@ -778,9 +787,16 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       const dateStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
       const isToday = dateStr === todayStr;
       const dayVisits = visitsByDate[dateStr] || [];
-      let eventsHtml = dayVisits.map(v =>
-        `<div class="sv-cal-event" title="${v.regional_manager} - ${v.property_name} (#${v.property_number})">${v.regional_manager ? v.regional_manager.split(' ')[0] : ''} - ${v.property_name}</div>`
-      ).join('');
+      let eventsHtml = dayVisits.map(v => {
+        const isIp = v.source === 'ip_match';
+        const who = v.regional_manager ? v.regional_manager.split(' ')[0] : '';
+        const cls = isIp ? 'sv-cal-event sv-cal-event--ip' : 'sv-cal-event';
+        const badge = isIp ? '<span class="sv-ipmatch-badge">📶 sign-in</span>' : '';
+        const tip = isIp
+          ? `${v.regional_manager} — ${v.property_name} (#${v.property_number}) · detected from on-site Entra sign-in`
+          : `${v.regional_manager} - ${v.property_name} (#${v.property_number})`;
+        return `<div class="${cls}" title="${tip}">${badge}${who} - ${v.property_name}</div>`;
+      }).join('');
       html += `<div class="sv-cal-day${isToday ? ' today' : ''}"><div class="sv-cal-day-num">${d}</div>${eventsHtml}</div>`;
     }
     // Fill remaining cells

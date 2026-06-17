@@ -1985,6 +1985,7 @@ class SiteVisit(models.Model):
     SOURCE_CHOICES = [
         ('outlook_pull', 'Outlook Pull'),
         ('manual_form', 'Manual Form'),
+        ('ip_match', 'Entra Sign-In IP Match'),
     ]
 
     property_number = models.IntegerField()
@@ -2163,6 +2164,72 @@ class SiteVisitSyncState(models.Model):
 
     class Meta:
         db_table = '"web_ai"."site_visit_sync_state"'
+
+
+class EntraSignInLog(models.Model):
+    """Microsoft Entra ID interactive sign-in events for tracked leaders
+    (RM / RVP / SVP). Pulled daily from Graph /auditLogs/signIns by the
+    sync_entra_signins command. The external IP of each sign-in is later
+    matched against PropertyExternalIP to infer on-site visits.
+
+    Upsert key is `sign_in_id` = the Graph signIn resource `id` (a GUID).
+    Verified live 2026-06-17: the resource exposes `id`, not `requestId`.
+    """
+    sign_in_id = models.CharField(max_length=64, unique=True)  # Graph signIn.id
+    user_principal_name = models.CharField(max_length=255, blank=True, default='')
+    user_email = models.CharField(max_length=255, blank=True, default='')
+    user_aad_id = models.CharField(max_length=64, blank=True, default='')
+    display_name = models.CharField(max_length=255, blank=True, default='')
+    signin_datetime = models.DateTimeField()  # createdDateTime, UTC
+    application = models.CharField(max_length=255, blank=True, default='')
+    ip_address = models.CharField(max_length=64, blank=True, default='')
+    city = models.CharField(max_length=128, blank=True, default='')
+    state = models.CharField(max_length=128, blank=True, default='')
+    country = models.CharField(max_length=128, blank=True, default='')
+    status_error_code = models.IntegerField(null=True, blank=True)  # 0 = success
+    is_interactive = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."entra_signin_log"'
+        ordering = ['-signin_datetime']
+        indexes = [
+            models.Index(fields=['user_email', 'signin_datetime']),
+            models.Index(fields=['ip_address']),
+        ]
+
+    def __str__(self):
+        return f"SignIn: {self.user_email} @ {self.ip_address} on {self.signin_datetime:%Y-%m-%d}"
+
+
+class PropertyExternalIP(models.Model):
+    """Per-workstation rows from the weekly System Information Report. Each
+    property's devices egress through a known External IP Address; that IP is
+    the join key against EntraSignInLog. `site_name` is resolved to a numeric
+    `property_code` via site_visit_matcher.resolve_property at import time.
+
+    This is a full snapshot table — the importer TRUNCATEs and reloads it each
+    weekly run, so there is no natural unique key on raw device rows.
+    """
+    device_name = models.CharField(max_length=255, blank=True, default='')
+    site_name = models.CharField(max_length=255, blank=True, default='')  # raw 'Site Name' from CSV
+    property_code = models.IntegerField(null=True, blank=True)  # resolved; null if unmatched
+    internal_ip = models.CharField(max_length=128, blank=True, default='')
+    external_ip = models.CharField(max_length=64, blank=True, default='')
+    system_domain_role = models.CharField(max_length=128, blank=True, default='')
+    last_check_date = models.DateField(null=True, blank=True)
+    import_batch = models.CharField(max_length=50, blank=True, default='')
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."property_external_ip"'
+        indexes = [
+            models.Index(fields=['external_ip']),
+            models.Index(fields=['property_code']),
+        ]
+
+    def __str__(self):
+        return f"{self.site_name} ({self.property_code}) -> {self.external_ip}"
 
 
 # ═══════════════════════════════════════════════════════════════════════

@@ -11,6 +11,7 @@ This `docs/site_visit/` folder is the source of truth for how the system works. 
 3. **[cadence-engine.md](cadence-engine.md)** — the rule shapes (count-based vs portfolio-pct), per-month evaluation, multi-month aggregation, and how role assignments resolve from SOT.
 4. **[admin-tabs.md](admin-tabs.md)** — Cadence Rules / Red List / Unmatched Events / Sync Status: what each tab does, who can edit, what writes audit rows.
 5. **[troubleshooting.md](troubleshooting.md)** — common problems and their fixes (with greppable error messages).
+6. **[ip-based-detection.md](ip-based-detection.md)** — the second, evidence-based source: detecting visits from Entra sign-in IPs (`source='ip_match'`), running alongside the Outlook puller.
 
 ## 30-second overview
 
