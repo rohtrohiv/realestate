@@ -133,8 +133,10 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
         import traceback; traceback.print_exc()
         latest_seen = None
 
-    # Transfers still come from the Activity Detail xlsx — it's not in the
-    # DB yet and the daily Selenium upload is the only source.
+    # Transfers come from web_ai.yardi_resident_activity (DB), which the daily
+    # import UPSERTs into and never deletes — so it holds the full transfer
+    # history past the rolling Activity Detail file window. Falls back to the
+    # xlsx if the DB is empty/unavailable.
     transfers, activity_meta = _move_in_gifts_load_transfers()
 
     now = datetime.now()
@@ -148,7 +150,51 @@ def _move_in_gifts_get_yardi_residents(last_batch_date):
 
 
 def _move_in_gifts_load_transfers():
-    """Load transfers from Activity Detail xlsx (still file-based)."""
+    """Load unit-transfer events from web_ai.yardi_resident_activity (DB).
+
+    The daily Activity Detail xlsx is a rolling window, but the import UPSERTs
+    into web_ai.yardi_resident_activity and never deletes, so the DB holds the
+    full transfer history — well past the rolling file window. Reading the DB
+    means a transfer older than the current file's date range is still caught,
+    closing the gap where an older transfer could be gifted as a new move-in.
+    Keys returned as (property_code, unit, move_in_iso) to match the file path.
+    Falls back to the xlsx if the DB is empty / unavailable.
+    """
+    from django.db import connection as _conn
+    transfers = set()
+    activity_meta = {}
+    try:
+        with _conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT property_code, unit, move_in, MAX(last_seen_ts) AS seen
+                FROM web_ai.yardi_resident_activity
+                WHERE status ILIKE '%%transfer%%'
+                  AND unit IS NOT NULL AND unit <> ''
+                GROUP BY property_code, unit, move_in
+                """
+            )
+            latest = None
+            for prop, unit, mi, seen in cur.fetchall():
+                transfers.add((str(prop or '').strip(), str(unit or '').strip(),
+                               mi.isoformat()[:10] if mi else ''))
+                if seen and (latest is None or seen > latest):
+                    latest = seen
+        if transfers:
+            activity_meta = {
+                'activity_path': 'web_ai.yardi_resident_activity (DB)',
+                'activity_mtime': latest.strftime('%m/%d/%Y %H:%M') if latest else '—',
+            }
+            print(f'[LOOP_TIE] Loaded {len(transfers)} transfers from DB (yardi_resident_activity)')
+            return transfers, activity_meta
+        print('[LOOP_TIE] No transfers in DB; falling back to Activity Detail xlsx')
+    except Exception as e:
+        print(f'[LOOP_TIE] DB transfer query failed ({e}); falling back to xlsx')
+    return _move_in_gifts_load_transfers_from_file()
+
+
+def _move_in_gifts_load_transfers_from_file():
+    """Fallback: load transfers from the Activity Detail xlsx (rolling window)."""
     import openpyxl
 
     _YARDI_DIR = r'Z:\app\Loop & Tie\Yardi Uploads' if os.name == 'nt' else '/media/azure-report-storage/app/Loop & Tie/Yardi Uploads'
