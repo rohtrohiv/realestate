@@ -116,6 +116,12 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
+    # GZipMiddleware sits AFTER WhiteNoise (which serves its own pre-compressed
+    # static files via CompressedManifestStaticFilesStorage and short-circuits
+    # those requests) so it only compresses dynamic view responses. Django's
+    # GZipMiddleware skips responses that already have Content-Encoding set,
+    # so WhiteNoise's pre-compressed assets pass through untouched.
+    'django.middleware.gzip.GZipMiddleware',
     'dashboard.middleware.DatabaseHealthMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
