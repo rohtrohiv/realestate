@@ -67,6 +67,16 @@ def get_excluded_ips() -> set[str]:
     return {ip.strip() for ip in raw.split(',') if ip.strip()}
 
 
+# IPs the report shows under multiple property codes but which we've confirmed
+# belong to ONE property (the other codes are stray/lone devices on the same
+# egress). Forces attribution despite the ambiguity. Add pairs as confirmed.
+#   162.236.183.33 → 183 Olympus 7th Street Station (1 stray Forena Revelstoke
+#   device shares this Fort Worth egress; 7 of 8 devices are 7th Street).
+FORCED_IP_TO_CODE = {
+    "162.236.183.33": 183,
+}
+
+
 # ── Unambiguous external-IP → property_code map ───────────────────────────────
 
 def build_unambiguous_ip_map() -> dict[str, int]:
@@ -74,7 +84,8 @@ def build_unambiguous_ip_map() -> dict[str, int]:
     property (the strict rule), minus the configured exclusion list.
 
     An IP shared by two+ properties (NAT collision, shared ISP egress) is
-    dropped — we never guess which property a sign-in belongs to.
+    dropped — we never guess which property a sign-in belongs to — UNLESS it's
+    in FORCED_IP_TO_CODE (a confirmed single-property attribution).
     """
     excluded = get_excluded_ips()
     ip_to_codes: dict[str, set[int]] = {}
@@ -92,7 +103,12 @@ def build_unambiguous_ip_map() -> dict[str, int]:
             if not ip or ip in excluded:
                 continue
             ip_to_codes.setdefault(ip, set()).add(int(code))
-    return {ip: next(iter(codes)) for ip, codes in ip_to_codes.items() if len(codes) == 1}
+    result = {ip: next(iter(codes)) for ip, codes in ip_to_codes.items() if len(codes) == 1}
+    # Apply confirmed forced attributions (override ambiguity), unless excluded.
+    for ip, code in FORCED_IP_TO_CODE.items():
+        if ip not in excluded and ip in ip_to_codes:
+            result[ip] = code
+    return result
 
 
 def ip_map_diagnostics() -> dict:
