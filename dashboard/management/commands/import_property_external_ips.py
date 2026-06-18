@@ -26,6 +26,15 @@ from dashboard.site_visit_ip import track_run
 
 DEFAULT_FILE = r"Z:\BI_Reports\System Information\System Information Report_Olympus.csv"
 
+# Site-name → property_code overrides for cases the fuzzy matcher gets wrong
+# (e.g. a bare/ambiguous site name that collides with a different property).
+# Keys are lower-cased, stripped site names. Add pairs here as they're found.
+#   "Tradewinds" (Midland, Tyler McCoy, IP 75.111.136.53) → 138 Tradewinds Apartments,
+#   NOT 154 Tradewinds at Willowbrook (Houston) which fuzzy-match picked.
+SITE_NAME_OVERRIDES = {
+    "tradewinds": 138,
+}
+
 
 def _parse_check_date(raw: str):
     """'06/09/2026 09:09 am' → date(2026, 6, 9). Returns None on any failure."""
@@ -67,8 +76,12 @@ class Command(BaseCommand):
         def resolve(site_name: str):
             key = (site_name or '').strip()
             if key not in site_cache:
-                code, _name, _dbg = resolve_property('', key)
-                site_cache[key] = code
+                override = SITE_NAME_OVERRIDES.get(key.lower())
+                if override is not None:
+                    site_cache[key] = override
+                else:
+                    code, _name, _dbg = resolve_property('', key)
+                    site_cache[key] = code
             return site_cache[key]
 
         batch = dj_tz.now().strftime('%Y%m%d%H%M%S')
