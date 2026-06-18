@@ -782,6 +782,13 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       }
     });
 
+    // Property-equivalence map: same physical property carried under two codes
+    // across systems (Outlook plan vs. System Information Report). Key = code to
+    // fold, value = canonical code. Add pairs here as they're found.
+    //   154 "Tradewinds at Willowbrook" == 138 "Tradewinds Apartments"
+    const PROP_EQUIV = { 154: 138 };
+    const canon = n => PROP_EQUIV[n] || n;
+
     // Previous month days
     for (let i = firstDay - 1; i >= 0; i--) {
       html += `<div class="sv-cal-day other-month"><div class="sv-cal-day-num">${prevDays - i}</div></div>`;
@@ -806,14 +813,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       const ipEmailKeys = new Set(), ipNameKeys = new Set();
       dayVisits.forEach(v => {
         if (v.source !== 'ip_match') return;
-        if (v.regional_manager_email) ipEmailKeys.add(v.regional_manager_email.toLowerCase() + '|' + v.property_number);
-        if (v.regional_manager) ipNameKeys.add(v.regional_manager.toLowerCase() + '|' + v.property_number);
+        if (v.regional_manager_email) ipEmailKeys.add(v.regional_manager_email.toLowerCase() + '|' + canon(v.property_number));
+        if (v.regional_manager) ipNameKeys.add(v.regional_manager.toLowerCase() + '|' + canon(v.property_number));
       });
       let eventsHtml = dayVisits.map(v => {
         const isIp = v.source === 'ip_match';
         const who = v.regional_manager ? v.regional_manager.split(' ')[0] : '';
-        const emailKey = (v.regional_manager_email || '').toLowerCase() + '|' + v.property_number;
-        const nameKey = (v.regional_manager || '').toLowerCase() + '|' + v.property_number;
+        const emailKey = (v.regional_manager_email || '').toLowerCase() + '|' + canon(v.property_number);
+        const nameKey = (v.regional_manager || '').toLowerCase() + '|' + canon(v.property_number);
         // Planned visit with no matching sign-in that day → flag for research.
         const noIp = !isIp && isPastOrToday && !(ipEmailKeys.has(emailKey) || ipNameKeys.has(nameKey));
         const cls = isIp ? 'sv-cal-event sv-cal-event--ip'
