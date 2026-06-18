@@ -43,6 +43,9 @@ SITE_NAME_OVERRIDES = {
     # 345 Olympus Carrington (Pooler, Lu Hall). Pin both so they don't collide.
     "carrington": 345,
     "carrington oaks": 180,
+    # "The Terra" fuzzy-matched to 358 "The Tessera" (Phoenix) — wrong. It's
+    # 810 The Terra Apartment Homes (Louisville, Tracey Lohman).
+    "the terra": 810,
 }
 
 
