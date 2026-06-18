@@ -39,6 +39,10 @@ SITE_NAME_OVERRIDES = {
     "cpacft": 451,
     # CCAGS = Capital Crest at Godley Station (344, Tania Lopez, Savannah).
     "ccags": 344,
+    # Bare "Carrington" fuzzy-matched to 180 Carrington Oaks (Buda) but is really
+    # 345 Olympus Carrington (Pooler, Lu Hall). Pin both so they don't collide.
+    "carrington": 345,
+    "carrington oaks": 180,
 }
 
 
