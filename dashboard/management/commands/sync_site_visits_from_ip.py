@@ -32,6 +32,8 @@ DEFAULT_BACKFILL_DAYS = 30
 CO_SITED = {
     451: [451, 452],   # Cedar Park + Canyon Falls (Twin Falls, shared CPACFT office)
     452: [451, 452],
+    354: [354, 357],   # Olympus Alameda Phase I + Phase II (shared Alameda office)
+    357: [354, 357],
 }
 
 
