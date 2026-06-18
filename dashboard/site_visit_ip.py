@@ -67,6 +67,28 @@ def get_excluded_ips() -> set[str]:
     return {ip.strip() for ip in raw.split(',') if ip.strip()}
 
 
+def get_corporate_ips() -> set[str]:
+    """External IPs whose report rows are ENTIRELY corporate/infra/unassigned
+    (never tied to a real property) — corporate offices and VPN egress that must
+    never count as a property visit. Computed dynamically each run from the site
+    names, so it self-updates on every weekly import (no hardcoded IP list).
+
+    Uses bool_and so an IP that ALSO appears on a real property row (a stray
+    corp/unassigned device sharing a property's office IP) is NOT excluded — that
+    IP legitimately belongs to the property."""
+    with connection.cursor() as c:
+        c.execute(
+            r'''
+            SELECT external_ip
+              FROM web_ai.property_external_ip
+             WHERE COALESCE(external_ip, '') <> ''
+             GROUP BY external_ip
+            HAVING bool_and(site_name ~* '^(corp|infra|unassigned)')
+            '''
+        )
+        return {r[0].strip() for r in c.fetchall() if r[0]}
+
+
 # IPs the report shows under multiple property codes but which we've confirmed
 # belong to ONE property (the other codes are stray/lone devices on the same
 # egress). Forces attribution despite the ambiguity. Add pairs as confirmed.
@@ -86,8 +108,10 @@ def build_unambiguous_ip_map() -> dict[str, int]:
     An IP shared by two+ properties (NAT collision, shared ISP egress) is
     dropped — we never guess which property a sign-in belongs to — UNLESS it's
     in FORCED_IP_TO_CODE (a confirmed single-property attribution).
+
+    Pure corporate/infra/unassigned IPs are always excluded.
     """
-    excluded = get_excluded_ips()
+    excluded = get_excluded_ips() | get_corporate_ips()
     ip_to_codes: dict[str, set[int]] = {}
     with connection.cursor() as c:
         c.execute(
