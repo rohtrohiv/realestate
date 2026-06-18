@@ -33,6 +33,12 @@ DEFAULT_FILE = r"Z:\BI_Reports\System Information\System Information Report_Olym
 #   NOT 154 Tradewinds at Willowbrook (Houston) which fuzzy-match picked.
 SITE_NAME_OVERRIDES = {
     "tradewinds": 138,
+    # CPACFT = the shared Twin Falls leasing office (workstations CEDARPARK-*).
+    # Resolve to Cedar Park (451); the matcher's CO_SITED group also credits
+    # Canyon Falls (452) for sign-ins here (one office, two communities).
+    "cpacft": 451,
+    # CCAGS = Capital Crest at Godley Station (344, Tania Lopez, Savannah).
+    "ccags": 344,
 }
 
 

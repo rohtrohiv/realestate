@@ -26,6 +26,14 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BACKFILL_DAYS = 30
 
+# Co-located properties that share one leasing office (and its egress IP). A
+# sign-in attributed to any member is recorded against ALL members so neither
+# false-flags. Each property maps to the full group it belongs to.
+CO_SITED = {
+    451: [451, 452],   # Cedar Park + Canyon Falls (Twin Falls, shared CPACFT office)
+    452: [451, 452],
+}
+
 
 class Command(BaseCommand):
     help = "Infer source='ip_match' site visits from Entra sign-in IPs"
@@ -61,16 +69,20 @@ class Command(BaseCommand):
             if code is None:
                 continue
             d = dt.date()
-            key = (email.lower(), code, d)
-            if key not in visits:
-                visits[key] = {
-                    'email': email.lower(),
-                    'display': display or email,
-                    'code': code,
-                    'name': code_to_name.get(code, ''),
-                    'date': d,
-                    'ip': ip,
-                }
+            # Co-located properties share one leasing office/egress IP — a single
+            # sign-in counts as a visit to EACH of them (e.g. Cedar Park 451 +
+            # Canyon Falls 452 at the Twin Falls CPACFT office).
+            for tcode in CO_SITED.get(code, [code]):
+                key = (email.lower(), tcode, d)
+                if key not in visits:
+                    visits[key] = {
+                        'email': email.lower(),
+                        'display': display or email,
+                        'code': tcode,
+                        'name': code_to_name.get(tcode, ''),
+                        'date': d,
+                        'ip': ip,
+                    }
 
         self.stdout.write(
             f"Unambiguous IPs={len(ip_map)} | matchable sign-ins={len(signins)} | "
