@@ -46,6 +46,8 @@ SITE_NAME_OVERRIDES = {
     # "The Terra" fuzzy-matched to 358 "The Tessera" (Phoenix) — wrong. It's
     # 810 The Terra Apartment Homes (Louisville, Tracey Lohman).
     "the terra": 810,
+    # "Avana North Hollywood" = 706 The Guild North Hollywood (same city; rename).
+    "avana north hollywood": 706,
 }
 
 
