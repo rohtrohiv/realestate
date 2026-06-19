@@ -299,6 +299,7 @@ urlpatterns = [
     path('etl-monitor/api/view-health/', views.etl_monitor_view_health_api, name='etl_monitor_view_health_api'),
     path('etl-monitor/api/stale-alerts/', views.etl_monitor_stale_alerts_api, name='etl_monitor_stale_alerts_api'),
     path('etl-monitor/api/excluded/', views.etl_monitor_excluded_api, name='etl_monitor_excluded_api'),
+    path('etl-monitor/api/app-managed/', views.etl_monitor_app_managed_api, name='etl_monitor_app_managed_api'),
     path('etl-monitor/api/processes/', views.etl_monitor_processes_api, name='etl_monitor_processes_api'),
     path('etl-monitor/api/source-file-audit/', views.etl_monitor_source_file_api, name='etl_monitor_source_file_api'),
 ]

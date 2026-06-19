@@ -42,18 +42,25 @@ from pathlib import Path
 
 
 # ── env / connection ──────────────────────────────────────────────────────────
-def load_env(env_file=None):
-    """Parse a simple KEY=VALUE .env file into a dict.
+_REQUIRED_DB_KEYS = ('DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD')
 
-    Mirrors the parser used by the standalone importers. Search order when
-    ``env_file`` is not given: $OLYMPUS_ENV, then a .env next to this file, then a
-    .env in the current working directory.
+
+def load_env(env_file=None):
+    """Return the first .env that has COMPLETE DB creds, in priority order.
+
+    Order: explicit ``env_file`` -> $OLYMPUS_ENV -> the canonical scheduler .env on
+    Z: (olympus_ai, which holds the grant on web_ai.process_run) -> a .env next to
+    this file -> a .env in the cwd. The canonical env is preferred over ambient
+    folder/cwd .envs so a wrapped scheduler job tracks reliably and never picks up
+    a stray, partial, or non-granted .env sitting in a script folder. A candidate
+    is only accepted if it contains all of DB_HOST/DB_NAME/DB_USER/DB_PASSWORD.
     """
     candidates = []
     if env_file:
         candidates.append(Path(env_file))
     if os.environ.get('OLYMPUS_ENV'):
         candidates.append(Path(os.environ['OLYMPUS_ENV']))
+    candidates.append(Path(r'Z:\olympus-django-app\.env'))   # canonical scheduler env
     candidates.append(Path(__file__).resolve().parent / '.env')
     candidates.append(Path.cwd() / '.env')
     for path in candidates:
@@ -65,7 +72,9 @@ def load_env(env_file=None):
                     if line and not line.startswith('#') and '=' in line:
                         k, v = line.split('=', 1)
                         env[k.strip()] = v.strip().strip('"').strip("'")
-                return env
+                if all(env.get(k) for k in _REQUIRED_DB_KEYS):
+                    return env
+                # incomplete creds -> skip to the next candidate
         except Exception:
             continue
     return {}

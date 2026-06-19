@@ -60378,6 +60378,26 @@ def synthetic_monitor_status(request):
 
 _ETL_STALE_HOURS = 25
 
+# A run/process row left in 'running' with no finish, older than this many hours, is
+# treated as an abandoned "zombie" — the process died before writing a terminal
+# state, so the row never closed. The nightly load tops out under ~2h and tracked
+# processes finish in minutes, so 6h is comfortably past any real in-flight run.
+_ETL_RUNNING_STALE_HOURS = 6
+
+
+def _etl_running_is_stale(status, started_at, finished_at):
+    """True when a 'running' row is really an abandoned zombie (no finish + older
+    than the cutoff). Used to surface such rows as 'stale' instead of a live
+    'running', so a crashed run/process doesn't read as still in progress."""
+    if status != 'running' or finished_at is not None or not started_at:
+        return False
+    from datetime import datetime, timezone
+    dt = started_at
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - dt).total_seconds() > _ETL_RUNNING_STALE_HOURS * 3600
+
+
 # ── Table vs. view classification ─────────────────────────────────────────────
 # The nightly ETL logs some materialized views in etl_table_log as if they were
 # table-load targets (and they "fail" with "matview has not been populated").
@@ -60403,18 +60423,13 @@ _ETL_EXCLUDED_OBJECTS = [
     ('web_ai',    'unit_level_drill_through_2026_04_22_not_used'),
     ('analytics', 'vw_bi_dim_requests_test'),
     ('analytics', 'vw_bi_fact_income_budget_statements_27_02'),
-    ('analytics', 'vw_fact_delinquency_bi'),
     ('analytics', 'vw_fact_lease_detail'),
     ('web_ai',    'test_finance_kpi_scorecard_renewal_conv_incrs'),
     ('web_ai',    'vw_to_update_delinquency_column'),
     ('web_ai',    'vw_to_update_delinquency_column_part1'),
-    ('web_ai',    'vw_bi_fact_delinquent_history'),
     ('web_ai',    'delinquency_drill_through_v2'),
     ('web_ai',    'fact_unit_renewel_offer_analysis_snapshot'),
     ('web_ai',    'vw_renewal_tracking_drillthrough'),
-    ('analytics', 'vw_bi_fact_soci_review_feed_details'),
-    ('web_ai',    'vw_bi_fact_rehab_standard_cost'),
-    ('web_ai',    'vw_bi_olympus_lease_trend_analysis'),
     ('web_ai',    'occupancy_drill_through'),
     ('web_ai',    'occupancy_revenue_drill_through'),
     ('web_ai',    'unit_level_drill_through_updated_7_04'),
@@ -60423,9 +60438,61 @@ _ETL_EXCLUDED_OBJECTS = [
     ('web_ai',    'olympus_lease_trend_summary_yearly'),
     ('web_ai',    'trade_out_renewal_scorecard_drill_through'),
     ('web_ai',    'finance_kpi_scorecard_renewal_conv_incrs'),
-    ('analytics', 'vw_bi_weekly_stats_report'),
     ('analytics', 'vw_monday_reports_saturday_friday'),
-    ('analytics', 'vw_bi_fact_property_visits'),
+
+    # NOTE: vw_bi_* / *_bi views are intentionally NOT listed here — they follow
+    # the Power BI naming convention and are force-kept in monitoring by
+    # _etl_bi_consumed() even if added. Removed from this list: vw_fact_delinquency_bi,
+    # vw_bi_fact_delinquent_history, vw_bi_fact_soci_review_feed_details,
+    # vw_bi_fact_rehab_standard_cost, vw_bi_olympus_lease_trend_analysis,
+    # vw_bi_weekly_stats_report, vw_bi_fact_property_visits.
+    # (vw_bi_dim_requests_test and vw_bi_fact_income_budget_statements_27_02 stay
+    # excluded above — the _test/dated suffix marks them as artifacts, not feeds.)
+
+    # ── Stale data tables that are genuinely unused / inactive ────────────────
+    # These run in the nightly pipeline but produce 0 rows every run and have
+    # no downstream consumers, so they surface as perpetually "stale / never
+    # loaded successfully" noise on the Stale card. They are not real failures
+    # to act on, so (per the same treatment as the unused views above) they are
+    # excluded from every monitor count and listed on the Excluded / Inactive
+    # card instead. NOTE: the table still exists in the DB — this only changes
+    # how it is presented.
+    #   Group A — redundant duplicates (live data exists in web_ai):
+    ('analytics', 'card_transactions'),                  # web_ai.card_transactions has the data
+    ('analytics', 'dim_resident_demographics'),          # web_ai.demographics has the data
+    ('staging',   'knock_activity_feed_stage_weekly'),   # web_ai.fact_knock_activity_feed_stage_weekly has the data
+    #   Group B — unused empty feeds (0 rows ever, 0 downstream consumers):
+    ('analytics', 'fact_banners_assigned_invoices'),
+    ('analytics', 'fact_banners_pending_invoices'),
+    ('analytics', 'fact_bi_banner_report'),
+    ('analytics', 'fact_daily_rent_grata_report'),
+    ('analytics', 'fact_rent_grata_unpaid_rewards'),
+    ('analytics', 'fact_ellis_survey_report'),
+    ('staging',   'bi_ellis_loyality_feed_stage_monthly'),
+    ('analytics', 'fact_soci_details_snapshot'),
+    ('analytics', 'central_flats_lease_details_raw'),
+    ('staging',   'central_flats_lease_details'),
+    ('analytics', 'fact_pending_renewals_history'),
+    ('analytics', 'dim_info_property_history'),
+    ('staging',   'wrk_new_income_budget_categories'),
+    #   Group C — feeds only the app-unused matview vw_monday_reports_saturday_friday
+    #   (also excluded above). The live Monday Reports pages read from web_ai.*
+    #   instead, and nothing in the app/DB consumes this chain. Neither name uses
+    #   the vw_bi_*/*_bi Power BI convention, so they stay excluded as inactive.
+    ('analytics', 'fact_weekly_stats_monday_reports'),
+
+    #   Group D — backup / test / dated-snapshot artifacts. These exist in the DB
+    #   but have never loaded a single row in the entire etl_table_log history and
+    #   have no consumers; their names mark them as throwaways. They surfaced on the
+    #   Tables card as perpetually "empty". (Listed by exact name rather than caught
+    #   by a regex — a `_temp`/`_test` pattern false-positives on real tables like
+    #   web_ai.expense_template.)
+    ('analytics', 'card_transactions_03_19'),
+    ('analytics', 'dim_card_transactions_bkp'),
+    ('analytics', 'dim_info_property_sav_2025_03_15'),
+    ('analytics', 'olympus_lease_trend_analysis_test'),
+    ('staging',   'service_requests_report_stage_sav_20260308'),
+    ('web_ai',    'testtable'),
 ]
 
 
@@ -60436,24 +60503,63 @@ def _etl_excluded_values_sql():
         "('%s','%s')" % (s.lower(), t.lower()) for s, t in _ETL_EXCLUDED_OBJECTS)
 
 
+# Power BI naming convention: views named `vw_bi_*` (prefix) or `*_bi` (suffix)
+# are, per Olympus practice, read directly by Power BI reports. So they are NEVER
+# "unused/inactive" even when no Django view or DB object reads them — Power BI is
+# the (external, unverifiable-from-repo) consumer. Such objects are force-kept in
+# monitoring (treated as NOT excluded), so they cannot be hidden on the Excluded
+# card. EXCEPTION: obvious test/dated artifacts (e.g. `vw_bi_*_test`,
+# `vw_bi_*_27_02`) are still excludable — the BI name doesn't make a throwaway
+# copy a live report feed.
+_ETL_BI_CONSUMED_RE = r'(^vw_bi_|_bi$)'
+_ETL_BI_ARTIFACT_RE = (
+    r'(_test$|^test_|_[0-9]{2}_[0-9]{2}$|_[0-9]{6,8}$'
+    r'|_[0-9]{4}_[0-9]{2}_[0-9]{2}$|_20[0-9]{2}$|_bkp$|_bak$|_old$|_tmp$|_temp$)')
+
+
+def _etl_bi_consumed(name_col):
+    """Predicate: name follows the Power BI view convention (vw_bi_* / *_bi) and
+    is not a test/dated artifact → must always stay monitored, never excluded."""
+    return "(lower(%s) ~ '%s' AND lower(%s) !~ '%s')" % (
+        name_col, _ETL_BI_CONSUMED_RE, name_col, _ETL_BI_ARTIFACT_RE)
+
+
 def _etl_not_excluded(schema_col, name_col):
-    """Predicate: the given schema/name columns are NOT an excluded object."""
+    """Predicate: the given schema/name columns are NOT an excluded object.
+    Power BI-consumed views are always treated as not-excluded (monitored)."""
     if not _ETL_EXCLUDED_OBJECTS:
         return 'TRUE'
-    return '(lower(%s), lower(%s)) NOT IN (%s)' % (
-        schema_col, name_col, _etl_excluded_values_sql())
+    return '((lower(%s), lower(%s)) NOT IN (%s) OR %s)' % (
+        schema_col, name_col, _etl_excluded_values_sql(), _etl_bi_consumed(name_col))
 
 
 def _etl_is_excluded(schema_col, name_col):
-    """Predicate: the given schema/name columns ARE an excluded object."""
+    """Predicate: the given schema/name columns ARE an excluded object.
+    Power BI-consumed views never count as excluded, even if listed."""
     if not _ETL_EXCLUDED_OBJECTS:
         return 'FALSE'
-    return '(lower(%s), lower(%s)) IN (%s)' % (
-        schema_col, name_col, _etl_excluded_values_sql())
+    return '((lower(%s), lower(%s)) IN (%s) AND NOT %s)' % (
+        schema_col, name_col, _etl_excluded_values_sql(), _etl_bi_consumed(name_col))
+
+
+def _etl_app_managed(schema_col, name_col):
+    """Predicate: a web_ai table the Django app owns but the ETL never feeds.
+    Such a table appears in etl_table_log only because the nightly sweep lists the
+    whole schema; the ORM writes its rows, not the pipeline. We identify it as a
+    web_ai object that has NEVER had a successful ETL load. These are not pipeline
+    targets, so they are held off the Tables cards/count (the Stale Alerts card
+    already applies the same rule). They are surfaced separately on the
+    'App-managed (not ETL)' list so they stay visible. Real web_ai ETL targets
+    (e.g. fact_lease) have a success history and are unaffected."""
+    return ("(lower(%s) = 'web_ai' AND NOT EXISTS ("
+            "SELECT 1 FROM analytics.etl_table_log l "
+            "WHERE l.target_schema = %s AND l.target_table = %s "
+            "AND l.status = 'success'))") % (schema_col, schema_col, name_col)
 
 
 # WHERE fragment: keep only rows of analytics.etl_latest_table_snapshot aliased
-# `s` whose target is a real table (not a matview/view) and not on the excluded list.
+# `s` whose target is a real table (not a matview/view), not on the excluded list,
+# and not an app-managed web_ai table the ETL never feeds.
 _ETL_REAL_TABLE_WHERE = """
     NOT EXISTS (
         SELECT 1 FROM pg_class c
@@ -60462,7 +60568,8 @@ _ETL_REAL_TABLE_WHERE = """
           AND c.relname = s.target_table
           AND c.relkind IN ('m', 'v')
     )
-    AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + "\n"
+    AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
+    AND NOT """ + _etl_app_managed('s.target_schema', 's.target_table') + "\n"
 
 # SELECT producing the unified Views set in etl_latest_view_snapshot's shape:
 # all matviews/views from the table-load log (status mapped to view vocabulary),
@@ -60533,13 +60640,25 @@ def etl_monitor_summary_api(request):
         return denied
     try:
         with connection.cursor() as cur:
+            # Abandoned 'running' rows (no finish, older than the cutoff) are counted
+            # as 'stale', not live 'running', so a zombie within the 24h window can't
+            # masquerade as an in-flight load.
             cur.execute("""
-                SELECT status, COUNT(*) AS cnt
+                SELECT CASE
+                         WHEN status = 'running' AND finished_at IS NULL
+                              AND started_at < NOW() - INTERVAL '%s hours' THEN 'stale'
+                         ELSE status
+                       END AS status,
+                       COUNT(*) AS cnt
                 FROM analytics.etl_pipeline_run
                 WHERE started_at >= NOW() - INTERVAL '24 hours'
-                GROUP BY status
-            """)
+                GROUP BY 1
+            """ % int(_ETL_RUNNING_STALE_HOURS))
             pipeline_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            # NOTE: scheduled processes (web_ai.process_run) are intentionally NOT
+            # counted here — they have their own dedicated "Daily Processes" section
+            # and table. This card and the "Recent Pipeline Runs" table cover only the
+            # DB pipeline flow (analytics.etl_pipeline_run).
             # Tables card: real tables only (matviews/views are reclassified to Views).
             cur.execute("""
                 SELECT s.status, COUNT(*) AS cnt
@@ -60559,8 +60678,11 @@ def etl_monitor_summary_api(request):
         def to_dict(rows):
             return {r['status']: r['cnt'] for r in rows}
 
+        # DB pipeline flow runs only (processes are shown separately).
+        pipeline_24h = to_dict(pipeline_rows)
+
         return JsonResponse({
-            'pipeline_24h': to_dict(pipeline_rows),
+            'pipeline_24h': pipeline_24h,
             'tables':       to_dict(table_rows),
             'views':        to_dict(view_rows),
         })
@@ -60650,6 +60772,11 @@ def etl_monitor_pipeline_runs_api(request):
                         b[f'{pfx}_failed'] += cnt
 
         for r in rows:
+            r['kind'] = 'pipeline'
+            # Abandoned 'running' rows (process died before writing terminal state) →
+            # show as 'stale', not a live run.
+            if _etl_running_is_stale(r['status'], r['started_at'], r['finished_at']):
+                r['status'] = 'stale'
             r['started_at_label'] = _etl_age_label(r['started_at'])
             r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
             r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
@@ -60665,6 +60792,10 @@ def etl_monitor_pipeline_runs_api(request):
                 r['views_failed']   = b['views_failed']
             else:
                 r['views_total'] = r['views_success'] = r['views_failed'] = 0
+
+        # DB pipeline flow runs only. Scheduled processes are shown in their own
+        # "Daily Processes" section (etl_monitor_processes_api), not merged here.
+        # Rows are already ordered newest-first by the query above.
         return JsonResponse(rows, safe=False)
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
@@ -60696,7 +60827,7 @@ def etl_monitor_pipeline_tables_api(request, run_id):
                 LEFT JOIN pg_namespace n ON n.nspname = l.target_schema
                 LEFT JOIN pg_class c ON c.relname = l.target_table
                                     AND c.relnamespace = n.oid
-                WHERE l.pipeline_run_id = %s
+                WHERE l.pipeline_run_id::text = %s
                   AND """ + _etl_not_excluded('l.target_schema', 'l.target_table') + """
                 ORDER BY l.started_at
             """, [run_id])
@@ -60908,6 +61039,48 @@ def etl_monitor_excluded_api(request):
         return JsonResponse({'error': str(exc)}, status=500)
 
 
+def etl_monitor_app_managed_api(request):
+    """web_ai tables the Django app owns (ORM-written) but the ETL never feeds —
+    they appear in the load log only because the nightly sweep lists the whole
+    schema, and have never had a successful ETL load. They are held off the Tables
+    card (not pipeline targets) but listed here so they stay visible. Most are empty
+    today only because their feature has no data yet; they fill in as the app is
+    used. Excluded artifacts are dropped from this list too."""
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT s.target_schema,
+                       s.target_table,
+                       s.status,
+                       s.rows_after,
+                       s.started_at
+                FROM analytics.etl_latest_table_snapshot s
+                LEFT JOIN pg_namespace n ON n.nspname = s.target_schema
+                LEFT JOIN pg_class c ON c.relname = s.target_table
+                                    AND c.relnamespace = n.oid
+                WHERE (c.relkind IS NULL OR c.relkind IN ('r', 'p'))
+                  AND """ + _etl_app_managed('s.target_schema', 's.target_table') + """
+                  AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
+                ORDER BY s.target_schema, s.target_table
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        out = [{
+            'schema':     r['target_schema'],
+            'table':      r['target_table'],
+            'full_name':  f"{r['target_schema']}.{r['target_table']}",
+            'last_status': r['status'],
+            'rows_after': int(r['rows_after']) if r['rows_after'] is not None else None,
+            'age_label':  _etl_age_label(r['started_at']),
+        } for r in rows]
+        return JsonResponse(out, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
 # Short, human summaries shown on hover over a process name. Keyed by process_name
 # (lower-case). Falls back to the scheduler task's display name when not listed here.
 _ETL_PROCESS_DESCRIPTIONS = {
@@ -60916,7 +61089,65 @@ _ETL_PROCESS_DESCRIPTIONS = {
         "P&L) into web_ai.income_statement_actual. UPSERTs by property/month/account, "
         "so re-runs and historical backfills are safe."
     ),
+    'jpm_paymentnet_daily': (
+        "Pulls the JPM PaymentNet 'NP Scheduled' Transaction Detail CSV from JPMorgan "
+        "via Selenium into Z:\\BI_Reports\\JPM_Data\\Current (keeps only the latest, "
+        "archives prior days). Upstream of the P-Card DB import."
+    ),
+    'import_daily_jpm': (
+        "Incrementally imports the latest JPM PaymentNet CSV into "
+        "analytics.dim_card_transaction (delete-then-reinsert by transaction_id), then "
+        "REFRESHes web_ai.card_transactions — the matview behind the Corporate Card "
+        "dashboard and the weekly P-Card digest email."
+    ),
 }
+
+
+# Manual schedule overrides, keyed by process_name (lower-case). For processes whose
+# schedule the dashboard CANNOT read from Z:\app\scheduler\tasks.json — e.g. jobs that
+# run on a different host (the "Site Visit" group runs on DESKTOP-KE9D19Q, not the
+# CCPOLYRM01 scheduler). An entry here is authoritative and shown verbatim; when a
+# process is in neither tasks.json nor this map, the API falls back to an observed
+# cadence derived from its run history. Fill these in with the real times from the
+# owning host's Task Scheduler. Use the same friendly style as _etl_format_schedule
+# output (e.g. '1:00 AM', 'Every 60m', 'weekdays 09:00').
+_ETL_PROCESS_SCHEDULE_OVERRIDES = {
+    # 'import_property_external_ips': '...',   # DESKTOP-KE9D19Q — fill in
+    # 'sync_entra_signins':          '...',   # DESKTOP-KE9D19Q — fill in
+    # 'sync_site_visits_from_ip':    '...',   # DESKTOP-KE9D19Q — fill in
+}
+
+
+def _etl_cadence_label(n_runs, n_days, span_secs):
+    """Estimate a coarse, honest run cadence from history, for the 'Scheduled'
+    fallback when no authoritative schedule exists. Works at DAY granularity to be
+    robust against bursts: scheduled jobs often re-run several times in a sitting
+    (manual retries, setup), which wrecks a naive gap-between-runs metric — so we
+    collapse to distinct calendar days and measure the gap between active days.
+
+      n_runs    – total runs in the window
+      n_days    – distinct calendar days that had a run
+      span_secs – seconds between first and last run
+
+    Returns a label like '~daily' / '~weekly' / '~monthly', or None when there
+    isn't enough signal to be trustworthy (caller then shows '—'). Deliberately
+    does NOT claim sub-daily cadence — that can't be told apart from a daily job
+    with intra-day bursts, so for precise sub-daily timing use a manual override."""
+    if not n_days or n_days < 3 or not span_secs:
+        return None
+    span_days = span_secs / 86400.0
+    if span_days < 2:                   # too short a window to generalise
+        return None
+    day_gap = span_days / (n_days - 1)  # avg gap between distinct active days
+    if day_gap <= 1.5:
+        return '~daily'
+    if day_gap <= 4.5:
+        return '~every %dd' % round(day_gap)
+    if day_gap <= 10:
+        return '~weekly'
+    if day_gap <= 45:
+        return '~monthly'
+    return '~every %dd' % round(day_gap)
 
 
 def _etl_format_schedule(raw):
@@ -60994,35 +61225,79 @@ def etl_monitor_processes_api(request):
         return denied
     try:
         with connection.cursor() as cur:
+            # log_tail may not exist on older DBs — include it only when present so
+            # this endpoint keeps working pre-migration.
             cur.execute("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'web_ai' AND table_name = 'process_run'
+                  AND column_name = 'log_tail'
+            """)
+            log_col = "log_tail" if cur.fetchone() else "NULL::text AS log_tail"
+            cur.execute(f"""
                 SELECT DISTINCT ON (process_name)
                     process_name, process_group, status, started_at, finished_at,
                     duration_secs, rows_affected, exit_code, triggered_by, host,
-                    error_message
+                    error_message, {log_col}
                 FROM web_ai.process_run
                 ORDER BY process_name, started_at DESC
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, r)) for r in cur.fetchall()]
-            # how many times each process ran in the last 30 days (context column)
+            # Run counts: last 24h (primary column) and last 30 days (context, shown
+            # in the detail drawer).
             cur.execute("""
-                SELECT process_name, COUNT(*)
+                SELECT process_name,
+                       COUNT(*) FILTER (WHERE started_at >= NOW() - INTERVAL '24 hours') AS c24,
+                       COUNT(*) FILTER (WHERE started_at >= NOW() - INTERVAL '30 days')  AS c30
                 FROM web_ai.process_run
                 WHERE started_at >= NOW() - INTERVAL '30 days'
                 GROUP BY process_name
             """)
-            counts = {r[0]: r[1] for r in cur.fetchall()}
+            counts = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+            # Observed cadence (Scheduled fallback when no authoritative schedule):
+            # measured at day granularity over a 60-day window so manual/setup bursts
+            # don't skew it. See _etl_cadence_label.
+            cur.execute("""
+                SELECT process_name,
+                       COUNT(*) AS n_runs,
+                       COUNT(DISTINCT (started_at AT TIME ZONE 'UTC')::date) AS n_days,
+                       EXTRACT(EPOCH FROM (MAX(started_at) - MIN(started_at))) AS span_secs
+                FROM web_ai.process_run
+                WHERE started_at >= NOW() - INTERVAL '60 days'
+                GROUP BY process_name
+            """)
+            cadence = {r[0]: _etl_cadence_label(
+                           r[1], r[2], float(r[3]) if r[3] is not None else None)
+                       for r in cur.fetchall()}
         meta = _etl_load_schedules()
         for r in rows:
             key = (r['process_name'] or '').lower()
             m = meta.get(key, {})
+            c24, c30 = counts.get(r['process_name'], (0, 0))
+            # Abandoned 'running' rows (process died before its tracker wrote a
+            # terminal state) → show as 'stale', not a live run.
+            if _etl_running_is_stale(r['status'], r['started_at'], r['finished_at']):
+                r['status'] = 'stale'
             r['age_label']     = _etl_age_label(r['started_at'])
             r['started_at']    = r['started_at'].isoformat()  if r['started_at']  else None
             r['finished_at']   = r['finished_at'].isoformat() if r['finished_at'] else None
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
             r['rows_affected'] = int(r['rows_affected']) if r['rows_affected'] is not None else None
-            r['run_count_30d'] = counts.get(r['process_name'], 0)
-            r['scheduled']     = m.get('schedule')
+            r['run_count_24h'] = c24
+            r['run_count_30d'] = c30
+            # Schedule precedence: tasks.json (authoritative) → manual override →
+            # observed cadence from run history. scheduled_source tells the UI which.
+            sched_tasks = m.get('schedule')
+            sched_manual = _ETL_PROCESS_SCHEDULE_OVERRIDES.get(key)
+            observed = cadence.get(r['process_name'])
+            if sched_tasks:
+                r['scheduled'], r['scheduled_source'] = sched_tasks, 'tasks.json'
+            elif sched_manual:
+                r['scheduled'], r['scheduled_source'] = sched_manual, 'manual'
+            elif observed:
+                r['scheduled'], r['scheduled_source'] = observed, 'observed'
+            else:
+                r['scheduled'], r['scheduled_source'] = None, None
             r['description']   = _ETL_PROCESS_DESCRIPTIONS.get(key) or m.get('name')
         rows.sort(key=lambda r: ((r['process_group'] or '~').lower(), r['process_name']))
         return JsonResponse(rows, safe=False)

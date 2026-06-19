@@ -426,18 +426,18 @@
       <div class="kpi-sub">of all monitored views</div>
     </div>
     <div class="kpi-card c-amber clickable" id="kc-empty" onclick="openEmptyModal()"
-         title="Tables that loaded without error but ended with 0 rows. Click to see which ones.">
+         title="Tables currently holding 0 rows — ETL tables that loaded empty (worth a look) plus app-managed tables the ETL doesn't feed (benign, fill in as the app is used). Click to see which.">
       <span class="kpi-hint">View tables &#8599;</span>
       <div class="kpi-label">Empty Tables</div>
       <div class="kpi-value" id="tile-empty">—</div>
-      <div class="kpi-sub">loaded with 0 rows</div>
+      <div class="kpi-sub" id="tile-empty-sub">currently 0 rows</div>
     </div>
     <div class="kpi-card c-navy clickable" id="kc-excluded" onclick="openExcludedModal()"
          title="Tables & views flagged as unused/inactive and held out of every count on this page. Click to see the full list.">
       <span class="kpi-hint">View list &#8599;</span>
       <div class="kpi-label">Excluded / Inactive</div>
       <div class="kpi-value" id="tile-excluded" style="color:var(--etl-muted)">—</div>
-      <div class="kpi-sub">not monitored</div>
+      <div class="kpi-sub" id="tile-excluded-sub">not monitored</div>
     </div>
     <div class="kpi-card c-amber clickable" id="kc-stale-tables" onclick="openStaleModal()"
          title="Tables with no successful load in {{ stale_hours }}h (backup/test/snapshot tables excluded). Click to see them.">
@@ -894,14 +894,14 @@
 <div class="etl-modal" id="empty-modal" role="dialog" aria-modal="true" aria-labelledby="empty-modal-title">
   <div class="etl-modal-head">
     <div>
-      <h3 id="empty-modal-title">Empty Tables &mdash; Loaded With 0 Rows</h3>
+      <h3 id="empty-modal-title">Empty Tables &mdash; Currently 0 Rows</h3>
       <div class="modal-sub" id="empty-modal-sub">&nbsp;</div>
     </div>
     <button class="etl-modal-close" onclick="closeEmptyModal()" aria-label="Close">&#10005;</button>
   </div>
   <div class="etl-modal-tools" style="flex-direction:column;align-items:stretch;gap:6px">
     <input id="empty-modal-search" placeholder="Filter by schema, table, or category..." oninput="filterEmptyModal()">
-    <span style="font-size:11px;color:var(--etl-muted)">These tables loaded without error but ended with 0 rows — often expected (backups, snapshots, not-yet-populated), but worth a look.</span>
+    <span style="font-size:11px;color:var(--etl-muted)"><strong>ETL</strong> = a pipeline table that loaded without error but ended with 0 rows (worth a look). <strong>App-managed</strong> = a web_ai table the Django app writes to directly; the ETL never feeds it, so it's empty only until its feature is used (benign, not a pipeline issue).</span>
   </div>
   <div class="etl-modal-body" id="empty-modal-body">
     <div class="etl-loading">Loading tables...</div>
@@ -1025,7 +1025,27 @@ const STALE_HOURS = {{ stale_hours|default:25 }};
 function renderTablesOkSub(){
   const el=document.getElementById('tile-tables-sub'); if(!el)return;
   const t=_tableStatusCounts||{};
-  el.innerHTML=`${t.empty||0} empty · ${(_staleData||[]).length} stale · ${t.running||0} running · ${t.skipped||0} skipped`;
+  // ETL empties live on the dedicated Empty Tables card now, so the OK sub-line
+  // only carries the active-load states for real pipeline tables.
+  el.innerHTML=`${(_staleData||[]).length} stale · ${t.running||0} running · ${t.skipped||0} skipped`;
+}
+
+// Empty Tables card: ETL tables that loaded with 0 rows (actionable) + app-managed
+// tables the ETL never feeds (benign). Called by whichever of loadSummary /
+// loadAppManaged finishes — globals make ordering irrelevant.
+function renderEmptyTile(){
+  const teEl=document.getElementById('tile-empty'); if(!teEl)return;
+  const etlEmpty=(_tableStatusCounts||{}).empty||0;
+  const appEmpty=(_appManagedData||[]).filter(r=>(r.rows_after||0)===0).length;
+  const total=etlEmpty+appEmpty;
+  teEl.textContent=total;
+  // Amber only when there are ETL empties (the kind worth investigating);
+  // app-managed-only empties are expected, so keep the card calm/green.
+  teEl.className='kpi-value '+(etlEmpty>0?'v-amber':'v-green');
+  const card=document.getElementById('kc-empty');
+  if(card)card.className='kpi-card clickable '+(etlEmpty>0?'c-amber':'c-green');
+  const sub=document.getElementById('tile-empty-sub');
+  if(sub)sub.textContent=total?`${etlEmpty} from ETL · ${appEmpty} app-managed`:'currently 0 rows';
 }
 
 async function loadSummary() {
@@ -1083,11 +1103,10 @@ async function loadSummary() {
   vStaleEl.textContent=vStale; vStaleEl.className='kpi-value '+(vStale>0?'v-amber':'v-green');
   document.getElementById('kc-stale-views').className='kpi-card clickable '+(vStale>0?'c-amber':'c-green');
 
-  // Empty Tables — loaded without error but 0 rows
-  const tEmpty=t.empty||0;
-  const teEl=document.getElementById('tile-empty');
-  teEl.textContent=tEmpty; teEl.className='kpi-value '+(tEmpty>0?'v-amber':'v-green');
-  document.getElementById('kc-empty').className='kpi-card clickable '+(tEmpty>0?'c-amber':'c-green');
+  // Empty Tables — combines ETL loaded-empty tables with app-managed empties.
+  // _tableStatusCounts (set above) carries the ETL empty count; renderEmptyTile()
+  // folds in _appManagedData so ordering between the two fetches doesn't matter.
+  renderEmptyTile();
   return {p,t,v,tFailed,tSuccess,vHealthy,vIssues,totalRuns,successRate,viewRate};
 }
 
@@ -1143,17 +1162,23 @@ function renderProcesses(){
   }
   const rows=[...data].sort((a,b)=>((a.process_group||'~')+a.process_name).localeCompare((b.process_group||'~')+b.process_name));
   wrap.innerHTML=`<table id="proc-table"><thead><tr>
-      <th>Process</th><th>Group</th><th>Status</th><th>Last Run</th><th class="num">Duration</th><th>Scheduled</th><th class="num">Runs (30d)</th>
+      <th>Process</th><th>Group</th><th>Status</th><th>Last Run</th><th class="num">Duration</th><th>Scheduled</th><th class="num">Runs (24h)</th>
     </tr></thead><tbody>${rows.map((r,i)=>{
       const search=`${r.process_name} ${r.process_group||''} ${r.host||''} ${r.status||''}`.toLowerCase();
+      const obs=r.scheduled_source==='observed';
+      const sched=r.scheduled
+        ? (obs
+            ? `<span style="color:var(--etl-muted)" title="No fixed schedule on file — estimated from run history">${escHtml(r.scheduled)} <span style="opacity:.7">(observed)</span></span>`
+            : escHtml(r.scheduled))
+        : '<span style="color:var(--etl-muted)">—</span>';
       return `<tr data-search="${escHtml(search)}" data-group="${escHtml(r.process_group||'')}" data-status="${escHtml(r.status||'')}" style="cursor:pointer" onclick="openProcessDetail(${i})">
         <td style="font-weight:600"><span class="proc-name"${r.description?` data-desc="${escHtml(r.description)}"`:''}>${escHtml(r.process_name)}</span></td>
         <td style="color:var(--etl-muted)">${escHtml(r.process_group||'—')}</td>
         <td>${badge(r.status)}</td>
         <td style="color:var(--etl-muted);white-space:nowrap" title="${r.started_at||''}">${escHtml(r.age_label||'—')}</td>
         <td class="num" style="color:var(--etl-muted)">${dur(r.duration_secs)}</td>
-        <td style="white-space:nowrap">${r.scheduled?escHtml(r.scheduled):'<span style="color:var(--etl-muted)">—</span>'}</td>
-        <td class="num" style="color:var(--etl-muted)">${r.run_count_30d||0}</td>
+        <td style="white-space:nowrap">${sched}</td>
+        <td class="num" style="color:var(--etl-muted)">${r.run_count_24h||0}</td>
       </tr>`;
     }).join('')}</tbody></table>`;
   filterProcesses();
@@ -1174,21 +1199,29 @@ function openProcessDetail(i){
   const fmt=iso=>{if(!iso)return '—';const d=new Date(iso);return isNaN(d)?'—':d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});};
   const kv=(label,val)=>`<div class="pd-label">${label}</div><div class="pd-val">${val}</div>`;
   const rowsTxt=r.rows_affected!=null?num(r.rows_affected):'—';
+  const srcNote={tasks:'from tasks.json',manual:'manual entry',observed:'estimated from run history'};
+  const schedVal=r.scheduled
+    ? escHtml(r.scheduled)+(r.scheduled_source&&r.scheduled_source!=='tasks.json'
+        ? ` <span style="color:var(--etl-muted)">(${r.scheduled_source==='observed'?'observed':'manual'})</span>` : '')
+    : '—';
   document.getElementById('proc-detail-body').innerHTML=
     (r.description?`<div class="pd-desc">${escHtml(r.description)}</div>`:'')
     +`<div class="proc-detail">`
     +kv('Group',escHtml(r.process_group||'—'))
-    +kv('Scheduled',escHtml(r.scheduled||'—'))
+    +kv('Scheduled',schedVal)
     +kv('Status',badge(r.status))
     +kv('Last run',escHtml(r.age_label||'—'))
     +kv('Started',escHtml(fmt(r.started_at)))
     +kv('Finished',escHtml(fmt(r.finished_at)))
     +kv('Duration',dur(r.duration_secs))
     +kv('Rows affected',rowsTxt)
+    +kv('Runs (24h / 30d)',`${r.run_count_24h||0} / ${r.run_count_30d||0}`)
     +kv('Exit code',r.exit_code!=null?r.exit_code:'—')
+    +kv('Host',escHtml(r.host||'—'))
     +kv('Triggered by',escHtml(r.triggered_by||'—'))
     +`</div>`
-    +(r.error_message?`<div class="pd-error">${escHtml(r.error_message)}</div>`:'');
+    +(r.error_message?`<div class="pd-error">${escHtml(r.error_message)}</div>`:'')
+    +(r.log_tail?`<div class="pd-label" style="margin-top:10px">Log tail</div><pre class="pd-error" style="white-space:pre-wrap">${escHtml(r.log_tail)}</pre>`:'');
   document.getElementById('proc-detail-backdrop').classList.add('open');
   document.getElementById('proc-detail-modal').classList.add('open');
 }
@@ -1251,23 +1284,28 @@ async function loadRuns(){
   if(document.getElementById('runs-modal').classList.contains('open'))renderRunsModal();
   const tbody=document.getElementById('runs-body');
   if(!rows.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return rows;}
-  tbody.innerHTML=rows.map(r=>`
+  tbody.innerHTML=rows.map(r=>{
+    const tablesCell=(r.total_tables||0);
+    const failedCell=`<span style="color:${r.tables_failed?'var(--etl-red)':'inherit'}">${r.tables_failed||0}</span>`;
+    const flowCell=`<span style="color:var(--etl-muted);font-size:12px">${r.prefect_flow_run_name||'—'}</span>`;
+    const drillCell=`<button onclick="toggleDrilldown('${r.pipeline_run_id}')" style="border:none;background:none;cursor:pointer;color:var(--etl-blue);font-size:12px">&#9660; tables</button>`;
+    return `
     <tr data-id="${r.pipeline_run_id}" data-status="${r.status||''}" data-trigger="${r.triggered_by||''}"
         data-failed="${r.tables_failed||0}" data-total="${r.total_tables||0}" data-duration="${r.duration_secs||0}"
         data-label="${(r.pipeline_label||'').toLowerCase()}" data-flow="${(r.prefect_flow_run_name||'').toLowerCase()}"
         data-startedat="${r.started_at||''}" data-startedhago="${r.started_at_label||''}">
       <td><strong>${r.pipeline_label||'—'}</strong></td>
-      <td style="color:var(--etl-muted);font-size:12px">${r.prefect_flow_run_name||'—'}</td>
-      <td>${badge(r.status)}</td><td>${r.total_tables||0}</td>
-      <td style="color:${r.tables_failed?'var(--etl-red)':'inherit'}">${r.tables_failed||0}</td>
+      <td>${flowCell}</td>
+      <td>${badge(r.status)}</td><td>${tablesCell}</td>
+      <td>${failedCell}</td>
       <td title="${r.started_at}">${r.started_at_label}</td>
       <td>${dur(r.duration_secs)}</td>
       <td style="color:var(--etl-muted)">${r.triggered_by||'—'}</td>
-      <td><button onclick="toggleDrilldown('${r.pipeline_run_id}')" style="border:none;background:none;cursor:pointer;color:var(--etl-blue);font-size:12px">&#9660; tables</button></td>
+      <td>${drillCell}</td>
     </tr>
     <tr class="drawer" id="drawer-${r.pipeline_run_id}">
       <td colspan="9"><div id="drawer-inner-${r.pipeline_run_id}"><em>Loading...</em></div></td>
-    </tr>`).join('');
+    </tr>`;}).join('');
   applyRunFilters(); return rows;
 }
 
@@ -1316,7 +1354,7 @@ function renderRunsModal(){
     const tOk=r.tables_success||0,tFl=r.tables_failed||0,tTot=r.total_tables||0;
     const vOk=r.views_success||0,vFl=r.views_failed||0,vTot=r.views_total||0;
     const tablesSummary=`<strong>${tTot}</strong> tables · <span style="color:#16A34A">${tOk} ok</span>${tFl?` · <span style="color:#DC2626">${tFl} failed</span>`:''}`
-      +(vTot?`<span style="color:var(--etl-muted)"> &nbsp;|&nbsp; </span><strong>${vTot}</strong> views · <span style="color:#16A34A">${vOk} ok</span>${vFl?` · <span style="color:#DC2626">${vFl} failed</span>`:''}`:'');
+        +(vTot?`<span style="color:var(--etl-muted)"> &nbsp;|&nbsp; </span><strong>${vTot}</strong> views · <span style="color:#16A34A">${vOk} ok</span>${vFl?` · <span style="color:#DC2626">${vFl} failed</span>`:''}`:'');
     const isBad=r.status==='failed'||r.status==='partial';
     let errHtml='';
     if(r.error_message){
@@ -1416,10 +1454,13 @@ function openEmptyModal(){
   document.getElementById('empty-modal-backdrop').classList.add('open');
   document.getElementById('empty-modal').classList.add('open');
   const s=document.getElementById('empty-modal-search'); if(s)s.value='';
-  if(_tableData.length){renderEmptyModal();}
+  const need=[];
+  if(!_tableData.length)need.push(loadTables());
+  if(!_appManagedData.length)need.push(loadAppManaged());
+  if(!need.length){renderEmptyModal();}
   else{
     document.getElementById('empty-modal-body').innerHTML='<div class="etl-loading">Loading tables...</div>';
-    loadTables().then(renderEmptyModal);
+    Promise.all(need).then(renderEmptyModal);
   }
 }
 function closeEmptyModal(){
@@ -1427,25 +1468,37 @@ function closeEmptyModal(){
   document.getElementById('empty-modal').classList.remove('open');
 }
 function renderEmptyModal(){
-  // Match the card: real tables whose latest snapshot loaded empty (0 rows, no error).
-  const empty=(_tableData||[]).filter(r=>r.status==='empty');
+  // ETL tables that loaded empty (actionable) + app-managed tables the ETL never
+  // feeds (benign). Both end at 0 rows; the Source column keeps them distinct.
+  const etl=(_tableData||[]).filter(r=>r.status==='empty').map(r=>({
+    source:'ETL', schema:r.target_schema, table:r.target_table,
+    cat:r.etl_category||'—', rows:r.rows_after, age:r.age_label, started:r.started_at||''}));
+  const app=(_appManagedData||[]).filter(r=>(r.rows_after||0)===0).map(r=>({
+    source:'App-managed', schema:r.schema, table:r.table,
+    cat:'—', rows:r.rows_after, age:r.age_label, started:''}));
+  // ETL first (worth a look), then app-managed; alphabetical within each.
+  const rows=[...etl,...app].sort((a,b)=>
+    (a.source===b.source ? (a.schema+'.'+a.table).localeCompare(b.schema+'.'+b.table)
+                         : (a.source==='ETL'?-1:1)));
   const body=document.getElementById('empty-modal-body');
-  if(!empty.length){
-    document.getElementById('empty-modal-sub').textContent='No empty tables — every table loaded with rows.';
+  if(!rows.length){
+    document.getElementById('empty-modal-sub').textContent='No empty tables — every table has rows.';
     body.innerHTML='<div class="etl-loading">No empty tables. &#127881;</div>';
     return;
   }
-  const rows=[...empty].sort((a,b)=>(a.target_schema+'.'+a.target_table).localeCompare(b.target_schema+'.'+b.target_table));
   body.innerHTML=`<table class="modal-table" id="empty-modal-table"><thead><tr>
-      <th>Schema</th><th>Table</th><th>Category</th><th class="num">Rows</th><th>Last Snapshot</th>
+      <th>Source</th><th>Schema</th><th>Table</th><th>Category</th><th class="num">Rows</th><th>Last Seen</th>
     </tr></thead><tbody>${rows.map(r=>{
-      const search=`${r.target_schema} ${r.target_table} ${r.etl_category||''}`.toLowerCase();
+      const isEtl=r.source==='ETL';
+      const search=`${r.source} ${r.schema} ${r.table} ${r.cat}`.toLowerCase();
+      const tag=`<span class="schema-tag" style="background:${isEtl?'#FEF3C7':'#EEF2FF'};color:${isEtl?'#B45309':'#4338CA'}">${escHtml(r.source)}</span>`;
       return `<tr data-search="${escHtml(search)}">
-        <td><span class="schema-tag">${escHtml(r.target_schema||'')}</span></td>
-        <td style="font-weight:600">${escHtml(r.target_table||'')}</td>
-        <td style="color:var(--etl-muted)">${escHtml(r.etl_category||'—')}</td>
-        <td class="num">${num(r.rows_after)}</td>
-        <td style="color:var(--etl-muted);white-space:nowrap" title="${r.started_at||''}">${escHtml(r.age_label||'—')}</td>
+        <td>${tag}</td>
+        <td><span class="schema-tag">${escHtml(r.schema||'')}</span></td>
+        <td style="font-weight:600">${escHtml(r.table||'')}</td>
+        <td style="color:var(--etl-muted)">${escHtml(r.cat)}</td>
+        <td class="num">${num(r.rows)}</td>
+        <td style="color:var(--etl-muted);white-space:nowrap" title="${r.started||''}">${escHtml(r.age||'—')}</td>
       </tr>`;
     }).join('')}</tbody></table>`;
   filterEmptyModal();
@@ -1457,10 +1510,12 @@ function filterEmptyModal(){
   const all=tbody.querySelectorAll('tr');
   let visible=0;
   all.forEach(tr=>{const show=!q||(tr.dataset.search||'').includes(q);tr.style.display=show?'':'none';if(show)visible++;});
+  const etlN=(_tableData||[]).filter(r=>r.status==='empty').length;
+  const appN=(_appManagedData||[]).filter(r=>(r.rows_after||0)===0).length;
   const sub=document.getElementById('empty-modal-sub');
   sub.innerHTML=q
-    ? `Showing <span class="sum-warn">${visible}</span> of ${all.length} empty tables`
-    : `<span class="sum-warn">${all.length}</span> table${all.length!==1?'s':''} loaded with 0 rows`;
+    ? `Showing <span class="sum-info">${visible}</span> of ${all.length} empty tables`
+    : `<span class="sum-warn">${etlN}</span> from ETL · <span class="sum-info">${appN}</span> app-managed (not ETL)`;
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('empty-modal').classList.contains('open'))closeEmptyModal();});
 
@@ -2186,6 +2241,12 @@ async function loadExcluded(){
   _excludedData=Array.isArray(data)?data:[];
   const el=document.getElementById('tile-excluded');
   if(el)el.textContent=_excludedData.length;
+  const sub=document.getElementById('tile-excluded-sub');
+  if(sub){
+    const tables=_excludedData.filter(r=>r.obj_type==='table').length;
+    const views=_excludedData.filter(r=>r.obj_type==='materialized'||r.obj_type==='view').length;
+    sub.textContent=`${tables} table${tables!==1?'s':''} · ${views} view${views!==1?'s':''} · not monitored`;
+  }
   return _excludedData;
 }
 function openExcludedModal(){
@@ -2240,11 +2301,22 @@ function filterExcludedModal(){
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('excluded-modal').classList.contains('open'))closeExcludedModal();});
 
+// ── App-managed tables (not ETL) — feed the Empty Tables card/modal ────────────────
+let _appManagedData=[];
+async function loadAppManaged(){
+  const data=await fetch('/etl-monitor/api/app-managed/').then(r=>r.json()).catch(()=>[]);
+  _appManagedData=Array.isArray(data)?data:[];
+  // App-managed empties are surfaced on the Empty Tables card/modal.
+  renderEmptyTile();
+  if(document.getElementById('empty-modal').classList.contains('open'))renderEmptyModal();
+  return _appManagedData;
+}
+
 // ── Load all ───────────────────────────────────────────────────────────────────
 async function loadAll(){
   document.getElementById('last-refresh-label').textContent='Refreshing...';
   const [summaryResult,runData,tableData,viewData]=await Promise.allSettled([
-    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded(),loadProcesses()
+    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded(),loadAppManaged(),loadProcesses()
   ]).then(results=>results.map(r=>r.status==='fulfilled'?r.value:null));
   try{if(summaryResult)_buildSummary(summaryResult,runData);}catch(e){console.error('Summary error:',e);}
   try{
