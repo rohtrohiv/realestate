@@ -380,7 +380,7 @@
   <div class="kpi-grid-5">
     <div class="kpi-card c-blue clickable" id="kc-runs" onclick="openRunsModal()" title="Click to see the runs from the last 24 hours">
       <span class="kpi-hint">View runs &#8599;</span>
-      <div class="kpi-label">Pipeline Runs (24h)</div>
+      <div class="kpi-label">Runs (24h)</div>
       <div class="kpi-value v-blue" id="tile-runs">—</div>
       <div class="kpi-sub" id="tile-runs-sub"></div>
     </div>
@@ -494,7 +494,7 @@
   <div class="etl-tab-panel active" id="tab-pipeline">
     <div class="etl-card">
       <div class="etl-card-head">
-        <h2>Recent Pipeline Runs</h2>
+        <h2>Recent Runs</h2>
         <input class="etl-search-box" id="runs-search" placeholder="Search runs..." oninput="applyRunFilters()">
       </div>
       <div class="filter-bar">
@@ -502,7 +502,7 @@
         <select class="filter-select" id="f-run-status" onchange="applyRunFilters()">
           <option value="">All</option><option value="success">Success</option>
           <option value="partial">Partial</option><option value="failed">Failed</option>
-          <option value="running">Running</option>
+          <option value="running">Running</option><option value="stale">Stale</option>
         </select>
         <label>Triggered By</label>
         <select class="filter-select" id="f-run-trigger" onchange="applyRunFilters()">
@@ -527,7 +527,7 @@
             <th><input class="col-filter-input" id="crf-flow"  placeholder="Flow run..." oninput="applyRunColFilters()"></th>
             <th><select class="col-filter-select" id="crf-status" onchange="applyRunColFilters()">
               <option value="">All</option><option value="success">success</option>
-              <option value="partial">partial</option><option value="failed">failed</option><option value="running">running</option>
+              <option value="partial">partial</option><option value="failed">failed</option><option value="running">running</option><option value="stale">stale</option>
             </select></th>
             <th><div class="col-filter-range">
               <input type="number" id="crf-tables-min" placeholder="Min" oninput="applyRunColFilters()">
@@ -787,7 +787,7 @@
 <div class="etl-modal" id="runs-modal" role="dialog" aria-modal="true" aria-labelledby="runs-modal-title">
   <div class="etl-modal-head">
     <div>
-      <h3 id="runs-modal-title">Pipeline Runs &mdash; Last 24 Hours</h3>
+      <h3 id="runs-modal-title">Runs &mdash; Last 24 Hours</h3>
       <div class="modal-sub" id="runs-modal-sub">&nbsp;</div>
     </div>
     <button class="etl-modal-close" onclick="closeRunsModal()" aria-label="Close">&#10005;</button>
@@ -1010,8 +1010,41 @@ function dur(secs) {
 }
 function num(n) { return n!=null ? n.toLocaleString() : '—'; }
 function escHtml(s){return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+// Absolute local-time label for a run timestamp. Server stores started_at as a
+// NAIVE timestamp that the backend treats as UTC (see _etl_age_label), so a value
+// without a timezone marker is tagged 'Z' before parsing, then rendered in the
+// viewer's local zone (e.g. "Jun 18, 4:41 PM").
+function _runEpoch(iso){
+  // ms since epoch for a run timestamp. Pipeline rows are naive UTC (no offset →
+  // tag 'Z'); process rows are tz-aware (have an offset → use as-is). Needed so
+  // the two feeds sort by true instant, not by lexical string order.
+  if(!iso) return 0;
+  const s=/[zZ]$|[+-]\d\d:?\d\d$/.test(iso)?iso:iso+'Z';
+  const d=new Date(s); return isNaN(d)?0:d.getTime();
+}
+function fmtDateTime(iso){
+  if(!iso) return '';
+  const d=new Date(_runEpoch(iso));
+  if(!_runEpoch(iso)) return '';
+  return d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+}
+// Combined runs (pipeline + process) started within the last 24h — used by both
+// the "Runs (24h)" tile and the runs modal so the two always agree.
+function _runs24h(){
+  return (_allRuns||[]).filter(r=>{const e=_runEpoch(r.started_at);return e>0&&(Date.now()-e)/3600000<=24;});
+}
+function _renderRunsTile(){
+  const el=document.getElementById('tile-runs'); if(!el)return;
+  const runs=_runs24h();
+  el.textContent=runs.length||'0';
+  const ok=runs.filter(r=>r.status==='success').length;
+  const failed=runs.filter(r=>r.status==='failed').length;
+  const sub=document.getElementById('tile-runs-sub');
+  if(sub)sub.innerHTML=`<span class="kpi-trend-up">${ok} successful</span> · ${failed} failed`;
+}
 
-let _runData = [];
+let _runData = [];     // pipeline runs only — feeds summary sentence + reliability/duration charts
+let _allRuns = [];     // pipeline + scheduled-process runs, time-sorted — feeds the card, the Runs (24h) tile, and the runs modal
 let _tableData = [];
 let _viewData = [];
 let _staleData = [];
@@ -1066,8 +1099,10 @@ async function loadSummary() {
   document.getElementById('hdr-views-count').innerHTML=`<strong>${totalViews}</strong> Views`;
   document.getElementById('hdr-date').textContent=new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
 
-  document.getElementById('tile-runs').textContent=totalRuns||'0';
-  document.getElementById('tile-runs-sub').innerHTML=`<span class="kpi-trend-up">${p.success||0} successful</span> · ${p.failed||0} failed`;
+  // tile-runs / tile-runs-sub are owned by loadRuns() → _renderRunsTile(): they
+  // count ALL runs (pipeline + scheduled processes) in the last 24h, so they are
+  // set there once the combined run list is built (not from the pipeline-only
+  // summary counts here).
 
   const tOkEl=document.getElementById('tile-tables-ok');
   tOkEl.innerHTML=totalTbl?`${tSuccess}<span style="font-size:18px;font-weight:700;color:var(--etl-muted)"> / ${totalTbl}</span>`:String(tSuccess);
@@ -1144,6 +1179,7 @@ async function loadProcesses(){
     gsel.value=cur;
   }
   renderProcesses();
+  rebuildRuns();   // fold these process runs into the card / Runs (24h) tile / runs modal
   return _procData;
 }
 function renderProcesses(){
@@ -1279,16 +1315,61 @@ function toggleRankings(){
 }
 
 async function loadRuns(){
-  const rows=await fetch('/etl-monitor/api/pipeline-runs/').then(r=>r.json());
-  _runData=Array.isArray(rows)?rows:[];
+  // Pipeline runs (returned as _runData) feed the summary sentence and the
+  // reliability/duration charts — those stay pipeline-only. The card, the
+  // "Runs (24h)" tile, and the runs modal use the COMBINED list (_allRuns),
+  // which rebuildRuns() assembles from _runData + the scheduled-process runs
+  // already loaded on the page (_procData — the Daily Processes feed). Using the
+  // on-page process data (rather than a second fetch) means processes show up as
+  // soon as the Daily Processes section has them, with no extra round-trip.
+  const pipeRes=await fetch('/etl-monitor/api/pipeline-runs/').then(r=>r.json()).catch(()=>[]);
+  _runData=Array.isArray(pipeRes)?pipeRes:[];
+  rebuildRuns();
+  return _runData;
+}
+// Map a Daily-Processes row (latest run per process) into the run-row shape the
+// card + modal share with pipeline runs.
+function _procAsRun(p){
+  return {
+    kind:'process',
+    pipeline_run_id:'proc-'+String(p.process_name||'').replace(/\W+/g,'_'),
+    pipeline_label:p.process_name,
+    prefect_flow_run_name:p.process_group,
+    status:p.status,
+    total_tables:null, tables_success:null, tables_failed:null,
+    triggered_by:p.triggered_by,
+    started_at:p.started_at,
+    started_at_label:p.age_label,
+    duration_secs:p.duration_secs,
+    rows_affected:p.rows_affected,
+    error_message:p.error_message,
+  };
+}
+// Combine pipeline runs + scheduled-process runs and refresh every "all runs"
+// surface: the card table, the Runs (24h) tile, and the runs modal. Called by
+// BOTH loadRuns() and loadProcesses() so it works regardless of which feed lands
+// first (the other's global is just empty until it does).
+function rebuildRuns(){
+  const procRows=(_procData||[]).map(_procAsRun);
+  _allRuns=(_runData||[]).concat(procRows)
+    .sort((a,b)=>_runEpoch(b.started_at)-_runEpoch(a.started_at));
+  renderRunsCard();
+  _renderRunsTile();
   if(document.getElementById('runs-modal').classList.contains('open'))renderRunsModal();
-  const tbody=document.getElementById('runs-body');
-  if(!rows.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return rows;}
-  tbody.innerHTML=rows.map(r=>{
-    const tablesCell=(r.total_tables||0);
-    const failedCell=`<span style="color:${r.tables_failed?'var(--etl-red)':'inherit'}">${r.tables_failed||0}</span>`;
+}
+function renderRunsCard(){
+  const tbody=document.getElementById('runs-body'); if(!tbody)return;
+  if(!_allRuns.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return;}
+  tbody.innerHTML=_allRuns.map(r=>{
+    const isProc=r.kind==='process';
+    const dash='<span style="color:var(--etl-muted)">—</span>';
+    const tablesCell=isProc?dash:(r.total_tables||0);
+    const failedCell=isProc?dash:`<span style="color:${r.tables_failed?'var(--etl-red)':'inherit'}">${r.tables_failed||0}</span>`;
     const flowCell=`<span style="color:var(--etl-muted);font-size:12px">${r.prefect_flow_run_name||'—'}</span>`;
-    const drillCell=`<button onclick="toggleDrilldown('${r.pipeline_run_id}')" style="border:none;background:none;cursor:pointer;color:var(--etl-blue);font-size:12px">&#9660; tables</button>`;
+    const drillCell=isProc?dash
+      :`<button onclick="toggleDrilldown('${r.pipeline_run_id}')" style="border:none;background:none;cursor:pointer;color:var(--etl-blue);font-size:12px">&#9660; tables</button>`;
+    const drawer=isProc?''
+      :`<tr class="drawer" id="drawer-${r.pipeline_run_id}"><td colspan="9"><div id="drawer-inner-${r.pipeline_run_id}"><em>Loading...</em></div></td></tr>`;
     return `
     <tr data-id="${r.pipeline_run_id}" data-status="${r.status||''}" data-trigger="${r.triggered_by||''}"
         data-failed="${r.tables_failed||0}" data-total="${r.total_tables||0}" data-duration="${r.duration_secs||0}"
@@ -1298,15 +1379,12 @@ async function loadRuns(){
       <td>${flowCell}</td>
       <td>${badge(r.status)}</td><td>${tablesCell}</td>
       <td>${failedCell}</td>
-      <td title="${r.started_at}">${r.started_at_label}</td>
+      <td title="${r.started_at}">${r.started_at_label}<div style="font-size:11px;color:var(--etl-muted)">${fmtDateTime(r.started_at)}</div></td>
       <td>${dur(r.duration_secs)}</td>
       <td style="color:var(--etl-muted)">${r.triggered_by||'—'}</td>
       <td>${drillCell}</td>
-    </tr>
-    <tr class="drawer" id="drawer-${r.pipeline_run_id}">
-      <td colspan="9"><div id="drawer-inner-${r.pipeline_run_id}"><em>Loading...</em></div></td>
-    </tr>`;}).join('');
-  applyRunFilters(); return rows;
+    </tr>${drawer}`;}).join('');
+  applyRunFilters();
 }
 
 async function toggleDrilldown(runId){
@@ -1323,7 +1401,7 @@ async function toggleDrilldown(runId){
 function openRunsModal(){
   document.getElementById('runs-modal-backdrop').classList.add('open');
   document.getElementById('runs-modal').classList.add('open');
-  if(_runData.length){renderRunsModal();}
+  if(_allRuns.length){renderRunsModal();}
   else{
     document.getElementById('runs-modal-body').innerHTML='<div class="etl-loading">Loading runs...</div>';
     loadRuns().then(renderRunsModal);
@@ -1334,12 +1412,12 @@ function closeRunsModal(){
   document.getElementById('runs-modal').classList.remove('open');
 }
 function renderRunsModal(){
-  // Match the card: only runs started within the last 24 hours.
-  const runs=_runData.filter(r=>{const h=_isoToHoursAgo(r.started_at);return h!==null&&h<=24;});
+  // All runs (pipeline + scheduled processes) started within the last 24 hours.
+  const runs=_runs24h();
   const sub=document.getElementById('runs-modal-sub');
   const body=document.getElementById('runs-modal-body');
   if(!runs.length){
-    sub.textContent='No pipeline runs in the last 24 hours.';
+    sub.textContent='No runs in the last 24 hours.';
     body.innerHTML='<div class="etl-loading">No runs in the last 24 hours. Open the Pipeline Runs tab for the full history.</div>';
     return;
   }
@@ -1351,18 +1429,36 @@ function renderRunsModal(){
   parts.push(`<span style="color:${failed?'#DC2626':'#6B7280'};font-weight:${failed?600:400}">${failed} failed</span>`);
   sub.innerHTML=`${runs.length} run${runs.length>1?'s':''} &middot; `+parts.join(' &middot; ');
   body.innerHTML=runs.map(r=>{
-    const tOk=r.tables_success||0,tFl=r.tables_failed||0,tTot=r.total_tables||0;
-    const vOk=r.views_success||0,vFl=r.views_failed||0,vTot=r.views_total||0;
-    const tablesSummary=`<strong>${tTot}</strong> tables · <span style="color:#16A34A">${tOk} ok</span>${tFl?` · <span style="color:#DC2626">${tFl} failed</span>`:''}`
-        +(vTot?`<span style="color:var(--etl-muted)"> &nbsp;|&nbsp; </span><strong>${vTot}</strong> views · <span style="color:#16A34A">${vOk} ok</span>${vFl?` · <span style="color:#DC2626">${vFl} failed</span>`:''}`:'');
+    const isProc=r.kind==='process';
     const isBad=r.status==='failed'||r.status==='partial';
     let errHtml='';
     if(r.error_message){
       const detail=r.error_detail?`<details class="run-error-detail"><summary>Show full traceback</summary><pre>${escHtml(r.error_detail)}</pre></details>`:'';
       errHtml=`<div class="run-error"><div class="run-error-label">&#9888; Why it failed</div><div class="run-error-msg">${escHtml(r.error_message)}</div>${detail}</div>`;
-    }else if(isBad){
+    }else if(isBad&&!isProc){
       errHtml=`<div class="run-error muted">No failure reason was recorded for this run. The pipeline started capturing flow-level errors recently, so older failed runs may not have a reason.</div>`;
     }
+    const timeMeta=`<div class="run-meta"><div><strong title="${r.started_at||''}">${r.started_at_label||'—'}</strong></div><div>${dur(r.duration_secs)} · ${r.triggered_by||'—'}</div></div>`;
+    // Scheduled-process run: no table-level breakdown, so it's a static (non-drill) row.
+    if(isProc){
+      const mid=r.rows_affected!=null?`<strong>${num(r.rows_affected)}</strong> rows`:'<span style="color:var(--etl-muted)">scheduled process</span>';
+      return `<div class="run-item">
+        <div class="run-row" style="cursor:default">
+          <div>
+            <div class="run-name">${r.pipeline_label||'(unnamed)'} &nbsp;${badge(r.status)}</div>
+            <div class="run-flow" title="${r.prefect_flow_run_name||''}">${r.prefect_flow_run_name||'—'}</div>
+          </div>
+          <div class="run-meta">${mid}</div>
+          ${timeMeta}
+          <div class="run-chev" style="visibility:hidden">&#9660;</div>
+        </div>
+        ${errHtml}
+      </div>`;
+    }
+    const tOk=r.tables_success||0,tFl=r.tables_failed||0,tTot=r.total_tables||0;
+    const vOk=r.views_success||0,vFl=r.views_failed||0,vTot=r.views_total||0;
+    const tablesSummary=`<strong>${tTot}</strong> tables · <span style="color:#16A34A">${tOk} ok</span>${tFl?` · <span style="color:#DC2626">${tFl} failed</span>`:''}`
+        +(vTot?`<span style="color:var(--etl-muted)"> &nbsp;|&nbsp; </span><strong>${vTot}</strong> views · <span style="color:#16A34A">${vOk} ok</span>${vFl?` · <span style="color:#DC2626">${vFl} failed</span>`:''}`:'');
     return `<div class="run-item" id="modal-run-${r.pipeline_run_id}">
       <div class="run-row" onclick="toggleModalRun('${r.pipeline_run_id}')">
         <div>
@@ -1370,10 +1466,7 @@ function renderRunsModal(){
           <div class="run-flow" title="${r.prefect_flow_run_name||''}">${r.prefect_flow_run_name||'—'}</div>
         </div>
         <div class="run-meta">${tablesSummary}</div>
-        <div class="run-meta">
-          <div><strong title="${r.started_at||''}">${r.started_at_label||'—'}</strong></div>
-          <div>${dur(r.duration_secs)} · ${r.triggered_by||'—'}</div>
-        </div>
+        ${timeMeta}
         <div class="run-chev">&#9660;</div>
       </div>
       ${errHtml}
