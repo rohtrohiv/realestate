@@ -21,6 +21,11 @@
   /* Actions sit centered with an empty flex spacer to their right, so the fixed gold
      "Olympus AI" button (top-right) never collides with them — same approach as Overview. */
   .etl-hdr-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+  /* Export controls (Excel + Email) — shared across the two data tables and every data popup. */
+  .etl-exp { display: flex; gap: 6px; align-items: center; }
+  .etl-exp-btn { display: flex; align-items: center; gap: 5px; padding: 5px 11px; background: #fff; border: 1px solid var(--etl-border); border-radius: 7px; font-size: 11.5px; font-weight: 600; color: var(--etl-muted); cursor: pointer; font-family: inherit; white-space: nowrap; transition: border-color .15s, color .15s; }
+  .etl-exp-btn:hover { border-color: var(--etl-navy); color: var(--etl-navy); }
+  .etl-modal-head-right { display: flex; align-items: center; gap: 12px; }
 
   :root {
     --etl-navy: #1C2B4A; --etl-aqua: #0EA5C9; --etl-bg: #F4F5F7;
@@ -94,6 +99,7 @@
   /* roomier padding on all four sides of the process-detail popup */
   #proc-detail-modal .etl-modal-head { padding: 20px 26px; }
   #proc-detail-body { padding: 22px 26px 26px; }
+  #proc-failed-body { padding: 14px 38px 30px; }
   .proc-detail { display: grid; grid-template-columns: 150px 1fr; font-size: 13px; }
   .proc-detail .pd-label { color: var(--etl-muted); font-weight: 600; padding: 9px 8px 9px 0; border-top: 1px solid #F1F2F4; }
   .proc-detail .pd-val { color: var(--etl-text); padding: 9px 0; border-top: 1px solid #F1F2F4; word-break: break-word; }
@@ -473,6 +479,10 @@
           <option value="failed">failed</option><option value="partial">partial</option><option value="running">running</option>
         </select>
         <span style="font-size:11.5px;color:var(--etl-muted)">Each scheduled process records its run here. The nightly Postgres load is shown in the cards above.</span>
+        <div class="etl-exp" style="margin-left:auto">
+          <button class="etl-exp-btn" onclick="etlExport('processes','excel')" title="Download these processes as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+          <button class="etl-exp-btn" onclick="etlExport('processes','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+        </div>
       </div>
       <div id="proc-table-wrap">
         <div class="etl-loading">Loading processes…</div>
@@ -495,7 +505,13 @@
     <div class="etl-card">
       <div class="etl-card-head">
         <h2>Recent Runs</h2>
-        <input class="etl-search-box" id="runs-search" placeholder="Search runs..." oninput="applyRunFilters()">
+        <div style="display:flex;align-items:center;gap:10px">
+          <input class="etl-search-box" id="runs-search" placeholder="Search runs..." oninput="applyRunFilters()">
+          <div class="etl-exp">
+            <button class="etl-exp-btn" onclick="etlExport('runsPipeline','excel')" title="Download these pipeline runs as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+            <button class="etl-exp-btn" onclick="etlExport('runsPipeline','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+          </div>
+        </div>
       </div>
       <div class="filter-bar">
         <label>Status</label>
@@ -790,7 +806,13 @@
       <h3 id="runs-modal-title">Runs &mdash; Last 24 Hours</h3>
       <div class="modal-sub" id="runs-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeRunsModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('runs','excel')" title="Download these runs as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('runs','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeRunsModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-body" id="runs-modal-body">
     <div class="etl-loading">Loading runs...</div>
@@ -805,7 +827,13 @@
       <h3 id="tables-modal-title">Tables Loaded OK &mdash; Latest Snapshot</h3>
       <div class="modal-sub" id="tables-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeTablesModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('tablesOk','excel')" title="Download these tables as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('tablesOk','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeTablesModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-tools">
     <input id="tables-modal-search" placeholder="Filter by schema, table, or category..." oninput="filterTablesModal()">
@@ -823,7 +851,13 @@
       <h3 id="failed-modal-title">Tables Failed &mdash; Latest Snapshot</h3>
       <div class="modal-sub" id="failed-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeFailedModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('tablesFailed','excel')" title="Download these tables as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('tablesFailed','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeFailedModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-tools">
     <input id="failed-modal-search" placeholder="Filter by schema, table, category, or error..." oninput="filterFailedModal()">
@@ -841,7 +875,13 @@
       <h3 id="views-modal-title">Views Needing Attention &mdash; Latest Health Check</h3>
       <div class="modal-sub" id="views-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeViewsModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('views','excel')" title="Download these views as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('views','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeViewsModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-tools">
     <input id="views-modal-search" placeholder="Filter by schema, view, status, or error..." oninput="filterViewsModal()">
@@ -859,7 +899,13 @@
       <h3 id="stale-modal-title">Stale Tables &mdash; No Successful Load in {{ stale_hours }}h</h3>
       <div class="modal-sub" id="stale-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeStaleModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('stale','excel')" title="Download these tables as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('stale','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeStaleModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-tools" style="flex-direction:column;align-items:stretch;gap:6px">
     <input id="stale-modal-search" placeholder="Filter by schema or table..." oninput="filterStaleModal()">
@@ -878,7 +924,13 @@
       <h3 id="excluded-modal-title">Excluded / Inactive &mdash; Not Monitored</h3>
       <div class="modal-sub" id="excluded-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeExcludedModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('excluded','excel')" title="Download these objects as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('excluded','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeExcludedModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-tools" style="flex-direction:column;align-items:stretch;gap:6px">
     <input id="excluded-modal-search" placeholder="Filter by schema, table, or type..." oninput="filterExcludedModal()">
@@ -897,7 +949,13 @@
       <h3 id="empty-modal-title">Empty Tables &mdash; Currently 0 Rows</h3>
       <div class="modal-sub" id="empty-modal-sub">&nbsp;</div>
     </div>
-    <button class="etl-modal-close" onclick="closeEmptyModal()" aria-label="Close">&#10005;</button>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('empty','excel')" title="Download these tables as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('empty','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeEmptyModal()" aria-label="Close">&#10005;</button>
+    </div>
   </div>
   <div class="etl-modal-tools" style="flex-direction:column;align-items:stretch;gap:6px">
     <input id="empty-modal-search" placeholder="Filter by schema, table, or category..." oninput="filterEmptyModal()">
@@ -919,6 +977,25 @@
     <button class="etl-modal-close" onclick="closeProcessDetail()" aria-label="Close">&#10005;</button>
   </div>
   <div class="etl-modal-body" id="proc-detail-body"></div>
+</div>
+
+<!-- Failed processes summary modal (opened from the "N failed" count) -->
+<div class="etl-modal-backdrop" id="proc-failed-backdrop" onclick="closeProcFailedModal()"></div>
+<div class="etl-modal" id="proc-failed-modal" role="dialog" aria-modal="true" aria-labelledby="proc-failed-title" style="max-width:640px">
+  <div class="etl-modal-head">
+    <div>
+      <h3 id="proc-failed-title">Failed Processes</h3>
+      <div class="modal-sub" id="proc-failed-sub">Most recent run of each process that failed</div>
+    </div>
+    <div class="etl-modal-head-right">
+      <div class="etl-exp">
+        <button class="etl-exp-btn" onclick="etlExport('procFailed','excel')" title="Download these failed processes as Excel (.xlsx)"><span style="color:#22915A;font-weight:700">&#9635;</span> Excel</button>
+        <button class="etl-exp-btn" onclick="etlExport('procFailed','email')" title="Download an Outlook email draft (.eml)">&#9993; Email</button>
+      </div>
+      <button class="etl-modal-close" onclick="closeProcFailedModal()" aria-label="Close">&#10005;</button>
+    </div>
+  </div>
+  <div class="etl-modal-body" id="proc-failed-body"></div>
 </div>
 
 <!-- Hover summary tooltip for process names -->
@@ -1039,8 +1116,12 @@ function _renderRunsTile(){
   el.textContent=runs.length||'0';
   const ok=runs.filter(r=>r.status==='success').length;
   const failed=runs.filter(r=>r.status==='failed').length;
+  // Anything not success/failed (running, partial, stale, skipped) — kept as a
+  // catch-all so the parts always sum to the headline total.
+  const other=runs.length-ok-failed;
   const sub=document.getElementById('tile-runs-sub');
-  if(sub)sub.innerHTML=`<span class="kpi-trend-up">${ok} successful</span> · ${failed} failed`;
+  if(sub)sub.innerHTML=`<span class="kpi-trend-up">${ok} successful</span> · ${failed} failed`
+    +(other>0?` · <span style="color:var(--etl-muted)">${other} other</span>`:'');
 }
 
 let _runData = [];     // pipeline runs only — feeds summary sentence + reliability/duration charts
@@ -1051,6 +1132,136 @@ let _staleData = [];
 let _excludedData = [];
 let _tableStatusCounts = {};
 const STALE_HOURS = {{ stale_hours|default:25 }};
+
+// ── Export engine: Excel (.xlsx) + email (.eml) for every data surface ───────────
+// Mirrors the Overview page pattern: XLSX.aoa_to_sheet for Excel, a multipart
+// X-Unsent .eml (opens as an Outlook draft) for email. Each surface registers a
+// builder returning {title, headers, rows, base}; the two helpers render it.
+const _userSignature = '{{ user_signature_html|escapejs }}';
+function _etlNowParts(){
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  return {pretty:d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes()),
+          file:''+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())};
+}
+// Registry of exportable surfaces. Each returns the current in-memory dataset for
+// that view (all loaded rows — search/filter boxes narrow the on-screen view only).
+const _ETL_EXPORTS = {
+  processes: () => {
+    const rows=(_procData||[]).slice().sort((a,b)=>((a.process_group||'~')+a.process_name).localeCompare((b.process_group||'~')+b.process_name));
+    return {title:'Daily Processes', base:'ETL_Daily_Processes',
+      headers:['Process','Group','Status','Last Run','Duration','Scheduled','Runs (24h)'],
+      rows:rows.map(r=>[r.process_name,r.process_group||'',r.status||'',r.age_label||'',dur(r.duration_secs),r.scheduled||'',r.run_count_24h||0])};
+  },
+  // Recent Runs card — DB pipeline runs only (matches the card, which renders _runData).
+  runsPipeline: () => {
+    const rows=_runData||[];
+    return {title:'Pipeline Runs', base:'ETL_Pipeline_Runs',
+      headers:['Label','Flow Run','Status','Tables','Failed','Started','Duration','Triggered By'],
+      rows:rows.map(r=>[r.pipeline_label||'',r.prefect_flow_run_name||'',r.status||'',
+        r.total_tables||0, r.tables_failed||0,
+        r.started_at_label||'',dur(r.duration_secs),r.triggered_by||''])};
+  },
+  // Runs (24h) popup — pipeline + scheduled-process runs in the last 24h (matches the modal).
+  runs: () => {
+    const rows=(typeof _runs24h==='function')?_runs24h():(_allRuns||[]);
+    return {title:'Runs — Last 24 Hours', base:'ETL_Runs_24h',
+      headers:['Label','Flow / Group','Status','Tables','Failed','Started','Duration','Triggered By'],
+      rows:rows.map(r=>[r.pipeline_label||'',r.prefect_flow_run_name||'',r.status||'',
+        r.kind==='process'?'':(r.total_tables||0), r.kind==='process'?'':(r.tables_failed||0),
+        r.started_at_label||'',dur(r.duration_secs),r.triggered_by||''])};
+  },
+  procFailed: () => {
+    const rows=(_procData||[]).filter(r=>r.status==='failed').sort((a,b)=>((a.process_group||'~')+a.process_name).localeCompare((b.process_group||'~')+b.process_name));
+    return {title:'Failed Processes', base:'ETL_Failed_Processes',
+      headers:['Process','Group','Last Run','Error'],
+      rows:rows.map(r=>[r.process_name,r.process_group||'',r.age_label||'',r.error_message||''])};
+  },
+  tablesOk: () => {
+    const rows=(_tableData||[]).filter(r=>r.status==='success').sort((a,b)=>((a.target_schema||'')+'.'+(a.target_table||'')).localeCompare((b.target_schema||'')+'.'+(b.target_table||'')));
+    return {title:'Tables Loaded OK', base:'ETL_Tables_OK',
+      headers:['Schema','Table','Category','Rows Loaded','Duration','Last Snapshot'],
+      rows:rows.map(r=>[r.target_schema||'',r.target_table||'',r.etl_category||'',r.rows_after==null?'':r.rows_after,dur(r.duration_secs),r.age_label||''])};
+  },
+  tablesFailed: () => {
+    const rows=(_tableData||[]).filter(r=>r.status==='failed').sort((a,b)=>((a.target_schema||'')+'.'+(a.target_table||'')).localeCompare((b.target_schema||'')+'.'+(b.target_table||'')));
+    return {title:'Tables Failed', base:'ETL_Tables_Failed',
+      headers:['Schema','Table','Category','Status','Last Snapshot','Error'],
+      rows:rows.map(r=>[r.target_schema||'',r.target_table||'',r.etl_category||'',r.status||'',r.age_label||'',r.error_message||''])};
+  },
+  views: () => {
+    const cfg=(typeof VIEWS_MODAL_MODES!=='undefined'&&VIEWS_MODAL_MODES[_viewsModalMode])||{status:'error',title:'Views'};
+    const rows=(_viewData||[]).filter(r=>r.status===cfg.status).sort((a,b)=>((a.view_schema||'')+'.'+(a.view_name||'')).localeCompare((b.view_schema||'')+'.'+(b.view_name||'')));
+    return {title:(cfg.title||'Views').replace(/ —.*$/,''), base:'ETL_Views',
+      headers:['Schema','View','Type','Status','Checked','Row Count','Refreshed','Error'],
+      rows:rows.map(r=>[r.view_schema||'',r.view_name||'',r.view_type||'',r.status||'',r.age_label||'',r.row_count==null?'':r.row_count,r.refresh_label||'',r.error_message||''])};
+  },
+  stale: () => {
+    const rows=_staleData||[];
+    return {title:'Stale Tables', base:'ETL_Stale_Tables',
+      headers:['Schema','Table','State','Last Loaded'],
+      rows:rows.map(r=>[r.schema||'',r.table||'',r.never?'never loaded':'overdue',r.never?'':(r.age||'')])};
+  },
+  excluded: () => {
+    const rows=_excludedData||[];
+    return {title:'Excluded / Inactive', base:'ETL_Excluded',
+      headers:['Schema','Object','Type','Rows','Last Seen'],
+      rows:rows.map(r=>[r.schema||'',r.table||'',r.obj_type||'',r.rows_after==null?'':r.rows_after,r.age_label||''])};
+  },
+  empty: () => {
+    const etl=(_tableData||[]).filter(r=>r.status==='empty').map(r=>['ETL',r.target_schema||'',r.target_table||'',r.etl_category||'',r.rows_after==null?0:r.rows_after,r.age_label||'']);
+    const app=(_appManagedData||[]).filter(r=>(r.rows_after||0)===0).map(r=>['App-managed',r.schema||'',r.table||'','',r.rows_after==null?0:r.rows_after,r.age_label||'']);
+    return {title:'Empty Tables', base:'ETL_Empty_Tables',
+      headers:['Source','Schema','Table','Category','Rows','Last Seen'],rows:[...etl,...app]};
+  },
+};
+function _etlBuildPayload(key){
+  const fn=_ETL_EXPORTS[key];
+  if(!fn){console.warn('Unknown export key',key);return null;}
+  const p=fn();
+  p.subtitle='ETL Monitor · '+p.rows.length+' row'+(p.rows.length===1?'':'s')+' · '+_etlNowParts().pretty;
+  return p;
+}
+function etlExport(key, mode){
+  const p=_etlBuildPayload(key);
+  if(!p)return;
+  if(!p.rows.length){alert('Nothing to export — this view has no rows yet.');return;}
+  (mode==='email'?_etlEmailReport:_etlExportExcel)(p);
+}
+function _etlExportExcel(p){
+  if(typeof XLSX==='undefined'){alert('The Excel library is still loading — please try again in a moment.');return;}
+  const aoa=[[p.title],[p.subtitle],[],p.headers];
+  p.rows.forEach(r=>aoa.push(r));
+  const ws=XLSX.utils.aoa_to_sheet(aoa);
+  if(ws['A1'])ws['A1'].s={font:{bold:true,sz:14}};
+  if(ws['A2'])ws['A2'].s={font:{bold:true}};
+  ws['!cols']=p.headers.map((h,i)=>{let max=String(h).length;aoa.forEach(row=>{const v=String(row[i]==null?'':row[i]);if(v.length>max)max=v.length;});return {wch:Math.min(max+2,55)};});
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,(p.title||'Export').replace(/[^\w \-]/g,'').substring(0,31)||'Export');
+  XLSX.writeFile(wb,p.base+'_'+_etlNowParts().file+'.xlsx');
+}
+function _etlEmailReport(p){
+  let h='<div style="font-family:Calibri,Arial,sans-serif;max-width:1000px;">';
+  h+='<div style="background:#273B56;color:#fff;padding:16px 20px;border-radius:8px 8px 0 0;">';
+  h+='<h2 style="margin:0;font-size:18px;">'+escHtml(p.title)+'</h2>';
+  h+='<p style="margin:4px 0 0;font-size:12px;opacity:.8;">'+escHtml(p.subtitle)+'</p></div>';
+  h+='<table style="width:100%;border-collapse:collapse;font-size:11px;border:1px solid #E5E7EB;">';
+  h+='<tr style="background:#F1F5F9;">'+p.headers.map(c=>'<th style="padding:5px 8px;text-align:left;border-bottom:2px solid #E5E7EB;">'+escHtml(c)+'</th>').join('')+'</tr>';
+  p.rows.forEach((r,i)=>{const bg=i%2?'#F9FAFB':'#fff';h+='<tr style="background:'+bg+';">'+r.map(v=>'<td style="padding:4px 8px;vertical-align:top;">'+escHtml(v==null?'':String(v))+'</td>').join('')+'</tr>';});
+  h+='</table><div style="padding:8px 20px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:0 0 8px 8px;font-size:10px;color:#94A3B8;">Generated by Olympus Property · ETL Monitor</div></div>';
+  if(_userSignature)h+='<br><br>'+_userSignature;
+  const subject=p.title+' — '+_etlNowParts().pretty;
+  const boundary='----=_Part_'+Math.random().toString(36).substr(2,12);
+  let eml='Subject: '+subject+'\r\nX-Unsent: 1\r\nMIME-Version: 1.0\r\n';
+  eml+='Content-Type: multipart/mixed; boundary="'+boundary+'"\r\n\r\n';
+  eml+='--'+boundary+'\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n';
+  eml+='<html><body>'+h+'</body></html>\r\n--'+boundary+'--\r\n';
+  const blob=new Blob([eml],{type:'message/rfc822'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=p.base+'_'+_etlNowParts().file+'.eml';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
 // Tables Loaded OK sub-line: combines latest-snapshot status counts (from the
 // summary) with the filtered stale-table count (from the stale-alerts fetch).
@@ -1189,8 +1400,11 @@ function renderProcesses(){
   const fail=data.filter(r=>r.status==='failed').length;
   const other=data.length-ok-fail;
   const sum=document.getElementById('proc-summary');
+  const failSpan=fail
+    ? `<span style="color:#DC2626;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px" onclick="event.stopPropagation();openProcFailedModal()" title="Click to see which processes failed and why">${fail} failed</span>`
+    : `<span style="color:#6B7280">0 failed</span>`;
   if(sum)sum.innerHTML=data.length
-    ? `<span style="color:#16A34A">${ok} ok</span> · <span style="color:${fail?'#DC2626':'#6B7280'}">${fail} failed</span>${other?` · ${other} other`:''} · ${data.length} tracked`
+    ? `<span style="color:#16A34A">${ok} ok</span> · ${failSpan}${other?` · ${other} other`:''} · ${data.length} tracked`
     : '';
   if(!data.length){
     wrap.innerHTML='<div class="etl-loading">No processes tracked yet. Instrumented jobs will appear here after their next run.</div>';
@@ -1267,6 +1481,44 @@ function closeProcessDetail(){
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('proc-detail-modal').classList.contains('open'))closeProcessDetail();});
 
+// Failed-processes summary modal — opened from the "N failed" count in the header.
+function openProcFailedModal(){
+  const failed=(_procData||[]).filter(r=>r.status==='failed');
+  const body=document.getElementById('proc-failed-body');
+  const sub=document.getElementById('proc-failed-sub');
+  if(!failed.length){
+    if(sub)sub.textContent='No processes failed on their latest run.';
+    body.innerHTML='<div class="etl-loading">No failed processes. &#127881;</div>';
+  }else{
+    if(sub)sub.innerHTML=`<span class="sum-bad">${failed.length}</span> process${failed.length>1?'es':''} failed on their latest run`;
+    const sorted=[...failed].sort((a,b)=>((a.process_group||'~')+a.process_name).localeCompare((b.process_group||'~')+b.process_name));
+    body.innerHTML=sorted.map(r=>{
+      const idx=_procData.indexOf(r);
+      const err=r.error_message
+        ? `<div class="pd-error">${escHtml(r.error_message)}</div>`
+        : `<div class="pd-error muted" style="background:#F9FAFB;border-color:#E5E7EB;color:var(--etl-muted)">No error message was recorded for this run.</div>`;
+      return `<div style="padding:26px 0;border-bottom:1px solid var(--etl-border)">
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+          <div style="font-weight:600;font-size:14px">${escHtml(r.process_name)}
+            <span style="font-weight:400;color:var(--etl-muted);font-size:12px">${r.process_group?'· '+escHtml(r.process_group):''}</span>
+          </div>
+          <div style="color:var(--etl-muted);font-size:12px;white-space:nowrap">${escHtml(r.age_label||'—')}
+            <span style="margin-left:8px;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;color:var(--etl-aqua,#0891b2)" onclick="closeProcFailedModal();openProcessDetail(${idx})">details &rsaquo;</span>
+          </div>
+        </div>
+        ${err}
+      </div>`;
+    }).join('');
+  }
+  document.getElementById('proc-failed-backdrop').classList.add('open');
+  document.getElementById('proc-failed-modal').classList.add('open');
+}
+function closeProcFailedModal(){
+  document.getElementById('proc-failed-backdrop').classList.remove('open');
+  document.getElementById('proc-failed-modal').classList.remove('open');
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('proc-failed-modal').classList.contains('open'))closeProcFailedModal();});
+
 // Styled hover summary for process names (replaces the plain native tooltip)
 function _showProcTip(el){
   const tip=document.getElementById('proc-tip'); if(!tip)return;
@@ -1315,13 +1567,13 @@ function toggleRankings(){
 }
 
 async function loadRuns(){
-  // Pipeline runs (returned as _runData) feed the summary sentence and the
-  // reliability/duration charts — those stay pipeline-only. The card, the
-  // "Runs (24h)" tile, and the runs modal use the COMBINED list (_allRuns),
-  // which rebuildRuns() assembles from _runData + the scheduled-process runs
-  // already loaded on the page (_procData — the Daily Processes feed). Using the
-  // on-page process data (rather than a second fetch) means processes show up as
-  // soon as the Daily Processes section has them, with no extra round-trip.
+  // Pipeline runs (returned as _runData) feed the summary sentence, the
+  // reliability/duration charts, AND the "Recent Runs" card (renderRunsCard) —
+  // all pipeline-only. Scheduled processes have their own "Daily Processes"
+  // section and must NOT be folded into the Recent Runs card.
+  // Only the "Runs (24h)" tile and its click-through modal use the COMBINED list
+  // (_allRuns = _runData + scheduled-process runs), which rebuildRuns() assembles
+  // from _procData (the on-page Daily Processes feed — no extra round-trip).
   const pipeRes=await fetch('/etl-monitor/api/pipeline-runs/').then(r=>r.json()).catch(()=>[]);
   _runData=Array.isArray(pipeRes)?pipeRes:[];
   rebuildRuns();
@@ -1345,10 +1597,11 @@ function _procAsRun(p){
     error_message:p.error_message,
   };
 }
-// Combine pipeline runs + scheduled-process runs and refresh every "all runs"
-// surface: the card table, the Runs (24h) tile, and the runs modal. Called by
-// BOTH loadRuns() and loadProcesses() so it works regardless of which feed lands
-// first (the other's global is just empty until it does).
+// Combine pipeline runs + scheduled-process runs into _allRuns, which feeds ONLY
+// the "Runs (24h)" tile and the runs modal. The Recent Runs card is pipeline-only
+// and reads _runData directly (see renderRunsCard) — it is deliberately excluded
+// here. Called by BOTH loadRuns() and loadProcesses() so it works regardless of
+// which feed lands first (the other's global is just empty until it does).
 function rebuildRuns(){
   const procRows=(_procData||[]).map(_procAsRun);
   _allRuns=(_runData||[]).concat(procRows)
@@ -1358,9 +1611,13 @@ function rebuildRuns(){
   if(document.getElementById('runs-modal').classList.contains('open'))renderRunsModal();
 }
 function renderRunsCard(){
+  // Recent Runs is the DATABASE PIPELINE feed only (analytics.etl_pipeline_run via
+  // _runData). Scheduled processes live in the "Daily Processes" section above and
+  // are intentionally NOT folded in here — do not switch this back to _allRuns.
   const tbody=document.getElementById('runs-body'); if(!tbody)return;
-  if(!_allRuns.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return;}
-  tbody.innerHTML=_allRuns.map(r=>{
+  const pipelineRuns=_runData||[];
+  if(!pipelineRuns.length){tbody.innerHTML='<tr><td colspan="9" class="etl-loading">No runs found.</td></tr>';return;}
+  tbody.innerHTML=pipelineRuns.map(r=>{
     const isProc=r.kind==='process';
     const dash='<span style="color:var(--etl-muted)">—</span>';
     const tablesCell=isProc?dash:(r.total_tables||0);
@@ -2423,4 +2680,8 @@ async function loadAll(){
 loadAll();
 setInterval(loadAll, 60000);
 </script>
+{% endblock %}
+{% block extra_scripts %}
+{{ block.super }}
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 {% endblock %}

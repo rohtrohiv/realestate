@@ -60631,7 +60631,17 @@ def etl_monitor_page(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    return render(request, 'dashboard/etl_monitor.html', {'stale_hours': _ETL_STALE_HOURS})
+    # User signature for the email (.eml) export builders — same source the
+    # dashboard/overview pages use.
+    try:
+        from .graph_api import get_user_signature as _db_get_sig
+        user_sig = (_db_get_sig(request.user.email) or '') if request.user.email else ''
+    except Exception:
+        user_sig = ''
+    return render(request, 'dashboard/etl_monitor.html', {
+        'stale_hours': _ETL_STALE_HOURS,
+        'user_signature_html': user_sig,
+    })
 
 
 def etl_monitor_summary_api(request):
