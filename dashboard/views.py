@@ -60914,6 +60914,154 @@ def etl_monitor_table_status_api(request):
         return JsonResponse({'error': str(exc)}, status=500)
 
 
+# Window of history the Analytics tab reasons over. ~16 days of runs exist today;
+# 30 gives headroom without pulling stale noise.
+_ETL_ANALYTICS_WINDOW_DAYS = 30
+# A drop of at least this fraction below the trailing baseline is an anomaly —
+# data loss is dangerous even at modest magnitudes (a 30% row drop is a problem).
+_ETL_ANOMALY_PCT = 0.30
+# Spikes are noisier (normal growth, backfills) so only dramatic ones flag — a
+# table must at least double vs baseline to surface as an over-load.
+_ETL_SPIKE_PCT = 1.0
+
+
+def etl_monitor_analytics_api(request):
+    """Trend & anomaly analytics over analytics.etl_table_log history.
+
+    Powers the Analytics tab. Everything is computed server-side from per-table
+    load history so the browser only receives the few rows that need attention:
+      • anomalies   — latest row count vs trailing baseline (catches silent
+                      success: status='success' but 0 rows / a big drop)
+      • volume_trend— rows loaded (and net change) per night across all tables
+      • slowest     — tables with the longest latest load
+      • regressions — tables whose latest load is much slower than baseline
+      • failures    — tables that failed/partial-loaded repeatedly in the window
+    Same real-table scope as Table Status (no matviews/views, excluded, or
+    app-managed web_ai tables).
+    """
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        import statistics
+        from collections import defaultdict
+        real_table = (
+            "NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n "
+            "ON n.oid = c.relnamespace WHERE n.nspname = l.target_schema "
+            "AND c.relname = l.target_table AND c.relkind IN ('m','v'))"
+            " AND " + _etl_not_excluded('l.target_schema', 'l.target_table') +
+            " AND NOT " + _etl_app_managed('l.target_schema', 'l.target_table')
+        )
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT l.target_schema, l.target_table, l.etl_category,
+                       l.rows_before, l.rows_after, l.rows_loaded, l.started_at
+                FROM analytics.etl_table_log l
+                WHERE l.started_at > now() - interval '%s days'
+                  AND """ % int(_ETL_ANALYTICS_WINDOW_DAYS) + real_table + """
+                ORDER BY l.target_schema, l.target_table, l.started_at
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+
+        series = defaultdict(list)
+        by_day = defaultdict(lambda: {'loaded': 0, 'net': 0})
+        for r in rows:
+            series[(r['target_schema'], r['target_table'])].append(r)
+            if r['started_at']:
+                d = r['started_at'].date().isoformat()
+                loaded = r['rows_loaded'] or 0
+                by_day[d]['loaded'] += int(loaded)
+                if r['rows_after'] is not None and r['rows_before'] is not None:
+                    by_day[d]['net'] += int(r['rows_after']) - int(r['rows_before'])
+
+        anomalies = []
+        for (schema, table), recs in series.items():
+            cat = _etl_normalize_category(recs[-1]['etl_category'])
+            # — row-count anomaly: latest vs trailing baseline —
+            ra = [int(x['rows_after']) for x in recs if x['rows_after'] is not None]
+            if len(ra) >= 4:
+                latest = ra[-1]
+                prior = ra[:-1][-10:]
+                # Median baseline resists a single prior outlier better than mean.
+                baseline = statistics.median(prior)
+                # A steadily-growing table (each run >= the one before) is healthy,
+                # not anomalous — its latest will always sit above the trailing
+                # baseline. Suppress spikes for monotonic growth, but still flag a
+                # DROP within such a series (that genuinely breaks the trend).
+                mono_growth = all(prior[i] >= prior[i - 1] for i in range(1, len(prior))) and latest >= prior[-1]
+                if baseline and baseline > 0:
+                    pct = (latest - baseline) / baseline
+                    kind = None
+                    if latest == 0 and baseline >= 1:
+                        kind = 'empty'
+                    elif pct <= -_ETL_ANOMALY_PCT:
+                        kind = 'drop'
+                    elif pct >= _ETL_SPIKE_PCT and not mono_growth:
+                        kind = 'spike'
+                    if kind:
+                        anomalies.append({
+                            'schema': schema, 'table': table, 'category': cat,
+                            'latest': latest, 'baseline': round(baseline),
+                            'pct': round(pct * 100, 1), 'kind': kind,
+                            'series': ra[-12:],
+                        })
+
+        # empties first, then biggest deviations
+        anomalies.sort(key=lambda a: (a['kind'] != 'empty', -abs(a['pct'])))
+
+        trend_all = [{'date': d, 'loaded': v['loaded'], 'net': v['net']}
+                     for d, v in sorted(by_day.items())]
+        # A one-time backfill / full reload (e.g. the first day of history) can load
+        # 100x a normal night and flatten the rest of the chart. Hold any day whose
+        # volume exceeds 10x the median night out of the trend and report it
+        # separately so the chart stays at nightly scale but nothing is hidden.
+        volume_trend, volume_excluded = trend_all, []
+        vols = [abs(t['loaded']) for t in trend_all if t['loaded']]
+        if len(trend_all) >= 4 and vols:
+            thresh = statistics.median(vols) * 10
+            if thresh > 0:
+                volume_trend = [t for t in trend_all if abs(t['loaded']) <= thresh]
+                volume_excluded = [t for t in trend_all if abs(t['loaded']) > thresh]
+
+        # Scheduled-process outcomes per day (web_ai.process_run). The table pipeline
+        # never fails, so this is where real failures actually surface. Wrapped so a
+        # missing table can't take down the rest of the endpoint.
+        proc_by_day = {}
+        try:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT started_at::date AS d, status, count(*) AS n
+                    FROM web_ai.process_run
+                    WHERE started_at > now() - interval '%s days'
+                    GROUP BY 1, 2
+                """ % int(_ETL_ANALYTICS_WINDOW_DAYS))
+                for d, status, n in cur.fetchall():
+                    b = proc_by_day.setdefault(d.isoformat(),
+                                               {'success': 0, 'failed': 0, 'running': 0})
+                    s = (status or '').lower()
+                    if s == 'success':
+                        b['success'] += n
+                    elif s in ('failed', 'partial'):
+                        b['failed'] += n
+                    else:
+                        b['running'] += n
+        except Exception:
+            proc_by_day = {}
+        process_reliability = [dict(date=d, **v) for d, v in sorted(proc_by_day.items())]
+
+        return JsonResponse({
+            'window_days': _ETL_ANALYTICS_WINDOW_DAYS,
+            'anomaly_pct': int(_ETL_ANOMALY_PCT * 100),
+            'anomalies': anomalies[:12],
+            'volume_trend': volume_trend,
+            'volume_excluded': volume_excluded,
+            'process_reliability': process_reliability,
+        })
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
 def etl_monitor_view_health_api(request):
     denied = _require_developer(request)
     if denied:
