@@ -52,9 +52,12 @@
   .etl-search-box { border: 1px solid var(--etl-border); border-radius: 6px; padding: 5px 10px; font-size: 13px; outline: none; width: 220px; font-family: inherit; }
 
   /* Tables */
+  .etl-table-scroll { overflow-x: auto; padding-bottom: 12px; }
   .etl-wrap table { width: 100%; border-collapse: collapse; }
-  .etl-wrap th { background: #F9FAFB; font-size: 10px; font-weight: 700; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .6px; padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--etl-border); white-space: nowrap; }
-  .etl-wrap td { padding: 10px 14px; border-bottom: 1px solid #F3F4F6; font-size: 13px; vertical-align: middle; font-weight: 400; }
+  .etl-wrap th { background: #F9FAFB; font-size: 10px; font-weight: 700; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .6px; padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--etl-border); white-space: nowrap; }
+  .etl-wrap td { padding: 11px 12px; border-bottom: 1px solid #F3F4F6; font-size: 13px; vertical-align: middle; font-weight: 400; }
+  .etl-wrap th:first-child, .etl-wrap td:first-child { padding-left: 20px; }
+  .etl-wrap th:last-child, .etl-wrap td:last-child { padding-right: 20px; }
   .etl-wrap tr:last-child td { border-bottom: none; }
   .etl-wrap tr:hover td { background: #F8FAFF; }
 
@@ -84,7 +87,7 @@
   .etl-alert-bar strong { color: #92400E; }
 
   /* Table name cell */
-  .tbl-name-cell { min-width: 230px; max-width: 340px; }
+  .tbl-name-cell { min-width: 180px; max-width: 280px; }
   .tbl-name-text { font-weight: 600; font-size: 13px; color: var(--etl-text); line-height: 1.3; }
   .schema-tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 1px 6px; border-radius: 4px; background: #EEF2FF; }
   /* process name carries a hover summary (styled tooltip below) */
@@ -582,6 +585,7 @@
         <input class="etl-search-box" id="tables-search" placeholder="Search tables..." oninput="applyTableFilters()">
       </div>
       <span class="filter-count" id="tables-count" style="display:none"></span>
+      <div class="etl-table-scroll">
       <table id="tbl-status-table">
         <thead>
           <tr>
@@ -611,6 +615,7 @@
               <option value="service_req">service_req</option><option value="delinquency">delinquency</option>
               <option value="reviews">reviews</option><option value="leads">leads</option>
               <option value="weekly">weekly</option><option value="market">market</option>
+              <option value="other">other</option>
             </select></th>
             <th><select class="col-filter-select" id="cf-status" onchange="applyColFilters()">
               <option value="">All</option><option value="success">success</option>
@@ -642,6 +647,7 @@
           <tr><td colspan="11" class="etl-loading">Loading...</td></tr>
         </tbody>
       </table>
+      </div>
     </div>
   </div>
 

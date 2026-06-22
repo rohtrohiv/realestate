@@ -60627,6 +60627,21 @@ def _etl_age_label(dt):
     return f'{diff // 86400}d ago'
 
 
+# Real business-domain categories surfaced in the Table Status filter. Anything
+# else stored in etl_category (structural leftovers like 'dimension', 'fact',
+# 'view', NULL, or unknown future labels) folds into the 'other' catch-all so
+# the UI never shows a category that isn't filterable.
+_ETL_REAL_CATEGORIES = frozenset({
+    'leasing', 'financials', 'property', 'occupancy', 'turn', 'service_req',
+    'delinquency', 'reviews', 'leads', 'weekly', 'market',
+})
+
+
+def _etl_normalize_category(value):
+    cat = (value or '').strip().lower()
+    return cat if cat in _ETL_REAL_CATEGORIES else 'other'
+
+
 def etl_monitor_page(request):
     denied = _require_developer(request)
     if denied:
@@ -60844,6 +60859,7 @@ def etl_monitor_pipeline_tables_api(request, run_id):
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         for r in rows:
+            r['etl_category'] = _etl_normalize_category(r['etl_category'])
             r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
             r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
@@ -60880,6 +60896,7 @@ def etl_monitor_table_status_api(request):
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         for r in rows:
+            r['etl_category'] = _etl_normalize_category(r['etl_category'])
             r['age_label'] = _etl_age_label(r['started_at'])
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
             started_iso = r['started_at'].isoformat() if r['started_at'] else None
