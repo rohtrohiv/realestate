@@ -11,6 +11,12 @@ log = logging.getLogger(__name__)
 # Module-level guard so the tick thread is started at most once per process.
 _tick_started = False
 
+# Last calendar date (local) the weekly property-IP report import was attempted,
+# so it runs at most once per day from the tick loop. The command does its own
+# email-level dedup, so a daily attempt imports each new Monday report exactly
+# once and is a cheap no-op on days with no fresh report.
+_ip_report_last_date = [None]
+
 
 class MyPipelineConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
@@ -89,5 +95,23 @@ class MyPipelineConfig(AppConfig):
             except Exception:
                 log.exception("pipeline tick: run_tester_approved_merges failed")
                 merges = "ERR"
-            _beat(f"tick: reconciled={reconciled} merges={merges}")
+
+            # Once per day: pull + load the weekly property external-IP report
+            # that RealPage emails (Mondays). The command dedups on the email,
+            # so this only writes the DB when a fresh report has arrived. This
+            # needs Django + DB, so it rides the workstation in-process tick
+            # rather than the Z:\app scheduler (a different, project-less host).
+            ip_import = "skip"
+            try:
+                today = datetime.now(timezone.utc).astimezone().date().isoformat()
+                if _ip_report_last_date[0] != today:
+                    _ip_report_last_date[0] = today
+                    from django.core.management import call_command
+                    call_command("import_property_external_ips_from_email")
+                    ip_import = "ran"
+            except Exception:
+                log.exception("pipeline tick: property IP report import failed")
+                ip_import = "ERR"
+
+            _beat(f"tick: reconciled={reconciled} merges={merges} ip_import={ip_import}")
             time.sleep(interval)
