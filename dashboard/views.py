@@ -59477,7 +59477,6 @@ def daily_focus_submit_api(request, token):
 	from django.views.decorators.http import require_POST as _require_post
 	from .models import DailyFocusSubmission
 	from dashboard import daily_focus
-	import threading
 
 	if request.method != 'POST':
 		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
@@ -59538,15 +59537,12 @@ def daily_focus_submit_api(request, token):
 		'additional_notes', 'submitted_at', 'version',
 	])
 
-	# Auto-compile + PATCH Outlook body on EVERY submit (not just late submitters).
-	# Per Theresa 2026-06-01: each submission should land in the meeting agenda
-	# immediately. Originally shipped in 17710f5, accidentally reverted by the
-	# phase-2 merge — re-applying here.
-	threading.Thread(
-		target=daily_focus.compile_and_patch_meeting,
-		args=(meeting,),
-		daemon=True,
-	).start()
+	# NOTE (2026-06-22, per Theresa/Nehal): submissions no longer PATCH the
+	# Outlook event body on every save. That patch made Outlook re-notify every
+	# attendee each time anyone added an item. The compiled agenda is now emailed
+	# to attendees once, ~15 min before the meeting (see
+	# daily_focus.email_agenda_to_attendees, driven by the compile/finalize crons).
+	# The submission is already saved above; nothing further to fire here.
 
 	return JsonResponse({'ok': True, 'submitted_at': submission.submitted_at.isoformat()})
 
@@ -59631,9 +59627,16 @@ def daily_focus_admin_my_intake(request, meeting_id):
 
 @login_required
 def daily_focus_regenerate_api(request, meeting_id):
-	"""POST: recompile and re-PATCH agenda for a given meeting."""
+	"""POST: recompile the agenda preview for a given meeting (DB only).
+
+	Recompiles ``agenda_html`` so the admin preview is fresh. Deliberately does
+	NOT patch the Outlook body or email attendees — those would notify everyone.
+	The agenda is delivered once by email ~15 min before the meeting; use the
+	send endpoint / cron for an actual send.
+	"""
 	from django.http import HttpResponseForbidden
 	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
 	from .models import DailyFocusMeeting
 	from dashboard import daily_focus
 
@@ -59644,8 +59647,11 @@ def daily_focus_regenerate_api(request, meeting_id):
 		return HttpResponseForbidden('Superuser only.')
 
 	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
-	ok = daily_focus.compile_and_patch_meeting(meeting)
-	return JsonResponse({'ok': ok, 'agenda_html': meeting.agenda_html})
+	html = daily_focus.compile_agenda(meeting)
+	meeting.agenda_html = html
+	meeting.agenda_compiled_at = _tz.now()
+	meeting.save(update_fields=['agenda_html', 'agenda_compiled_at'])
+	return JsonResponse({'ok': True, 'agenda_html': html})
 
 
 def _df_normalize_responses(raw, topic_keys):

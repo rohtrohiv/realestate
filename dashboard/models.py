@@ -3094,6 +3094,10 @@ class DailyFocusMeeting(models.Model):
     agenda_compiled_at = models.DateTimeField(null=True, blank=True)
     agenda_html = models.TextField(blank=True, default='')
     agenda_patched_at = models.DateTimeField(null=True, blank=True)
+    # Stamped when the compiled agenda is emailed to attendees (~15 min before
+    # the meeting). Replaces the old per-edit Outlook body PATCH, which
+    # re-notified every attendee each time someone added an item.
+    agenda_emailed_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(blank=True, default='')
     # Phase 3: when a meeting is cancelled, _carry_over_from_cancelled() walks
     # this meeting's saved submission entries into the NEXT non-cancelled

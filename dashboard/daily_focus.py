@@ -1062,6 +1062,75 @@ def compile_and_patch_meeting(meeting) -> bool:
     return ok
 
 
+def email_agenda_to_attendees(meeting, force: bool = False) -> bool:
+    """Compile the agenda and EMAIL it to every attendee, in place of patching
+    the Outlook event body.
+
+    Patching the event body (the old behaviour, fired on every submit) made
+    Outlook send a "meeting updated" notice to all attendees every time anyone
+    added an item — the noise Nehal asked us to stop. Instead we send the
+    compiled agenda as a single branded email ~15 min before the meeting.
+
+    Idempotent: skips if the agenda was already emailed for this meeting unless
+    ``force`` is set. Returns True if an email was sent, False if skipped or on
+    a Graph send failure.
+    """
+    if meeting.agenda_emailed_at and not force:
+        logger.info(
+            f'[daily_focus] agenda already emailed for meeting {meeting.pk} '
+            f'({meeting.meeting_date}); skipping'
+        )
+        return False
+
+    html = compile_agenda(meeting)
+    now = dj_timezone.now()
+
+    # Persist the compiled agenda regardless of the send outcome.
+    meeting.agenda_html = html
+    meeting.agenda_compiled_at = now
+
+    start_local = _local(meeting.start_dt).strftime('%I:%M %p').lstrip('0') + ' CT'
+    body_html = (
+        '<div style="font-family:DM Sans,Arial,sans-serif;color:#1C2C4A;">'
+        f'<p style="font-size:14px;line-height:1.5;margin:0 0 14px;">'
+        f"Today's <strong>Daily Focus Meeting</strong> starts at "
+        f'<strong>{start_local}</strong>. Here is the agenda compiled from '
+        f"everyone's submissions:</p>"
+        f'{html}'
+        '</div>'
+    )
+    subject = f'Daily Focus Agenda — {meeting.meeting_date:%b %d, %Y}'
+    to_emails = [a['email'] for a in settings.DAILY_FOCUS_ATTENDEES if a.get('email')]
+
+    ok = graph_api.send_mail(
+        from_email=meeting.organizer_email,
+        to_emails=to_emails,
+        subject=subject,
+        body_html=body_html,
+    )
+    if ok:
+        meeting.agenda_emailed_at = now
+        # Stamp agenda_patched_at too so the finalize command's idempotency
+        # filter (agenda_patched_at__isnull) treats this meeting as delivered
+        # and stops re-selecting it on subsequent ticks. We no longer PATCH
+        # Outlook, so this is purely a "delivered" marker now.
+        meeting.agenda_patched_at = now
+        meeting.last_error = ''
+        meeting.save(update_fields=[
+            'agenda_html', 'agenda_compiled_at', 'agenda_emailed_at',
+            'agenda_patched_at', 'last_error',
+        ])
+        logger.info(
+            f'[daily_focus] agenda emailed to {len(to_emails)} attendee(s) '
+            f'for meeting {meeting.pk} ({meeting.meeting_date})'
+        )
+    else:
+        meeting.last_error = f'Agenda email failed at {now.isoformat()}'
+        meeting.save(update_fields=['agenda_html', 'agenda_compiled_at', 'last_error'])
+        logger.error(f'[daily_focus] agenda email FAILED for meeting {meeting.pk}')
+    return ok
+
+
 # ── Intake auto-rebind (cancelled → next scheduled) ──────────────────────────
 
 def is_meeting_still_current(meeting):
@@ -1386,15 +1455,9 @@ def rebind_submission_to_next_meeting(submission):
             f'(meeting {dest_meeting.meeting_date})'
         )
 
-    # Compile + PATCH the destination meeting body so the carried-over agenda
-    # shows up in Outlook immediately. Fire on a daemon thread to keep the
-    # intake-view redirect snappy. Outside the atomic block so the rebind copy
-    # is durable before the compile reads it.
-    import threading
-    threading.Thread(
-        target=compile_and_patch_meeting,
-        args=(dest_meeting,),
-        daemon=True,
-    ).start()
+    # The carried-over entries are now saved on the destination meeting's
+    # submissions, so they will be included when that meeting's agenda is
+    # emailed (~15 min before it starts). We intentionally do NOT patch the
+    # Outlook body here — that would notify every attendee on a rebind.
 
     return (dest_meeting, dest_sub)
