@@ -76,6 +76,8 @@ def _body_fragment(body_html: str) -> str:
         'font-size:11pt;color:#000;">'
         + body_html +
         '</div>'
+        # blank line between the message body and the signature
+        '<div style="height:14px;line-height:14px;">&nbsp;</div>'
         + _read_signature_html()
     )
 
