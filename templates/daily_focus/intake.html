@@ -659,23 +659,39 @@
           return;
         }
         lastProposal = res.data;
+        var topic = TOPICS.find(function (t) { return t.key === res.data.topic_key; });
+        var topicLabel = topic ? topic.label : res.data.topic_key;
+        var hasUsableDraft = !!topic;  // Olly picked a real topic we can create from
+        var fieldRows = Object.keys(res.data.fields || {}).map(function (k) {
+          return '<div style="margin:2px 0;"><b>' + escH(k) + ':</b> ' + escH(res.data.fields[k]) + '</div>';
+        }).join('');
         if (res.data.clarifying_question) {
           setStatus('');
+          var draftBlock = hasUsableDraft
+            ? '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #E5E7EB;">' +
+              '<p style="margin:0 0 6px;font-size:12px;color:#6B7280;">Olly\'s best guess so far:</p>' +
+              '<p style="margin:0 0 6px;"><b>Topic:</b> ' + escH(topicLabel) + ' &middot; <b>Priority:</b> ' + escH(res.data.priority_level) + '</p>' +
+              fieldRows + '</div>'
+            : '';
           previewBody.innerHTML =
-            '<p style="margin:0 0 4px;color:#7C3AED;"><b>Olly needs more info:</b></p>' +
-            '<p style="margin:0;">' + escH(res.data.clarifying_question) + '</p>';
-          confirmBtn.style.display = 'none';
+            '<p style="margin:0 0 4px;color:#7C3AED;"><b>Olly has a question (optional):</b></p>' +
+            '<p style="margin:0;">' + escH(res.data.clarifying_question) + '</p>' +
+            draftBlock;
+          // When Olly already has a usable topic, let the user skip the question
+          // and add the draft as-is. Only force a reply when nothing was usable.
+          if (hasUsableDraft) {
+            confirmBtn.style.display = '';
+            confirmBtn.textContent = 'Add it anyway';
+          } else {
+            confirmBtn.style.display = 'none';
+          }
           discardBtn.textContent = 'OK, I\'ll reply';
         } else {
-          var topic = TOPICS.find(function (t) { return t.key === res.data.topic_key; });
-          var topicLabel = topic ? topic.label : res.data.topic_key;
-          var fieldRows = Object.keys(res.data.fields || {}).map(function (k) {
-            return '<div style="margin:2px 0;"><b>' + escH(k) + ':</b> ' + escH(res.data.fields[k]) + '</div>';
-          }).join('');
           previewBody.innerHTML =
             '<p style="margin:0 0 6px;"><b>Topic:</b> ' + escH(topicLabel) + ' &middot; <b>Priority:</b> ' + escH(res.data.priority_level) + '</p>' +
             fieldRows;
           confirmBtn.style.display = '';
+          confirmBtn.textContent = 'Confirm — create draft entry';
           discardBtn.textContent = 'Discard';
           setStatus('Confidence: ' + Math.round((res.data.confidence || 0) * 100) + '%');
         }
