@@ -61782,24 +61782,83 @@ SOURCE_FILE_LINEAGE = {
 }
 
 
-def _classify_file_health(status, notes, date_valid):
+# Source files that legitimately are NOT .xlsx (the auditor opens files as .xlsx,
+# which is internally a zip; CSV/TXT exports fail that parse by nature). For these
+# we validate on the signals we DO have — presence, row count / size, and file
+# freshness — instead of painting the whole feed 'Not validated'.
+_SRC_FILE_STALE_DAYS = 7
+
+
+def _is_nonexcel_export(file_name):
+    """True for source files whose format the .xlsx auditor can't parse (CSV/TXT),
+    so a parse failure on them is expected, not a real problem."""
+    ext = (file_name or '').lower().rsplit('.', 1)[-1] if file_name and '.' in file_name else ''
+    return ext in ('csv', 'txt')
+
+
+def _src_file_stale(last_modified_at, max_days=_SRC_FILE_STALE_DAYS):
+    """Freshness proxy for non-Excel exports we can't open: stale if the file
+    hasn't been re-written within max_days. A missing timestamp counts as stale
+    (we can't confirm freshness). Best-effort: never raises."""
+    if not last_modified_at:
+        return True
+    try:
+        from django.utils import timezone as _tz
+        now = _tz.now()
+        if getattr(last_modified_at, 'tzinfo', None) is None:
+            now = now.replace(tzinfo=None)
+        return (now - last_modified_at).days > max_days
+    except Exception:
+        return False
+
+
+def _src_file_note(health, notes, file_name):
+    """Replace the misleading 'File is not a zip file' parser note on a reclassified
+    non-Excel export, so an OK row doesn't show a scary 'cannot read' detail. Leaves
+    every other row's note untouched."""
+    n = (notes or '').lower()
+    if _is_nonexcel_export(file_name) and ('not a zip file' in n or 'cannot read file' in n):
+        ext = (file_name or '').lower().rsplit('.', 1)[-1].upper()
+        if health == 'ok':
+            return f'{ext} export — present and current (contents not deep-validated).'
+        if health == 'stale':
+            return f'{ext} export — not refreshed in over {_SRC_FILE_STALE_DAYS} days.'
+        if health == 'empty':
+            return f'{ext} export — file is empty.'
+    return notes
+
+
+def _classify_file_health(status, notes, date_valid, *, file_name=None,
+                          row_count=None, file_size_bytes=None, last_modified_at=None):
     """Collapse the raw status/notes into a small set of honest health buckets so the
     UI can stop painting known reader-limitations as hard errors.
       missing    – no file on disk (real problem, red)
-      stale      – file present but its AS-OF date is old (real warning, amber)
-      unreadable – present but the auditor can't parse it as .xlsx (CSV/TXT — neutral)
+      stale      – file present but old (AS-OF date for .xlsx; mtime for CSV/TXT)
+      unreadable – a real .xlsx the auditor genuinely can't parse (rare, neutral)
       combined   – this property's data lives in a combined multi-property file (info)
       empty      – file present but zero rows
-      ok         – present, fresh, parsed
+      ok         – present, fresh, parsed (or present+fresh+non-empty for CSV/TXT)
     Order matters: a CSV often carries BOTH the zip note and date_invalid status; the
-    parse limitation is the real reason, so it wins over 'stale'."""
+    parse limitation is the real reason, so it wins over 'stale'.
+
+    CSV/TXT handling: the auditor only opens .xlsx (a zip), so CSV/TXT exports always
+    fail that parse and would otherwise all show 'unreadable'/'Not validated' — a
+    confusing wall, even when the files are present, non-empty and freshly pulled. For
+    those we validate on presence/row-count/size/freshness instead. A genuine .xlsx
+    that won't open is still flagged 'unreadable' (a real problem)."""
     n = (notes or '').lower()
     if status == 'missing' or 'no file found' in n:
         return 'missing'
     if 'covered by combined' in n:
         return 'combined'
     if 'not a zip file' in n or 'cannot read file' in n:
-        return 'unreadable'
+        if _is_nonexcel_export(file_name):
+            if row_count == 0 or file_size_bytes == 0:
+                return 'empty'
+            if _src_file_stale(last_modified_at):
+                return 'stale'
+            return 'ok'
+        return 'unreadable'   # a real .xlsx that won't open IS a problem
     if status == 'empty':
         return 'empty'
     if 'as of date' in n or status == 'date_invalid' or date_valid is False:
@@ -61834,16 +61893,67 @@ def etl_monitor_source_file_api(request):
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         audited_at = None
         for r in rows:
-            r['last_modified_at'] = r['last_modified_at'].isoformat() if r['last_modified_at'] else None
+            # Capture the raw last_modified_at (tz-aware datetime) BEFORE it is
+            # converted to a string — the CSV/TXT freshness check needs the datetime.
+            _lm_raw = r['last_modified_at']
+            r['last_modified_at'] = _lm_raw.isoformat() if _lm_raw else None
             r['checked_at']       = r['checked_at'].isoformat()       if r['checked_at']       else None
             r['row_count']        = int(r['row_count']) if r['row_count'] is not None else None
             r['file_size_bytes']  = int(r['file_size_bytes']) if r['file_size_bytes'] is not None else None
-            r['health']           = _classify_file_health(r['status'], r['notes'], r['date_valid'])
+            r['health']           = _classify_file_health(
+                                        r['status'], r['notes'], r['date_valid'],
+                                        file_name=r.get('file_name'),
+                                        row_count=r['row_count'],
+                                        file_size_bytes=r['file_size_bytes'],
+                                        last_modified_at=_lm_raw)
+            # For non-Excel exports we now validate on presence/freshness, so swap
+            # the misleading 'cannot read file' parser note for an honest one.
+            r['notes']            = _src_file_note(r['health'], r['notes'], r.get('file_name'))
             # full path so users can paste straight into Explorer (Windows-style join)
             fp, fn = r.get('folder_path'), r.get('file_name')
             r['full_path'] = (fp.rstrip('\\/') + '\\' + fn) if (fp and fn) else (fp or fn or None)
             if r['checked_at'] and (audited_at is None or r['checked_at'] > audited_at):
                 audited_at = r['checked_at']
+        # ── Surface active properties with NO audit coverage ──────────────────
+        # The nightly audit keys files by OneSite ID (onsiteid); a newly-acquired
+        # property that has no OneSite ID yet produces no audit rows and would
+        # silently drop off the count (e.g. the page showed 78 when 80 were
+        # active). For every canonically-active property absent from the audit,
+        # append a 'missing' row per feed so the page reflects the true active set
+        # and flags the gap instead of hiding it. The active set is SOT/timeline
+        # driven (get_active_properties_for_period) and does NOT require an
+        # onsiteid, matching the count every other page shows.
+        # Best-effort: any failure here leaves the real audit rows untouched.
+        try:
+            from datetime import datetime as _dt
+            from .property_utils import get_active_properties_for_period, month_end
+            # Use the CURRENT month-end — the exact reference date every filter
+            # panel / page uses for the default "current month" active set
+            # (parse_period_dates maps 'Mon-YYYY' to month_end). This guarantees
+            # this page's property count matches the count shown everywhere else,
+            # rather than drifting on properties acquired/sold between today and
+            # month-end. exclude_livcor defaults True, matching the app-wide set.
+            _now = _dt.now()
+            _active = get_active_properties_for_period(month_end(_now.year, _now.month))
+            _active_names = {(n or '').strip() for n in _active.names.values() if (n or '').strip()}
+            # case-insensitive presence test so a casing/whitespace diff can never
+            # create a duplicate of an already-audited property
+            _present_ci = {(r.get('property_name') or '').strip().casefold() for r in rows}
+            _missing = sorted(n for n in _active_names if n.casefold() not in _present_ci)
+            if _missing:
+                _feeds = sorted({r['report_group'] for r in rows if r.get('report_group')})
+                for _feed in _feeds:
+                    for _name in _missing:
+                        rows.append({
+                            'folder_path': None, 'report_group': _feed, 'onsiteid': None,
+                            'property_name': _name, 'file_name': None, 'file_size_bytes': None,
+                            'last_modified_at': None, 'row_count': None, 'date_valid': None,
+                            'status': 'missing',
+                            'notes': 'No OneSite ID assigned yet — property has no source files in this feed.',
+                            'checked_at': None, 'full_path': None, 'health': 'missing',
+                        })
+        except Exception:
+            pass  # never let the active-set augmentation break the audit endpoint
         # serialize the lineage map for the client (tables as {name, short, kind})
         lineage = {}
         for grp, info in SOURCE_FILE_LINEAGE.items():
