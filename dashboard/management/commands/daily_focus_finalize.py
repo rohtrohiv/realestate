@@ -2,10 +2,13 @@
 
 Runs every 5 min during 06:00-23:00. For any meeting whose start_dt is within
 the next 5 minutes (or has just passed in the last 30 min as a retry window),
-stamps auto_submitted_at on every open submission then compiles + PATCHes the
-agenda. Idempotent via meeting.agenda_patched_at.
+stamps auto_submitted_at on every open submission then EMAILs the compiled
+agenda to attendees. Acts as the fallback sender: if the ~15-min-before compile
+cron already emailed the agenda, the email step is skipped (idempotent via
+meeting.agenda_emailed_at / agenda_patched_at) and this just finalizes drafts.
 
-Replaces the v1 daily_focus_compile_agenda command (deleted).
+No longer PATCHes the Outlook event body — that re-notified every attendee on
+each edit (see daily_focus.email_agenda_to_attendees).
 """
 from datetime import timedelta
 
@@ -42,10 +45,10 @@ class Command(BaseCommand):
             updated = meeting.submissions.filter(auto_submitted_at__isnull=True).update(
                 auto_submitted_at=now
             )
-            ok = daily_focus.compile_and_patch_meeting(meeting)
+            ok = daily_focus.email_agenda_to_attendees(meeting)
             self.stdout.write(
                 f'meeting={meeting.id} date={meeting.meeting_date} '
-                f'auto_submitted={updated} patched={ok}'
+                f'auto_submitted={updated} emailed={ok}'
             )
         if not any_processed:
             self.stdout.write('no meetings in finalize window')
