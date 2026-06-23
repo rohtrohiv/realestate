@@ -290,6 +290,10 @@ urlpatterns = [
     path('portfolio-digest/manage/<str:token>/', views.portfolio_digest_manage_public, name='portfolio_digest_manage_public'),
     path('portfolio-digest/manage/<str:token>/add/', views.portfolio_digest_manage_public_add, name='portfolio_digest_manage_public_add'),
     path('portfolio-digest/manage/<str:token>/remove/<int:pk>/', views.portfolio_digest_manage_public_remove, name='portfolio_digest_manage_public_remove'),
+    # Weekly Card Spend digest subscribers (SSO-managed)
+    path('card-spend/subscribers/', views.card_spend_subscribers, name='card_spend_subscribers'),
+    path('card-spend/subscribers/add/', views.card_spend_add_subscriber, name='card_spend_add_subscriber'),
+    path('card-spend/subscribers/remove/<int:pk>/', views.card_spend_remove_subscriber, name='card_spend_remove_subscriber'),
     # ETL Monitor (developer-only)
     path('etl-monitor/', views.etl_monitor_page, name='etl_monitor'),
     path('etl-monitor/api/summary/', views.etl_monitor_summary_api, name='etl_monitor_summary_api'),

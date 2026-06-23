@@ -45,9 +45,15 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.template.loader import render_to_string
 
-# Default recipient when --to is omitted (the dashboard owner). A subscriber
-# model can replace this later, like PortfolioDigestSubscriber for the daily digest.
-DEFAULT_RECIPIENT = 'nehal.patel@olympusproperty.com'
+# Recipients come from the CardSpendDigestSubscriber table (managed at
+# /card-spend/subscribers/). FALLBACK_RECIPIENTS is used only if that table is
+# empty or unavailable (e.g. before the migration has run), so a send never
+# silently goes nowhere.
+FALLBACK_RECIPIENTS = (
+    'chandler@olympusproperty.com',
+    'Wade.Madden@olympusproperty.com',
+    'Lisa.Clark@olympusproperty.com',
+)
 
 HIGH_VALUE = Decimal('2500')
 US_COUNTRIES = {'US', 'USA', 'UNITED STATES', ''}
@@ -101,8 +107,27 @@ class Command(BaseCommand):
                             help='Bypass the data-freshness guard and send even if the database '
                                  'is not current through the end of the reporting week.')
 
+    def _active_recipients(self):
+        """Active subscriber emails from CardSpendDigestSubscriber.
+
+        Falls back to FALLBACK_RECIPIENTS if the table is empty or unavailable
+        (e.g. before its migration has run), so a scheduled send never goes to
+        nobody.
+        """
+        try:
+            from dashboard.models import CardSpendDigestSubscriber
+            emails = list(
+                CardSpendDigestSubscriber.objects.filter(is_active=True)
+                .values_list('email', flat=True)
+            )
+            return emails or list(FALLBACK_RECIPIENTS)
+        except Exception as e:
+            self.stderr.write(self.style.WARNING(
+                f'Subscriber lookup failed ({e}); using fallback recipients.'))
+            return list(FALLBACK_RECIPIENTS)
+
     def handle(self, *args, **opts):
-        recipients = opts['to'] or [DEFAULT_RECIPIENT]
+        recipients = opts['to'] or self._active_recipients()
         cc = opts['cc'] or None
         bcc = opts['bcc'] or None
         start, end = self._week_bounds(opts['week_of'])
@@ -329,6 +354,9 @@ class Command(BaseCommand):
             # SSO sign-in, instead of being dropped on the default landing page.
             # (Requires '/card-transactions/' in DEEP_LINK_ALLOWED_PREFIXES.)
             'dashboard_url': f'{site_url}/r/?to=/card-transactions/',
+            # "Manage subscribers" button — same /r/ trampoline so recipients
+            # land on the subscriber page after SSO sign-in.
+            'manage_url': f'{site_url}/r/?to=/card-spend/subscribers/',
             'generated_at': generated,
             '_total': cur_total,  # for dry-run only
         }

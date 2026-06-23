@@ -33602,6 +33602,7 @@ DEEP_LINK_ALLOWED_PREFIXES = (
 	'/my-pipeline/',
 	'/expenses/',
 	'/card-transactions/',
+	'/card-spend/',
 )
 
 
@@ -59182,6 +59183,94 @@ def portfolio_digest_remove_subscriber(request, pk):
 	sub.save()
 	messages.success(request, f'Removed {sub.email}.')
 	return redirect('portfolio_digest_subscribers')
+
+
+# ── Weekly Card Spend digest subscribers (mirror of the portfolio-digest SSO
+# pages above; reuses _build_subscriber_context / _can_remove_subscriber /
+# _annotate_subscribers_for_viewer / _olympus_directory). ─────────────────────
+def _add_card_spend_subscriber_or_message(request, email_raw: str, actor: str):
+	"""Validate + add/reactivate a CardSpendDigestSubscriber. Sets a messages entry."""
+	from django.contrib import messages
+	from django.core.validators import validate_email
+	from django.core.exceptions import ValidationError
+	from dashboard.models import CardSpendDigestSubscriber
+
+	email = (email_raw or '').strip().lower()
+	try:
+		validate_email(email)
+	except ValidationError:
+		messages.error(request, f'Invalid email: {email!r}')
+		return None
+	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
+	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
+		messages.error(
+			request,
+			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} '
+			f'addresses can subscribe to the weekly Card Spend email. Rejected: {email}.',
+		)
+		return None
+	sub, created = CardSpendDigestSubscriber.objects.get_or_create(
+		email=email,
+		defaults={'added_by': actor, 'is_active': True},
+	)
+	if not created and not sub.is_active:
+		sub.is_active = True
+		sub.removed_ts = None
+		sub.added_by = actor
+		sub.save()
+		messages.success(request, f'Re-activated {email}.')
+	elif created:
+		messages.success(request, f'Added {email}.')
+	else:
+		messages.info(request, f'{email} is already a subscriber.')
+	return sub
+
+
+@login_required
+def card_spend_subscribers(request):
+	from dashboard.models import CardSpendDigestSubscriber
+	subs = CardSpendDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	viewer_email = getattr(request.user, 'email', '')
+	ctx = _build_subscriber_context(subs)
+	ctx['subscribers'] = _annotate_subscribers_for_viewer(subs, viewer_email)
+	ctx['viewer_email'] = viewer_email
+	ctx = _apply_sso_context(ctx, request)
+	return render(request, 'dashboard/card_spend_subscribers.html', ctx)
+
+
+@login_required
+def card_spend_add_subscriber(request):
+	if request.method != 'POST':
+		return redirect('card_spend_subscribers')
+	actor = getattr(request.user, 'email', '') or getattr(request.user, 'username', 'unknown')
+	_add_card_spend_subscriber_or_message(request, request.POST.get('email'), actor)
+	return redirect('card_spend_subscribers')
+
+
+@login_required
+def card_spend_remove_subscriber(request, pk):
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import CardSpendDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('card_spend_subscribers')
+
+	sub = get_object_or_404(CardSpendDigestSubscriber, pk=pk, is_active=True)
+	viewer_email = getattr(request.user, 'email', '')
+	if not _can_remove_subscriber(viewer_email, sub):
+		messages.error(
+			request,
+			f'Only the subscriber themselves, the person who added them ({sub.added_by or "—"}), '
+			f'or {", ".join(PORTFOLIO_DIGEST_REMOVE_ADMINS)} can remove {sub.email}.',
+		)
+		return redirect('card_spend_subscribers')
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('card_spend_subscribers')
 
 
 # ── Token-keyed manage page (email-link entry point) ─────────────────────
