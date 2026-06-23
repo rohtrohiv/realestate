@@ -72,6 +72,8 @@
   .badge-stale   { color: #D97706; border-color: #D97706; background: #fffbeb; }
   .badge-empty   { color: #DC2626; border-color: #FCA5A5; background: #fef2f2; }
   .badge-error   { color: #DC2626; border-color: #DC2626; background: #fef2f2; }
+  /* 'New' — newly-acquired property not yet onboarded into source pulls (neutral indigo, not an error) */
+  .badge-pending { color: #4F46E5; border-color: #C7D2FE; background: #EEF2FF; }
 
   .etl-wrap tr.stale td { background: #FFFDF5; }
   .err-text { color: var(--etl-red); font-size: 12px; max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -177,6 +179,7 @@
   .sf-dot-ok { background: #16A34A; } .sf-dot-stale { background: #D97706; }
   .sf-dot-unreadable { background: #94A3B8; } .sf-dot-combined { background: #94A3B8; }
   .sf-dot-missing { background: #DC2626; } .sf-dot-empty { background: #DC2626; }
+  .sf-dot-pending { background: #6366F1; }
 
   .sf-groups { padding: 6px 0 2px; }
   .sf-feed { border-bottom: 1px solid var(--etl-border); }
@@ -2567,8 +2570,11 @@ const SF_HEALTH={
   combined:  {label:'Combined file', badge:'badge-skipped', dot:'sf-dot-combined'},
   empty:     {label:'Empty',         badge:'badge-empty',   dot:'sf-dot-empty'},
   missing:   {label:'Missing',       badge:'badge-failed',  dot:'sf-dot-missing'},
+  pending:   {label:'New',           badge:'badge-pending', dot:'sf-dot-pending'},
 };
-const SF_SEV=['missing','stale','empty','unreadable','combined','ok'];  // severity order (worst first)
+// severity order (worst first); 'pending' (new/not-onboarded) is informational,
+// so it sits at the benign end just before 'ok'.
+const SF_SEV=['missing','stale','empty','unreadable','combined','pending','ok'];
 
 async function loadSrcFiles(){
   const resp=await fetch('/etl-monitor/api/source-file-audit/').then(r=>r.json());

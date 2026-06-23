@@ -61944,13 +61944,21 @@ def etl_monitor_source_file_api(request):
                 _feeds = sorted({r['report_group'] for r in rows if r.get('report_group')})
                 for _feed in _feeds:
                     for _name in _missing:
+                        # 'pending', not 'missing': a property absent from EVERY feed
+                        # is newly-acquired and not yet onboarded into source pulls
+                        # (no OneSite ID), which is a different state from a genuinely
+                        # missing file for an onboarded property. Keeping it distinct
+                        # avoids 12 false red 'Missing' flags per new property and
+                        # keeps the Missing count meaningful. Once the property is
+                        # onboarded, the nightly writer emits real per-feed rows and
+                        # this synthetic augmentation stops firing for it.
                         rows.append({
                             'folder_path': None, 'report_group': _feed, 'onsiteid': None,
                             'property_name': _name, 'file_name': None, 'file_size_bytes': None,
                             'last_modified_at': None, 'row_count': None, 'date_valid': None,
-                            'status': 'missing',
-                            'notes': 'No OneSite ID assigned yet — property has no source files in this feed.',
-                            'checked_at': None, 'full_path': None, 'health': 'missing',
+                            'status': 'pending',
+                            'notes': 'New property — not yet onboarded into source pulls (no OneSite ID yet).',
+                            'checked_at': None, 'full_path': None, 'health': 'pending',
                         })
         except Exception:
             pass  # never let the active-set augmentation break the audit endpoint
