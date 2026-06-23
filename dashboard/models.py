@@ -3025,6 +3025,24 @@ class PortfolioDigestSubscriber(models.Model):
         return self.email
 
 
+class CardSpendDigestSubscriber(models.Model):
+    """Self-service subscriber list for the weekly Corporate Card Spend email.
+    Managed via /card-spend/subscribers/. Soft-delete (is_active=False)
+    preserves the audit trail; never hard-delete rows."""
+    email = models.EmailField(unique=True, db_index=True)
+    added_by = models.CharField(max_length=254, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+    removed_ts = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"web_ai"."card_spend_digest_subscriber"'
+        ordering = ['email']
+
+    def __str__(self):
+        return self.email
+
+
 class PropertyDigestSubscriber(models.Model):
     """Self-service subscriber for the daily Property Digest email.
 
