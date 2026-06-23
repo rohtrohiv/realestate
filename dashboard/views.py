@@ -61353,11 +61353,83 @@ def etl_monitor_app_managed_api(request):
 
 # Short, human summaries shown on hover over a process name. Keyed by process_name
 # (lower-case). Falls back to the scheduler task's display name when not listed here.
+# Per-process descriptions for the ETL monitor's Scheduled Processes table.
+# Shown both in the hover tooltip on the process name AND in the click-through
+# detail popup (etl_monitor.html: data-desc + .pd-desc). Keyed by process_name
+# (lower-case). Keep these grounded in what the script actually does — name the
+# source report/system and the destination table, and note upstream/downstream
+# siblings so the daily chain is legible. When a process has no entry here the
+# API falls back to the scheduler's task display name (vaguer), so prefer adding
+# an entry. Keys must match web_ai.process_run.process_name exactly (lower-case).
 _ETL_PROCESS_DESCRIPTIONS = {
+    # ── Activity Reports ──────────────────────────────────────────────────
+    'import_activity_reports': (
+        "Daily loader for RealPage Activity Report CSVs (per-property "
+        "'{id}_{name}_Activity Report.csv') into web_ai.realpage_activity_report. "
+        "Standalone psycopg2 on the report server; dedupes on source_file + row "
+        "hash so rolling daily files only insert new rows."
+    ),
+    # ── Critical Incidents ────────────────────────────────────────────────
+    'import_critical_incidents': (
+        "Imports the two Leonardo incident spreadsheets (Olympus 25-column + "
+        "LivCor 12-column) the Outlook rule drops into Z:\\Critical Incident "
+        "Reporting each morning, with header-driven column mapping. Skips when "
+        "files are unchanged, then runs the Claude Haiku AI criticality "
+        "assessment on the new rows."
+    ),
+    # ── Finance ───────────────────────────────────────────────────────────
+    'fetch_income_statement_selenium': (
+        "Logs into RealPage via M365 SSO (Selenium) and runs the 'NP - Power BI - "
+        "Income Statement Trend (Oly.ai) - 12 Month Offset' report for All Current "
+        "Prop as CSV, saving the dated file to the Income Statement Trend folder. "
+        "Upstream fetch for import_income_statement."
+    ),
     'import_income_statement': (
         "Imports the daily per-property Income Statement Trend CSV (RealPage actual "
         "P&L) into web_ai.income_statement_actual. UPSERTs by property/month/account, "
-        "so re-runs and historical backfills are safe."
+        "so re-runs and historical backfills are safe. Downstream of "
+        "fetch_income_statement_selenium."
+    ),
+    'import_daily_is_summary': (
+        "Connects to the revenuemanagement Outlook mailbox, finds today's 'NP - IS "
+        "Summary 2019 - 2025 w Period Comp' email, and saves the Report.csv "
+        "attachment (dated) into the IS Summary folder. Email-download step that "
+        "feeds import_is_summary."
+    ),
+    'import_is_summary': (
+        "Standalone psycopg2 importer: scans the IS Summary folder, picks the latest "
+        "'NP - IS Summary 2019 - 2025 w Period Comp' CSV, and full-refreshes (REPLACE) "
+        "the IS-summary table. Downstream of import_daily_is_summary."
+    ),
+    'import_daily_balance_sheet': (
+        "Connects to the revenuemanagement Outlook mailbox, finds today's "
+        "'Comparative Balance Sheet (w/ CY Depr)' email, and saves the Report.csv "
+        "attachment (dated) into the Comparative Balance Sheet folder. Email-download "
+        "step that feeds import_balance_sheet."
+    ),
+    'import_balance_sheet': (
+        "Standalone psycopg2 importer: scans the Comparative Balance Sheet (w/ CY "
+        "Depr) folder, picks the latest CSV, and full-refreshes (REPLACE) the "
+        "balance-sheet table. Downstream of import_daily_balance_sheet."
+    ),
+    'import_concessions': (
+        "Standalone importer for OneSite '*_Concessions.xls' files: parses the "
+        "Concessions-by-Unit and Projection-by-Unit sections and upserts into "
+        "concession_by_unit / concession_projection_by_unit, with >14-day "
+        "lease-start change tracking."
+    ),
+    'run_mgmt_download': (
+        "Daily 9am driver that pulls the Management Fee Summary files from all 4 "
+        "RealPage groups via Selenium into Z:\\BI_Reports\\Mgmt Fee (first driver "
+        "--clean wipes the folder, the next three append). Upstream of "
+        "import_management_fee."
+    ),
+    'import_management_fee': (
+        "Standalone importer for OneSite Management Fee Summary .xls files: maps "
+        "OneSite IDs to Olympus property_codes and upserts web_ai.management_fee_"
+        "collected. Runs a coverage check (imported rows vs file count) and exits "
+        "non-zero on shortfall so the Teams alert fires. Downstream of "
+        "run_mgmt_download."
     ),
     'jpm_paymentnet_daily': (
         "Pulls the JPM PaymentNet 'NP Scheduled' Transaction Detail CSV from JPMorgan "
@@ -61369,6 +61441,88 @@ _ETL_PROCESS_DESCRIPTIONS = {
         "analytics.dim_card_transaction (delete-then-reinsert by transaction_id), then "
         "REFRESHes web_ai.card_transactions — the matview behind the Corporate Card "
         "dashboard and the weekly P-Card digest email."
+    ),
+    # ── Monitoring ────────────────────────────────────────────────────────
+    'synthetic_monitor_test': (
+        "Daily synthetic liveness + row-level-security check against the test server "
+        "(10.200.155.15:8000); posts results to /api/synthetic-monitor/runs/, visible "
+        "on /monitor-status/."
+    ),
+    # ── Reminders ─────────────────────────────────────────────────────────
+    'reminder_private_finals': (
+        "Monthly Teams reminder to Theresa to run Private Portfolio Finals for the "
+        "prior month. Fires every weekday at 5am but gates internally so it only "
+        "sends on the 15th (or the following Monday if the 15th is a weekend)."
+    ),
+    # ── Renewals ──────────────────────────────────────────────────────────
+    'import_renewal_workbooks': (
+        "Daily loader for the SharePoint renewal workbooks (Odyssey Lake, Aiya, "
+        "Cedar Park + Canyon Falls) into web_ai.renewal_workbook_row, via Graph API "
+        "download and per-property parsers. Standalone psycopg2 on the report server."
+    ),
+    # ── Revenue Management ────────────────────────────────────────────────
+    'copy_property_info': (
+        "Copies RevenueManagementPropertyInfo.xlsm from the revenuemanagement "
+        "OneDrive to the Z: RevenueManagement folder each morning (validates the "
+        "workbook opens and is non-empty first), giving downstream property-info "
+        "loads a stable source file."
+    ),
+    # ── Site Visit (Entra sign-in IP → site-visit inference) ──────────────
+    'import_property_external_ips': (
+        "Loads the weekly System Information Report into web_ai.property_external_ip "
+        "— the property → external-IP map used to infer site visits from sign-in IPs."
+    ),
+    'import_property_external_ips_from_email': (
+        "Auto-fetches the weekly System Information Report from email and loads it "
+        "into web_ai.property_external_ip (email-driven variant of "
+        "import_property_external_ips)."
+    ),
+    'sync_entra_signins': (
+        "Pulls Microsoft Graph /auditLogs/signIns for the current RM / RVP / SVP "
+        "roster into web_ai.entra_signin_log."
+    ),
+    'sync_site_visits_from_ip': (
+        "Joins entra_signin_log to property_external_ip and writes source='ip_match' "
+        "SiteVisit rows — a sign-in counts as a visit only when its external IP maps "
+        "to exactly one property (shared / NAT / VPN IPs are dropped)."
+    ),
+    # ── Yardi ─────────────────────────────────────────────────────────────
+    'export_resident_directory': (
+        "Selenium export of the Yardi Resident Directory (Voyager 8 / Community "
+        "Manager / LIVE, Status = Current) to the page's Yardi Uploads folder as "
+        "Resident_Directory_<MMDDYYYY>.xlsx. Upstream of import_yardi_resident_"
+        "directory."
+    ),
+    'import_yardi_resident_directory': (
+        "Standalone psycopg2 import of the Yardi Resident Directory xlsx into "
+        "web_ai.yardi_resident_directory (daily upsert keyed by property + tenant + "
+        "unit + move-in date). Downstream of export_resident_directory."
+    ),
+    'export_resident_activity_transfers': (
+        "Selenium export of Yardi Resident Activity Detail (Voyager 8 / Community "
+        "Manager / LIVE) filtered to Unit Transfers for the trailing 14 days; saved "
+        "to the Loop & Tie move-in folder."
+    ),
+    'import_yardi_resident_activity': (
+        "Standalone psycopg2 import of the Yardi Resident Activity Detail xlsx into "
+        "web_ai.yardi_resident_activity (daily upsert keyed by property + unit + "
+        "event date + resident)."
+    ),
+    'main_export_box_score_summary': (
+        "Daily Selenium export of the Yardi BoxScore Summary report (Voyager 8 CRM "
+        "IQ / Community Manager / LIVE)."
+    ),
+    'main_export_box_score_summary_monday_morning_report': (
+        "Weekly (Sunday night) Selenium export of the Yardi BoxScore Summary "
+        "'Monday Morning' report variant."
+    ),
+    'main_export_box_score_summary_shoutouts_report': (
+        "Weekly (Friday) Selenium export of the Yardi BoxScore Summary 'ShoutOuts' "
+        "report variant."
+    ),
+    'main_export_rentroll_leasecharges': (
+        "Daily Selenium export of the Yardi RentRoll With Lease Charges report "
+        "(Voyager 8 CRM IQ / Community Manager / LIVE)."
     ),
 }
 
