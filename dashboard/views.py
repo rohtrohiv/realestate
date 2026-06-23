@@ -61812,10 +61812,33 @@ def _src_file_stale(last_modified_at, max_days=_SRC_FILE_STALE_DAYS):
         return False
 
 
-def _src_file_note(health, notes, file_name):
-    """Replace the misleading 'File is not a zip file' parser note on a reclassified
-    non-Excel export, so an OK row doesn't show a scary 'cannot read' detail. Leaves
-    every other row's note untouched."""
+# Feeds whose RealPage report carries a date RANGE ("Report period X through Y")
+# rather than a single daily AS-OF date. The nightly audit's freshness rule looks
+# for an as-of date equal to today/yesterday, so it always misfires on these and
+# flags the whole feed 'date_invalid'. Validate them on presence/freshness instead
+# (same approach as the CSV/TXT exports). Keys are lower-cased report_group names.
+_PERIOD_RANGE_FEEDS = {'unit turnover'}
+
+
+def _is_period_range_feed(report_group):
+    return (report_group or '').strip().lower() in _PERIOD_RANGE_FEEDS
+
+
+def _present_file_health(row_count, file_size_bytes, last_modified_at):
+    """Health for a file that is present but can't be deep-date-validated (CSV/TXT,
+    or a period-range report): empty if it has no rows/bytes, stale if it hasn't
+    been refreshed within the freshness window, else ok."""
+    if row_count == 0 or file_size_bytes == 0:
+        return 'empty'
+    if _src_file_stale(last_modified_at):
+        return 'stale'
+    return 'ok'
+
+
+def _src_file_note(health, notes, file_name, report_group=None):
+    """Replace a misleading parser/as-of note on a reclassified row so an OK row
+    doesn't show a scary 'cannot read' / 'AS OF not matching' detail. Leaves every
+    other row's note untouched."""
     n = (notes or '').lower()
     if _is_nonexcel_export(file_name) and ('not a zip file' in n or 'cannot read file' in n):
         ext = (file_name or '').lower().rsplit('.', 1)[-1].upper()
@@ -61825,11 +61848,19 @@ def _src_file_note(health, notes, file_name):
             return f'{ext} export — not refreshed in over {_SRC_FILE_STALE_DAYS} days.'
         if health == 'empty':
             return f'{ext} export — file is empty.'
+    if _is_period_range_feed(report_group) and 'as of date' in n:
+        if health == 'ok':
+            return 'Period-range report (no daily AS-OF date) — present and current.'
+        if health == 'stale':
+            return f'Period-range report — not refreshed in over {_SRC_FILE_STALE_DAYS} days.'
+        if health == 'empty':
+            return 'Period-range report — file is empty.'
     return notes
 
 
 def _classify_file_health(status, notes, date_valid, *, file_name=None,
-                          row_count=None, file_size_bytes=None, last_modified_at=None):
+                          row_count=None, file_size_bytes=None, last_modified_at=None,
+                          report_group=None):
     """Collapse the raw status/notes into a small set of honest health buckets so the
     UI can stop painting known reader-limitations as hard errors.
       missing    – no file on disk (real problem, red)
@@ -61853,15 +61884,15 @@ def _classify_file_health(status, notes, date_valid, *, file_name=None,
         return 'combined'
     if 'not a zip file' in n or 'cannot read file' in n:
         if _is_nonexcel_export(file_name):
-            if row_count == 0 or file_size_bytes == 0:
-                return 'empty'
-            if _src_file_stale(last_modified_at):
-                return 'stale'
-            return 'ok'
+            return _present_file_health(row_count, file_size_bytes, last_modified_at)
         return 'unreadable'   # a real .xlsx that won't open IS a problem
     if status == 'empty':
         return 'empty'
     if 'as of date' in n or status == 'date_invalid' or date_valid is False:
+        # Period-range reports (e.g. Unit Turnover) have no daily AS-OF date, so
+        # this check always misfires — validate them on presence/freshness instead.
+        if _is_period_range_feed(report_group):
+            return _present_file_health(row_count, file_size_bytes, last_modified_at)
         return 'stale'
     return 'ok'
 
@@ -61905,10 +61936,13 @@ def etl_monitor_source_file_api(request):
                                         file_name=r.get('file_name'),
                                         row_count=r['row_count'],
                                         file_size_bytes=r['file_size_bytes'],
-                                        last_modified_at=_lm_raw)
-            # For non-Excel exports we now validate on presence/freshness, so swap
-            # the misleading 'cannot read file' parser note for an honest one.
-            r['notes']            = _src_file_note(r['health'], r['notes'], r.get('file_name'))
+                                        last_modified_at=_lm_raw,
+                                        report_group=r.get('report_group'))
+            # For files we validate on presence/freshness (CSV/TXT exports, and
+            # period-range reports like Unit Turnover), swap the misleading parser /
+            # as-of note for an honest one.
+            r['notes']            = _src_file_note(r['health'], r['notes'],
+                                                   r.get('file_name'), r.get('report_group'))
             # full path so users can paste straight into Explorer (Windows-style join)
             fp, fn = r.get('folder_path'), r.get('file_name')
             r['full_path'] = (fp.rstrip('\\/') + '\\' + fn) if (fp and fn) else (fp or fn or None)
