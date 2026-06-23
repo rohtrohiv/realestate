@@ -26,6 +26,31 @@ from django.conf import settings
 from django.db import connection
 
 
+# ── Persistent state dir (IP-report markers + last CSV) ───────────────────────
+
+def get_ip_state_dir() -> str:
+    """Writable dir for the property-IP-report state (dedup + alert markers and
+    the last-downloaded CSV).
+
+    OS-portable so the jobs run on the Linux prod app server (cron) as well as
+    the Windows workstation:
+      1. ``SITE_VISIT_IP_STATE_DIR`` env/setting if set;
+      2. else the Windows ``Z:\\BI_Reports\\System Information`` share if it
+         exists (workstation — preserves existing markers);
+      3. else ``<BASE_DIR>/var/site_visit_ip`` (prod — survives git-pull deploys
+         since these files are untracked).
+    """
+    import os
+    from django.conf import settings
+
+    d = getattr(settings, 'SITE_VISIT_IP_STATE_DIR', '') or os.environ.get('SITE_VISIT_IP_STATE_DIR', '')
+    if not d:
+        z = r'Z:\BI_Reports\System Information'
+        d = z if os.path.isdir(z) else os.path.join(str(settings.BASE_DIR), 'var', 'site_visit_ip')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 # ── Tracked-leader roster ─────────────────────────────────────────────────────
 
 def get_tracked_leader_emails() -> set[str]:

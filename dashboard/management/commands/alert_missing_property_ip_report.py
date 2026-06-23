@@ -25,7 +25,7 @@ from django.core.management.base import BaseCommand
 
 from dashboard import graph_api
 from dashboard.email_signature import send_signed_mail
-from dashboard.management.commands.import_property_external_ips import DEFAULT_FILE
+from dashboard.site_visit_ip import get_ip_state_dir
 from dashboard.management.commands.import_property_external_ips_from_email import _read_marker
 
 THERESA = 'theresa.morgan@olympusproperty.com'
@@ -36,14 +36,16 @@ QUINTON = 'quinton.hollis@olympusproperty.com'
 # Jess a one-day grace if she runs a day late.
 THRESHOLD_WEEKDAY = 1
 
-ALERT_MARKER = os.path.join(os.path.dirname(DEFAULT_FILE), '.missing_report_alert.json')
+
+def _alert_marker_path() -> str:
+    return os.path.join(get_ip_state_dir(), '.missing_report_alert.json')
 
 DM_SANS = "font-family:'DM Sans','Segoe UI',Arial,sans-serif;color:#1C2C4A;line-height:1.5;"
 
 
 def _read_alert_marker() -> dict:
     try:
-        with open(ALERT_MARKER, encoding='utf-8') as f:
+        with open(_alert_marker_path(), encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -51,8 +53,7 @@ def _read_alert_marker() -> dict:
 
 def _write_alert_marker(data: dict) -> None:
     try:
-        os.makedirs(os.path.dirname(ALERT_MARKER), exist_ok=True)
-        with open(ALERT_MARKER, 'w', encoding='utf-8') as f:
+        with open(_alert_marker_path(), 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2)
     except OSError:
         pass

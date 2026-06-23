@@ -32,19 +32,26 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
 from dashboard import graph_api
-from dashboard.site_visit_ip import track_run
-from dashboard.management.commands.import_property_external_ips import DEFAULT_FILE
+from dashboard.site_visit_ip import track_run, get_ip_state_dir
 
 DEFAULT_MAILBOX = 'theresa.morgan@olympusproperty.com'
 DEFAULT_SENDER = 'Jess.Northcutt@RealPage.com'
 SUBJECT_MATCH = 'system information report'
-# Sidecar marker next to the landing CSV, recording the last email we imported.
-MARKER_PATH = os.path.join(os.path.dirname(DEFAULT_FILE), '.last_imported_email.json')
+
+
+def _marker_path() -> str:
+    """Sidecar marker recording the last email we imported (in the portable
+    state dir so it works on the prod app server too)."""
+    return os.path.join(get_ip_state_dir(), '.last_imported_email.json')
+
+
+def _csv_path() -> str:
+    return os.path.join(get_ip_state_dir(), 'System Information Report_Olympus.csv')
 
 
 def _read_marker() -> dict:
     try:
-        with open(MARKER_PATH, encoding='utf-8') as f:
+        with open(_marker_path(), encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -52,8 +59,7 @@ def _read_marker() -> dict:
 
 def _write_marker(data: dict) -> None:
     try:
-        os.makedirs(os.path.dirname(MARKER_PATH), exist_ok=True)
-        with open(MARKER_PATH, 'w', encoding='utf-8') as f:
+        with open(_marker_path(), 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2)
     except OSError:
         pass  # marker is best-effort; a missed marker just re-imports next run
@@ -133,13 +139,13 @@ class Command(BaseCommand):
         # New report — now (and only now) pull the attachment bytes.
         att = graph_api._graph(f"/users/{quoted}/messages/{msg['id']}/attachments/{att_id}")
         data = base64.b64decode(att['contentBytes'])
-        os.makedirs(os.path.dirname(DEFAULT_FILE), exist_ok=True)
-        with open(DEFAULT_FILE, 'wb') as f:
+        csv_path = _csv_path()
+        with open(csv_path, 'wb') as f:
             f.write(data)
-        self.stdout.write(f"Saved {len(data)} bytes -> {DEFAULT_FILE}")
+        self.stdout.write(f"Saved {len(data)} bytes -> {csv_path}")
 
         with track_run('import_property_external_ips_from_email') as run:
-            import_opts = {'file': DEFAULT_FILE}
+            import_opts = {'file': csv_path}
             if dry:
                 import_opts['dry_run'] = True
             call_command('import_property_external_ips', **import_opts)
