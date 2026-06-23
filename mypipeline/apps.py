@@ -20,6 +20,7 @@ _tick_started = False
 #    per calendar day.
 _ip_report_next_ts = [0.0]
 _signin_sync_last_date = [None]
+_missing_report_alert_last_date = [None]
 IP_REPORT_POLL_SECONDS = 15 * 60
 
 
@@ -137,8 +138,24 @@ class MyPipelineConfig(AppConfig):
                 log.exception("pipeline tick: entra sign-in sync / matcher failed")
                 signin_sync = "ERR"
 
+            # Once per day: weekly safety net — if RealPage's report hasn't
+            # arrived by Tuesday, notify Theresa + follow up with Jess. The
+            # command self-gates on weekday / freshness / once-per-week, so a
+            # daily call is the right cadence.
+            miss_alert = "skip"
+            try:
+                today = datetime.now(timezone.utc).astimezone().date().isoformat()
+                if _missing_report_alert_last_date[0] != today:
+                    _missing_report_alert_last_date[0] = today
+                    from django.core.management import call_command
+                    call_command("alert_missing_property_ip_report")
+                    miss_alert = "ran"
+            except Exception:
+                log.exception("pipeline tick: missing-report alert failed")
+                miss_alert = "ERR"
+
             _beat(
                 f"tick: reconciled={reconciled} merges={merges} "
-                f"ip_import={ip_import} signin_sync={signin_sync}"
+                f"ip_import={ip_import} signin_sync={signin_sync} miss_alert={miss_alert}"
             )
             time.sleep(interval)
