@@ -71,15 +71,17 @@ SUMMARIES = {
                       "dim_income_budget_category from the income-statement and budget feeds. Dashed lines "
                       "show cross-dim lookups (e.g. amenities resolving its onsite ID and unit key from "
                       "dim_info_property and dim_unit).",
-    'Fact Build Flow': "How the fact tables get built, in the same left-to-right shape as the dimensions: "
-                       "each raw source report loads into a staging table, gets cleaned and combined in "
-                       "temporary tables, then merged into the final fact. fact_availability_history is "
-                       "built from three unit / rent-roll exports — the Unit Availability board, the All "
-                       "Units export (floor plan), and the Unit Availability Report (UAR, pricing) — and "
-                       "only rows that differ from each unit's latest snapshot are appended. Dashed lines "
-                       "show cross-dim lookups: the onsite ID comes from dim_info_property and the unit key "
-                       "from dim_unit — the dims sit in their own level, between the temp tables and the "
-                       "fact. (More fact tables will be added here over time.)",
+    'Fact Build Flow': "How the main fact tables get built, in the same left-to-right shape as the "
+                       "dimensions: each raw source report loads into a staging table, gets cleaned and "
+                       "merged in temporary tables, then written to the final fact. One fact per business "
+                       "area is shown. Availability (fact_availability_history) combines three unit / "
+                       "rent-roll exports and appends only rows that changed vs each unit's latest "
+                       "snapshot. Finance builds fact_income_statement and fact_budget_statement from the "
+                       "income-statement and budget feeds, resolving property and GL category. Lease, "
+                       "Lease Expiration / Renewal, Turnover and Delinquency each clean a single source "
+                       "export and resolve the unit key from dim_unit before loading. Dashed lines are the "
+                       "cross-dim lookups; the merge label notes how each fact is written (upsert, "
+                       "append-only deltas, snapshot diff, or a dated daily snapshot).",
     'Master Map': "The whole database on one page. The shared tables that everything joins to sit in the "
                   "center; each business area is a cluster around them. The spokes show every area connects "
                   "through the same handful of shared keys — that's what makes it one connected database. "
@@ -765,6 +767,64 @@ def fact_pipeline_model():
     box('av_fact', 'fact_availability_history', 'analytics.fact_availability_history', FIN, 192, 'factf', w=188, h=68)
     link('av_t1', 'av_fact', 'merge')
     link('av_t3', 'av_fact', 'merge')
+
+    # ---- one more fact per business domain, same source -> staging -> temp -> dim -> fact shape ----
+    # Each reverse-engineered from its build stored procedure (named in the comments).
+    def simple_lane(p, y, s_title, s_tech, g_title, g_tech, t_title, t_tech,
+                    f_title, f_tech, dim_label, merge_label,
+                    dim_title='dim_unit', dim_tech='analytics.dim_unit'):
+        """A single-source fact lane: raw report -> staging -> temp (clean/resolve) ->
+        fact, with one shared dim resolved on the way in (drawn above the row so the
+        temp->fact line stays clear)."""
+        box(f'{p}_s', s_title, s_tech, SRC, y, 'src')
+        box(f'{p}_g', g_title, g_tech, STG, y, 'stg')
+        box(f'{p}_t', t_title, t_tech, TMP, y, 'tmp')
+        box(f'{p}_dim', dim_title, dim_tech, DIM, y - 74, 'dimref', w=188)
+        box(f'{p}_f', f_title, f_tech, FIN, y - 5, 'factf', w=188, h=68)
+        link(f'{p}_s', f'{p}_g'); link(f'{p}_g', f'{p}_t')
+        link(f'{p}_dim', f'{p}_t', dim_label, dashed=True)
+        link(f'{p}_t', f'{p}_f', merge_label)
+
+    # Finance — fact_income_statement & fact_budget_statement (sp_populate_income_budget_fact_table):
+    # two parallel feeds sharing the same two dims (property + GL category).
+    box('ib_s1', 'Income Statement', 'income statement (.csv)', SRC, 560, 'src')
+    box('ib_g1', 'Income Statement', 'staging.income_statement_stage', STG, 560, 'stg')
+    box('ib_t1', 'Resolve property + category', 'temporary_table_fact_income_statement', TMP, 560, 'tmp')
+    box('ib_f1', 'fact_income_statement', 'analytics.fact_income_statement', FIN, 560, 'factf', w=188, h=68)
+    box('ib_s2', 'Budget', 'budget statement (.csv)', SRC, 800, 'src')
+    box('ib_g2', 'Budget', 'staging.budget_statement_stage', STG, 800, 'stg')
+    box('ib_t2', 'Resolve property + category', 'temporary_table_fact_budget_statement', TMP, 800, 'tmp')
+    box('ib_f2', 'fact_budget_statement', 'analytics.fact_budget_statement', FIN, 800, 'factf', w=188, h=68)
+    box('ib_dimp', 'dim_info_property', 'analytics.dim_info_property', DIM, 650, 'dimref', w=188)
+    box('ib_dimc', 'dim_income_budget_category', 'analytics.dim_income_budget_category', DIM, 720, 'dimref', w=188)
+    link('ib_s1', 'ib_g1'); link('ib_g1', 'ib_t1'); link('ib_t1', 'ib_f1', 'merge')
+    link('ib_s2', 'ib_g2'); link('ib_g2', 'ib_t2'); link('ib_t2', 'ib_f2', 'merge')
+    link('ib_dimp', 'ib_t1', 'property', dashed=True); link('ib_dimp', 'ib_t2', 'property', dashed=True)
+    link('ib_dimc', 'ib_t1', 'GL category', dashed=True); link('ib_dimc', 'ib_t2', 'GL category', dashed=True)
+
+    # Leasing — fact_lease (sp_insert_update_fact_lease)
+    simple_lane('le', 960, 'Lease Details', 'unit / rent-roll export',
+                'Lease Details', 'staging.lease_details_stage',
+                'Clean + resolve unit', 'tmp_table_lease',
+                'fact_lease', 'analytics.fact_lease', 'unit key', 'upsert')
+    # Renewals — fact_lease_expiration_renewal (sp_insert_update_fact_lease_expiration_renewal)
+    simple_lane('lr', 1120, 'Lease Expiration / Renewal', 'renewal-decision export',
+                'Lease Exp / Renewal', 'staging.lease_expiration_stage',
+                'Clean + resolve unit', 'tmp_table_lease_exp_re',
+                'fact_lease_expiration_renewal', 'analytics.fact_lease_expiration_renewal',
+                'unit key', 'append deltas')
+    # Maintenance & Turns — fact_turnover_history (sp_insert_fact_turnover_history)
+    simple_lane('tu', 1280, 'Unit Turnover', 'turnover export',
+                'Unit Turnover', 'staging.unit_turnover_stage',
+                'Clean + resolve unit', 'turnover_stage_temp_table',
+                'fact_turnover_history', 'analytics.fact_turnover_history',
+                'unit + floor plan', 'snapshot diff')
+    # Collections — fact_delinquent_history (sp_fact_delinquent_history)
+    simple_lane('de', 1440, 'Delinquency Report', 'aged-receivables export',
+                'Delinquency', 'staging.delinquent_report_stage',
+                'Aggregate + resolve unit', 'delinquent_stage_temp_table',
+                'fact_delinquent_history', 'analytics.fact_delinquent_history',
+                'unit + property', 'daily snapshot')
     return nodes, edges
 
 
