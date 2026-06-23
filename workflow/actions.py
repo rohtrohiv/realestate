@@ -36,24 +36,54 @@ def _common():
     return c
 
 
+def _state():
+    from mypipeline import state as s  # lazy; mirrors _common()
+    return s
+
+
 class WorkflowActionError(Exception):
     """Raised when an approve/reject action can't complete."""
 
 
+def _move_folder_best_effort(src, dst, parent) -> None:
+    """db backend: stage folders on Z:\\ are cosmetic (README/notes only) —
+    keep them in the matching bucket when the share is reachable, but never
+    fail the action over a file problem."""
+    try:
+        if src.is_dir() and not dst.exists():
+            parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+    except OSError as e:
+        print(f"[workflow] folder move {src} -> {dst} skipped: {e}")
+
+
 def approve(slug: str, approver: str) -> dict:
-    """Move a proposal to Approved\\, update item.json, notify Teams.
+    """Approve a proposal: flip status + approval fields, move the stage
+    folder Proposals\\ → Approved\\, notify Teams.
+
+    json backend: the folder move is load-bearing (folders ARE the state).
+    db backend:   the DB row is the state; the folder move is best-effort.
 
     Returns a dict describing the new state:
         {ok: True, title, slug, status, approved_folder}
 
-    Raises WorkflowActionError on any blocker (missing folder, wrong status,
+    Raises WorkflowActionError on any blocker (missing item, wrong status,
     destination conflict).
     """
-    c = _common()
-    try:
-        data, item_dir = c.load_item(slug)
-    except FileNotFoundError as e:
-        raise WorkflowActionError(f"Item {slug!r} not found in any workflow folder.") from e
+    use_db = _state().use_db()
+    if use_db:
+        s = _state()
+        try:
+            data = s.load_item(slug)
+        except s.ItemNotFound as e:
+            raise WorkflowActionError(f"Item {slug!r} not found.") from e
+        item_dir = (data.get("readme_path") or "").rsplit("README.md", 1)[0] or slug
+    else:
+        c = _common()
+        try:
+            data, item_dir = c.load_item(slug)
+        except FileNotFoundError as e:
+            raise WorkflowActionError(f"Item {slug!r} not found in any workflow folder.") from e
 
     if data["status"] in ("approved", "in_progress"):
         return {
@@ -78,16 +108,6 @@ def approve(slug: str, approver: str) -> dict:
             f"Item status is {data['status']!r}; expected 'proposal'."
         )
 
-    src = c.PROPOSALS_DIR / slug
-    dst = c.APPROVED_DIR / slug
-    if not src.is_dir():
-        raise WorkflowActionError(f"Proposal folder missing: {src}")
-    if dst.exists():
-        raise WorkflowActionError(f"Destination already exists: {dst}")
-
-    c.APPROVED_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(src), str(dst))
-
     data["status"] = "approved"
     approval = data.setdefault("approval", {
         "email_sent_ts": None, "email_token": None,
@@ -95,7 +115,31 @@ def approve(slug: str, approver: str) -> dict:
     })
     approval["approved_ts"] = _now_iso()
     approval["approved_by"] = approver
-    c.save_item(data, dst)
+
+    if use_db:
+        s = _state()
+        dst = None
+        try:
+            c = _common()
+            src, dst = c.PROPOSALS_DIR / slug, c.APPROVED_DIR / slug
+            _move_folder_best_effort(src, dst, c.APPROVED_DIR)
+        except Exception as e:
+            print(f"[workflow] approve: Z:\\ folder sync skipped: {e}")
+        readme = dst / "README.md" if dst is not None and dst.is_dir() else None
+        s.save_item(data, readme_path=str(readme) if readme and readme.is_file() else None)
+        approved_folder = str(dst) if dst is not None else slug
+    else:
+        c = _common()
+        src = c.PROPOSALS_DIR / slug
+        dst = c.APPROVED_DIR / slug
+        if not src.is_dir():
+            raise WorkflowActionError(f"Proposal folder missing: {src}")
+        if dst.exists():
+            raise WorkflowActionError(f"Destination already exists: {dst}")
+        c.APPROVED_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+        c.save_item(data, dst)
+        approved_folder = str(dst)
 
     _notify_teams(data["title"], verb="Approved")
 
@@ -104,18 +148,26 @@ def approve(slug: str, approver: str) -> dict:
         "title": data["title"],
         "slug": slug,
         "status": "approved",
-        "approved_folder": str(dst),
+        "approved_folder": approved_folder,
         "already": False,
     }
 
 
 def reject(slug: str, reason: str, rejector: str) -> dict:
-    """Move a proposal back to Research\\ with reason captured."""
-    c = _common()
-    try:
-        data, item_dir = c.load_item(slug)
-    except FileNotFoundError as e:
-        raise WorkflowActionError(f"Item {slug!r} not found in any workflow folder.") from e
+    """Reject a proposal back to Research\\ with reason captured."""
+    use_db = _state().use_db()
+    if use_db:
+        s = _state()
+        try:
+            data = s.load_item(slug)
+        except s.ItemNotFound as e:
+            raise WorkflowActionError(f"Item {slug!r} not found.") from e
+    else:
+        c = _common()
+        try:
+            data, item_dir = c.load_item(slug)
+        except FileNotFoundError as e:
+            raise WorkflowActionError(f"Item {slug!r} not found in any workflow folder.") from e
 
     if data["status"] != "proposal":
         raise WorkflowActionError(
@@ -126,26 +178,42 @@ def reject(slug: str, reason: str, rejector: str) -> dict:
     if not reason:
         raise WorkflowActionError("Rejection reason is required.")
 
-    src = c.PROPOSALS_DIR / slug
-    dst = c.RESEARCH_DIR / slug
-    if not src.is_dir():
-        raise WorkflowActionError(f"Proposal folder missing: {src}")
-    if dst.exists():
-        raise WorkflowActionError(f"Research folder already exists: {dst}")
-
-    shutil.move(str(src), str(dst))
     data["status"] = "needs_revision"
-    data["approval"]["reject_reason"] = reason
-    data["approval"]["rejected_by"] = rejector
-    data["approval"]["rejected_ts"] = _now_iso()
-    c.save_item(data, dst)
+    approval = data.setdefault("approval", {})
+    approval["reject_reason"] = reason
+    approval["rejected_by"] = rejector
+    approval["rejected_ts"] = _now_iso()
+
+    if use_db:
+        s = _state()
+        dst = None
+        try:
+            c = _common()
+            src, dst = c.PROPOSALS_DIR / slug, c.RESEARCH_DIR / slug
+            _move_folder_best_effort(src, dst, c.RESEARCH_DIR)
+        except Exception as e:
+            print(f"[workflow] reject: Z:\\ folder sync skipped: {e}")
+        readme = dst / "README.md" if dst is not None and dst.is_dir() else None
+        s.save_item(data, readme_path=str(readme) if readme and readme.is_file() else None)
+        research_folder = str(dst) if dst is not None else slug
+    else:
+        c = _common()
+        src = c.PROPOSALS_DIR / slug
+        dst = c.RESEARCH_DIR / slug
+        if not src.is_dir():
+            raise WorkflowActionError(f"Proposal folder missing: {src}")
+        if dst.exists():
+            raise WorkflowActionError(f"Research folder already exists: {dst}")
+        shutil.move(str(src), str(dst))
+        c.save_item(data, dst)
+        research_folder = str(dst)
 
     return {
         "ok": True,
         "title": data["title"],
         "slug": slug,
         "status": "needs_revision",
-        "research_folder": str(dst),
+        "research_folder": research_folder,
         "reason": reason,
     }
 

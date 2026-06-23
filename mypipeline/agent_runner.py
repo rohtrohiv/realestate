@@ -110,6 +110,18 @@ def _find_item_dir(slug: str) -> Path:
 
 
 def _load_item(slug: str) -> tuple[dict, Path]:
+    from . import state as pipeline_state
+    if pipeline_state.use_db():
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound as e:
+            raise FileNotFoundError(str(e)) from e
+        try:
+            item_dir = _find_item_dir(slug)
+        except FileNotFoundError:
+            item_dir = None
+        return data, item_dir
+
     item_dir = _find_item_dir(slug)
     item_path = item_dir / "item.json"
     with item_path.open("r", encoding="utf-8") as f:
@@ -117,6 +129,11 @@ def _load_item(slug: str) -> tuple[dict, Path]:
 
 
 def _save_item(data: dict, item_dir: Path) -> None:
+    from . import state as pipeline_state
+    if pipeline_state.use_db():
+        pipeline_state.save_item(data)
+        return
+
     item_path = item_dir / "item.json"
     tmp = item_path.with_suffix(".json.tmp")
     with tmp.open("w", encoding="utf-8") as f:
@@ -125,8 +142,23 @@ def _save_item(data: dict, item_dir: Path) -> None:
 
 
 def _items_with_agents() -> list[tuple[dict, Path]]:
-    """Scan Approved/ for items with ``execution.agent`` set. Excludes Done/."""
+    """Items with ``execution.agent`` set (Approved/, excludes Done/)."""
+    from . import state as pipeline_state
     out: list[tuple[dict, Path]] = []
+
+    if pipeline_state.use_db():
+        for row in pipeline_state.list_rows():
+            data = row.doc or {}
+            if data.get("status") == "done":
+                continue
+            agent = (data.get("execution") or {}).get("agent")
+            if not agent:
+                continue
+            readme = (data.get("readme_path") or "").strip()
+            entry = Path(readme).parent if readme else (APPROVED_DIR / row.slug)
+            out.append((data, entry))
+        return out
+
     if not APPROVED_DIR.is_dir():
         return out
     for entry in APPROVED_DIR.iterdir():
@@ -344,24 +376,29 @@ def spawn_agent(slug: str, seeded_prompt: str, work_type: str) -> dict:
 
         session_id = f"fanout-{slug}-{uuid.uuid4().hex[:8]}"
 
-        # Skip the npm claude.CMD wrapper — it spawns node.exe via cmd.exe and
-        # exits, so Popen captures the cmd.exe PID which dies almost immediately.
-        # Invoke node + cli.js directly so we track the real worker process.
-        node_exe = shutil.which("node")
-        cli_js = (
+        # claude-code v2.x ships a native ~230MB bin/claude.exe (a compiled
+        # standalone binary), NOT the old node + cli.js layout. The .exe IS the
+        # real long-lived worker, so Popen tracks its true PID directly — no
+        # cmd.exe/node shim that dies immediately and breaks reconcile's
+        # PID-liveness check. Resolve under %APPDATA%\npm first, fall back to PATH.
+        claude_exe = (
             Path(os.environ.get("APPDATA", r"C:\Users\Administrator\AppData\Roaming"))
-            / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+            / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
         )
-        if not node_exe or not cli_js.is_file():
+        if not claude_exe.is_file():
+            found = shutil.which("claude.exe") or shutil.which("claude")
+            if found:
+                claude_exe = Path(found)
+        if not claude_exe.is_file():
             raise OSError(
-                f"Claude CLI not found. node={node_exe!r} cli.js={cli_js} exists={cli_js.is_file()}. "
+                f"Claude CLI not found at {claude_exe}. "
                 "Install via `npm install -g @anthropic-ai/claude-code` or verify PATH."
             )
 
         log_fh = log_path.open("ab")
         try:
             proc = subprocess.Popen(
-                [node_exe, str(cli_js), "-p", seeded_prompt, "--dangerously-skip-permissions"],
+                [str(claude_exe), "-p", seeded_prompt, "--dangerously-skip-permissions"],
                 cwd=str(worktree),
                 stdout=log_fh, stderr=subprocess.STDOUT,
                 creationflags=creationflags,

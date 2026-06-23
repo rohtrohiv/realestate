@@ -1,0 +1,164 @@
+{% load humanize %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Property Digest — {{ as_of_display }}</title>
+<!--[if mso]>
+<style type="text/css">
+  table, td, div, h1, h2, h3, p, span, strong, a { font-family: 'Segoe UI', Arial, sans-serif !important; }
+</style>
+<xml>
+  <o:OfficeDocumentSettings>
+    <o:AllowPNG/>
+    <o:PixelsPerInch>96</o:PixelsPerInch>
+  </o:OfficeDocumentSettings>
+</xml>
+<![endif]-->
+</head>
+<body style="margin:0; padding:0; background:#FDFCFA; font-family:'Segoe UI',Arial,Helvetica,sans-serif; color:#1D1B18;">
+
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FDFCFA; padding:24px 0;">
+  <tr>
+    <td align="center">
+
+      <!--[if mso]>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="680" align="center"><tr><td>
+      <![endif]-->
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="680" style="max-width:680px; width:680px;">
+
+        <!-- ── Header bar ── -->
+        <tr>
+          <td style="background:#1C2C4A; padding:20px 28px; border-radius:8px 8px 0 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+              <tr>
+                <td style="color:#FDFCFA; font-size:18px; font-weight:700; letter-spacing:0.5px;">
+                  OLYMPUS PROPERTY
+                </td>
+                <td align="right" style="vertical-align:middle;">
+                  <div style="color:#59E6F6; font-size:11px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase; margin-bottom:8px;">
+                    Property Digest
+                  </div>
+                  <a href="{{ manage_url }}"
+                     style="display:inline-block;padding:6px 14px;background:#59E6F6;color:#1C2C4A;font-size:11px;font-weight:600;text-decoration:none;border-radius:4px;letter-spacing:0.5px;font-family:'DM Sans','Segoe UI',Arial,sans-serif;">
+                    Manage properties
+                  </a>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- ── Title block ── -->
+        <tr>
+          <td style="background:#FFFFFF; padding:28px 28px 16px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <div style="font-size:22px; font-weight:700; color:#1C2C4A; line-height:1.2;">
+              Good morning, {{ recipient_first_name|default:"there" }}.
+            </div>
+            <div style="font-size:13px; color:#6D6A63; margin-top:6px;">
+              Daily update for your <strong style="color:#1D1B18;">{{ property_count }}</strong>
+              propert{{ property_count|pluralize:"y,ies" }} as of <strong style="color:#1D1B18;">{{ as_of_display }}</strong>.
+              Arrows compare to yesterday.
+            </div>
+          </td>
+        </tr>
+
+        <!-- ── Per-property cards ── -->
+        {% for card in cards %}
+        <tr>
+          <td style="background:#FFFFFF; padding:8px 28px 8px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#FFFFFF; border:1px solid #ECEAE5; border-radius:8px;">
+
+              <!-- Property name header -->
+              <tr>
+                <td style="padding:13px 16px; background:#1C2C4A; border-radius:8px 8px 0 0;">
+                  <span style="font-size:14px; font-weight:700; color:#FFFFFF;">{{ card.name }}</span>
+                  {% if card.number %}<span style="font-size:11px; color:#9FB0C9; font-weight:600;"> &nbsp;#{{ card.number }}</span>{% endif %}
+                </td>
+              </tr>
+
+              <!-- Occupancy hero -->
+              <tr>
+                <td style="padding:16px 16px 14px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                    <tr>
+                      <td valign="top">
+                        <div style="font-size:10px; color:#6D6A63; font-weight:700; letter-spacing:1.2px; text-transform:uppercase;">Occupancy</div>
+                        <div style="margin-top:4px;">
+                          <span style="font-size:30px; font-weight:700; color:#1C2C4A; line-height:1;">{{ card.occupancy.display }}</span>
+                          {% if card.occupancy.delta %}
+                          <span style="font-size:12px; font-weight:700; margin-left:8px; color:{% if card.occupancy.delta.tone == 'good' %}#22915A{% elif card.occupancy.delta.tone == 'bad' %}#D44040{% else %}#6D6A63{% endif %};">{{ card.occupancy.delta.arrow }} {{ card.occupancy.delta.text }}</span>
+                          {% endif %}
+                        </div>
+                      </td>
+                      <td valign="bottom" align="right" style="font-size:11px; color:#6D6A63;">
+                        {% if card.occupancy.sub %}{{ card.occupancy.sub }}{% endif %}
+                      </td>
+                    </tr>
+                  </table>
+                  <!-- Occupancy bar -->
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:10px; border-radius:3px; overflow:hidden;">
+                    <tr>
+                      <td bgcolor="#59E6F6" width="{{ card.occupancy.pct }}%" style="height:6px; font-size:0; line-height:0;">&nbsp;</td>
+                      <td bgcolor="#ECEAE5" style="height:6px; font-size:0; line-height:0;">&nbsp;</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+
+              <!-- Stat-tile grid (3 per row) -->
+              <tr>
+                <td style="padding:0 10px 14px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="table-layout:fixed;">
+                    {% for t in card.tiles %}
+                    {% if forloop.counter0|divisibleby:3 %}<tr>{% endif %}
+                      <td valign="top" width="33%" style="padding:6px;">
+                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" height="74" style="background:#FBFAF6; border:1px solid #ECEAE5; border-radius:6px; height:74px;">
+                          <tr><td valign="top" style="padding:9px 11px;">
+                            <div style="font-size:9px; color:#6D6A63; font-weight:700; letter-spacing:0.8px; text-transform:uppercase;">{{ t.label }}</div>
+                            <div style="font-size:18px; font-weight:700; color:#1D1B18; margin-top:4px; line-height:1;">{{ t.display }}</div>
+                            {% if t.delta %}
+                            <div style="font-size:11px; font-weight:600; margin-top:4px; color:{% if t.delta.tone == 'good' %}#22915A{% elif t.delta.tone == 'bad' %}#D44040{% else %}#6D6A63{% endif %};">{{ t.delta.arrow }} {{ t.delta.text }}</div>
+                            {% endif %}
+                          </td></tr>
+                        </table>
+                      </td>
+                    {% if forloop.counter|divisibleby:3 or forloop.last %}</tr>{% endif %}
+                    {% endfor %}
+                  </table>
+                </td>
+              </tr>
+
+            </table>
+          </td>
+        </tr>
+        {% endfor %}
+
+        <!-- ── CTA ── -->
+        <tr>
+          <td align="center" style="background:#FFFFFF; padding:24px 28px 28px; border-left:1px solid #ECEAE5; border-right:1px solid #ECEAE5;">
+            <a href="{{ dashboard_url }}" style="display:inline-block; background:#1C2C4A; color:#FDFCFA; padding:12px 28px; text-decoration:none; font-size:13px; font-weight:600; border-radius:6px; letter-spacing:0.5px;">
+              Open Property Overview →
+            </a>
+          </td>
+        </tr>
+
+        <!-- ── Footer ── -->
+        <tr>
+          <td style="background:#1C2C4A; padding:16px 28px; border-radius:0 0 8px 8px; color:#FDFCFA; font-size:10px; text-align:center; letter-spacing:0.5px;">
+            Generated {{ generated_at }} · Daily digest from the Olympus Portfolio Dashboard
+          </td>
+        </tr>
+
+      </table>
+      <!--[if mso]>
+      </td></tr></table>
+      <![endif]-->
+
+    </td>
+  </tr>
+</table>
+
+</body>
+</html>

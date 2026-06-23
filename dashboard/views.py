@@ -18522,49 +18522,36 @@ def dashboard(request):
 			if _rc_date_clauses and not _rc_is_current_month:
 				rc_where.append(f"({' OR '.join(_rc_date_clauses)})")
 			elif not _rc_date_clauses or _rc_is_current_month:
-				# Default (no period selected = current month): per-property KPI + FLER
-				# confirmation — same methodology as the popup drill-through so the
-				# card header and popup totals always agree.
-				from django.db.models import Max as _RcMax
-				_rc_latest = OlympusLeaseKpisTrendMonthly.objects.exclude(
-					investor__iexact='BLACKSTONE/LIVCOR'
-				).exclude(investor__iexact='Livcor').aggregate(_m=_RcMax('enddateofmonth'))['_m']
-				if _rc_latest:
-					# KPI per-property expirations/renewed (expanded codes)
-					_rc_kpi_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
-						investor__iexact='BLACKSTONE/LIVCOR'
-					).exclude(investor__iexact='Livcor').filter(
-						enddateofmonth=_rc_latest,
-						property_number__in=_prop_nums,
-					)
-					_rc_kpi_by_prop = {}
-					for _kb in _rc_kpi_qs.values('property_number', 'expirations', 'renewed'):
-						_pn = int(_kb['property_number'])
-						# Map old recap code to new
-						_pn = _rc_active.recap_map.get(_pn, _pn) if _rc_active else _pn
-						_rc_kpi_by_prop[_pn] = (int(_kb['expirations'] or 0), int(_kb['renewed'] or 0))
-					# Authoritative renewal conversion - shared with the Renewal Tracker.
-					# Source: web_ai.vw_fact_lease_expiration_renewal (import_type='Current').
-					# FLER decision counts primary; KPI table fallback for codes with no
-					# decision rows; vw_fact_lease.renewal_start_date catch. Early move-outs
-					# excluded (Theresa rule). See dashboard/renewal_metrics.py.
-					_rc_res = _renewal_conversion(
-						_prop_nums, _rc_latest.replace(day=1), _rc_latest,
-						exclude_early_moveouts=True,
-						kpi_fallback=_rc_kpi_by_prop,
-						vfl_fallback=True,
-						recap_map=(_rc_active.recap_map if _rc_active else None),
-					)
-					_rc_kpi_exp = _rc_res['expirations']
-					_rc_kpi_ren = _rc_res['renewed']
-				else:
-					_rc_kpi_exp = 0
-					_rc_kpi_ren = 0
+				# Default (no period selected) or the current calendar month: report the
+				# LIVE current month via the shared authoritative LER calc
+				# (renewal_metrics) over the actual month-to-date window — IDENTICAL
+				# method, filters, and date range as the Renewal Tracker drill-through,
+				# so the card and the drill-through always agree on the same month.
+				#
+				# Previously this anchored to the KPI table's latest *complete* month
+				# (MAX(enddateofmonth)), which silently reported the PRIOR month's
+				# conversion under a current-month header (e.g. showing May while the
+				# header said "As of Jun"). The current month is intentionally a
+				# month-to-date (partial) figure, matching the Tracker.
+				import calendar as _rc_calx
+				_rc_today = date.today()
+				_rc_cm_start = _rc_today.replace(day=1)
+				_rc_cm_end = date(_rc_today.year, _rc_today.month,
+				                  _rc_calx.monthrange(_rc_today.year, _rc_today.month)[1])
+				_rc_latest = _rc_cm_end  # anchor for the YoY pill below
+				_rc_res = _renewal_conversion(
+					_prop_nums, _rc_cm_start, _rc_cm_end,
+					exclude_early_moveouts=True,
+					vfl_fallback=True,
+					recap_map=(_rc_active.recap_map if _rc_active else None),
+				)
+				_rc_kpi_exp = _rc_res['expirations']
+				_rc_kpi_ren = _rc_res['renewed']
 				if _rc_kpi_exp > 0:
 					kpi_overrides['renewal_conversion'] = round(_rc_kpi_ren / _rc_kpi_exp * 100, 1)
 					kpi_overrides['renewal_renewed_count'] = _rc_kpi_ren
 					kpi_overrides['renewal_expirations_count'] = _rc_kpi_exp
-					print(f'[RENEWAL_CONV] KPI+FLER (current month): renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
+					print(f'[RENEWAL_CONV] live current month: renewed={_rc_kpi_ren}, total={_rc_kpi_exp}, rate={kpi_overrides["renewal_conversion"]}%')
 				_rc_use_kpi_table = True
 
 			if not _rc_use_kpi_table:
@@ -33614,6 +33601,8 @@ DEEP_LINK_ALLOWED_PREFIXES = (
 	'/dashboard/',
 	'/my-pipeline/',
 	'/expenses/',
+	'/card-transactions/',
+	'/card-spend/',
 )
 
 
@@ -44090,7 +44079,8 @@ def _import_incident_file(file_path):
     """Import incidents from an Excel file on disk. Returns status string."""
     import os
     from dashboard.management.commands.import_incidents import (
-        COLUMN_MAP, parse_datetime_str, parse_date_str, clean_text, parse_state,
+        build_column_map, clamp_field_lengths, empty_fields,
+        parse_datetime_str, parse_date_str, clean_text, parse_state,
     )
     from .models import CriticalIncident
     from datetime import date as _date, timedelta
@@ -44113,6 +44103,7 @@ def _import_incident_file(file_path):
 
         data_start = header_row + 1
         batch_id = _date.today().isoformat()
+        column_map = build_column_map(ws, header_row)
         created = 0
         updated = 0
         skipped = 0
@@ -44126,8 +44117,8 @@ def _import_incident_file(file_path):
                 skipped += 1
                 continue
 
-            fields = {}
-            for col_idx, field_name in COLUMN_MAP.items():
+            fields = empty_fields()
+            for col_idx, field_name in column_map.items():
                 val = row[col_idx - 1] if col_idx <= len(row) else None
                 if field_name in ('incident_datetime', 'reported_datetime'):
                     fields[field_name] = parse_datetime_str(val)
@@ -44148,6 +44139,7 @@ def _import_incident_file(file_path):
                 fields.get('resolution_details', ''),
             ]))
             fields['import_batch'] = batch_id
+            clamp_field_lengths(fields)
 
             # Duplicate check: match on property address + datetime only
             # (critical_issue_type excluded — it can change between imports
@@ -44156,6 +44148,10 @@ def _import_incident_file(file_path):
                 'property_address': fields['property_address'],
                 'incident_datetime': fields['incident_datetime'],
             }
+            # Layouts without an address column (LivCor) need the property
+            # name in the match key or same-time incidents would collide
+            if not fields['property_address']:
+                lookup['property_name'] = fields['property_name']
             # Mark as NEW if incident occurred within the last 7 days
             inc_dt = fields.get('incident_datetime')
             fields['is_new'] = bool(inc_dt and inc_dt.date() >= cutoff)
@@ -44272,11 +44268,13 @@ def _assess_incident_criticality():
 
 
 def _find_incident_file():
-    """Return all .xlsx/.xls files in the incident report folder, newest first.
+    """Return the Olympus incident spreadsheet(s) in the report folder, newest first.
 
-    There are two source spreadsheets (Olympus Account + LivCor Account); both
-    must be imported. Returning a single max-mtime file silently dropped one
-    whenever they shared an mtime (saved in the same minute).
+    Leonardo drops two files here — an "Olympus Account" file and a separate
+    "LivCor Account" file. The Critical Incident report is Olympus-only
+    (Theresa, 2026-06-13): LivCor-owned properties are reported through a
+    different channel and must not inflate the report totals, so the LivCor
+    Account file is excluded here.
     """
     import os
     if not os.path.isdir(INCIDENT_REPORT_DIR):
@@ -44284,7 +44282,7 @@ def _find_incident_file():
     xlsx_files = [
         os.path.join(INCIDENT_REPORT_DIR, f)
         for f in os.listdir(INCIDENT_REPORT_DIR)
-        if f.endswith(('.xlsx', '.xls'))
+        if f.endswith(('.xlsx', '.xls')) and 'livcor' not in f.lower()
     ]
     return sorted(xlsx_files, key=os.path.getmtime, reverse=True)
 
@@ -53492,6 +53490,302 @@ def lease_audit(request):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  Rent Roll – Insights & Analytics
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _rent_roll_charge_bucket(code):
+	"""Normalize a PMS charge code (Yardi or RealPage) into a friendly bucket."""
+	c = (code or '').lower()
+	if 'trash' in c or 'valet' in c:
+		return 'Valet Trash'
+	if 'pet' in c:
+		return 'Pet'
+	if 'park' in c or 'garage' in c or 'carport' in c:
+		return 'Parking'
+	if 'subsid' in c:
+		return 'Subsidy'
+	if 'rent' in c:
+		return 'Base Rent'
+	return 'Other fees'
+
+
+@register_page('rent_roll', 'Rent Roll', url_prefix='/insights/rent-roll/')
+@login_required
+def rent_roll(request):
+	"""Rent Roll — unit-level lease charges across the portfolio (Yardi + RealPage)."""
+	_apply_sso_context({}, request)
+	raw_allowed_numbers, raw_allowed_names = _get_user_property_access(request)
+
+	# ── RLS setup (mirror of lease_audit) ──
+	if raw_allowed_numbers is None and raw_allowed_names is None:
+		rls_active = False
+		allowed_names = []
+	else:
+		allowed_name_set = {
+			str(n).strip() for n in (raw_allowed_names or []) if n and str(n).strip()
+		}
+		if raw_allowed_numbers:
+			try:
+				from .models import PropertyMaster
+				mapped = PropertyMaster.objects.filter(
+					property_number__in=[int(x) for x in raw_allowed_numbers if x is not None]
+				).values_list('property_name', flat=True)
+				for nm in mapped:
+					nm = (nm or '').strip()
+					if nm:
+						allowed_name_set.add(nm)
+			except Exception:
+				pass
+		allowed_names = sorted(allowed_name_set)
+		rls_active = True
+
+	if rls_active and not allowed_names:
+		return render(request, 'dashboard/rent_roll.html', {'no_access': True})
+
+	# ── Source filter (?source=yardi|realpage|all) ──
+	source = (request.GET.get('source') or 'all').lower()
+	if source not in ('all', 'yardi', 'realpage'):
+		source = 'all'
+
+	# ── Community filter from dashboard filter panel + Property dropdown ──
+	comm_filter = [c for c in request.GET.getlist('community') if c] if hasattr(request.GET, 'getlist') else []
+	selected_property = (request.GET.get('property') or '').strip()
+
+	def _name_clause(prefix, params):
+		"""Build a property_name filter combining RLS + community + property dropdown."""
+		clause = ''
+		names = None
+		if rls_active and allowed_names:
+			names = set(allowed_names)
+		if comm_filter:
+			names = (names & set(comm_filter)) if names is not None else set(comm_filter)
+		if selected_property:
+			names = (names & {selected_property}) if names is not None else {selected_property}
+		if names is not None:
+			clause = f' AND {prefix}property_name = ANY(%s)'
+			params.append(list(names))
+		return clause
+
+	def _to_float(v):
+		try:
+			return float(v) if v is not None else 0.0
+		except (ValueError, TypeError):
+			return 0.0
+
+	def _parse_charges(v):
+		"""charges_json may arrive as a dict (psycopg jsonb) or a JSON string."""
+		if isinstance(v, dict):
+			return v
+		if isinstance(v, str) and v.strip():
+			try:
+				d = json.loads(v)
+				return d if isinstance(d, dict) else {}
+			except (ValueError, TypeError):
+				return {}
+		return {}
+
+	def _leased_rent(charges):
+		"""In-place lease (contract) rent = base rent + any subsidy/HAP portion.
+		Excludes ancillary fees (valet trash, pet, parking, package, facilities).
+		This is the figure compared against market rent for loss-to-lease."""
+		return sum(
+			_to_float(val) for code, val in (charges or {}).items()
+			if _rent_roll_charge_bucket(code) in ('Base Rent', 'Subsidy')
+		)
+
+	rows = []          # unified unit dicts
+	charge_totals = {} # bucket -> $
+	latest_dates = {}
+
+	# ── Property dropdown options (all accessible properties for current source,
+	#    NOT narrowed by the selected property itself) ──
+	def _opt_clause(params):
+		names = None
+		if rls_active and allowed_names:
+			names = set(allowed_names)
+		if comm_filter:
+			names = (names & set(comm_filter)) if names is not None else set(comm_filter)
+		if names is not None:
+			params.append(list(names))
+			return ' AND property_name = ANY(%s)'
+		return ''
+
+	try:
+		prop_opts = set()
+		with connection.cursor() as cur:
+			if source in ('all', 'yardi'):
+				op = []
+				cur.execute(f"SELECT DISTINCT property_name FROM analytics.yardi_rent_roll_lease_charges WHERE is_active='Y'{_opt_clause(op)}", op)
+				prop_opts.update(r[0] for r in cur.fetchall() if r[0])
+			if source in ('all', 'realpage'):
+				op = []
+				cur.execute(f"SELECT DISTINCT property_name FROM analytics.realpage_rent_roll_lease_charges WHERE is_active='Y'{_opt_clause(op)}", op)
+				prop_opts.update(r[0] for r in cur.fetchall() if r[0])
+		property_options = sorted(prop_opts)
+		# Suppress a stale property selection that isn't in the current source
+		# (e.g. a Yardi-only property after toggling to RealPage) → treat as All.
+		if selected_property and selected_property not in prop_opts:
+			selected_property = ''
+
+		with connection.cursor() as cur:
+			# ── Yardi ──
+			if source in ('all', 'yardi'):
+				cur.execute("SELECT MAX(as_of_date) FROM analytics.yardi_rent_roll_lease_charges WHERE is_active='Y'")
+				y_asof = cur.fetchone()[0]
+				latest_dates['yardi'] = y_asof
+				if y_asof:
+					p = []
+					nc = _name_clause('', p)
+					# is_active='Y' is the SCD current-row flag (full current rent roll);
+					# as_of_date varies by load batch, so do NOT filter on it.
+					cur.execute(f"""
+						SELECT property_name, unit, unit_type, unit_sq_ft, resident_name,
+						       market_rent, balance, move_out, lease_expiration, charges_json
+						FROM analytics.yardi_rent_roll_lease_charges
+						WHERE is_active='Y' {nc}
+					""", p)
+					for r in cur.fetchall():
+						resident = (r[4] or '').strip()
+						move_out = r[7]
+						market = _to_float(r[5])
+						charges = _parse_charges(r[9])
+						actual = sum(_to_float(v) for v in charges.values())
+						leased = _leased_rent(charges)
+						if not resident:
+							status = 'Vacant'
+						elif move_out and hasattr(move_out, 'year') and move_out >= date.today():
+							status = 'Notice'
+						else:
+							status = 'Occupied'
+						rows.append({
+							'source': 'Y', 'property': r[0] or '', 'unit': r[1] or '',
+							'plan': r[2] or '', 'sqft': r[3] or 0, 'status': status,
+							'resident': resident, 'market': market, 'actual': actual,
+							'leased': leased, 'gap': market - leased, 'balance': _to_float(r[6]),
+							'lease_end': r[8], 'charges': charges,
+						})
+
+			# ── RealPage ──
+			if source in ('all', 'realpage'):
+				cur.execute("SELECT MAX(as_of_date) FROM analytics.realpage_rent_roll_lease_charges WHERE is_active='Y'")
+				rp_asof = cur.fetchone()[0]
+				latest_dates['realpage'] = rp_asof
+				if rp_asof:
+					p = []
+					nc = _name_clause('', p)
+					# is_active='Y' = SCD current-row flag (full current rent roll across load batches).
+					cur.execute(f"""
+						SELECT property_name, unit, floor_plan, sqft, unit_lease_status,
+						       resident_name, market_rent, balance, total_charges, lease_end, charges_json
+						FROM analytics.realpage_rent_roll_lease_charges
+						WHERE is_active='Y' {nc}
+					""", p)
+					for r in cur.fetchall():
+						lease_status = (r[4] or '').lower()
+						market = _to_float(r[6])
+						charges = _parse_charges(r[10])
+						actual = sum(_to_float(v) for v in charges.values()) or _to_float(r[8])
+						leased = _leased_rent(charges)
+						if 'vacant' in lease_status:
+							status = 'Vacant'
+						elif 'ntv' in lease_status or 'notice' in lease_status:
+							status = 'Notice'
+						else:
+							status = 'Occupied'
+						rows.append({
+							'source': 'RP', 'property': r[0] or '', 'unit': r[1] or '',
+							'plan': r[2] or '', 'sqft': r[3] or 0, 'status': status,
+							'resident': (r[5] or '').strip(), 'market': market, 'actual': actual,
+							'leased': leased, 'gap': market - leased, 'balance': _to_float(r[7]),
+							'lease_end': r[9], 'charges': charges,
+						})
+
+		# ── Charge composition (normalized buckets) ──
+		for row in rows:
+			for code, val in (row['charges'] or {}).items():
+				b = _rent_roll_charge_bucket(code)
+				charge_totals[b] = charge_totals.get(b, 0.0) + _to_float(val)
+		bucket_order = ['Base Rent', 'Valet Trash', 'Pet', 'Parking', 'Subsidy', 'Other fees']
+		total_charges_all = sum(charge_totals.values()) or 1.0
+		charge_comp = [
+			{'label': b, 'value': charge_totals[b],
+			 'pct': round(charge_totals[b] / total_charges_all * 100, 1)}
+			for b in bucket_order if charge_totals.get(b)
+		]
+
+		# ── KPIs ──
+		total_units = len(rows)
+		occupied = sum(1 for r in rows if r['status'] == 'Occupied')
+		notice = sum(1 for r in rows if r['status'] == 'Notice')
+		vacant = sum(1 for r in rows if r['status'] == 'Vacant')
+		occ_pct = round((occupied + notice) / total_units * 100, 1) if total_units else 0.0
+		total_market = sum(r['market'] for r in rows)
+		total_actual = sum(r['actual'] for r in rows)           # total billed (incl. fees)
+		# In-place lease rent on occupied/leased units only (units with a real rent line).
+		leased_rows = [r for r in rows if r['status'] in ('Occupied', 'Notice') and r['leased'] > 0]
+		total_leased = sum(r['leased'] for r in leased_rows)
+		leased_market = sum(r['market'] for r in leased_rows)
+		# Loss-to-lease = market − in-place lease rent (NOT minus ancillary charges).
+		loss_to_lease = sum(r['gap'] for r in leased_rows if r['gap'] > 0)
+		rent_capture = round(total_leased / leased_market * 100, 1) if leased_market else 0.0
+		open_balance = sum(r['balance'] for r in rows if r['balance'] > 0)
+		bal_units = sum(1 for r in rows if r['balance'] > 0)
+
+		# ── Lease expirations (next 90 days, by month) ──
+		today = date.today()
+		exp_buckets = {}
+		for r in rows:
+			le = r['lease_end']
+			if le and hasattr(le, 'year') and today <= le <= (today + timedelta(days=90)):
+				key = le.strftime('%b %Y')
+				exp_buckets[key] = exp_buckets.get(key, 0) + 1
+		expirations = [{'label': k, 'count': v} for k, v in sorted(
+			exp_buckets.items(), key=lambda kv: datetime.strptime(kv[0], '%b %Y'))]
+
+		# ── Detail table (cap for DOM; natural rent-roll order: property then unit) ──
+		# Full portfolio is capped; selecting a community in the subheader filter
+		# drills to a single property (well under the cap) and shows all its units.
+		DETAIL_CAP = 1000
+		rows.sort(key=lambda r: (r['property'], r['unit']))
+		detail_rows = []
+		for r in rows[:DETAIL_CAP]:
+			le = r['lease_end']
+			# LTL only applies to leased units with a real rent line; otherwise show "—".
+			ltl_applies = r['status'] in ('Occupied', 'Notice') and r['leased'] > 0
+			detail_rows.append({
+				'source': r['source'], 'property': r['property'], 'unit': r['unit'],
+				'plan': r['plan'], 'sqft': r['sqft'], 'status': r['status'],
+				'resident': r['resident'] or '— vacant —',
+				'market': r['market'], 'leased': r['leased'], 'actual': r['actual'],
+				'gap': r['gap'], 'ltl_applies': ltl_applies, 'balance': r['balance'],
+				'lease_end': le.strftime('%b %d, %Y') if le and hasattr(le, 'strftime') else '—',
+				'charges': sorted(
+					[{'code': k, 'amt': _to_float(v)} for k, v in (r['charges'] or {}).items()],
+					key=lambda c: c['amt'], reverse=True),
+			})
+
+		as_of = latest_dates.get('yardi') or latest_dates.get('realpage')
+		context = {
+			'source': source,
+			'as_of_display': as_of.strftime('%b %d, %Y') if as_of and hasattr(as_of, 'strftime') else '—',
+			'total_units': total_units, 'occupied': occupied, 'notice': notice, 'vacant': vacant,
+			'occ_pct': occ_pct, 'total_market': total_market, 'total_actual': total_actual,
+			'total_leased': total_leased, 'rent_capture': rent_capture, 'loss_to_lease': loss_to_lease,
+			'open_balance': open_balance, 'bal_units': bal_units,
+			'charge_comp': charge_comp, 'expirations': expirations,
+			'detail_rows': detail_rows, 'detail_count': total_units,
+			'detail_capped': total_units > DETAIL_CAP, 'detail_cap': DETAIL_CAP,
+			'property_options': property_options, 'selected_property': selected_property,
+		}
+		context.update(_get_insights_subheader(request))
+		return render(request, 'dashboard/rent_roll.html', context)
+
+	except Exception:
+		import traceback; traceback.print_exc()
+		return render(request, 'dashboard/rent_roll.html', {'no_data': True})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  Investor Asset Summary – Insights & Analytics
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -59800,6 +60094,34 @@ def _annotate_subscribers_for_viewer(subs, viewer_email: str) -> list:
 PORTFOLIO_DIGEST_TOKEN_SALT = 'portfolio-digest-subscriber-manage-v2'
 PORTFOLIO_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
 
+# Property Daily Digest manage-page token. Separate salt so a portfolio token
+# can't be replayed against the property-digest manage page (and vice-versa).
+PROPERTY_DIGEST_TOKEN_SALT = 'property-digest-subscriber-manage-v1'
+PROPERTY_DIGEST_TOKEN_MAX_AGE_SEC = 7 * 24 * 3600
+
+
+def make_property_digest_token(recipient_email: str) -> str:
+	"""Sign a token granting the named recipient access to the property-digest manage page."""
+	from django.core.signing import TimestampSigner
+	signer = TimestampSigner(salt=PROPERTY_DIGEST_TOKEN_SALT)
+	payload = f'manage:{(recipient_email or "").strip().lower()}'
+	return signer.sign(payload)
+
+
+def _verify_property_digest_token(token: str) -> str | None:
+	"""Return the embedded recipient email if the property-digest token is valid+unexpired, else None."""
+	from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+	if not token:
+		return None
+	signer = TimestampSigner(salt=PROPERTY_DIGEST_TOKEN_SALT)
+	try:
+		payload = signer.unsign(token, max_age=PROPERTY_DIGEST_TOKEN_MAX_AGE_SEC)
+	except (BadSignature, SignatureExpired):
+		return None
+	if not payload.startswith('manage:'):
+		return None
+	return payload[len('manage:'):] or None
+
 
 def make_portfolio_digest_token(recipient_email: str) -> str:
 	"""Sign a token that grants the named recipient access to the manage page.
@@ -59995,6 +60317,94 @@ def portfolio_digest_remove_subscriber(request, pk):
 	return redirect('portfolio_digest_subscribers')
 
 
+# ── Weekly Card Spend digest subscribers (mirror of the portfolio-digest SSO
+# pages above; reuses _build_subscriber_context / _can_remove_subscriber /
+# _annotate_subscribers_for_viewer / _olympus_directory). ─────────────────────
+def _add_card_spend_subscriber_or_message(request, email_raw: str, actor: str):
+	"""Validate + add/reactivate a CardSpendDigestSubscriber. Sets a messages entry."""
+	from django.contrib import messages
+	from django.core.validators import validate_email
+	from django.core.exceptions import ValidationError
+	from dashboard.models import CardSpendDigestSubscriber
+
+	email = (email_raw or '').strip().lower()
+	try:
+		validate_email(email)
+	except ValidationError:
+		messages.error(request, f'Invalid email: {email!r}')
+		return None
+	domain = email.rsplit('@', 1)[-1] if '@' in email else ''
+	if domain not in ALLOWED_SUBSCRIBER_DOMAINS:
+		messages.error(
+			request,
+			f'Only {", ".join("@" + d for d in ALLOWED_SUBSCRIBER_DOMAINS)} '
+			f'addresses can subscribe to the weekly Card Spend email. Rejected: {email}.',
+		)
+		return None
+	sub, created = CardSpendDigestSubscriber.objects.get_or_create(
+		email=email,
+		defaults={'added_by': actor, 'is_active': True},
+	)
+	if not created and not sub.is_active:
+		sub.is_active = True
+		sub.removed_ts = None
+		sub.added_by = actor
+		sub.save()
+		messages.success(request, f'Re-activated {email}.')
+	elif created:
+		messages.success(request, f'Added {email}.')
+	else:
+		messages.info(request, f'{email} is already a subscriber.')
+	return sub
+
+
+@login_required
+def card_spend_subscribers(request):
+	from dashboard.models import CardSpendDigestSubscriber
+	subs = CardSpendDigestSubscriber.objects.filter(is_active=True).order_by('email')
+	viewer_email = getattr(request.user, 'email', '')
+	ctx = _build_subscriber_context(subs)
+	ctx['subscribers'] = _annotate_subscribers_for_viewer(subs, viewer_email)
+	ctx['viewer_email'] = viewer_email
+	ctx = _apply_sso_context(ctx, request)
+	return render(request, 'dashboard/card_spend_subscribers.html', ctx)
+
+
+@login_required
+def card_spend_add_subscriber(request):
+	if request.method != 'POST':
+		return redirect('card_spend_subscribers')
+	actor = getattr(request.user, 'email', '') or getattr(request.user, 'username', 'unknown')
+	_add_card_spend_subscriber_or_message(request, request.POST.get('email'), actor)
+	return redirect('card_spend_subscribers')
+
+
+@login_required
+def card_spend_remove_subscriber(request, pk):
+	from django.contrib import messages
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
+	from dashboard.models import CardSpendDigestSubscriber
+
+	if request.method != 'POST':
+		return redirect('card_spend_subscribers')
+
+	sub = get_object_or_404(CardSpendDigestSubscriber, pk=pk, is_active=True)
+	viewer_email = getattr(request.user, 'email', '')
+	if not _can_remove_subscriber(viewer_email, sub):
+		messages.error(
+			request,
+			f'Only the subscriber themselves, the person who added them ({sub.added_by or "—"}), '
+			f'or {", ".join(PORTFOLIO_DIGEST_REMOVE_ADMINS)} can remove {sub.email}.',
+		)
+		return redirect('card_spend_subscribers')
+	sub.is_active = False
+	sub.removed_ts = _tz.now()
+	sub.save()
+	messages.success(request, f'Removed {sub.email}.')
+	return redirect('card_spend_subscribers')
+
+
 # ── Token-keyed manage page (email-link entry point) ─────────────────────
 # Standalone page (no base.html). Token is signed with the original recipient's
 # email; the view enforces SSO and verifies SSO-user email == token email so
@@ -60138,6 +60548,28 @@ def daily_focus_my_intake_view(request):
 		)
 		if sub:
 			return redirect('daily_focus_intake', token=sub.token)
+		# Self-heal: a meeting row exists but the user has no submission on it
+		# (e.g. they weren't on the dispatch list). Create one and go there.
+		from django.conf import settings as _s
+		from .models import DailyFocusMeeting
+		import uuid as _uuid
+		next_meeting = (
+			DailyFocusMeeting.objects
+			.filter(end_dt__gte=timezone.now(), is_cancelled=False)
+			.order_by('start_dt')
+			.first()
+		)
+		if next_meeting:
+			sub, _created = DailyFocusSubmission.objects.get_or_create(
+				meeting=next_meeting,
+				attendee_email=user_email,
+				defaults={
+					'attendee_name': request.user.get_full_name() or user_email.split('@')[0],
+					'attendee_role': 'organizer' if user_email == _s.DAILY_FOCUS_ORGANIZER_EMAIL.lower() else 'required',
+					'token': _uuid.uuid4().hex,
+				},
+			)
+			return redirect('daily_focus_intake', token=sub.token)
 	return redirect('daily_focus_admin')
 
 
@@ -60240,6 +60672,10 @@ def daily_focus_intake_view(request, token):
 		if all_saved and any_saved:
 			saved_topic_keys.append(key)
 
+	show_admin_link = request.user.is_authenticated and (
+		request.user.is_superuser or 'spdeveloper' in getattr(request, 'user_group_slugs', set())
+	)
+
 	return render(request, 'daily_focus/intake.html', {
 		'submission': submission,
 		'meeting': meeting,
@@ -60251,6 +60687,7 @@ def daily_focus_intake_view(request, token):
 		'olly_intake_enabled': getattr(_s, 'DAILY_FOCUS_OLLY_INTAKE_ENABLED', True),
 		'saved_topic_keys_json': json.dumps(saved_topic_keys),
 		'submitted_entries_json': json.dumps(submitted_entries),
+		'show_admin_link': show_admin_link,
 	})
 
 
@@ -60261,7 +60698,6 @@ def daily_focus_submit_api(request, token):
 	from django.views.decorators.http import require_POST as _require_post
 	from .models import DailyFocusSubmission
 	from dashboard import daily_focus
-	import threading
 
 	if request.method != 'POST':
 		return JsonResponse({'ok': False, 'error': 'method'}, status=405)
@@ -60322,15 +60758,12 @@ def daily_focus_submit_api(request, token):
 		'additional_notes', 'submitted_at', 'version',
 	])
 
-	# Auto-compile + PATCH Outlook body on EVERY submit (not just late submitters).
-	# Per Theresa 2026-06-01: each submission should land in the meeting agenda
-	# immediately. Originally shipped in 17710f5, accidentally reverted by the
-	# phase-2 merge — re-applying here.
-	threading.Thread(
-		target=daily_focus.compile_and_patch_meeting,
-		args=(meeting,),
-		daemon=True,
-	).start()
+	# NOTE (2026-06-22, per Theresa/Nehal): submissions no longer PATCH the
+	# Outlook event body on every save. That patch made Outlook re-notify every
+	# attendee each time anyone added an item. The compiled agenda is now emailed
+	# to attendees once, ~15 min before the meeting (see
+	# daily_focus.email_agenda_to_attendees, driven by the compile/finalize crons).
+	# The submission is already saved above; nothing further to fire here.
 
 	return JsonResponse({'ok': True, 'submitted_at': submission.submitted_at.isoformat()})
 
@@ -60381,10 +60814,50 @@ def daily_focus_admin_view(request):
 
 
 @login_required
-def daily_focus_regenerate_api(request, meeting_id):
-	"""POST: recompile and re-PATCH agenda for a given meeting."""
+def daily_focus_admin_my_intake(request, meeting_id):
+	"""Admin shortcut: jump to (or create) MY submission on a specific meeting."""
 	from django.http import HttpResponseForbidden
 	from django.shortcuts import get_object_or_404
+	from django.conf import settings as _s
+	from .models import DailyFocusMeeting, DailyFocusSubmission
+	import uuid as _uuid
+
+	user_groups = getattr(request, 'user_group_slugs', set())
+	if not (request.user.is_superuser or 'spdeveloper' in user_groups):
+		return HttpResponseForbidden('Access restricted to spdeveloper / superuser.')
+
+	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
+	if meeting.is_cancelled:
+		return redirect('daily_focus_admin')
+
+	email = (request.user.email or '').strip().lower()
+	if not email:
+		return redirect('daily_focus_admin')
+
+	sub, _created = DailyFocusSubmission.objects.get_or_create(
+		meeting=meeting,
+		attendee_email=email,
+		defaults={
+			'attendee_name': request.user.get_full_name() or email.split('@')[0],
+			'attendee_role': 'organizer' if email == _s.DAILY_FOCUS_ORGANIZER_EMAIL.lower() else 'required',
+			'token': _uuid.uuid4().hex,
+		},
+	)
+	return redirect('daily_focus_intake', token=sub.token)
+
+
+@login_required
+def daily_focus_regenerate_api(request, meeting_id):
+	"""POST: recompile the agenda preview for a given meeting (DB only).
+
+	Recompiles ``agenda_html`` so the admin preview is fresh. Deliberately does
+	NOT patch the Outlook body or email attendees — those would notify everyone.
+	The agenda is delivered once by email ~15 min before the meeting; use the
+	send endpoint / cron for an actual send.
+	"""
+	from django.http import HttpResponseForbidden
+	from django.shortcuts import get_object_or_404
+	from django.utils import timezone as _tz
 	from .models import DailyFocusMeeting
 	from dashboard import daily_focus
 
@@ -60395,8 +60868,11 @@ def daily_focus_regenerate_api(request, meeting_id):
 		return HttpResponseForbidden('Superuser only.')
 
 	meeting = get_object_or_404(DailyFocusMeeting, pk=meeting_id)
-	ok = daily_focus.compile_and_patch_meeting(meeting)
-	return JsonResponse({'ok': ok, 'agenda_html': meeting.agenda_html})
+	html = daily_focus.compile_agenda(meeting)
+	meeting.agenda_html = html
+	meeting.agenda_compiled_at = _tz.now()
+	meeting.save(update_fields=['agenda_html', 'agenda_compiled_at'])
+	return JsonResponse({'ok': True, 'agenda_html': html})
 
 
 def _df_normalize_responses(raw, topic_keys):
@@ -61129,6 +61605,237 @@ def synthetic_monitor_status(request):
 
 _ETL_STALE_HOURS = 25
 
+# A run/process row left in 'running' with no finish, older than this many hours, is
+# treated as an abandoned "zombie" — the process died before writing a terminal
+# state, so the row never closed. The nightly load tops out under ~2h and tracked
+# processes finish in minutes, so 6h is comfortably past any real in-flight run.
+_ETL_RUNNING_STALE_HOURS = 6
+
+
+def _etl_running_is_stale(status, started_at, finished_at):
+    """True when a 'running' row is really an abandoned zombie (no finish + older
+    than the cutoff). Used to surface such rows as 'stale' instead of a live
+    'running', so a crashed run/process doesn't read as still in progress."""
+    if status != 'running' or finished_at is not None or not started_at:
+        return False
+    from datetime import datetime, timezone
+    dt = started_at
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - dt).total_seconds() > _ETL_RUNNING_STALE_HOURS * 3600
+
+
+# ── Table vs. view classification ─────────────────────────────────────────────
+# The nightly ETL logs some materialized views in etl_table_log as if they were
+# table-load targets (and they "fail" with "matview has not been populated").
+# Those belong on the Views side of the monitor, not the Tables side. We classify
+# every logged target by its real Postgres relkind (r/p = table, m/v = view) so:
+#   • the Tables cards/modal count only real tables
+#   • the Views card/modal cover all matviews + views
+# For matviews the table-load log is the RELIABLE health signal; the view-health
+# checker currently mis-reports matviews as "error" (it reads a non-existent
+# pg_matviews.last_refresh), so for any object present in the table log we trust
+# that status and only fall back to the view-health snapshot for objects it is
+# the sole source of (e.g. plain views). This also corrects the long-standing
+# "Views Healthy 1/N" miscount as a side effect.
+
+# ── Excluded / inactive objects ───────────────────────────────────────────────
+# Materialized views & tables flagged as unused — no DB dependents, not read by
+# app code, scheduler, or cron (see Unused_MVtables.txt). They still exist in the
+# database, but are NOT part of the active pipeline, so they are excluded from
+# every count, list, and per-run tally on the ETL monitor. The "Excluded /
+# Inactive" card lists them so they stay visible, clearly marked as not monitored.
+# Once an object is dropped in the database, remove it here to stop listing it.
+_ETL_EXCLUDED_OBJECTS = [
+    ('web_ai',    'unit_level_drill_through_2026_04_22_not_used'),
+    ('analytics', 'vw_bi_dim_requests_test'),
+    ('analytics', 'vw_bi_fact_income_budget_statements_27_02'),
+    ('analytics', 'vw_fact_lease_detail'),
+    ('web_ai',    'test_finance_kpi_scorecard_renewal_conv_incrs'),
+    ('web_ai',    'vw_to_update_delinquency_column'),
+    ('web_ai',    'vw_to_update_delinquency_column_part1'),
+    ('web_ai',    'delinquency_drill_through_v2'),
+    ('web_ai',    'fact_unit_renewel_offer_analysis_snapshot'),
+    ('web_ai',    'vw_renewal_tracking_drillthrough'),
+    ('web_ai',    'occupancy_drill_through'),
+    ('web_ai',    'occupancy_revenue_drill_through'),
+    ('web_ai',    'unit_level_drill_through_updated_7_04'),
+    ('web_ai',    'olympus_lease_trend_summary_monthly'),
+    ('web_ai',    'olympus_lease_trend_summary_quarterly'),
+    ('web_ai',    'olympus_lease_trend_summary_yearly'),
+    ('web_ai',    'trade_out_renewal_scorecard_drill_through'),
+    ('web_ai',    'finance_kpi_scorecard_renewal_conv_incrs'),
+    ('analytics', 'vw_monday_reports_saturday_friday'),
+
+    # NOTE: vw_bi_* / *_bi views are intentionally NOT listed here — they follow
+    # the Power BI naming convention and are force-kept in monitoring by
+    # _etl_bi_consumed() even if added. Removed from this list: vw_fact_delinquency_bi,
+    # vw_bi_fact_delinquent_history, vw_bi_fact_soci_review_feed_details,
+    # vw_bi_fact_rehab_standard_cost, vw_bi_olympus_lease_trend_analysis,
+    # vw_bi_weekly_stats_report, vw_bi_fact_property_visits.
+    # (vw_bi_dim_requests_test and vw_bi_fact_income_budget_statements_27_02 stay
+    # excluded above — the _test/dated suffix marks them as artifacts, not feeds.)
+
+    # ── Stale data tables that are genuinely unused / inactive ────────────────
+    # These run in the nightly pipeline but produce 0 rows every run and have
+    # no downstream consumers, so they surface as perpetually "stale / never
+    # loaded successfully" noise on the Stale card. They are not real failures
+    # to act on, so (per the same treatment as the unused views above) they are
+    # excluded from every monitor count and listed on the Excluded / Inactive
+    # card instead. NOTE: the table still exists in the DB — this only changes
+    # how it is presented.
+    #   Group A — redundant duplicates (live data exists in web_ai):
+    ('analytics', 'card_transactions'),                  # web_ai.card_transactions has the data
+    ('analytics', 'dim_resident_demographics'),          # web_ai.demographics has the data
+    ('staging',   'knock_activity_feed_stage_weekly'),   # web_ai.fact_knock_activity_feed_stage_weekly has the data
+    #   Group B — unused empty feeds (0 rows ever, 0 downstream consumers):
+    ('analytics', 'fact_banners_assigned_invoices'),
+    ('analytics', 'fact_banners_pending_invoices'),
+    ('analytics', 'fact_bi_banner_report'),
+    ('analytics', 'fact_daily_rent_grata_report'),
+    ('analytics', 'fact_rent_grata_unpaid_rewards'),
+    ('analytics', 'fact_ellis_survey_report'),
+    ('staging',   'bi_ellis_loyality_feed_stage_monthly'),
+    ('analytics', 'fact_soci_details_snapshot'),
+    ('analytics', 'central_flats_lease_details_raw'),
+    ('staging',   'central_flats_lease_details'),
+    ('analytics', 'fact_pending_renewals_history'),
+    ('analytics', 'dim_info_property_history'),
+    ('staging',   'wrk_new_income_budget_categories'),
+    #   Group C — feeds only the app-unused matview vw_monday_reports_saturday_friday
+    #   (also excluded above). The live Monday Reports pages read from web_ai.*
+    #   instead, and nothing in the app/DB consumes this chain. Neither name uses
+    #   the vw_bi_*/*_bi Power BI convention, so they stay excluded as inactive.
+    ('analytics', 'fact_weekly_stats_monday_reports'),
+
+    #   Group D — backup / test / dated-snapshot artifacts. These exist in the DB
+    #   but have never loaded a single row in the entire etl_table_log history and
+    #   have no consumers; their names mark them as throwaways. They surfaced on the
+    #   Tables card as perpetually "empty". (Listed by exact name rather than caught
+    #   by a regex — a `_temp`/`_test` pattern false-positives on real tables like
+    #   web_ai.expense_template.)
+    ('analytics', 'card_transactions_03_19'),
+    ('analytics', 'dim_card_transactions_bkp'),
+    ('analytics', 'dim_info_property_sav_2025_03_15'),
+    ('analytics', 'olympus_lease_trend_analysis_test'),
+    ('staging',   'service_requests_report_stage_sav_20260308'),
+    ('web_ai',    'testtable'),
+]
+
+
+def _etl_excluded_values_sql():
+    """Row-value list of the excluded (schema, name) pairs, lower-cased, for SQL.
+    Names are hard-coded constants, so direct interpolation is safe here."""
+    return ', '.join(
+        "('%s','%s')" % (s.lower(), t.lower()) for s, t in _ETL_EXCLUDED_OBJECTS)
+
+
+# Power BI naming convention: views named `vw_bi_*` (prefix) or `*_bi` (suffix)
+# are, per Olympus practice, read directly by Power BI reports. So they are NEVER
+# "unused/inactive" even when no Django view or DB object reads them — Power BI is
+# the (external, unverifiable-from-repo) consumer. Such objects are force-kept in
+# monitoring (treated as NOT excluded), so they cannot be hidden on the Excluded
+# card. EXCEPTION: obvious test/dated artifacts (e.g. `vw_bi_*_test`,
+# `vw_bi_*_27_02`) are still excludable — the BI name doesn't make a throwaway
+# copy a live report feed.
+_ETL_BI_CONSUMED_RE = r'(^vw_bi_|_bi$)'
+_ETL_BI_ARTIFACT_RE = (
+    r'(_test$|^test_|_[0-9]{2}_[0-9]{2}$|_[0-9]{6,8}$'
+    r'|_[0-9]{4}_[0-9]{2}_[0-9]{2}$|_20[0-9]{2}$|_bkp$|_bak$|_old$|_tmp$|_temp$)')
+
+
+def _etl_bi_consumed(name_col):
+    """Predicate: name follows the Power BI view convention (vw_bi_* / *_bi) and
+    is not a test/dated artifact → must always stay monitored, never excluded."""
+    return "(lower(%s) ~ '%s' AND lower(%s) !~ '%s')" % (
+        name_col, _ETL_BI_CONSUMED_RE, name_col, _ETL_BI_ARTIFACT_RE)
+
+
+def _etl_not_excluded(schema_col, name_col):
+    """Predicate: the given schema/name columns are NOT an excluded object.
+    Power BI-consumed views are always treated as not-excluded (monitored)."""
+    if not _ETL_EXCLUDED_OBJECTS:
+        return 'TRUE'
+    return '((lower(%s), lower(%s)) NOT IN (%s) OR %s)' % (
+        schema_col, name_col, _etl_excluded_values_sql(), _etl_bi_consumed(name_col))
+
+
+def _etl_is_excluded(schema_col, name_col):
+    """Predicate: the given schema/name columns ARE an excluded object.
+    Power BI-consumed views never count as excluded, even if listed."""
+    if not _ETL_EXCLUDED_OBJECTS:
+        return 'FALSE'
+    return '((lower(%s), lower(%s)) IN (%s) AND NOT %s)' % (
+        schema_col, name_col, _etl_excluded_values_sql(), _etl_bi_consumed(name_col))
+
+
+def _etl_app_managed(schema_col, name_col):
+    """Predicate: a web_ai table the Django app owns but the ETL never feeds.
+    Such a table appears in etl_table_log only because the nightly sweep lists the
+    whole schema; the ORM writes its rows, not the pipeline. We identify it as a
+    web_ai object that has NEVER had a successful ETL load. These are not pipeline
+    targets, so they are held off the Tables cards/count (the Stale Alerts card
+    already applies the same rule). They are surfaced separately on the
+    'App-managed (not ETL)' list so they stay visible. Real web_ai ETL targets
+    (e.g. fact_lease) have a success history and are unaffected."""
+    return ("(lower(%s) = 'web_ai' AND NOT EXISTS ("
+            "SELECT 1 FROM analytics.etl_table_log l "
+            "WHERE l.target_schema = %s AND l.target_table = %s "
+            "AND l.status = 'success'))") % (schema_col, schema_col, name_col)
+
+
+# WHERE fragment: keep only rows of analytics.etl_latest_table_snapshot aliased
+# `s` whose target is a real table (not a matview/view), not on the excluded list,
+# and not an app-managed web_ai table the ETL never feeds.
+_ETL_REAL_TABLE_WHERE = """
+    NOT EXISTS (
+        SELECT 1 FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = s.target_schema
+          AND c.relname = s.target_table
+          AND c.relkind IN ('m', 'v')
+    )
+    AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
+    AND NOT """ + _etl_app_managed('s.target_schema', 's.target_table') + "\n"
+
+# SELECT producing the unified Views set in etl_latest_view_snapshot's shape:
+# all matviews/views from the table-load log (status mapped to view vocabulary),
+# plus any view-health rows for objects the table log does not cover. Excluded
+# objects are dropped from both branches.
+_ETL_MERGED_VIEWS_SQL = """
+    SELECT s.target_schema AS view_schema,
+           s.target_table  AS view_name,
+           CASE c.relkind WHEN 'v' THEN 'regular' ELSE 'materialized' END AS view_type,
+           CASE s.status WHEN 'success' THEN 'healthy'
+                         WHEN 'failed'  THEN 'error'
+                         WHEN 'partial' THEN 'error'
+                         WHEN 'empty'   THEN 'empty'
+                         ELSE s.status END AS status,
+           s.rows_after   AS row_count,
+           NULL::bigint   AS expected_min_rows,
+           s.started_at   AS last_refreshed,
+           s.error_message,
+           s.started_at   AS checked_at
+    FROM analytics.etl_latest_table_snapshot s
+    JOIN pg_namespace n ON n.nspname = s.target_schema
+    JOIN pg_class c ON c.relname = s.target_table AND c.relnamespace = n.oid
+    WHERE c.relkind IN ('m', 'v')
+      AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
+    UNION ALL
+    SELECT v.view_schema, v.view_name, v.view_type, v.status, v.row_count,
+           v.expected_min_rows, v.last_refreshed, v.error_message, v.checked_at
+    FROM analytics.etl_latest_view_snapshot v
+    WHERE NOT EXISTS (
+        SELECT 1 FROM analytics.etl_latest_table_snapshot s2
+        JOIN pg_namespace n2 ON n2.nspname = s2.target_schema
+        JOIN pg_class c2 ON c2.relname = s2.target_table AND c2.relnamespace = n2.oid
+        WHERE c2.relkind IN ('m', 'v')
+          AND s2.target_schema = v.view_schema
+          AND s2.target_table  = v.view_name
+    )
+      AND """ + _etl_not_excluded('v.view_schema', 'v.view_name') + """
+"""
+
 
 def _etl_age_label(dt):
     from datetime import datetime, timezone
@@ -61147,11 +61854,36 @@ def _etl_age_label(dt):
     return f'{diff // 86400}d ago'
 
 
+# Real business-domain categories surfaced in the Table Status filter. Anything
+# else stored in etl_category (structural leftovers like 'dimension', 'fact',
+# 'view', NULL, or unknown future labels) folds into the 'other' catch-all so
+# the UI never shows a category that isn't filterable.
+_ETL_REAL_CATEGORIES = frozenset({
+    'leasing', 'financials', 'property', 'occupancy', 'turn', 'service_req',
+    'delinquency', 'reviews', 'leads', 'weekly', 'market',
+})
+
+
+def _etl_normalize_category(value):
+    cat = (value or '').strip().lower()
+    return cat if cat in _ETL_REAL_CATEGORIES else 'other'
+
+
 def etl_monitor_page(request):
     denied = _require_developer(request)
     if denied:
         return denied
-    return render(request, 'dashboard/etl_monitor.html', {'stale_hours': _ETL_STALE_HOURS})
+    # User signature for the email (.eml) export builders — same source the
+    # dashboard/overview pages use.
+    try:
+        from .graph_api import get_user_signature as _db_get_sig
+        user_sig = (_db_get_sig(request.user.email) or '') if request.user.email else ''
+    except Exception:
+        user_sig = ''
+    return render(request, 'dashboard/etl_monitor.html', {
+        'stale_hours': _ETL_STALE_HOURS,
+        'user_signature_html': user_sig,
+    })
 
 
 def etl_monitor_summary_api(request):
@@ -61160,30 +61892,37 @@ def etl_monitor_summary_api(request):
         return denied
     try:
         with connection.cursor() as cur:
+            # Abandoned 'running' rows (no finish, older than the cutoff) are counted
+            # as 'stale', not live 'running', so a zombie within the 24h window can't
+            # masquerade as an in-flight load.
             cur.execute("""
-                SELECT status, COUNT(*) AS cnt
+                SELECT CASE
+                         WHEN status = 'running' AND finished_at IS NULL
+                              AND started_at < NOW() - INTERVAL '%s hours' THEN 'stale'
+                         ELSE status
+                       END AS status,
+                       COUNT(*) AS cnt
                 FROM analytics.etl_pipeline_run
                 WHERE started_at >= NOW() - INTERVAL '24 hours'
-                GROUP BY status
-            """)
+                GROUP BY 1
+            """ % int(_ETL_RUNNING_STALE_HOURS))
             pipeline_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            # NOTE: scheduled processes (web_ai.process_run) are intentionally NOT
+            # counted here — they have their own dedicated "Daily Processes" section
+            # and table. This card and the "Recent Pipeline Runs" table cover only the
+            # DB pipeline flow (analytics.etl_pipeline_run).
+            # Tables card: real tables only (matviews/views are reclassified to Views).
             cur.execute("""
-                SELECT status, COUNT(*) AS cnt
-                FROM (
-                    SELECT DISTINCT ON (target_schema, target_table) status
-                    FROM analytics.etl_table_log
-                    ORDER BY target_schema, target_table, started_at DESC
-                ) t
-                GROUP BY status
+                SELECT s.status, COUNT(*) AS cnt
+                FROM analytics.etl_latest_table_snapshot s
+                WHERE """ + _ETL_REAL_TABLE_WHERE + """
+                GROUP BY s.status
             """)
             table_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
+            # Views card: all matviews/views (table-load log + view-health checker).
             cur.execute("""
                 SELECT status, COUNT(*) AS cnt
-                FROM (
-                    SELECT DISTINCT ON (view_schema, view_name) status
-                    FROM analytics.etl_view_health_log
-                    ORDER BY view_schema, view_name, checked_at DESC
-                ) v
+                FROM (""" + _ETL_MERGED_VIEWS_SQL + """) m
                 GROUP BY status
             """)
             view_rows = [dict(zip([c[0] for c in cur.description], row)) for row in cur.fetchall()]
@@ -61191,8 +61930,11 @@ def etl_monitor_summary_api(request):
         def to_dict(rows):
             return {r['status']: r['cnt'] for r in rows}
 
+        # DB pipeline flow runs only (processes are shown separately).
+        pipeline_24h = to_dict(pipeline_rows)
+
         return JsonResponse({
-            'pipeline_24h': to_dict(pipeline_rows),
+            'pipeline_24h': pipeline_24h,
             'tables':       to_dict(table_rows),
             'views':        to_dict(view_rows),
         })
@@ -61206,7 +61948,21 @@ def etl_monitor_pipeline_runs_api(request):
         return denied
     try:
         with connection.cursor() as cur:
+            # error_message / error_detail are populated by the pipeline flow on failure.
+            # They may not exist yet on older DBs, so include them only when present and
+            # fall back to NULL otherwise — keeps this endpoint working pre-migration.
             cur.execute("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'analytics' AND table_name = 'etl_pipeline_run'
+                  AND column_name IN ('error_message', 'error_detail')
+            """)
+            have = {row[0] for row in cur.fetchall()}
+            err_cols = (
+                ("error_message" if 'error_message' in have else "NULL::text AS error_message")
+                + ", "
+                + ("error_detail" if 'error_detail' in have else "NULL::text AS error_detail")
+            )
+            cur.execute(f"""
                 SELECT
                     pipeline_run_id::text,
                     pipeline_label,
@@ -61218,18 +61974,80 @@ def etl_monitor_pipeline_runs_api(request):
                     triggered_by,
                     started_at,
                     finished_at,
-                    duration_secs
+                    duration_secs,
+                    {err_cols}
                 FROM analytics.etl_pipeline_run
                 ORDER BY started_at DESC
                 LIMIT 20
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+
+            # The stored total_tables/tables_success/tables_failed count matviews
+            # as tables, so a run with only failed matview refreshes shows "N failed
+            # tables" even though no real table failed. Recompute per-run counts from
+            # etl_table_log split by relkind (r/p = table, m/v = view), using each
+            # target's final status for the run. Real-table counts override the stored
+            # columns (so every per-run display is consistent); views are reported
+            # separately.
+            run_ids = [r['pipeline_run_id'] for r in rows]
+            breakdown = {}
+            if run_ids:
+                cur.execute("""
+                    SELECT rid, is_view, status, COUNT(*) AS cnt
+                    FROM (
+                        SELECT DISTINCT ON (l.pipeline_run_id, l.target_schema, l.target_table)
+                               l.pipeline_run_id::text AS rid,
+                               (c.relkind IN ('m', 'v')) AS is_view,
+                               l.status
+                        FROM analytics.etl_table_log l
+                        LEFT JOIN pg_namespace n ON n.nspname = l.target_schema
+                        LEFT JOIN pg_class c ON c.relname = l.target_table
+                                            AND c.relnamespace = n.oid
+                        WHERE l.pipeline_run_id::text = ANY(%s)
+                          AND """ + _etl_not_excluded('l.target_schema', 'l.target_table') + """
+                        ORDER BY l.pipeline_run_id, l.target_schema, l.target_table,
+                                 l.started_at DESC
+                    ) x
+                    GROUP BY rid, is_view, status
+                """, [run_ids])
+                for rid, is_view, status, cnt in cur.fetchall():
+                    b = breakdown.setdefault(rid, {
+                        'tables_total': 0, 'tables_success': 0, 'tables_failed': 0,
+                        'views_total': 0, 'views_success': 0, 'views_failed': 0,
+                    })
+                    pfx = 'views' if is_view else 'tables'
+                    b[f'{pfx}_total'] += cnt
+                    if status == 'success':
+                        b[f'{pfx}_success'] += cnt
+                    elif status == 'failed':
+                        b[f'{pfx}_failed'] += cnt
+
         for r in rows:
+            r['kind'] = 'pipeline'
+            # Abandoned 'running' rows (process died before writing terminal state) →
+            # show as 'stale', not a live run.
+            if _etl_running_is_stale(r['status'], r['started_at'], r['finished_at']):
+                r['status'] = 'stale'
             r['started_at_label'] = _etl_age_label(r['started_at'])
             r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
             r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+            b = breakdown.get(r['pipeline_run_id'])
+            if b is not None:
+                # real-table counts replace the matview-inclusive stored values
+                r['total_tables']   = b['tables_total']
+                r['tables_success'] = b['tables_success']
+                r['tables_failed']  = b['tables_failed']
+                r['views_total']    = b['views_total']
+                r['views_success']  = b['views_success']
+                r['views_failed']   = b['views_failed']
+            else:
+                r['views_total'] = r['views_success'] = r['views_failed'] = 0
+
+        # DB pipeline flow runs only. Scheduled processes are shown in their own
+        # "Daily Processes" section (etl_monitor_processes_api), not merged here.
+        # Rows are already ordered newest-first by the query above.
         return JsonResponse(rows, safe=False)
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
@@ -61243,26 +62061,32 @@ def etl_monitor_pipeline_tables_api(request, run_id):
         with connection.cursor() as cur:
             cur.execute("""
                 SELECT
-                    target_schema,
-                    target_table,
-                    etl_category,
-                    load_type,
-                    status,
-                    rows_before,
-                    rows_loaded,
-                    rows_after,
-                    rows_deleted,
-                    error_message,
-                    started_at,
-                    finished_at,
-                    duration_secs
-                FROM analytics.etl_table_log
-                WHERE pipeline_run_id = %s
-                ORDER BY started_at
+                    l.target_schema,
+                    l.target_table,
+                    l.etl_category,
+                    l.load_type,
+                    l.status,
+                    l.rows_before,
+                    l.rows_loaded,
+                    l.rows_after,
+                    l.rows_deleted,
+                    l.error_message,
+                    l.started_at,
+                    l.finished_at,
+                    l.duration_secs,
+                    CASE WHEN c.relkind IN ('m', 'v') THEN 'view' ELSE 'table' END AS object_type
+                FROM analytics.etl_table_log l
+                LEFT JOIN pg_namespace n ON n.nspname = l.target_schema
+                LEFT JOIN pg_class c ON c.relname = l.target_table
+                                    AND c.relnamespace = n.oid
+                WHERE l.pipeline_run_id::text = %s
+                  AND """ + _etl_not_excluded('l.target_schema', 'l.target_table') + """
+                ORDER BY l.started_at
             """, [run_id])
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         for r in rows:
+            r['etl_category'] = _etl_normalize_category(r['etl_category'])
             r['started_at']  = r['started_at'].isoformat()  if r['started_at']  else None
             r['finished_at'] = r['finished_at'].isoformat() if r['finished_at'] else None
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
@@ -61278,25 +62102,28 @@ def etl_monitor_table_status_api(request):
     try:
         from datetime import datetime, timezone
         with connection.cursor() as cur:
+            # Real tables only — matviews/views are shown on the Views side.
             cur.execute("""
                 SELECT
-                    target_schema,
-                    target_table,
-                    etl_category,
-                    load_type,
-                    status,
-                    rows_before,
-                    rows_loaded,
-                    rows_after,
-                    error_message,
-                    started_at,
-                    duration_secs
-                FROM analytics.etl_latest_table_snapshot
-                ORDER BY target_schema, target_table
+                    s.target_schema,
+                    s.target_table,
+                    s.etl_category,
+                    s.load_type,
+                    s.status,
+                    s.rows_before,
+                    s.rows_loaded,
+                    s.rows_after,
+                    s.error_message,
+                    s.started_at,
+                    s.duration_secs
+                FROM analytics.etl_latest_table_snapshot s
+                WHERE """ + _ETL_REAL_TABLE_WHERE + """
+                ORDER BY s.target_schema, s.target_table
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         for r in rows:
+            r['etl_category'] = _etl_normalize_category(r['etl_category'])
             r['age_label'] = _etl_age_label(r['started_at'])
             r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
             started_iso = r['started_at'].isoformat() if r['started_at'] else None
@@ -61314,24 +62141,166 @@ def etl_monitor_table_status_api(request):
         return JsonResponse({'error': str(exc)}, status=500)
 
 
+# Window of history the Analytics tab reasons over. ~16 days of runs exist today;
+# 30 gives headroom without pulling stale noise.
+_ETL_ANALYTICS_WINDOW_DAYS = 30
+# A drop of at least this fraction below the trailing baseline is an anomaly —
+# data loss is dangerous even at modest magnitudes (a 30% row drop is a problem).
+_ETL_ANOMALY_PCT = 0.30
+# Spikes are noisier (normal growth, backfills) so only dramatic ones flag — a
+# table must at least double vs baseline to surface as an over-load.
+_ETL_SPIKE_PCT = 1.0
+
+
+def etl_monitor_analytics_api(request):
+    """Trend & anomaly analytics over analytics.etl_table_log history.
+
+    Powers the Analytics tab. Everything is computed server-side from per-table
+    load history so the browser only receives the few rows that need attention:
+      • anomalies   — latest row count vs trailing baseline (catches silent
+                      success: status='success' but 0 rows / a big drop)
+      • volume_trend— rows loaded (and net change) per night across all tables
+      • slowest     — tables with the longest latest load
+      • regressions — tables whose latest load is much slower than baseline
+      • failures    — tables that failed/partial-loaded repeatedly in the window
+    Same real-table scope as Table Status (no matviews/views, excluded, or
+    app-managed web_ai tables).
+    """
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        import statistics
+        from collections import defaultdict
+        real_table = (
+            "NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n "
+            "ON n.oid = c.relnamespace WHERE n.nspname = l.target_schema "
+            "AND c.relname = l.target_table AND c.relkind IN ('m','v'))"
+            " AND " + _etl_not_excluded('l.target_schema', 'l.target_table') +
+            " AND NOT " + _etl_app_managed('l.target_schema', 'l.target_table')
+        )
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT l.target_schema, l.target_table, l.etl_category,
+                       l.rows_before, l.rows_after, l.rows_loaded, l.started_at
+                FROM analytics.etl_table_log l
+                WHERE l.started_at > now() - interval '%s days'
+                  AND """ % int(_ETL_ANALYTICS_WINDOW_DAYS) + real_table + """
+                ORDER BY l.target_schema, l.target_table, l.started_at
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+
+        series = defaultdict(list)
+        by_day = defaultdict(lambda: {'loaded': 0, 'net': 0})
+        for r in rows:
+            series[(r['target_schema'], r['target_table'])].append(r)
+            if r['started_at']:
+                d = r['started_at'].date().isoformat()
+                loaded = r['rows_loaded'] or 0
+                by_day[d]['loaded'] += int(loaded)
+                if r['rows_after'] is not None and r['rows_before'] is not None:
+                    by_day[d]['net'] += int(r['rows_after']) - int(r['rows_before'])
+
+        anomalies = []
+        for (schema, table), recs in series.items():
+            cat = _etl_normalize_category(recs[-1]['etl_category'])
+            # — row-count anomaly: latest vs trailing baseline —
+            ra = [int(x['rows_after']) for x in recs if x['rows_after'] is not None]
+            if len(ra) >= 4:
+                latest = ra[-1]
+                prior = ra[:-1][-10:]
+                # Median baseline resists a single prior outlier better than mean.
+                baseline = statistics.median(prior)
+                # A steadily-growing table (each run >= the one before) is healthy,
+                # not anomalous — its latest will always sit above the trailing
+                # baseline. Suppress spikes for monotonic growth, but still flag a
+                # DROP within such a series (that genuinely breaks the trend).
+                mono_growth = all(prior[i] >= prior[i - 1] for i in range(1, len(prior))) and latest >= prior[-1]
+                if baseline and baseline > 0:
+                    pct = (latest - baseline) / baseline
+                    kind = None
+                    if latest == 0 and baseline >= 1:
+                        kind = 'empty'
+                    elif pct <= -_ETL_ANOMALY_PCT:
+                        kind = 'drop'
+                    elif pct >= _ETL_SPIKE_PCT and not mono_growth:
+                        kind = 'spike'
+                    if kind:
+                        anomalies.append({
+                            'schema': schema, 'table': table, 'category': cat,
+                            'latest': latest, 'baseline': round(baseline),
+                            'pct': round(pct * 100, 1), 'kind': kind,
+                            'series': ra[-12:],
+                        })
+
+        # empties first, then biggest deviations
+        anomalies.sort(key=lambda a: (a['kind'] != 'empty', -abs(a['pct'])))
+
+        trend_all = [{'date': d, 'loaded': v['loaded'], 'net': v['net']}
+                     for d, v in sorted(by_day.items())]
+        # A one-time backfill / full reload (e.g. the first day of history) can load
+        # 100x a normal night and flatten the rest of the chart. Hold any day whose
+        # volume exceeds 10x the median night out of the trend and report it
+        # separately so the chart stays at nightly scale but nothing is hidden.
+        volume_trend, volume_excluded = trend_all, []
+        vols = [abs(t['loaded']) for t in trend_all if t['loaded']]
+        if len(trend_all) >= 4 and vols:
+            thresh = statistics.median(vols) * 10
+            if thresh > 0:
+                volume_trend = [t for t in trend_all if abs(t['loaded']) <= thresh]
+                volume_excluded = [t for t in trend_all if abs(t['loaded']) > thresh]
+
+        # Scheduled-process outcomes per day (web_ai.process_run). The table pipeline
+        # never fails, so this is where real failures actually surface. Wrapped so a
+        # missing table can't take down the rest of the endpoint.
+        proc_by_day = {}
+        try:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT started_at::date AS d, status, count(*) AS n
+                    FROM web_ai.process_run
+                    WHERE started_at > now() - interval '%s days'
+                    GROUP BY 1, 2
+                """ % int(_ETL_ANALYTICS_WINDOW_DAYS))
+                for d, status, n in cur.fetchall():
+                    b = proc_by_day.setdefault(d.isoformat(),
+                                               {'success': 0, 'failed': 0, 'running': 0})
+                    s = (status or '').lower()
+                    if s == 'success':
+                        b['success'] += n
+                    elif s in ('failed', 'partial'):
+                        b['failed'] += n
+                    else:
+                        b['running'] += n
+        except Exception:
+            proc_by_day = {}
+        process_reliability = [dict(date=d, **v) for d, v in sorted(proc_by_day.items())]
+
+        return JsonResponse({
+            'window_days': _ETL_ANALYTICS_WINDOW_DAYS,
+            'anomaly_pct': int(_ETL_ANOMALY_PCT * 100),
+            'anomalies': anomalies[:12],
+            'volume_trend': volume_trend,
+            'volume_excluded': volume_excluded,
+            'process_reliability': process_reliability,
+        })
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
 def etl_monitor_view_health_api(request):
     denied = _require_developer(request)
     if denied:
         return denied
     try:
         with connection.cursor() as cur:
+            # All matviews/views: table-load log (reliable matview health) merged
+            # with the view-health checker for objects only it tracks.
             cur.execute("""
-                SELECT
-                    view_schema,
-                    view_name,
-                    view_type,
-                    status,
-                    row_count,
-                    expected_min_rows,
-                    last_refreshed,
-                    error_message,
-                    checked_at
-                FROM analytics.etl_latest_view_snapshot
+                SELECT view_schema, view_name, view_type, status, row_count,
+                       expected_min_rows, last_refreshed, error_message, checked_at
+                FROM (""" + _ETL_MERGED_VIEWS_SQL + """) m
                 ORDER BY view_schema, view_name
             """)
             cols = [c[0] for c in cur.description]
@@ -61352,44 +62321,468 @@ def etl_monitor_stale_alerts_api(request):
     if denied:
         return denied
     try:
+        import re
         from datetime import datetime, timezone
+        # Exclude backup / test / temp / dated-snapshot tables — these are artifacts
+        # that never load (or aren't part of the active pipeline), so they aren't
+        # meaningfully "stale". Matches names like *_bkp, *_sav_2025_03_15,
+        # *_test, *_03_19, *_20260308, *_2025, testtable, etc.
+        exclude_re = re.compile(
+            r'(_bkp|_backup|_bak|_sav|_test|test_|testtable|_tst|_old|_tmp|_temp'
+            r'|_copy|_deprecated|_\d{2}_\d{2}|_\d{6,8}|_\d{4}_\d{2}_\d{2}|_20\d{2})',
+            re.IGNORECASE,
+        )
         with connection.cursor() as cur:
             cur.execute("""
-                SELECT
-                    target_schema || '.' || target_table AS full_name,
-                    MAX(started_at) AS last_run
+                SELECT target_schema, target_table, MAX(started_at) AS last_run
                 FROM analytics.etl_table_log
                 WHERE status = 'success'
+                  AND """ + _etl_not_excluded('target_schema', 'target_table') + """
                 GROUP BY target_schema, target_table
             """)
-            cols = [c[0] for c in cur.description]
-            loaded_rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+            loaded_map = {(r[0], r[1]): r[2] for r in cur.fetchall()}
             cur.execute("""
-                SELECT DISTINCT target_schema || '.' || target_table AS full_name
+                SELECT DISTINCT target_schema, target_table
                 FROM analytics.etl_table_log
+                WHERE """ + _etl_not_excluded('target_schema', 'target_table') + """
             """)
-            all_tables = [row[0] for row in cur.fetchall()]
-        loaded_map = {r['full_name']: r['last_run'] for r in loaded_rows}
+            all_tables = [(r[0], r[1]) for r in cur.fetchall()]
         now = datetime.now(timezone.utc)
         alerts = []
-        for full_name in all_tables:
-            last = loaded_map.get(full_name)
+        for schema, table in all_tables:
+            if exclude_re.search(table):
+                continue
+            # web_ai tables that have NEVER loaded successfully are Django app-managed
+            # shadow tables (auth_*, expense_*, dashboard_*, django_*, …) that the ETL logs
+            # but does not actually feed — not real targets, so they aren't meaningfully
+            # "stale". (Real web_ai targets like fact_lease/income_statement_actual DO have a
+            # success history and are still watched for going overdue.)
+            ever_loaded = (schema, table) in loaded_map
+            if schema == 'web_ai' and not ever_loaded:
+                continue
+            last = loaded_map.get((schema, table))
             if last:
                 if last.tzinfo is None:
                     last = last.replace(tzinfo=timezone.utc)
                 diff_h = (now - last).total_seconds() / 3600
                 stale = diff_h > _ETL_STALE_HOURS
+                never = False
             else:
                 stale = True
+                never = True
             if stale:
                 alerts.append({
-                    'table':    full_name,
-                    'last_run': last.isoformat() if last else None,
-                    'age':      _etl_age_label(last),
+                    'schema':    schema,
+                    'table':     table,
+                    'full_name': f"{schema}.{table}",
+                    'never':     never,
+                    'last_run':  last.isoformat() if last else None,
+                    'age':       _etl_age_label(last) if last else None,
                 })
+        # Overdue-but-previously-loaded first (most actionable), then never-loaded.
+        alerts.sort(key=lambda a: (a['never'], a['full_name']))
         return JsonResponse(alerts, safe=False)
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)
+
+
+def etl_monitor_excluded_api(request):
+    """Objects flagged unused/inactive and held out of every other monitor count.
+    Listed here so they stay visible, clearly marked as not monitored."""
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        rows = []
+        if _ETL_EXCLUDED_OBJECTS:
+            with connection.cursor() as cur:
+                cur.execute("""
+                    SELECT s.target_schema,
+                           s.target_table,
+                           CASE c.relkind WHEN 'm' THEN 'materialized'
+                                          WHEN 'v' THEN 'view'
+                                          WHEN 'r' THEN 'table'
+                                          WHEN 'p' THEN 'table'
+                                          ELSE 'unknown' END AS obj_type,
+                           s.status,
+                           s.rows_after,
+                           s.started_at
+                    FROM analytics.etl_latest_table_snapshot s
+                    LEFT JOIN pg_namespace n ON n.nspname = s.target_schema
+                    LEFT JOIN pg_class c ON c.relname = s.target_table
+                                        AND c.relnamespace = n.oid
+                    WHERE """ + _etl_is_excluded('s.target_schema', 's.target_table') + """
+                """)
+                cols = [c[0] for c in cur.description]
+                found = {(r[0], r[1]): dict(zip(cols, r)) for r in cur.fetchall()}
+            # Emit every configured object, even if it never appears in the log.
+            for schema, table in _ETL_EXCLUDED_OBJECTS:
+                hit = found.get((schema, table))
+                if hit:
+                    rows.append({
+                        'schema':     hit['target_schema'],
+                        'table':      hit['target_table'],
+                        'full_name':  f"{hit['target_schema']}.{hit['target_table']}",
+                        'obj_type':   hit['obj_type'],
+                        'last_status': hit['status'],
+                        'rows_after': int(hit['rows_after']) if hit['rows_after'] is not None else None,
+                        'age_label':  _etl_age_label(hit['started_at']),
+                    })
+                else:
+                    rows.append({
+                        'schema': schema, 'table': table,
+                        'full_name': f"{schema}.{table}",
+                        'obj_type': 'unknown', 'last_status': None,
+                        'rows_after': None, 'age_label': None,
+                    })
+        rows.sort(key=lambda r: r['full_name'])
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
+def etl_monitor_app_managed_api(request):
+    """web_ai tables the Django app owns (ORM-written) but the ETL never feeds —
+    they appear in the load log only because the nightly sweep lists the whole
+    schema, and have never had a successful ETL load. They are held off the Tables
+    card (not pipeline targets) but listed here so they stay visible. Most are empty
+    today only because their feature has no data yet; they fill in as the app is
+    used. Excluded artifacts are dropped from this list too."""
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT s.target_schema,
+                       s.target_table,
+                       s.status,
+                       s.rows_after,
+                       s.started_at
+                FROM analytics.etl_latest_table_snapshot s
+                LEFT JOIN pg_namespace n ON n.nspname = s.target_schema
+                LEFT JOIN pg_class c ON c.relname = s.target_table
+                                    AND c.relnamespace = n.oid
+                WHERE (c.relkind IS NULL OR c.relkind IN ('r', 'p'))
+                  AND """ + _etl_app_managed('s.target_schema', 's.target_table') + """
+                  AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
+                ORDER BY s.target_schema, s.target_table
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        out = [{
+            'schema':     r['target_schema'],
+            'table':      r['target_table'],
+            'full_name':  f"{r['target_schema']}.{r['target_table']}",
+            'last_status': r['status'],
+            'rows_after': int(r['rows_after']) if r['rows_after'] is not None else None,
+            'age_label':  _etl_age_label(r['started_at']),
+        } for r in rows]
+        return JsonResponse(out, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
+# Short, human summaries shown on hover over a process name. Keyed by process_name
+# (lower-case). Falls back to the scheduler task's display name when not listed here.
+_ETL_PROCESS_DESCRIPTIONS = {
+    'import_income_statement': (
+        "Imports the daily per-property Income Statement Trend CSV (RealPage actual "
+        "P&L) into web_ai.income_statement_actual. UPSERTs by property/month/account, "
+        "so re-runs and historical backfills are safe."
+    ),
+    'jpm_paymentnet_daily': (
+        "Pulls the JPM PaymentNet 'NP Scheduled' Transaction Detail CSV from JPMorgan "
+        "via Selenium into Z:\\BI_Reports\\JPM_Data\\Current (keeps only the latest, "
+        "archives prior days). Upstream of the P-Card DB import."
+    ),
+    'import_daily_jpm': (
+        "Incrementally imports the latest JPM PaymentNet CSV into "
+        "analytics.dim_card_transaction (delete-then-reinsert by transaction_id), then "
+        "REFRESHes web_ai.card_transactions — the matview behind the Corporate Card "
+        "dashboard and the weekly P-Card digest email."
+    ),
+}
+
+
+# Manual schedule overrides, keyed by process_name (lower-case). For processes whose
+# schedule the dashboard CANNOT read from Z:\app\scheduler\tasks.json — e.g. jobs that
+# run on a different host (the "Site Visit" group runs on DESKTOP-KE9D19Q, not the
+# CCPOLYRM01 scheduler). An entry here is authoritative and shown verbatim; when a
+# process is in neither tasks.json nor this map, the API falls back to an observed
+# cadence derived from its run history. Fill these in with the real times from the
+# owning host's Task Scheduler. Use the same friendly style as _etl_format_schedule
+# output (e.g. '1:00 AM', 'Every 60m', 'weekdays 09:00').
+_ETL_PROCESS_SCHEDULE_OVERRIDES = {
+    # 'import_property_external_ips': '...',   # DESKTOP-KE9D19Q — fill in
+    # 'sync_entra_signins':          '...',   # DESKTOP-KE9D19Q — fill in
+    # 'sync_site_visits_from_ip':    '...',   # DESKTOP-KE9D19Q — fill in
+}
+
+
+def _etl_cadence_label(n_runs, n_days, span_secs):
+    """Estimate a coarse, honest run cadence from history, for the 'Scheduled'
+    fallback when no authoritative schedule exists. Works at DAY granularity to be
+    robust against bursts: scheduled jobs often re-run several times in a sitting
+    (manual retries, setup), which wrecks a naive gap-between-runs metric — so we
+    collapse to distinct calendar days and measure the gap between active days.
+
+      n_runs    – total runs in the window
+      n_days    – distinct calendar days that had a run
+      span_secs – seconds between first and last run
+
+    Returns a label like '~daily' / '~weekly' / '~monthly', or None when there
+    isn't enough signal to be trustworthy (caller then shows '—'). Deliberately
+    does NOT claim sub-daily cadence — that can't be told apart from a daily job
+    with intra-day bursts, so for precise sub-daily timing use a manual override."""
+    if not n_days or n_days < 3 or not span_secs:
+        return None
+    span_days = span_secs / 86400.0
+    if span_days < 2:                   # too short a window to generalise
+        return None
+    day_gap = span_days / (n_days - 1)  # avg gap between distinct active days
+    if day_gap <= 1.5:
+        return '~daily'
+    if day_gap <= 4.5:
+        return '~every %dd' % round(day_gap)
+    if day_gap <= 10:
+        return '~weekly'
+    if day_gap <= 45:
+        return '~monthly'
+    return '~every %dd' % round(day_gap)
+
+
+def _etl_format_schedule(raw):
+    """Turn a scheduler tasks.json schedule string into a friendly time-of-day label.
+    Handles 'daily HH:MM', 'monthly DD HH:MM', 'every Nm ...', 'once DATE HH:MM'."""
+    if not raw:
+        return None
+    parts = str(raw).split()
+    kind = parts[0] if parts else ''
+
+    def t12(hhmm):
+        try:
+            h, m = hhmm.split(':')
+            h, m = int(h), int(m)
+            ap = 'AM' if h < 12 else 'PM'
+            return f'{(h % 12) or 12}:{m:02d} {ap}'
+        except Exception:
+            return hhmm
+
+    if kind == 'daily' and len(parts) >= 2:
+        return t12(parts[1])
+    if kind == 'monthly' and len(parts) >= 3:
+        return f'Monthly ({parts[1]}) · {t12(parts[2])}'
+    if kind == 'every' and len(parts) >= 2:
+        return f'Every {parts[1]}'
+    if kind == 'once' and len(parts) >= 3:
+        return f'Once · {parts[1]} {t12(parts[2])}'
+    return str(raw)
+
+
+def _etl_load_schedules():
+    """Map process_name -> {'schedule': friendly-time, 'name': task display name},
+    parsed from the scheduler's tasks.json (matched by script basename, which equals
+    the process_name). Best-effort: returns {} if the file can't be read (e.g. a host
+    that can't see the scheduler share). Path overridable via ETL_SCHEDULER_TASKS_JSON."""
+    import os
+    import json
+    from django.conf import settings
+    path = getattr(settings, 'ETL_SCHEDULER_TASKS_JSON', r'Z:\app\scheduler\tasks.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            tasks = data
+        elif isinstance(data, dict):
+            tasks = data.get('tasks', list(data.values()))
+        else:
+            tasks = []
+        out = {}
+        for t in tasks:
+            if not isinstance(t, dict):
+                continue
+            base = os.path.splitext(os.path.basename(t.get('script') or ''))[0].lower()
+            if not base or base in out:   # first match wins (daily before one-shots)
+                continue
+            out[base] = {
+                'schedule': _etl_format_schedule(t.get('schedule')),
+                'name': t.get('name'),
+            }
+        return out
+    except Exception:
+        return {}
+
+
+def etl_monitor_processes_api(request):
+    """Latest run of every tracked daily process (web_ai.process_run).
+
+    One row per process (its most recent run), for the ETL monitor's "Daily
+    Processes" table. Powered by the process_tracker helper that wraps each
+    scheduled job; the nightly Postgres load is shown separately by the
+    pipeline-runs cards.
+    """
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    try:
+        with connection.cursor() as cur:
+            # log_tail may not exist on older DBs — include it only when present so
+            # this endpoint keeps working pre-migration.
+            cur.execute("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'web_ai' AND table_name = 'process_run'
+                  AND column_name = 'log_tail'
+            """)
+            log_col = "log_tail" if cur.fetchone() else "NULL::text AS log_tail"
+            cur.execute(f"""
+                SELECT DISTINCT ON (process_name)
+                    process_name, process_group, status, started_at, finished_at,
+                    duration_secs, rows_affected, exit_code, triggered_by, host,
+                    error_message, {log_col}
+                FROM web_ai.process_run
+                ORDER BY process_name, started_at DESC
+            """)
+            cols = [c[0] for c in cur.description]
+            rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+            # Run counts: last 24h (primary column) and last 30 days (context, shown
+            # in the detail drawer).
+            cur.execute("""
+                SELECT process_name,
+                       COUNT(*) FILTER (WHERE started_at >= NOW() - INTERVAL '24 hours') AS c24,
+                       COUNT(*) FILTER (WHERE started_at >= NOW() - INTERVAL '30 days')  AS c30
+                FROM web_ai.process_run
+                WHERE started_at >= NOW() - INTERVAL '30 days'
+                GROUP BY process_name
+            """)
+            counts = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+            # Observed cadence (Scheduled fallback when no authoritative schedule):
+            # measured at day granularity over a 60-day window so manual/setup bursts
+            # don't skew it. See _etl_cadence_label.
+            cur.execute("""
+                SELECT process_name,
+                       COUNT(*) AS n_runs,
+                       COUNT(DISTINCT (started_at AT TIME ZONE 'UTC')::date) AS n_days,
+                       EXTRACT(EPOCH FROM (MAX(started_at) - MIN(started_at))) AS span_secs
+                FROM web_ai.process_run
+                WHERE started_at >= NOW() - INTERVAL '60 days'
+                GROUP BY process_name
+            """)
+            cadence = {r[0]: _etl_cadence_label(
+                           r[1], r[2], float(r[3]) if r[3] is not None else None)
+                       for r in cur.fetchall()}
+        meta = _etl_load_schedules()
+        for r in rows:
+            key = (r['process_name'] or '').lower()
+            m = meta.get(key, {})
+            c24, c30 = counts.get(r['process_name'], (0, 0))
+            # Abandoned 'running' rows (process died before its tracker wrote a
+            # terminal state) → show as 'stale', not a live run.
+            if _etl_running_is_stale(r['status'], r['started_at'], r['finished_at']):
+                r['status'] = 'stale'
+            r['age_label']     = _etl_age_label(r['started_at'])
+            r['started_at']    = r['started_at'].isoformat()  if r['started_at']  else None
+            r['finished_at']   = r['finished_at'].isoformat() if r['finished_at'] else None
+            r['duration_secs'] = float(r['duration_secs']) if r['duration_secs'] is not None else None
+            r['rows_affected'] = int(r['rows_affected']) if r['rows_affected'] is not None else None
+            r['run_count_24h'] = c24
+            r['run_count_30d'] = c30
+            # Schedule precedence: tasks.json (authoritative) → manual override →
+            # observed cadence from run history. scheduled_source tells the UI which.
+            sched_tasks = m.get('schedule')
+            sched_manual = _ETL_PROCESS_SCHEDULE_OVERRIDES.get(key)
+            observed = cadence.get(r['process_name'])
+            if sched_tasks:
+                r['scheduled'], r['scheduled_source'] = sched_tasks, 'tasks.json'
+            elif sched_manual:
+                r['scheduled'], r['scheduled_source'] = sched_manual, 'manual'
+            elif observed:
+                r['scheduled'], r['scheduled_source'] = observed, 'observed'
+            else:
+                r['scheduled'], r['scheduled_source'] = None, None
+            r['description']   = _ETL_PROCESS_DESCRIPTIONS.get(key) or m.get('name')
+        rows.sort(key=lambda r: ((r['process_group'] or '~').lower(), r['process_name']))
+        return JsonResponse(rows, safe=False)
+    except Exception as exc:
+        return JsonResponse({'error': str(exc)}, status=500)
+
+
+# ---------------------------------------------------------------------------
+# Source-file lineage: which raw source report (report_group) feeds which
+# staging table(s) and which analytics dim/fact table(s). Reverse-engineered
+# from the staging.sp_insert_* / sp_populate_* procedures (the same lineage the
+# Data Model "Build Flow" diagrams encode). dim_unit is intentionally wide: its
+# proc reads 9 of these staging tables. Entries marked "inferred" are 1:1 direct
+# loads not yet confirmed against a stored procedure; extend over time.
+SOURCE_FILE_LINEAGE = {
+    'All Units - Excel': {
+        'staging': ['staging.all_units_stage'],
+        'tables': [('analytics.dim_unit', 'dim'),
+                   ('analytics.fact_availability_history', 'fact')]},
+    'Availability': {
+        'staging': ['staging.unit_availability_data_stage', 'staging.unit_availbility_report_stage'],
+        'tables': [('analytics.dim_unit', 'dim'),
+                   ('analytics.fact_availability_history', 'fact')]},
+    'Contact Level Details': {
+        'staging': ['staging.contact_level_details'],
+        'tables': [('analytics.dim_contact_level_details', 'dim')]},          # inferred (direct load)
+    'Delinquent and Prepaid - Excel': {
+        'staging': ['staging.delinquent_report_stage'],
+        'tables': [('analytics.fact_delinquent_history', 'fact'),
+                   ('analytics.dim_unit', 'dim')]},
+    'Lease Details': {
+        'staging': ['staging.lease_details_stage'],
+        'tables': [('analytics.dim_unit', 'dim')]},
+    'Lease Expiration Renewal Detail - Excel Report': {
+        'staging': ['staging.lease_expiration_stage'],
+        'tables': [('analytics.dim_unit', 'dim')]},
+    'Leasing Activity Detail - Excel': {
+        'staging': ['staging.lease_activity_detail_stage'],
+        'tables': [('analytics.fact_lease_activity_detail', 'fact')]},
+    'Resident Demographics': {
+        'staging': ['staging.resident_demographics_stage'],
+        'tables': [('analytics.dim_unit', 'dim'),
+                   ('analytics.dim_resident_demographics', 'dim')]},          # demographics inferred
+    'Service Request Activity': {
+        'staging': ['staging.service_requests_report_stage'],
+        'tables': [('analytics.dim_requests_new', 'dim'),
+                   ('analytics.dim_unit', 'dim')]},
+    'Unit Scheduled Transactions': {
+        'staging': [],
+        'tables': []},                                                        # not yet mapped
+    'Unit Setup View': {
+        'staging': ['staging.unit_setup_view_stage'],
+        'tables': [('analytics.dim_unit', 'dim')]},
+    'Unit turnover': {
+        'staging': ['staging.unit_turnover_stage'],
+        'tables': [('analytics.fact_turnover_history', 'fact'),
+                   ('analytics.dim_unit', 'dim')]},
+}
+
+
+def _classify_file_health(status, notes, date_valid):
+    """Collapse the raw status/notes into a small set of honest health buckets so the
+    UI can stop painting known reader-limitations as hard errors.
+      missing    – no file on disk (real problem, red)
+      stale      – file present but its AS-OF date is old (real warning, amber)
+      unreadable – present but the auditor can't parse it as .xlsx (CSV/TXT — neutral)
+      combined   – this property's data lives in a combined multi-property file (info)
+      empty      – file present but zero rows
+      ok         – present, fresh, parsed
+    Order matters: a CSV often carries BOTH the zip note and date_invalid status; the
+    parse limitation is the real reason, so it wins over 'stale'."""
+    n = (notes or '').lower()
+    if status == 'missing' or 'no file found' in n:
+        return 'missing'
+    if 'covered by combined' in n:
+        return 'combined'
+    if 'not a zip file' in n or 'cannot read file' in n:
+        return 'unreadable'
+    if status == 'empty':
+        return 'empty'
+    if 'as of date' in n or status == 'date_invalid' or date_valid is False:
+        return 'stale'
+    return 'ok'
 
 
 def etl_monitor_source_file_api(request):
@@ -61417,11 +62810,25 @@ def etl_monitor_source_file_api(request):
             """)
             cols = [c[0] for c in cur.description]
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        audited_at = None
         for r in rows:
             r['last_modified_at'] = r['last_modified_at'].isoformat() if r['last_modified_at'] else None
             r['checked_at']       = r['checked_at'].isoformat()       if r['checked_at']       else None
             r['row_count']        = int(r['row_count']) if r['row_count'] is not None else None
             r['file_size_bytes']  = int(r['file_size_bytes']) if r['file_size_bytes'] is not None else None
-        return JsonResponse(rows, safe=False)
+            r['health']           = _classify_file_health(r['status'], r['notes'], r['date_valid'])
+            # full path so users can paste straight into Explorer (Windows-style join)
+            fp, fn = r.get('folder_path'), r.get('file_name')
+            r['full_path'] = (fp.rstrip('\\/') + '\\' + fn) if (fp and fn) else (fp or fn or None)
+            if r['checked_at'] and (audited_at is None or r['checked_at'] > audited_at):
+                audited_at = r['checked_at']
+        # serialize the lineage map for the client (tables as {name, short, kind})
+        lineage = {}
+        for grp, info in SOURCE_FILE_LINEAGE.items():
+            lineage[grp] = {
+                'staging': info['staging'],
+                'tables': [{'name': t, 'short': t.split('.')[-1], 'kind': k} for t, k in info['tables']],
+            }
+        return JsonResponse({'audited_at': audited_at, 'rows': rows, 'lineage': lineage})
     except Exception as exc:
         return JsonResponse({'error': str(exc)}, status=500)

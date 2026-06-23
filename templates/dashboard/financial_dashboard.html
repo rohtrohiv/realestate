@@ -1062,7 +1062,7 @@ function Portfolio({onSelect}){
   const doTblSort=col=>{if(tblCol===col)setTblDir(d=>d==="desc"?"asc":"desc");else{setTblCol(col);setTblDir("desc");}};
   const[dlOpen,setDlOpen]=useState(false);
   const[drillModal,setDrillModal]=useState(null); // {month, metric}
-  const _buildRows=()=>{const hdr=["Property","Units","Revenue","OpEx","NOI","Margin","Interest","CapEx","Net Income","Adj NCF","Rev/Unit","NOI/Unit"];const rows=tableSorted.map(pr=>{const k=pr.kpis;return[pr.name,pr.units,k.rev,k.opex,k.noi,k.noi_margin,k.interest,k.capex,k.ni,k.ancf,k.rev_pu,k.noi_pu];});return{hdr,rows};};
+  const _buildRows=()=>{const hdr=["Property","Units","Revenue","OpEx","NOI","Margin","DSCR","Interest","CapEx","Net Income","Adj NCF","Rev/Unit","NOI/Unit"];const rows=tableSorted.map(pr=>{const k=pr.kpis;const ds=k.interest+(k.mpr||0);return[pr.name,pr.units,k.rev,k.opex,k.noi,k.noi_margin,ds>0?+(k.noi/ds).toFixed(2):"",k.interest,k.capex,k.ni,k.ancf,k.rev_pu,k.noi_pu];});return{hdr,rows};};
   const doDownloadCSV=()=>{const{hdr,rows}=_buildRows();const csv=hdr.join(",")+"\n"+rows.map(r=>r.map(v=>typeof v==="string"?'"'+v+'"':v).join(",")).join("\n");const b=new Blob([csv],{type:"text/csv"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="property_comparison.csv";a.click();setDlOpen(false);};
   const doDownloadXlsx=()=>{const{hdr,rows}=_buildRows();const data=[hdr,...rows];const ws=XLSX.utils.aoa_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Property Comparison");XLSX.writeFile(wb,"property_comparison.xlsx");setDlOpen(false);};
 
@@ -1074,13 +1074,13 @@ function Portfolio({onSelect}){
     {id:"noi",label:"NOI",get:p=>p.kpis.noi,good:"high"},
     {id:"noi_margin",label:"Margin",get:p=>p.kpis.noi_margin,good:"high"},
     {id:"opex_ratio",label:"Exp. Ratio",get:p=>p.kpis.opex_ratio,good:"low"},
+    {id:"dscr",label:"DSCR",get:p=>{const ds=p.kpis.interest+(p.kpis.mpr||0);return ds>0?p.kpis.noi/ds:0;},good:"high"},
     {id:"interest",label:"Interest",get:p=>p.kpis.interest,good:"low"},
     {id:"capex",label:"CapEx",get:p=>p.kpis.capex,good:"low"},
     {id:"ni",label:"Net Income",get:p=>p.kpis.ni,good:"high"},
     {id:"ancf",label:"Adj NCF",get:p=>p.kpis.ancf,good:"high"},
     {id:"rev_pu",label:"Rev/Unit",get:p=>p.kpis.rev_pu,good:"high"},
     {id:"noi_pu",label:"NOI/Unit",get:p=>p.kpis.noi_pu,good:"high"},
-    {id:"trend",label:"NOI Trend",get:p=>p.chart?p.chart[p.chart.length-1]?.noi||0:0,type:"spark"},
   ];
 
   const tableSorted=useMemo(()=>{
@@ -1341,13 +1341,13 @@ function Portfolio({onSelect}){
               <TD gold style={{textAlign:"right"}}>{fF(k.noi)}</TD>
               <TD style={{textAlign:"right"}}><Tag color={k.noi_margin>=60?C.green:k.noi_margin>=50?C.navy:C.orange}>{fP(Math.round(k.noi_margin))}</Tag></TD>
               <TD style={{textAlign:"right"}}><Tag color={k.opex_ratio<=40?C.green:k.opex_ratio<=50?C.navy:C.orange}>{fP(Math.round(k.opex_ratio))}</Tag></TD>
+              <TD style={{textAlign:"right"}}>{(()=>{const ds=k.interest+(k.mpr||0);if(ds<=0)return <span style={{color:C.txL}}>&mdash;</span>;const d=k.noi/ds;return <Tag color={d>=1.25?C.green:d>=1.0?C.navy:C.red}>{d.toFixed(2)}&times;</Tag>;})()}</TD>
               <TD style={{textAlign:"right"}}>{fF(k.interest)}</TD>
               <TD style={{textAlign:"right"}}>{fF(k.capex)}</TD>
               <TD style={{textAlign:"right",fontWeight:600,color:k.ni>=0?C.navy:C.red}}>{fF(k.ni)}</TD>
               <TD style={{textAlign:"right",fontWeight:600,color:k.ancf!==k.ni?C.gold:k.ancf>=0?C.navy:C.red}}>{fF(k.ancf)}</TD>
               <TD style={{textAlign:"right"}}>{fF(k.rev_pu)}</TD>
               <TD style={{textAlign:"right"}}>{fF(k.noi_pu)}</TD>
-              <TD style={{textAlign:"center"}}><Sparkline data={prop.chart?prop.chart.map(c=>c.noi):[]}/></TD>
             </tr>);})}
             <tr style={{background:C.alt}}>
               <TD bold>Portfolio Total</TD><TD bold style={{textAlign:"center"}}>{p.total_units}</TD>
@@ -1356,13 +1356,13 @@ function Portfolio({onSelect}){
               <TD bold style={{textAlign:"right"}}>{fF(p.total_noi)}</TD>
               <TD bold style={{textAlign:"right"}}>{fP(p.noi_margin)}</TD>
               <TD bold style={{textAlign:"right"}}>{fP(Math.round(p.total_opex/p.total_rev*100))}</TD>
+              <TD bold style={{textAlign:"right"}}>{(()=>{const ds=props.reduce((s,pr)=>s+pr.kpis.interest+(pr.kpis.mpr||0),0);return ds>0?(p.total_noi/ds).toFixed(2)+"×":"—";})()}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(props.reduce((s,pr)=>s+pr.kpis.interest,0))}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(props.reduce((s,pr)=>s+pr.kpis.capex,0))}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(p.total_ni)}</TD>
               <TD bold style={{textAlign:"right",color:C.gold}}>{fF(p.total_ancf)}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(Math.round(p.total_rev/p.total_units))}</TD>
               <TD bold style={{textAlign:"right"}}>{fF(Math.round(p.total_noi/p.total_units))}</TD>
-              <TD></TD>
             </tr>
           </tbody>
         </table>

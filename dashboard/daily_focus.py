@@ -192,11 +192,33 @@ def build_olly_context(submission, topic_key: str, field_key: str = '') -> dict:
         except Exception as e:
             warnings.append(f'calendar: {e}')
 
-    # Open research items (Z:\app\Research\*\item.json — bounded)
+    # Open research items (db backend: web_ai.pipeline_item; json backend:
+    # Z:\app\Research\*\item.json — bounded)
     if _time.monotonic() < deadline:
+        _use_db_items = False
+        try:
+            from mypipeline import state as _pipeline_state
+            _use_db_items = _pipeline_state.use_db()
+        except Exception:
+            pass
+        if _use_db_items:
+            try:
+                for item in _pipeline_state.list_by_status(
+                        'research', 'validating', 'needs_revision',
+                        'pending_gpt', 'pending_claude', 'rejected', 'backlog'):
+                    if submission.attendee_email.lower() in _json.dumps(item).lower():
+                        context['open_research_items'].append({
+                            'slug': item.get('slug', ''),
+                            'title': str(item.get('title') or item.get('slug') or '')[:120],
+                            'status': item.get('status', ''),
+                        })
+                    if len(context['open_research_items']) >= 10:
+                        break
+            except Exception as e:
+                warnings.append(f'research(db): {e}')
         try:
             research_root = r'Z:\app\Research'
-            if os.path.isdir(research_root):
+            if not _use_db_items and os.path.isdir(research_root):
                 seen = 0
                 for entry in os.listdir(research_root):
                     if seen >= 200:
@@ -288,7 +310,7 @@ def _build_email_html(submission) -> str:
         'the day; it will auto-submit 5 minutes before the meeting.</p>'
         f'<a href="{cta_url}" style="display:inline-block;background:#1C2C4A;color:#59E6F6;'
         'padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:600;'
-        'font-size:15px;letter-spacing:.02em;">Open today\'s intake form &#8594;</a>'
+        'font-size:15px;letter-spacing:.02em;">Open tomorrow\'s intake form &#8594;</a>'
         '<p style="margin:20px 0 0;font-size:11px;color:#9CA3AF;">'
         'This link is unique to you. Form closes 5 minutes before the meeting.</p>'
         '</div>'
@@ -345,9 +367,12 @@ def classify_with_olly(submission, free_text: str) -> dict:
         "You are Olly, classifying a Daily Focus Meeting attendee's free-form "
         "intent into the structured agenda schema. Pick ONE topic and draft its "
         "fields concisely (1-3 sentences each, factual, no marketing tone). "
-        "If the user's text is too vague to fill the fields confidently, set "
-        "clarifying_question to a single short question that would unlock the gap. "
-        "Otherwise set clarifying_question to null.\n\n"
+        "Always draft the fields from whatever the user gave you, even if it's "
+        "thin — an imperfect draft the user can edit beats asking a question. "
+        "Set clarifying_question to null in nearly all cases. ONLY ask a "
+        "clarifying_question when the text is so ambiguous you cannot confidently "
+        "pick any topic at all; never ask just to enrich or refine a field you "
+        "could already fill with a reasonable guess.\n\n"
         "Available topics (schema):\n"
         f"{schema_block}\n\n"
         "Priority levels: must_discuss, if_time_allows, fyi_only. Default to "
@@ -1040,6 +1065,75 @@ def compile_and_patch_meeting(meeting) -> bool:
     return ok
 
 
+def email_agenda_to_attendees(meeting, force: bool = False) -> bool:
+    """Compile the agenda and EMAIL it to every attendee, in place of patching
+    the Outlook event body.
+
+    Patching the event body (the old behaviour, fired on every submit) made
+    Outlook send a "meeting updated" notice to all attendees every time anyone
+    added an item — the noise Nehal asked us to stop. Instead we send the
+    compiled agenda as a single branded email ~15 min before the meeting.
+
+    Idempotent: skips if the agenda was already emailed for this meeting unless
+    ``force`` is set. Returns True if an email was sent, False if skipped or on
+    a Graph send failure.
+    """
+    if meeting.agenda_emailed_at and not force:
+        logger.info(
+            f'[daily_focus] agenda already emailed for meeting {meeting.pk} '
+            f'({meeting.meeting_date}); skipping'
+        )
+        return False
+
+    html = compile_agenda(meeting)
+    now = dj_timezone.now()
+
+    # Persist the compiled agenda regardless of the send outcome.
+    meeting.agenda_html = html
+    meeting.agenda_compiled_at = now
+
+    start_local = _local(meeting.start_dt).strftime('%I:%M %p').lstrip('0') + ' CT'
+    body_html = (
+        '<div style="font-family:DM Sans,Arial,sans-serif;color:#1C2C4A;">'
+        f'<p style="font-size:14px;line-height:1.5;margin:0 0 14px;">'
+        f"Today's <strong>Daily Focus Meeting</strong> starts at "
+        f'<strong>{start_local}</strong>. Here is the agenda compiled from '
+        f"everyone's submissions:</p>"
+        f'{html}'
+        '</div>'
+    )
+    subject = f'Daily Focus Agenda — {meeting.meeting_date:%b %d, %Y}'
+    to_emails = [a['email'] for a in settings.DAILY_FOCUS_ATTENDEES if a.get('email')]
+
+    ok = graph_api.send_mail(
+        from_email=meeting.organizer_email,
+        to_emails=to_emails,
+        subject=subject,
+        body_html=body_html,
+    )
+    if ok:
+        meeting.agenda_emailed_at = now
+        # Stamp agenda_patched_at too so the finalize command's idempotency
+        # filter (agenda_patched_at__isnull) treats this meeting as delivered
+        # and stops re-selecting it on subsequent ticks. We no longer PATCH
+        # Outlook, so this is purely a "delivered" marker now.
+        meeting.agenda_patched_at = now
+        meeting.last_error = ''
+        meeting.save(update_fields=[
+            'agenda_html', 'agenda_compiled_at', 'agenda_emailed_at',
+            'agenda_patched_at', 'last_error',
+        ])
+        logger.info(
+            f'[daily_focus] agenda emailed to {len(to_emails)} attendee(s) '
+            f'for meeting {meeting.pk} ({meeting.meeting_date})'
+        )
+    else:
+        meeting.last_error = f'Agenda email failed at {now.isoformat()}'
+        meeting.save(update_fields=['agenda_html', 'agenda_compiled_at', 'last_error'])
+        logger.error(f'[daily_focus] agenda email FAILED for meeting {meeting.pk}')
+    return ok
+
+
 # ── Intake auto-rebind (cancelled → next scheduled) ──────────────────────────
 
 def is_meeting_still_current(meeting):
@@ -1364,15 +1458,9 @@ def rebind_submission_to_next_meeting(submission):
             f'(meeting {dest_meeting.meeting_date})'
         )
 
-    # Compile + PATCH the destination meeting body so the carried-over agenda
-    # shows up in Outlook immediately. Fire on a daemon thread to keep the
-    # intake-view redirect snappy. Outside the atomic block so the rebind copy
-    # is durable before the compile reads it.
-    import threading
-    threading.Thread(
-        target=compile_and_patch_meeting,
-        args=(dest_meeting,),
-        daemon=True,
-    ).start()
+    # The carried-over entries are now saved on the destination meeting's
+    # submissions, so they will be included when that meeting's agenda is
+    # emailed (~15 min before it starts). We intentionally do NOT patch the
+    # Outlook body here — that would notify every attendee on a rebind.
 
     return (dest_meeting, dest_sub)

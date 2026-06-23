@@ -194,7 +194,7 @@ def prep(slug: str) -> dict:
             "pid": int(old_pid),
         }
 
-    target_branch = (data.get("target_branch") or f"pipeline/{slug}").strip()
+    target_branch = f"pipeline/{slug}"
     worktree = _ensure_worktree(slug, target_branch)
 
     env_src = DJANGO_REPO / ".env"

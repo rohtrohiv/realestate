@@ -47,4 +47,11 @@ urlpatterns = [
         views.answer_question,
         name="answer_question",
     ),
+    # Cron endpoints — triggered by the Z:\app scheduler runners (localhost +
+    # shared secret). Run the pipeline back-half inside the web process so it
+    # imports the project correctly (the scheduler's system-Python can't).
+    path("cron/process-tester-approved/", views.cron_process_tester_approved,
+         name="cron_process_tester_approved"),
+    path("cron/reconcile-agents/", views.cron_reconcile_agents,
+         name="cron_reconcile_agents"),
 ]

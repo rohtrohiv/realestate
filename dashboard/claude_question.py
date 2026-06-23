@@ -109,17 +109,8 @@ def ask_theresa(
     if not ok:
         raise RuntimeError(f"ask_theresa({slug!r}): send_mail returned False")
 
-    p = _find_item_json(slug)
-    if p is None:
-        log.warning(
-            "ask_theresa: item.json not found for slug=%r; email sent but no badge will surface",
-            slug,
-        )
-        return qid
-
-    data = json.loads(p.read_text(encoding="utf-8"))
     qtype = "multi_choice" if choices else "free_text"
-    data.setdefault("claude_questions", []).append({
+    question_entry = {
         "id": qid,
         "asked_ts": asked_ts,
         "subject": subject,
@@ -132,7 +123,32 @@ def ask_theresa(
         "answered_choice": None,
         "answered_text": None,
         "answered_by": None,
-    })
+    }
+
+    from mypipeline import state as pipeline_state
+    if pipeline_state.use_db():
+        try:
+            data = pipeline_state.load_item(slug)
+        except pipeline_state.ItemNotFound:
+            log.warning(
+                "ask_theresa: no pipeline_item row for slug=%r; email sent but no badge will surface",
+                slug,
+            )
+            return qid
+        data.setdefault("claude_questions", []).append(question_entry)
+        pipeline_state.save_item(data)
+        return qid
+
+    p = _find_item_json(slug)
+    if p is None:
+        log.warning(
+            "ask_theresa: item.json not found for slug=%r; email sent but no badge will surface",
+            slug,
+        )
+        return qid
+
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data.setdefault("claude_questions", []).append(question_entry)
     tmp = p.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     tmp.replace(p)

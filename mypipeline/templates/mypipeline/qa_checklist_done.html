@@ -1,0 +1,55 @@
+{% comment %}
+Self-contained confirmation rendered straight from the checklist POST.
+Deliberately no {% extends %} and no relative links: this page is often
+served by a temporary QA prep server that may be stopped right after
+submit, so nothing here may depend on any server staying alive.
+{% endcomment %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA results recorded — {{ title }}</title>
+<style>
+  body { font-family: 'DM Sans', 'Segoe UI', Roboto, sans-serif; background: #FDFCFA; color: #1E3A5F; margin: 0; padding: 36px 16px; }
+  .done-wrap { max-width: 680px; margin: 0 auto; }
+  .done-header { background: #1C2C4A; color: #fff; border-radius: 10px; padding: 18px 22px; margin-bottom: 18px; }
+  .done-header h1 { margin: 0 0 6px 0; font-size: 22px; font-weight: 700; }
+  .done-header .meta { font-size: 13px; opacity: 0.85; }
+  .done-header code { background: rgba(255,255,255,0.15); padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+  .done-card { background: #fff; border: 1px solid #E5E7EB; border-radius: 8px; padding: 18px 22px; font-size: 15px; line-height: 1.6; }
+  .done-card code { background: #EDE9FE; color: #5B21B6; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+  .chips { display: flex; gap: 10px; margin: 0 0 14px; flex-wrap: wrap; }
+  .chip { padding: 5px 14px; border-radius: 16px; font-weight: 700; font-size: 13px; background: #F3F4F6; color: #6D6A63; }
+  .chip.pass { background: #DCFCE7; color: #166534; }
+  .chip.fail { background: #FEE2E2; color: #991B1B; }
+  .next { margin: 0 0 14px; }
+  .close-note { color: #6D6A63; font-size: 14px; border-top: 1px solid #E5E7EB; padding-top: 12px; margin: 0; }
+</style>
+</head>
+<body>
+<div class="done-wrap">
+  <div class="done-header">
+    <h1>✅ Results recorded</h1>
+    <div class="meta">QA — {{ title }} &nbsp;<code>{{ slug }}</code></div>
+  </div>
+  <div class="done-card">
+    <div class="chips">
+      <span class="chip pass">{{ pass_count }} Pass</span>
+      <span class="chip fail">{{ fail_count }} Fail</span>
+      <span class="chip">{{ skip_count }} Skip</span>
+    </div>
+    {% if outcome == "merged" %}
+      <p class="next"><b>All checks passed.</b> The item is approved and the merge to
+      <code>feature/ui-improvements</code> has been queued — nothing else for you to do.</p>
+    {% else %}
+      <p class="next"><b>Thanks — your failed items were recorded.</b> The item has moved
+      back to revision, and a follow-up work item with your notes has been created
+      automatically.</p>
+    {% endif %}
+    <p class="close-note">You can close this tab. If this checklist was served by a
+    temporary test environment, the rest of that site may go offline shortly —
+    that's expected and your results are already saved.</p>
+  </div>
+</div>
+</body>
+</html>

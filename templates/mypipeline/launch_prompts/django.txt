@@ -57,6 +57,13 @@ You are picking up a single approved pipeline item to execute end-to-end.
    python Z:\app\workflow\submit_for_qa.py {{ slug }}
    ```
 
+   **If your change lives on `Z:\app` (workflow scripts, pipeline tooling) and
+   not in this repo:** set `"qa_surface": "test_server"` in `item.json` BEFORE
+   running `submit_for_qa.py`. The tooling-item QA email then drops the
+   git-checkout boilerplate and points the tester at the test server checklist
+   directly (per `qa-flow-for-pipeline-tooling-items`). For normal UI items
+   touching this repo, leave it as the default `"branch"`.
+
 **STOP HERE.** Branch-per-item flow: the tester checks out `{{ branch }}` locally
 to verify your work. Do NOT merge into `feature/ui-improvements`, do NOT run
 `deploy.py --test`, do NOT run `complete_item.py`. Those are downstream actions

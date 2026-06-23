@@ -1,0 +1,279 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Rent Roll | Olympus{% endblock %}
+
+{% block extra_head %}
+<style>
+.container { max-width: none !important; padding: 0 24px 48px !important; }
+.rr-root { font-family:'DM Sans',system-ui,sans-serif; color:#1D1B18; --navy:#1C2C4A; --aqua:#59E6F6; --muted:#6D6A63; --line:#ECEAE5; }
+
+/* Header */
+.rr-header { background:#fff; border-bottom:1px solid var(--line); padding:10px 32px; margin:0 -24px 24px; position:sticky; top:0; z-index:50; }
+.page-crumb { font-size:11px; font-weight:500; color:#94A3B8; letter-spacing:.04em; }
+.page-crumb a { color:#6D6A63; text-decoration:none; } .page-crumb a:hover { color:var(--aqua); }
+.page-crumb-sep { color:#D9D6CF; margin:0 4px; }
+.page-title-text { font-size:13px; font-weight:700; color:#0E9FB3; text-transform:uppercase; letter-spacing:.06em; margin-top:2px; }
+
+/* Toolbar */
+.rr-toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:0 0 20px; }
+.seg { display:inline-flex; background:#EEF1F5; border-radius:10px; padding:3px; }
+.seg a { font-size:13px; font-weight:600; color:var(--muted); padding:7px 16px; border-radius:8px; text-decoration:none; transition:.15s; }
+.seg a.on { background:var(--navy); color:#fff; box-shadow:0 1px 3px rgba(28,44,74,.18); }
+.rr-search { font-family:inherit; font-size:13.5px; color:#1D1B18; background:#fff; border:1px solid var(--line); border-radius:9px; padding:9px 12px; min-width:240px; outline:none; }
+.rr-search:focus { border-color:var(--aqua); box-shadow:0 0 0 3px rgba(89,230,246,.25); }
+.rr-spacer { flex:1; }
+.rr-status-filter { display:inline-flex; gap:6px; }
+.rr-chip { font-size:12px; font-weight:600; padding:7px 13px; border-radius:8px; border:1px solid var(--line); background:#fff; color:var(--muted); cursor:pointer; }
+.rr-chip.on { border-color:var(--navy); background:var(--navy); color:#fff; }
+
+/* KPI grid */
+.kpis { display:grid; grid-template-columns:repeat(6,1fr); gap:12px; margin-bottom:24px; }
+.kpi { background:#fff; border:1px solid var(--line); border-radius:14px; padding:15px 16px; box-shadow:0 1px 3px rgba(0,0,0,.05); border-top:3px solid var(--accent,#273B56); }
+.kpi .k-label { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+.kpi .k-val { font-size:23px; font-weight:700; letter-spacing:-.5px; margin-top:8px; line-height:1; }
+.kpi .k-sub { font-size:11px; color:#94A3B8; margin-top:6px; }
+.kpi .k-val.aqua { color:#0E9FB3; } .kpi .k-val.neg { color:#D44040; }
+
+/* Body grid */
+.rr-grid { display:grid; grid-template-columns:1fr 320px; gap:20px; align-items:start; }
+.card { background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 1px 3px rgba(0,0,0,.05); }
+.card-h { display:flex; align-items:center; justify-content:space-between; padding:15px 18px; border-bottom:1px solid var(--line); }
+.card-h h2 { font-size:15px; font-weight:700; margin:0; } .card-h .muted { font-size:12px; color:var(--muted); }
+
+/* Table */
+table.rr { width:100%; border-collapse:collapse; font-size:13px; }
+.rr thead th { text-align:left; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:700; padding:10px 13px; border-bottom:1px solid var(--line); background:#FAFBFC; position:sticky; top:0; }
+.rr th.num, .rr td.num { text-align:right; }
+.rr tbody td { padding:10px 13px; border-bottom:1px solid #F4F2ED; vertical-align:middle; }
+.rr tbody tr.unit-row:hover { background:#FAFCFD; }
+.unit { font-weight:700; } .mono { font-variant-numeric:tabular-nums; }
+.res-vac { color:var(--muted); font-style:italic; }
+.src-tag { font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:5px; background:#EAF0F6; color:var(--navy); margin-left:6px; }
+.src-tag.rp { background:#E8F0EA; color:#16734A; }
+.stat { font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px; white-space:nowrap; }
+.stat.Occupied { background:#E7F6EC; color:#22915A; }
+.stat.Vacant { background:#FBEAEA; color:#D44040; }
+.stat.Notice { background:#FEF3E2; color:#D47820; }
+.delta.pos { color:#22915A; font-weight:700; } .delta.neg { color:#D44040; font-weight:700; }
+.chev { cursor:pointer; color:var(--muted); font-size:12px; user-select:none; }
+.chg-row td { background:#F7FAFC; padding:0; }
+.chg-inner { padding:12px 18px 14px 42px; display:flex; flex-wrap:wrap; gap:10px; }
+.chg { display:flex; flex-direction:column; background:#fff; border:1px solid var(--line); border-radius:9px; padding:8px 12px; min-width:115px; }
+.chg .ct { font-size:10px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:700; }
+.chg .cv { font-size:14px; font-weight:700; margin-top:3px; }
+
+/* Sidebar */
+.bar { height:10px; border-radius:6px; display:flex; overflow:hidden; margin:14px 18px 16px; }
+.bar span { display:block; height:100%; }
+.legend { padding:2px 18px 16px; }
+.lrow { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid #F4F2ED; }
+.lrow:last-child { border-bottom:none; }
+.swatch { width:11px; height:11px; border-radius:3px; flex:0 0 auto; }
+.lname { font-size:13px; font-weight:600; flex:1; } .lval { font-size:13px; font-weight:700; font-variant-numeric:tabular-nums; }
+.lpct { font-size:11.5px; color:var(--muted); width:40px; text-align:right; }
+.foot { padding:13px 18px; border-top:1px solid var(--line); display:flex; justify-content:space-between; font-size:13px; }
+.no-data-msg { text-align:center; padding:80px 24px; color:var(--muted); font-size:14px; }
+
+@media (max-width:1200px){ .kpis{grid-template-columns:repeat(3,1fr);} .rr-grid{grid-template-columns:1fr;} }
+@media (max-width:700px){ .kpis{grid-template-columns:repeat(2,1fr);} }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rr-root">
+
+  <!-- Header -->
+  <div class="rr-header">
+    <div class="page-crumb">
+      <a href="/overview/">Dashboard</a>
+      <span class="page-crumb-sep">/</span>
+      Insights &amp; Analytics
+      <span class="page-crumb-sep">/</span>
+      Rent Roll
+    </div>
+    <div class="page-title-text">Rent Roll · Unit-Level Lease Charges</div>
+    {% include 'dashboard/partials/_insights_subheader.html' %}
+  </div>
+
+  {% if no_access %}
+  <div class="no-data-msg">You do not have access to any properties. Contact your administrator.</div>
+  {% elif no_data %}
+  <div class="no-data-msg">No rent roll data available.</div>
+  {% else %}
+
+  <!-- Toolbar -->
+  <div class="rr-toolbar">
+    {% with psuffix=selected_property|urlencode %}
+    <div class="seg">
+      <a href="?source=all{% if selected_property %}&property={{ psuffix }}{% endif %}" class="{% if source == 'all' %}on{% endif %}">All</a>
+      <a href="?source=yardi{% if selected_property %}&property={{ psuffix }}{% endif %}" class="{% if source == 'yardi' %}on{% endif %}">Yardi</a>
+      <a href="?source=realpage{% if selected_property %}&property={{ psuffix }}{% endif %}" class="{% if source == 'realpage' %}on{% endif %}">RealPage</a>
+    </div>
+    {% endwith %}
+    <select class="rr-search" style="min-width:240px;cursor:pointer;"
+      onchange="var p=new URLSearchParams(window.location.search);if(this.value){p.set('property',this.value)}else{p.delete('property')};window.location.search=p.toString();">
+      <option value="">All properties ({{ property_options|length }})</option>
+      {% for p in property_options %}
+      <option value="{{ p }}" {% if p == selected_property %}selected{% endif %}>{{ p }}</option>
+      {% endfor %}
+    </select>
+    <input id="rrSearch" class="rr-search" type="search" placeholder="Search unit or resident…" oninput="rrFilter()">
+    <div class="rr-spacer"></div>
+    <div class="rr-status-filter">
+      <span class="rr-chip on" data-st="all" onclick="rrSetStatus(this)">All</span>
+      <span class="rr-chip" data-st="Occupied" onclick="rrSetStatus(this)">Occupied</span>
+      <span class="rr-chip" data-st="Notice" onclick="rrSetStatus(this)">Notice</span>
+      <span class="rr-chip" data-st="Vacant" onclick="rrSetStatus(this)">Vacant</span>
+    </div>
+  </div>
+
+  <!-- KPIs -->
+  <div class="kpis">
+    <div class="kpi" style="--accent:#1C2C4A;">
+      <div class="k-label">Total Units</div>
+      <div class="k-val">{{ total_units|intcomma }}</div>
+      <div class="k-sub">Snapshot {{ as_of_display }}</div>
+    </div>
+    <div class="kpi" style="--accent:#59E6F6;">
+      <div class="k-label">Occupancy</div>
+      <div class="k-val aqua">{{ occ_pct }}%</div>
+      <div class="k-sub">{{ vacant|intcomma }} vacant</div>
+    </div>
+    <div class="kpi" style="--accent:#22915A;">
+      <div class="k-label">Occupied</div>
+      <div class="k-val">{{ occupied|intcomma }}</div>
+      <div class="k-sub">{{ notice|intcomma }} on notice</div>
+    </div>
+    <div class="kpi" style="--accent:#273B56;">
+      <div class="k-label">Market Rent</div>
+      <div class="k-val">${{ total_market|floatformat:0|intcomma }}</div>
+      <div class="k-sub">monthly potential</div>
+    </div>
+    <div class="kpi" style="--accent:#0E9FB3;">
+      <div class="k-label">Leased Rent</div>
+      <div class="k-val">${{ total_leased|floatformat:0|intcomma }}</div>
+      <div class="k-sub">{{ rent_capture }}% of market · ${{ loss_to_lease|floatformat:0|intcomma }} loss-to-lease</div>
+    </div>
+    <div class="kpi" style="--accent:#D44040;">
+      <div class="k-label">Open Balance</div>
+      <div class="k-val neg">${{ open_balance|floatformat:0|intcomma }}</div>
+      <div class="k-sub">{{ bal_units|intcomma }} units w/ balance</div>
+    </div>
+  </div>
+
+  <!-- Body -->
+  <div class="rr-grid">
+
+    <!-- Unit detail -->
+    <div class="card">
+      <div class="card-h">
+        <h2>Unit Detail</h2>
+        <span class="muted">
+          {% if detail_capped %}Showing first {{ detail_cap|intcomma }} of {{ detail_count|intcomma }} — filter by community for a full property{% else %}{{ detail_count|intcomma }} units{% endif %}
+          · click ▸ for charges
+        </span>
+      </div>
+      <div style="overflow:auto; max-height:620px;">
+        <table class="rr">
+          <thead>
+            <tr>
+              <th style="width:24px;"></th>
+              <th>Property</th><th>Unit</th><th>Plan</th>
+              <th class="num">SqFt</th><th>Status</th><th>Resident</th>
+              <th class="num">Market</th><th class="num">Lease Rent</th>
+              <th class="num">Δ LTL</th><th class="num">Balance</th><th>Lease End</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in detail_rows %}
+            <tr class="unit-row" data-st="{{ r.status }}" data-search="{{ r.property|lower }} {{ r.unit|lower }} {{ r.resident|lower }}">
+              <td>{% if r.charges %}<span class="chev" onclick="rrToggle('rr{{ forloop.counter }}', this)">▸</span>{% endif %}</td>
+              <td>{{ r.property }}<span class="src-tag {% if r.source == 'RP' %}rp{% endif %}">{{ r.source }}</span></td>
+              <td class="unit">{{ r.unit }}</td>
+              <td>{{ r.plan }}</td>
+              <td class="num mono">{{ r.sqft|intcomma }}</td>
+              <td><span class="stat {{ r.status }}">{{ r.status }}</span></td>
+              <td class="{% if not r.resident or r.resident == '— vacant —' %}res-vac{% endif %}">{{ r.resident }}</td>
+              <td class="num mono">${{ r.market|floatformat:0|intcomma }}</td>
+              <td class="num mono">{% if r.ltl_applies %}${{ r.leased|floatformat:0|intcomma }}{% else %}<span style="color:#94A3B8;">—</span>{% endif %}</td>
+              <td class="num">{% if r.ltl_applies %}<span class="delta {% if r.gap > 0 %}neg{% elif r.gap < 0 %}pos{% endif %}">{% if r.gap > 0 %}−${{ r.gap|floatformat:0|intcomma }}{% elif r.gap < 0 %}+${{ r.gap|floatformat:0|intcomma|cut:"-" }}{% else %}$0{% endif %}</span>{% else %}<span style="color:#94A3B8;">—</span>{% endif %}</td>
+              <td class="num mono" {% if r.balance > 0 %}style="color:#D44040;"{% endif %}>${{ r.balance|floatformat:0|intcomma }}</td>
+              <td>{{ r.lease_end }}</td>
+            </tr>
+            {% if r.charges %}
+            <tr id="rr{{ forloop.counter }}" class="chg-row" style="display:none;"><td colspan="12"><div class="chg-inner">
+              {% for c in r.charges %}
+              <div class="chg"><span class="ct">{{ c.code }}</span><span class="cv">${{ c.amt|floatformat:2|intcomma }}</span></div>
+              {% endfor %}
+            </div></td></tr>
+            {% endif %}
+            {% empty %}
+            <tr><td colspan="12" style="text-align:center;padding:40px;color:#6D6A63;">No units match.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Sidebar -->
+    <div style="display:flex; flex-direction:column; gap:20px;">
+      <div class="card">
+        <div class="card-h"><h2>Charge Composition</h2></div>
+        <div class="bar">
+          {% for c in charge_comp %}<span style="width:{{ c.pct }}%; background:{% cycle '#1C2C4A' '#59E6F6' '#7C9CC4' '#C7D3E2' '#9FB4CC' '#E0E5EC' %};"></span>{% endfor %}
+        </div>
+        <div class="legend">
+          {% for c in charge_comp %}
+          <div class="lrow">
+            <span class="swatch" style="background:{% cycle '#1C2C4A' '#59E6F6' '#7C9CC4' '#C7D3E2' '#9FB4CC' '#E0E5EC' as sw %};"></span>
+            <span class="lname">{{ c.label }}</span>
+            <span class="lval">${{ c.value|floatformat:0|intcomma }}</span>
+            <span class="lpct">{{ c.pct }}%</span>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="foot"><span>Total actual charges</span><b>${{ total_actual|floatformat:0|intcomma }}</b></div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><h2>Lease Expirations</h2><span class="muted">next 90 days</span></div>
+        <div class="legend">
+          {% for e in expirations %}
+          <div class="lrow"><span class="lname">{{ e.label }}</span><span class="lval">{{ e.count|intcomma }} units</span></div>
+          {% empty %}
+          <div class="lrow"><span class="lname" style="color:#94A3B8;font-style:italic;">No expirations in window</span></div>
+          {% endfor %}
+        </div>
+        <div class="foot"><span>On notice (NTV)</span><b style="color:#D47820;">{{ notice|intcomma }} units</b></div>
+      </div>
+    </div>
+
+  </div>
+  {% endif %}
+</div>
+
+<script>
+  function rrToggle(id, el){
+    var r=document.getElementById(id);
+    if(!r) return;
+    if(r.style.display==='none'){ r.style.display='table-row'; el.textContent='▾'; }
+    else { r.style.display='none'; el.textContent='▸'; }
+  }
+  var rrStatus='all';
+  function rrSetStatus(el){
+    document.querySelectorAll('.rr-chip').forEach(function(c){c.classList.remove('on');});
+    el.classList.add('on'); rrStatus=el.dataset.st; rrFilter();
+  }
+  function rrFilter(){
+    var q=(document.getElementById('rrSearch').value||'').toLowerCase();
+    document.querySelectorAll('tr.unit-row').forEach(function(row){
+      var okSearch=!q || (row.dataset.search||'').indexOf(q)>-1;
+      var okStatus=rrStatus==='all' || row.dataset.st===rrStatus;
+      var show=okSearch && okStatus;
+      row.style.display=show?'':'none';
+      var next=row.nextElementSibling;
+      if(next && next.classList.contains('chg-row')){ if(!show){ next.style.display='none'; } }
+    });
+  }
+</script>
+{% endblock %}

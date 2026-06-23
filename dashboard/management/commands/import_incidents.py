@@ -21,6 +21,8 @@ from dashboard.models import CriticalIncident
 
 
 # Column mapping: Excel column index (1-based) -> model field name
+# Matches the 25-column Olympus Account layout; used as a fallback when the
+# header row can't be recognized (see build_column_map).
 COLUMN_MAP = {
     1: 'portfolio',
     2: 'property_name',
@@ -48,6 +50,86 @@ COLUMN_MAP = {
     24: 'resolution_details',
     25: 'date_resolved',
 }
+
+# Header-text prefixes -> model field, checked in order (first match wins).
+# The Leonardo "LivCor Account" export uses a shorter 12-column layout, so the
+# column map must be derived from the header row rather than fixed positions.
+# 'property' must stay below 'property address' / 'property description ...'.
+HEADER_PREFIX_MAP = [
+    ('portfolio', 'portfolio'),
+    ('property address', 'property_address'),
+    ('property description of incident', 'description'),
+    ('property', 'property_name'),
+    ('date and time of incident', 'incident_datetime'),
+    ('date and time incident reported', 'reported_datetime'),
+    ('critical issue type', 'critical_issue_type'),
+    ('is this critical', 'is_critical_user'),
+    ('elevator description', 'elevator_desc'),
+    ('major plumbing description', 'plumbing_desc'),
+    ('roof description', 'roof_desc'),
+    ('access gates description', 'gates_desc'),
+    ('pool / spa / outdoor amenity description', 'pool_desc'),
+    ('fire systems description', 'fire_desc'),
+    ('life/safety description', 'safety_desc'),
+    ('actions taken', 'actions_taken'),
+    ('next steps', 'next_steps_raw'),
+    ('point of contact', 'point_of_contact'),
+    ('if other services were contacted', 'other_services'),
+    ('person completing the incident report', 'person_completing'),
+    ('incident status', 'incident_status'),
+    ('if parts ordered', 'parts_arrival'),
+    ('did this incident report require', 'insurance_claim'),
+    ('please provide details on incident resolution', 'resolution_details'),
+    ('date incident was resolved', 'date_resolved'),
+]
+
+
+def build_column_map(ws, header_row):
+    """Build {column index -> field name} from the sheet's actual header row.
+
+    Falls back to the positional COLUMN_MAP when fewer than 5 headers are
+    recognized (e.g. the master-workbook source whose headers differ).
+    """
+    col_map = {}
+    used = set()
+    for c in range(1, 31):
+        raw = ws.cell(header_row, c).value
+        if raw is None:
+            continue
+        norm = ' '.join(str(raw).strip().lower().rstrip(':').split())
+        for prefix, field in HEADER_PREFIX_MAP:
+            if norm.startswith(prefix) and field not in used:
+                col_map[c] = field
+                used.add(field)
+                break
+    if len(col_map) < 5:
+        return dict(COLUMN_MAP)
+    return col_map
+
+
+DATE_FIELDS = ('incident_datetime', 'reported_datetime', 'date_resolved')
+
+
+def empty_fields():
+    """Default value for every importable field — layouts that omit columns
+    (LivCor) still need the full field set for downstream lookups/saves."""
+    return {f: (None if f in DATE_FIELDS else '') for f in COLUMN_MAP.values()}
+
+
+def clamp_field_lengths(fields):
+    """Truncate string values to their CharField max_length so one oversized
+    cell can't abort an entire file's import."""
+    for k, v in list(fields.items()):
+        if not isinstance(v, str):
+            continue
+        try:
+            max_len = CriticalIncident._meta.get_field(k).max_length
+        except Exception:
+            continue
+        if max_len and len(v) > max_len:
+            fields[k] = v[:max_len]
+    return fields
+
 
 STATE_RE = re.compile(r',\s*([A-Z]{2}),\s*\d{5}')
 
@@ -152,6 +234,7 @@ class Command(BaseCommand):
 
         data_start = header_row + 1
         batch_id = date.today().isoformat()
+        column_map = build_column_map(ws, header_row)
 
         created = 0
         updated = 0
@@ -168,8 +251,8 @@ class Command(BaseCommand):
                 continue
 
             try:
-                fields = {}
-                for col_idx, field_name in COLUMN_MAP.items():
+                fields = empty_fields()
+                for col_idx, field_name in column_map.items():
                     val = row[col_idx - 1] if col_idx <= len(row) else None
 
                     if field_name == 'incident_datetime':
@@ -197,6 +280,7 @@ class Command(BaseCommand):
                 user_crit = fields.get('is_critical_user', '').strip().lower() == 'yes'
                 fields['is_critical_final'] = user_crit
                 fields['import_batch'] = batch_id
+                clamp_field_lengths(fields)
 
                 if dry_run:
                     created += 1
@@ -208,6 +292,10 @@ class Command(BaseCommand):
                     'incident_datetime': fields['incident_datetime'],
                     'critical_issue_type': fields.get('critical_issue_type', ''),
                 }
+                # Layouts without an address column (LivCor) need the property
+                # name in the match key or same-time incidents would collide
+                if not fields['property_address']:
+                    lookup['property_name'] = fields['property_name']
                 # Fields to update on match
                 update_fields = {k: v for k, v in fields.items()
                                  if k not in ('property_address', 'incident_datetime', 'description')}

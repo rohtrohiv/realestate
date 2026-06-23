@@ -206,6 +206,7 @@ urlpatterns = [
     path('daily-focus/',                                      views.daily_focus_my_intake_view, name='daily_focus_my_intake'),
     path('daily-focus/admin/',                                views.daily_focus_admin_view,     name='daily_focus_admin'),
     path('api/daily-focus/admin/<int:meeting_id>/regenerate/', views.daily_focus_regenerate_api, name='daily_focus_regenerate'),
+    path('daily-focus/admin/<int:meeting_id>/add/',           views.daily_focus_admin_my_intake, name='daily_focus_admin_my_intake'),
     path('daily-focus/<str:token>/',                          views.daily_focus_intake_view,    name='daily_focus_intake'),
     path('api/daily-focus/<str:token>/submit/',               views.daily_focus_submit_api,     name='daily_focus_submit'),
     path('api/daily-focus/<str:token>/autosave/',             views.daily_focus_autosave_api,   name='daily_focus_autosave'),
@@ -242,6 +243,7 @@ urlpatterns = [
     path('insights/concessions/', views.concessions_dashboard, name='concessions_dashboard'),
     path('insights/concessions/month-detail/', views.concessions_month_detail, name='concessions_month_detail'),
     path('insights/lease-audit/', views.lease_audit, name='lease_audit'),
+    path('insights/rent-roll/', views.rent_roll, name='rent_roll'),
     path('insights/investor/', views.investor_asset_summary, name='investor_asset_summary'),
     path('insights/payroll/', views.payroll_staffing, name='payroll_staffing'),
     # Site Visit PWA
@@ -307,13 +309,21 @@ urlpatterns = [
     path('portfolio-digest/manage/<str:token>/', views.portfolio_digest_manage_public, name='portfolio_digest_manage_public'),
     path('portfolio-digest/manage/<str:token>/add/', views.portfolio_digest_manage_public_add, name='portfolio_digest_manage_public_add'),
     path('portfolio-digest/manage/<str:token>/remove/<int:pk>/', views.portfolio_digest_manage_public_remove, name='portfolio_digest_manage_public_remove'),
+    # Weekly Card Spend digest subscribers (SSO-managed)
+    path('card-spend/subscribers/', views.card_spend_subscribers, name='card_spend_subscribers'),
+    path('card-spend/subscribers/add/', views.card_spend_add_subscriber, name='card_spend_add_subscriber'),
+    path('card-spend/subscribers/remove/<int:pk>/', views.card_spend_remove_subscriber, name='card_spend_remove_subscriber'),
     # ETL Monitor (developer-only)
     path('etl-monitor/', views.etl_monitor_page, name='etl_monitor'),
     path('etl-monitor/api/summary/', views.etl_monitor_summary_api, name='etl_monitor_summary_api'),
     path('etl-monitor/api/pipeline-runs/', views.etl_monitor_pipeline_runs_api, name='etl_monitor_pipeline_runs_api'),
     path('etl-monitor/api/pipeline-runs/<str:run_id>/tables/', views.etl_monitor_pipeline_tables_api, name='etl_monitor_pipeline_tables_api'),
     path('etl-monitor/api/table-status/', views.etl_monitor_table_status_api, name='etl_monitor_table_status_api'),
+    path('etl-monitor/api/analytics/', views.etl_monitor_analytics_api, name='etl_monitor_analytics_api'),
     path('etl-monitor/api/view-health/', views.etl_monitor_view_health_api, name='etl_monitor_view_health_api'),
     path('etl-monitor/api/stale-alerts/', views.etl_monitor_stale_alerts_api, name='etl_monitor_stale_alerts_api'),
+    path('etl-monitor/api/excluded/', views.etl_monitor_excluded_api, name='etl_monitor_excluded_api'),
+    path('etl-monitor/api/app-managed/', views.etl_monitor_app_managed_api, name='etl_monitor_app_managed_api'),
+    path('etl-monitor/api/processes/', views.etl_monitor_processes_api, name='etl_monitor_processes_api'),
     path('etl-monitor/api/source-file-audit/', views.etl_monitor_source_file_api, name='etl_monitor_source_file_api'),
 ]

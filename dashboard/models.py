@@ -11,6 +11,41 @@ class PropertyMaster(models.Model):
 		db_table = '"web_ai"."property_master"'
 
 
+class ProcessRun(models.Model):
+	"""One row per execution of a tracked daily process (import / refresh / send / …).
+
+	Written best-effort by the standalone ``process_tracker`` helper (psycopg2, no
+	Django — runs on the Z:\\app\\scheduler host) and by in-Django runs; read by the
+	ETL monitor's "Daily Processes" section. Tracking never blocks the underlying
+	process, so a row may briefly stay in ``running`` if a process is killed.
+	"""
+	STATUS_RUNNING = 'running'
+	STATUS_SUCCESS = 'success'
+	STATUS_PARTIAL = 'partial'
+	STATUS_FAILED = 'failed'
+
+	process_name = models.CharField(max_length=120)
+	process_group = models.CharField(max_length=60, blank=True, null=True)
+	status = models.CharField(max_length=20)  # running | success | partial | failed
+	started_at = models.DateTimeField()
+	finished_at = models.DateTimeField(blank=True, null=True)
+	duration_secs = models.FloatField(blank=True, null=True)
+	rows_affected = models.BigIntegerField(blank=True, null=True)
+	exit_code = models.IntegerField(blank=True, null=True)
+	triggered_by = models.CharField(max_length=60, blank=True, null=True)
+	host = models.CharField(max_length=120, blank=True, null=True)
+	error_message = models.TextField(blank=True, null=True)
+	log_tail = models.TextField(blank=True, null=True)
+	created_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		db_table = '"web_ai"."process_run"'
+		indexes = [
+			models.Index(fields=['process_name', '-started_at'], name='process_run_name_started_idx'),
+			models.Index(fields=['-started_at'], name='process_run_started_idx'),
+		]
+
+
 
 class OlympusLeaseTrendAnalysis(models.Model):
 	"""Unmanaged model for web_ai.olympus_lease_trend_analysis.
@@ -2146,6 +2181,7 @@ class SiteVisit(models.Model):
     SOURCE_CHOICES = [
         ('outlook_pull', 'Outlook Pull'),
         ('manual_form', 'Manual Form'),
+        ('ip_match', 'Entra Sign-In IP Match'),
     ]
 
     property_number = models.IntegerField()
@@ -2324,6 +2360,72 @@ class SiteVisitSyncState(models.Model):
 
     class Meta:
         db_table = '"web_ai"."site_visit_sync_state"'
+
+
+class EntraSignInLog(models.Model):
+    """Microsoft Entra ID interactive sign-in events for tracked leaders
+    (RM / RVP / SVP). Pulled daily from Graph /auditLogs/signIns by the
+    sync_entra_signins command. The external IP of each sign-in is later
+    matched against PropertyExternalIP to infer on-site visits.
+
+    Upsert key is `sign_in_id` = the Graph signIn resource `id` (a GUID).
+    Verified live 2026-06-17: the resource exposes `id`, not `requestId`.
+    """
+    sign_in_id = models.CharField(max_length=64, unique=True)  # Graph signIn.id
+    user_principal_name = models.CharField(max_length=255, blank=True, default='')
+    user_email = models.CharField(max_length=255, blank=True, default='')
+    user_aad_id = models.CharField(max_length=64, blank=True, default='')
+    display_name = models.CharField(max_length=255, blank=True, default='')
+    signin_datetime = models.DateTimeField()  # createdDateTime, UTC
+    application = models.CharField(max_length=255, blank=True, default='')
+    ip_address = models.CharField(max_length=64, blank=True, default='')
+    city = models.CharField(max_length=128, blank=True, default='')
+    state = models.CharField(max_length=128, blank=True, default='')
+    country = models.CharField(max_length=128, blank=True, default='')
+    status_error_code = models.IntegerField(null=True, blank=True)  # 0 = success
+    is_interactive = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."entra_signin_log"'
+        ordering = ['-signin_datetime']
+        indexes = [
+            models.Index(fields=['user_email', 'signin_datetime']),
+            models.Index(fields=['ip_address']),
+        ]
+
+    def __str__(self):
+        return f"SignIn: {self.user_email} @ {self.ip_address} on {self.signin_datetime:%Y-%m-%d}"
+
+
+class PropertyExternalIP(models.Model):
+    """Per-workstation rows from the weekly System Information Report. Each
+    property's devices egress through a known External IP Address; that IP is
+    the join key against EntraSignInLog. `site_name` is resolved to a numeric
+    `property_code` via site_visit_matcher.resolve_property at import time.
+
+    This is a full snapshot table — the importer TRUNCATEs and reloads it each
+    weekly run, so there is no natural unique key on raw device rows.
+    """
+    device_name = models.CharField(max_length=255, blank=True, default='')
+    site_name = models.CharField(max_length=255, blank=True, default='')  # raw 'Site Name' from CSV
+    property_code = models.IntegerField(null=True, blank=True)  # resolved; null if unmatched
+    internal_ip = models.CharField(max_length=128, blank=True, default='')
+    external_ip = models.CharField(max_length=64, blank=True, default='')
+    system_domain_role = models.CharField(max_length=128, blank=True, default='')
+    last_check_date = models.DateField(null=True, blank=True)
+    import_batch = models.CharField(max_length=50, blank=True, default='')
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."property_external_ip"'
+        indexes = [
+            models.Index(fields=['external_ip']),
+            models.Index(fields=['property_code']),
+        ]
+
+    def __str__(self):
+        return f"{self.site_name} ({self.property_code}) -> {self.external_ip}"
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -3119,6 +3221,71 @@ class PortfolioDigestSubscriber(models.Model):
         return self.email
 
 
+class CardSpendDigestSubscriber(models.Model):
+    """Self-service subscriber list for the weekly Corporate Card Spend email.
+    Managed via /card-spend/subscribers/. Soft-delete (is_active=False)
+    preserves the audit trail; never hard-delete rows."""
+    email = models.EmailField(unique=True, db_index=True)
+    added_by = models.CharField(max_length=254, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+    removed_ts = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"web_ai"."card_spend_digest_subscriber"'
+        ordering = ['email']
+
+    def __str__(self):
+        return self.email
+
+
+class PropertyDigestSubscriber(models.Model):
+    """Self-service subscriber for the daily Property Digest email.
+
+    Unlike PortfolioDigestSubscriber (whole-portfolio), each subscriber here
+    picks specific communities via the related PropertyDigestSubscription rows.
+    Managed via /property-digest/manage/<token>/. Soft-delete (is_active=False)
+    preserves the audit trail; never hard-delete rows."""
+    CADENCE_CHOICES = [('daily', 'Daily'), ('weekly', 'Weekly')]
+
+    email = models.EmailField(unique=True, db_index=True)
+    cadence = models.CharField(max_length=10, choices=CADENCE_CHOICES, default='daily')
+    added_by = models.CharField(max_length=254, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+    removed_ts = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"web_ai"."property_digest_subscriber"'
+        ordering = ['email']
+
+    def __str__(self):
+        return self.email
+
+
+class PropertyDigestSubscription(models.Model):
+    """One community a PropertyDigestSubscriber wants updates for.
+
+    property_name is cached at subscribe-time for display/labeling; the canonical
+    join key is property_number. Access is re-checked against the subscriber's
+    RLS scope at send-time, so a stored row never leaks data if access is revoked.
+    """
+    subscriber = models.ForeignKey(
+        PropertyDigestSubscriber, on_delete=models.CASCADE, related_name='subscriptions'
+    )
+    property_number = models.IntegerField(db_index=True)
+    property_name = models.CharField(max_length=255, blank=True)
+    added_ts = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"web_ai"."property_digest_subscription"'
+        unique_together = [('subscriber', 'property_number')]
+        ordering = ['property_name']
+
+    def __str__(self):
+        return f'{self.subscriber.email} → {self.property_name or self.property_number}'
+
+
 # ── Daily Focus Meeting ───────────────────────────────────────────────────────
 
 class DailyFocusMeeting(models.Model):
@@ -3141,6 +3308,10 @@ class DailyFocusMeeting(models.Model):
     agenda_compiled_at = models.DateTimeField(null=True, blank=True)
     agenda_html = models.TextField(blank=True, default='')
     agenda_patched_at = models.DateTimeField(null=True, blank=True)
+    # Stamped when the compiled agenda is emailed to attendees (~15 min before
+    # the meeting). Replaces the old per-edit Outlook body PATCH, which
+    # re-notified every attendee each time someone added an item.
+    agenda_emailed_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(blank=True, default='')
     # Phase 3: when a meeting is cancelled, _carry_over_from_cancelled() walks
     # this meeting's saved submission entries into the NEXT non-cancelled

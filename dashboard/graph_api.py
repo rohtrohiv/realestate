@@ -703,19 +703,22 @@ def _normalize_outbound_html(body_html: str) -> str:
 
 def send_mail(from_email: str, to_emails: list, subject: str, body_html: str,
               cc_emails: list = None, save_to_sent: bool = True,
-              attachments: list = None) -> bool:
+              attachments: list = None, bcc_emails: list = None) -> bool:
     """Send an email on behalf of a user via Microsoft Graph (requires Mail.Send).
 
     attachments: optional list of dicts with 'name' (filename), 'content' (base64 string), 'content_type' (mime type).
+    bcc_emails: optional list of blind-copy recipients (not visible to To/Cc recipients).
     """
     try:
         to_recipients = [{'emailAddress': {'address': e}} for e in to_emails]
         cc_recipients = [{'emailAddress': {'address': e}} for e in (cc_emails or [])]
+        bcc_recipients = [{'emailAddress': {'address': e}} for e in (bcc_emails or [])]
         message = {
             'subject': subject,
             'body': {'contentType': 'HTML', 'content': _normalize_outbound_html(body_html)},
             'toRecipients': to_recipients,
             'ccRecipients': cc_recipients,
+            'bccRecipients': bcc_recipients,
         }
         if attachments:
             message['attachments'] = [
