@@ -218,8 +218,12 @@ def track_run(process_name: str, *, group: str = 'Site Visit',
 
     try:
         yield state
-    except Exception as exc:
-        _finish_run(row, started, 'failed', state.get('rows'), str(exc)[:6000])
+    except Exception:
+        # Capture the full traceback (not just str(exc)) so the ETL monitor shows
+        # why the run failed, not just the exception's one-line message.
+        import traceback
+        _finish_run(row, started, 'failed', state.get('rows'),
+                    traceback.format_exc()[-6000:])
         raise
     else:
         _finish_run(row, started, 'success', state.get('rows'), None)

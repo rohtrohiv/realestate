@@ -109,6 +109,16 @@
   .proc-detail .pd-label:nth-child(1), .proc-detail .pd-val:nth-child(2) { border-top: none; }
   .pd-error { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px; padding: 9px 11px;
     font-size: 12px; color: #B91C1C; word-break: break-word; margin-top: 14px; white-space: pre-wrap; }
+  /* The raw error, stated first (e.g. "Exited with code 1"): a concise red label. */
+  .pd-error-head { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px;
+    padding: 9px 12px; font-size: 13px; font-weight: 700; color: #B91C1C;
+    margin-top: 14px; word-break: break-word; }
+  /* Plain-language explanation of a failure (business-readable) — sits just below
+     the error label. Calm blue so it reads as guidance, not an alarm. */
+  .pd-explain { background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 10px 12px;
+    font-size: 12.5px; color: #1E3A57; line-height: 1.55; margin-top: 8px; }
+  .pd-explain strong { color: #14306A; }
+  .pd-explain .pd-explain-detail { display: block; margin-top: 5px; color: #475569; font-size: 12px; }
   .src-cell { }
   .src-wrap { display: flex; align-items: center; gap: 6px; }
   .src-wrap span { font-size: 11px; color: var(--etl-muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1500,6 +1510,67 @@ function filterProcesses(){
     tr.style.display=show?'':'none';
   });
 }
+// Plain-English meaning of a non-zero exit code, for readers without automation
+// experience. Wording is hedged ("usually") because exit codes are defined by
+// each script — the captured output below the explanation is the authoritative
+// reason. 0 = success, so this is only ever called for non-zero codes.
+function exitCodeExplain(code){
+  const c=parseInt(code,10);
+  const lead="An “exit code” is the status a program reports when it stops: 0 means it finished successfully, and any other number means it stopped with a problem.";
+  const known={
+    1:"This run ended with exit code 1 — the general “something went wrong” signal. The process started and ran, but at least one of its steps or checks did not succeed, so it did not finish cleanly.",
+    2:"This run ended with exit code 2 — which usually means it stopped early on a setup problem (for example a sign-in/login failure or an incomplete input file) instead of completing its work.",
+    3:"This run ended with exit code 3 — which usually points to a configuration or credentials problem: the process couldn’t read the settings or secrets it needs to run.",
+    4:"This run ended with exit code 4 — which usually means a connection problem: the process couldn’t reach the server or service it depends on."
+  };
+  const main=known[c]||`This run ended with exit code ${code} — the process stopped with an error instead of finishing successfully.`;
+  return {main, lead};
+}
+// Build a business-readable failure block: a plain-language explanation of the
+// exit code, then the program's own captured output (the authoritative detail)
+// when we have it. Used by both the process detail popup and the failed-process
+// summary modal so they stay consistent.
+function procErrorHtml(r){
+  const msg=(r.error_message||'').trim();
+  const failed=r.status==='failed';
+  const code=(r.exit_code!=null && r.exit_code!==0)?r.exit_code:null;
+  // "Bare" = the stored message is only an exit-code line, with no real detail
+  // (older runs recorded before output capture, or runs that printed nothing).
+  const isBare=!msg || /^exited with code\s+\d+(\s*\(no output captured\))?\.?$/i.test(msg);
+  if(!failed && !msg) return '';
+  let html='';
+
+  // 1) The error itself, stated plainly first.
+  let head='';
+  if(code!=null){
+    head=`Exited with code ${code}`;
+  }else if(msg){
+    // Exception/traceback with no exit code — use its last meaningful line.
+    const lines=msg.split('\n').map(s=>s.trim()).filter(Boolean);
+    head=lines.length?lines[lines.length-1]:'Process failed';
+  }
+  if(head) html+=`<div class="pd-error-head">${escHtml(head)}</div>`;
+
+  // 2) Then what that means, in plain language (when we can explain the code).
+  if(failed && code!=null){
+    const ex=exitCodeExplain(code);
+    html+=`<div class="pd-explain"><strong>What this means:</strong> ${escHtml(ex.main)}`
+        + `<span class="pd-explain-detail">${escHtml(ex.lead)}</span></div>`;
+  }
+
+  // 3) Then the program's own output / traceback — the authoritative detail.
+  if(!isBare){
+    // Drop a redundant "Exited with code N. Recent output:" prefix — the code is
+    // already shown in the error line above.
+    const detail=msg.replace(/^exited with code\s+\d+\.\s*recent output:\s*/i,'').trim();
+    if(detail) html+=`<div class="pd-error" style="margin-top:8px">${escHtml(detail)}</div>`;
+  }else if(failed){
+    html+=`<div class="pd-error muted" style="margin-top:8px;background:#F9FAFB;border-color:#E5E7EB;color:var(--etl-muted)">`
+        + `No further detail was captured for this run`+(code!=null?'':' and no exit code was recorded')
+        + `. Runs after the latest monitor update capture the program’s own output here, which pinpoints the cause.</div>`;
+  }
+  return html;
+}
 function openProcessDetail(i){
   const r=_procData[i]; if(!r)return;
   document.getElementById('proc-detail-title').textContent=r.process_name;
@@ -1527,7 +1598,7 @@ function openProcessDetail(i){
     +kv('Host',escHtml(r.host||'—'))
     +kv('Triggered by',escHtml(r.triggered_by||'—'))
     +`</div>`
-    +(r.error_message?`<div class="pd-error">${escHtml(r.error_message)}</div>`:'')
+    +procErrorHtml(r)
     +(r.log_tail?`<div class="pd-label" style="margin-top:10px">Log tail</div><pre class="pd-error" style="white-space:pre-wrap">${escHtml(r.log_tail)}</pre>`:'');
   document.getElementById('proc-detail-backdrop').classList.add('open');
   document.getElementById('proc-detail-modal').classList.add('open');
@@ -1551,9 +1622,7 @@ function openProcFailedModal(){
     const sorted=[...failed].sort((a,b)=>((a.process_group||'~')+a.process_name).localeCompare((b.process_group||'~')+b.process_name));
     body.innerHTML=sorted.map(r=>{
       const idx=_procData.indexOf(r);
-      const err=r.error_message
-        ? `<div class="pd-error">${escHtml(r.error_message)}</div>`
-        : `<div class="pd-error muted" style="background:#F9FAFB;border-color:#E5E7EB;color:var(--etl-muted)">No error message was recorded for this run.</div>`;
+      const err=procErrorHtml(r);
       return `<div style="padding:26px 0;border-bottom:1px solid var(--etl-border)">
         <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px">
           <div style="font-weight:600;font-size:14px">${escHtml(r.process_name)}
