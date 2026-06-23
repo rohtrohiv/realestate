@@ -19,9 +19,9 @@ Usage:
     # Report a specific calendar week (Mon-Sun) — pass any date in that week:
     python manage.py send_card_spend_digest --week-of 2026-05-20
 
-The reporting week is a calendar week, Monday through Sunday. With no --week-of,
-it defaults to the PRIOR calendar week (last Mon-Sun) relative to today's date.
-So a send on Monday reports the week that just ended the day before (Sunday).
+The reporting week runs SATURDAY through FRIDAY. With no --week-of, it defaults to
+the most recently completed Sat-Fri week relative to today. The job runs Mondays,
+so a Monday send reports the Sat-Fri week that ended the previous Friday.
 
 Notes:
   - Mirrors the dashboard flag rules (Disputed, Stalled approval, High Value
@@ -95,8 +95,8 @@ class Command(BaseCommand):
         parser.add_argument('--dry-run', action='store_true',
                             help='Print subject + summary to stdout. No send, no preview file.')
         parser.add_argument('--week-of', default=None,
-                            help='Report the calendar week (Mon-Sun) containing this date (YYYY-MM-DD). '
-                                 'Default: most recent complete Mon-Sun week in the data.')
+                            help='Report the Sat-Fri week containing this date (YYYY-MM-DD). '
+                                 'Default: most recently completed Sat-Fri week relative to today.')
         parser.add_argument('--force', action='store_true',
                             help='Bypass the data-freshness guard and send even if the database '
                                  'is not current through the end of the reporting week.')
@@ -107,7 +107,7 @@ class Command(BaseCommand):
         bcc = opts['bcc'] or None
         start, end = self._week_bounds(opts['week_of'])
 
-        self.stdout.write(f'Building card-spend digest for {start} … {end} (Mon–Sun)')
+        self.stdout.write(f'Building card-spend digest for {start} … {end} (Sat–Fri)')
         ctx = self._build_context(start, end, site_url_override=opts.get('site_url'))
         subject = f"Weekly Card Spend — {ctx['week_range_display']}"
 
@@ -189,26 +189,28 @@ class Command(BaseCommand):
     # ── data ─────────────────────────────────────────────────────────────
 
     def _week_bounds(self, week_of_opt):
-        """Return (monday, sunday) for the reporting calendar week.
+        """Return (start, end) for the reporting week — a SATURDAY→FRIDAY week.
 
-        With --week-of, use the Mon-Sun week containing that date. Otherwise default
-        to the PRIOR calendar week relative to today: the most recently completed
-        Mon-Sun week (the one that ended on the most recent Sunday). A Monday send
-        therefore reports the week that ended the day before.
+        With --week-of, use the Sat-Fri week containing that date. Otherwise default
+        to the most recently completed Sat-Fri week relative to today (the one that
+        ended on the most recent Friday). The job runs Mondays, so a Monday send
+        reports the Sat-Fri week that ended the previous Friday.
         """
+        # weekday(): Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6
         if week_of_opt:
             try:
                 d = datetime.strptime(week_of_opt, '%Y-%m-%d').date()
             except ValueError:
                 raise CommandError(f'--week-of must be YYYY-MM-DD, got: {week_of_opt}')
-            monday = d - timedelta(days=d.weekday())   # weekday(): Mon=0 … Sun=6
-            return monday, monday + timedelta(days=6)
+            saturday = d - timedelta(days=(d.weekday() - 5) % 7)   # Saturday on/before d
+            return saturday, saturday + timedelta(days=6)          # Sat … Fri
 
         today = date.today()
-        this_monday = today - timedelta(days=today.weekday())  # Monday of the current week
-        monday = this_monday - timedelta(days=7)               # prior week's Monday
-        sunday = this_monday - timedelta(days=1)               # prior week's Sunday
-        return monday, sunday
+        friday = today - timedelta(days=(today.weekday() - 4) % 7)  # most recent Friday on/before today
+        if friday >= today:                     # only happens if run ON a Friday → step back a week
+            friday -= timedelta(days=7)
+        start = friday - timedelta(days=6)       # the preceding Saturday
+        return start, friday                     # Sat … Fri
 
     def _latest_data_date(self):
         """Most recent transaction_date in the card_transactions view (or None)."""
