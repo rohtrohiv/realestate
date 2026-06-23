@@ -79,6 +79,10 @@ class Command(BaseCommand):
         # Newest-first candidates matching the subject. The CSV lives on the
         # original "System Information Report" mail, not the "Re:" replies, so we
         # pick the most recent message that actually carries a .csv attachment.
+        # NOTE: this runs on a frequent poll, so it must stay cheap — we inspect
+        # attachment METADATA only ($select, no contentBytes) and dedup BEFORE
+        # downloading the ~445 KB payload. Bytes are pulled only for a new email.
+        quoted = urllib.parse.quote(mailbox)
         candidates = graph_api.search_user_emails(mailbox, 'System Information Report', count=25)
         candidates = [
             m for m in candidates
@@ -93,28 +97,29 @@ class Command(BaseCommand):
             )
 
         msg = None
-        csv_att = None
+        att_id = att_name = None
+        att_size = '?'
         for m in candidates:
             atts = graph_api._graph(
-                f"/users/{urllib.parse.quote(mailbox)}/messages/{m['id']}/attachments"
+                f"/users/{quoted}/messages/{m['id']}/attachments",
+                {'$select': 'id,name,size,contentType'},
             ).get('value', [])
             for a in atts:
-                name = (a.get('name') or '')
-                if name.lower().endswith('.csv') and a.get('contentBytes'):
-                    msg, csv_att = m, a
+                if (a.get('name') or '').lower().endswith('.csv'):
+                    msg, att_id, att_name, att_size = m, a['id'], a['name'], a.get('size', '?')
                     break
             if msg:
                 break
 
         if msg is None:
             raise CommandError(
-                "Found matching email(s) but none with a .csv attachment "
-                "(content not inline?). Check the latest report email manually."
+                "Found matching email(s) but none with a .csv attachment. "
+                "Check the latest report email manually."
             )
 
         self.stdout.write(
             f"Latest report email: {msg['received']} from {msg['from']} "
-            f"| attachment: {csv_att['name']} ({csv_att.get('size', '?')} bytes)"
+            f"| attachment: {att_name} ({att_size} bytes)"
         )
 
         marker = _read_marker()
@@ -125,8 +130,9 @@ class Command(BaseCommand):
             ))
             return
 
-        # Save the attachment to the landing path the importer reads from.
-        data = base64.b64decode(csv_att['contentBytes'])
+        # New report — now (and only now) pull the attachment bytes.
+        att = graph_api._graph(f"/users/{quoted}/messages/{msg['id']}/attachments/{att_id}")
+        data = base64.b64decode(att['contentBytes'])
         os.makedirs(os.path.dirname(DEFAULT_FILE), exist_ok=True)
         with open(DEFAULT_FILE, 'wb') as f:
             f.write(data)
@@ -148,7 +154,7 @@ class Command(BaseCommand):
             'subject': msg['subject'],
             'from': msg['from'],
             'received': msg['received'],
-            'attachment': csv_att['name'],
+            'attachment': att_name,
             'imported_at': datetime.now(timezone.utc).astimezone().isoformat(timespec='seconds'),
         })
         self.stdout.write(self.style.SUCCESS("Done — report fetched, loaded, and marker advanced."))

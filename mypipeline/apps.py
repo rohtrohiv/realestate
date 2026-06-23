@@ -11,11 +11,16 @@ log = logging.getLogger(__name__)
 # Module-level guard so the tick thread is started at most once per process.
 _tick_started = False
 
-# Last calendar date (local) the weekly property-IP report import was attempted,
-# so it runs at most once per day from the tick loop. The command does its own
-# email-level dedup, so a daily attempt imports each new Monday report exactly
-# once and is a cheap no-op on days with no fresh report.
-_ip_report_last_date = [None]
+# Site-visit IP pipeline cadence trackers (workstation in-process tick).
+#  * _ip_report_next_ts — epoch seconds; the property-IP report email is polled
+#    every IP_REPORT_POLL_SECONDS so a Monday report loads within minutes of
+#    arrival. The command dedups on the email (cheap metadata-only check), so
+#    frequent polling only writes the DB when a fresh report appears.
+#  * _signin_sync_last_date — the daily Entra sign-in pull + matcher runs once
+#    per calendar day.
+_ip_report_next_ts = [0.0]
+_signin_sync_last_date = [None]
+IP_REPORT_POLL_SECONDS = 15 * 60
 
 
 class MyPipelineConfig(AppConfig):
@@ -96,22 +101,44 @@ class MyPipelineConfig(AppConfig):
                 log.exception("pipeline tick: run_tester_approved_merges failed")
                 merges = "ERR"
 
-            # Once per day: pull + load the weekly property external-IP report
-            # that RealPage emails (Mondays). The command dedups on the email,
-            # so this only writes the DB when a fresh report has arrived. This
-            # needs Django + DB, so it rides the workstation in-process tick
-            # rather than the Z:\app scheduler (a different, project-less host).
-            ip_import = "skip"
+            # These three jobs need Django + DB, so they ride the workstation
+            # in-process tick rather than the Z:\app scheduler (a different,
+            # project-less host).
+
+            # Every ~15 min: poll the mailbox for RealPage's weekly System
+            # Information Report email (sent Mondays) and load it when a fresh
+            # one has arrived. The command dedups on the email (metadata-only
+            # check), so polling is a cheap no-op until a new report lands.
+            ip_import = "wait"
             try:
-                today = datetime.now(timezone.utc).astimezone().date().isoformat()
-                if _ip_report_last_date[0] != today:
-                    _ip_report_last_date[0] = today
+                now_ts = time.time()
+                if now_ts >= _ip_report_next_ts[0]:
+                    _ip_report_next_ts[0] = now_ts + IP_REPORT_POLL_SECONDS
                     from django.core.management import call_command
                     call_command("import_property_external_ips_from_email")
-                    ip_import = "ran"
+                    ip_import = "checked"
             except Exception:
                 log.exception("pipeline tick: property IP report import failed")
                 ip_import = "ERR"
 
-            _beat(f"tick: reconciled={reconciled} merges={merges} ip_import={ip_import}")
+            # Once per day: pull Entra sign-ins for the leader roster, then infer
+            # source='ip_match' site visits from them (joins sign-in IPs to the
+            # property-IP map loaded above). Order matters: signins first.
+            signin_sync = "skip"
+            try:
+                today = datetime.now(timezone.utc).astimezone().date().isoformat()
+                if _signin_sync_last_date[0] != today:
+                    _signin_sync_last_date[0] = today
+                    from django.core.management import call_command
+                    call_command("sync_entra_signins")
+                    call_command("sync_site_visits_from_ip")
+                    signin_sync = "ran"
+            except Exception:
+                log.exception("pipeline tick: entra sign-in sync / matcher failed")
+                signin_sync = "ERR"
+
+            _beat(
+                f"tick: reconciled={reconciled} merges={merges} "
+                f"ip_import={ip_import} signin_sync={signin_sync}"
+            )
             time.sleep(interval)
