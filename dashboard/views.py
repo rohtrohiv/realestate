@@ -60765,7 +60765,17 @@ _ETL_MERGED_VIEWS_SQL = """
     WHERE c.relkind IN ('m', 'v')
       AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
     UNION ALL
-    SELECT v.view_schema, v.view_name, v.view_type, v.status, v.row_count,
+    SELECT v.view_schema, v.view_name, v.view_type,
+           -- A regular (non-materialized) view is recomputed from its base tables on
+           -- every read, so it is always live and CANNOT be "stale" on freshness grounds.
+           -- The nightly view-health checker still records last_refreshed=NULL for these
+           -- and flags them 'stale' — a false positive (e.g. vw_property_source_of_truth,
+           -- vw_bi_dim_info_property). Override that freshness verdict to 'healthy' while
+           -- preserving genuine 'error'/'empty' verdicts. etl_monitor_view_health_api
+           -- relabels their refresh age as 'live' to match.
+           CASE WHEN v.view_type = 'regular' AND v.status = 'stale' THEN 'healthy'
+                ELSE v.status END AS status,
+           v.row_count,
            v.expected_min_rows, v.last_refreshed, v.error_message, v.checked_at
     FROM analytics.etl_latest_view_snapshot v
     WHERE NOT EXISTS (
@@ -61250,7 +61260,10 @@ def etl_monitor_view_health_api(request):
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         for r in rows:
             r['age_label']     = _etl_age_label(r['checked_at'])
-            r['refresh_label'] = _etl_age_label(r['last_refreshed'])
+            # Regular views are recomputed on every read (no scheduled refresh), so a
+            # 'never' refresh age is misleading — present them as 'live'. Materialized
+            # views keep their real last-refresh age.
+            r['refresh_label'] = 'live' if r['view_type'] == 'regular' else _etl_age_label(r['last_refreshed'])
             r['checked_at']    = r['checked_at'].isoformat()     if r['checked_at']     else None
             r['last_refreshed'] = r['last_refreshed'].isoformat() if r['last_refreshed'] else None
             r['row_count']     = int(r['row_count']) if r['row_count'] is not None else None
