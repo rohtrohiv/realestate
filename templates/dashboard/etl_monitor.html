@@ -251,6 +251,42 @@
   .anom-clear span { font-size: 12px; }
   .chart-note { font-size: 11px; color: var(--etl-muted); margin-top: 8px; font-style: italic; }
 
+  /* ── Daily "Needs Attention" ribbon ─────────────────────────────────────────
+     At-a-glance health banner the DB admin reads first each morning: one calm
+     green bar when all is well, or a colored bar with clickable chips (one per
+     issue category) when something needs looking at. Built entirely from data
+     already loaded for the cards/tabs below — each chip drills into the matching
+     modal/section, so the admin starts here and goes deeper from the same place. */
+  .etl-ribbon { border-radius: 10px; padding: 14px 20px; margin-bottom: 20px;
+    border: 1px solid; display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    transition: background .2s, border-color .2s; }
+  .etl-ribbon.clear { background: #F0FDF4; border-color: #BBF7D0; }
+  .etl-ribbon.warn  { background: #FFFBEB; border-color: #FDE68A; }
+  .etl-ribbon.crit  { background: #FEF2F2; border-color: #FECACA; }
+  .etl-ribbon-lead { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+  .etl-ribbon-icon { width: 34px; height: 34px; border-radius: 50%; display: flex;
+    align-items: center; justify-content: center; font-size: 18px; font-weight: 700; flex-shrink: 0; }
+  .etl-ribbon.clear .etl-ribbon-icon { background: #16A34A; color: #fff; }
+  .etl-ribbon.warn  .etl-ribbon-icon { background: #D97706; color: #fff; }
+  .etl-ribbon.crit  .etl-ribbon-icon { background: #DC2626; color: #fff; }
+  .etl-ribbon-title { font-size: 14px; font-weight: 700; color: var(--etl-text); line-height: 1.25; }
+  .etl-ribbon-sub { font-size: 12px; color: var(--etl-muted); margin-top: 1px; }
+  .etl-ribbon.clear .etl-ribbon-title { color: #15803D; }
+  .etl-ribbon-chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .etl-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 10px;
+    border-radius: 20px; font-size: 12px; font-weight: 600; cursor: pointer; background: #fff;
+    border: 1.5px solid; font-family: inherit; transition: transform .1s, box-shadow .12s; }
+  .etl-chip:hover { transform: translateY(-1px); box-shadow: 0 3px 9px rgba(0,0,0,.10); }
+  .etl-chip.crit { color: #B91C1C; border-color: #FCA5A5; }
+  .etl-chip.warn { color: #B45309; border-color: #FCD34D; }
+  .etl-chip-n { display: inline-flex; align-items: center; justify-content: center; min-width: 20px;
+    height: 20px; padding: 0 6px; border-radius: 10px; font-size: 11.5px; font-weight: 700;
+    color: #fff; font-variant-numeric: tabular-nums; }
+  .etl-chip.crit .etl-chip-n { background: #DC2626; }
+  .etl-chip.warn .etl-chip-n { background: #D97706; }
+  .etl-chip-go { font-size: 11px; opacity: .55; }
+  .etl-ribbon-stamp { margin-left: auto; font-size: 11.5px; color: var(--etl-muted); white-space: nowrap; flex-shrink: 0; }
+
   /* Summary box */
   .etl-summary-box { background: #fff; border: 1px solid var(--etl-border); border-radius: 10px; padding: 16px 22px; margin-bottom: 20px; }
   .etl-summary-box .sum-label { font-size: 11px; font-weight: 700; color: var(--etl-muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 7px; }
@@ -412,6 +448,20 @@
 </div>
 
 <div class="etl-main">
+
+  <!-- Daily "Needs Attention" ribbon — rendered by renderAttentionRibbon() once
+       loadAll() has populated the page state. Starts in a neutral checking state. -->
+  <div class="etl-ribbon clear" id="attention-ribbon">
+    <div class="etl-ribbon-lead">
+      <div class="etl-ribbon-icon" id="ribbon-icon">&#8943;</div>
+      <div>
+        <div class="etl-ribbon-title" id="ribbon-title">Checking pipeline health&hellip;</div>
+        <div class="etl-ribbon-sub" id="ribbon-sub">Gathering today&rsquo;s status.</div>
+      </div>
+    </div>
+    <div class="etl-ribbon-chips" id="ribbon-chips"></div>
+    <div class="etl-ribbon-stamp" id="ribbon-stamp"></div>
+  </div>
 
   <!-- Summary narrative -->
   <div class="etl-summary-box">
@@ -1784,7 +1834,12 @@ async function toggleDrilldown(runId){
 }
 
 // ── Pipeline Runs (24h) modal ────────────────────────────────────────────────────
-function openRunsModal(){
+// Optional status filter: the "Runs (24h)" KPI tile opens it unfiltered (all runs),
+// while the attention ribbon's "Failed runs" / "Stuck runs" chips pass a status so
+// the popup shows only those runs.
+let _runsModalFilter=null;
+function openRunsModal(statusFilter){
+  _runsModalFilter=statusFilter||null;
   document.getElementById('runs-modal-backdrop').classList.add('open');
   document.getElementById('runs-modal').classList.add('open');
   if(_allRuns.length){renderRunsModal();}
@@ -1799,21 +1854,34 @@ function closeRunsModal(){
 }
 function renderRunsModal(){
   // All runs (pipeline + scheduled processes) started within the last 24 hours.
-  const runs=_runs24h();
+  const all=_runs24h();
   const sub=document.getElementById('runs-modal-sub');
   const body=document.getElementById('runs-modal-body');
+  const title=document.getElementById('runs-modal-title');
+  // When the ribbon opens this scoped to one status, show only PIPELINE runs of that
+  // status (sourced from _runData — scheduled processes have their own popup and must
+  // not appear here) and retitle the popup; otherwise show every run in the last 24h
+  // (the KPI-tile behaviour).
+  const FILTER_LABEL={failed:'Failed',stale:'Stuck'};
+  const flt=_runsModalFilter;
+  const runs=flt?(_runData||[]).filter(r=>r.status===flt):all;
+  if(title)title.innerHTML=flt?`${FILTER_LABEL[flt]||flt} Pipeline Runs`:'Runs &mdash; Last 24 Hours';
   if(!runs.length){
-    sub.textContent='No runs in the last 24 hours.';
-    body.innerHTML='<div class="etl-loading">No runs in the last 24 hours. Open the Pipeline Runs tab for the full history.</div>';
+    sub.textContent=flt?`No ${FILTER_LABEL[flt]?FILTER_LABEL[flt].toLowerCase():flt} pipeline runs.`:'No runs in the last 24 hours.';
+    body.innerHTML=`<div class="etl-loading">${flt?`No ${FILTER_LABEL[flt]?FILTER_LABEL[flt].toLowerCase():flt} pipeline runs. &#127881;`:'No runs in the last 24 hours. Open the Pipeline Runs tab for the full history.'}</div>`;
     return;
   }
-  const ok=runs.filter(r=>r.status==='success').length;
-  const failed=runs.filter(r=>r.status==='failed').length;
-  const partial=runs.filter(r=>r.status==='partial').length;
-  const parts=[`<span class="sum-ok">${ok} successful</span>`];
-  if(partial)parts.push(`<span class="sum-warn">${partial} partial</span>`);
-  parts.push(`<span style="color:${failed?'#DC2626':'#6B7280'};font-weight:${failed?600:400}">${failed} failed</span>`);
-  sub.innerHTML=`${runs.length} run${runs.length>1?'s':''} &middot; `+parts.join(' &middot; ');
+  if(flt){
+    sub.innerHTML=`<span style="color:#DC2626;font-weight:600">${runs.length}</span> ${FILTER_LABEL[flt]?FILTER_LABEL[flt].toLowerCase():flt} pipeline run${runs.length>1?'s':''}`;
+  }else{
+    const ok=runs.filter(r=>r.status==='success').length;
+    const failed=runs.filter(r=>r.status==='failed').length;
+    const partial=runs.filter(r=>r.status==='partial').length;
+    const parts=[`<span class="sum-ok">${ok} successful</span>`];
+    if(partial)parts.push(`<span class="sum-warn">${partial} partial</span>`);
+    parts.push(`<span style="color:${failed?'#DC2626':'#6B7280'};font-weight:${failed?600:400}">${failed} failed</span>`);
+    sub.innerHTML=`${runs.length} run${runs.length>1?'s':''} &middot; `+parts.join(' &middot; ');
+  }
   body.innerHTML=runs.map(r=>{
     const isProc=r.kind==='process';
     const isBad=r.status==='failed'||r.status==='partial';
@@ -2790,6 +2858,111 @@ async function loadAnalytics(){
   return _analyticsData;
 }
 
+// ── Daily "Needs Attention" ribbon ───────────────────────────────────────────
+// Built from the globals the rest of the page already populated (no extra fetch).
+// Each entry is one issue category; chips drill into the matching modal/section so
+// the admin can glance here first, then go deeper from the same spot.
+
+// Activate a tab panel by name (switchTab needs an event for the button highlight,
+// so do the highlight ourselves when called programmatically from a chip).
+function _activateTab(name){
+  switchTab(name);
+  document.querySelectorAll('.etl-tab-btn').forEach(b=>{
+    b.classList.toggle('active', (b.getAttribute('onclick')||'').includes("'"+name+"'"));
+  });
+}
+// Source Files: jump to the tab and pre-filter it to the health bucket that needs
+// attention (missing/empty/stale), so the admin lands on exactly those rows.
+function ribbonGoSrcFiles(status){
+  _activateTab('srcfiles');
+  _sfStatus=status; applySrcFilters();
+  const el=document.getElementById('tab-srcfiles'); if(el)el.scrollIntoView({behavior:'smooth',block:'start'});
+}
+// Scheduled Processes: make sure the section is expanded and scroll to it.
+function ribbonFocusProcesses(){
+  const body=document.getElementById('rankings-body');
+  if(body&&!body.classList.contains('open'))toggleRankings();
+  const wrap=document.querySelector('.rankings-wrap'); if(wrap)wrap.scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function _attentionItems(){
+  const items=[];
+  const push=(sev,n,label,act)=>{ if(n>0)items.push({sev,n,label,act}); };
+  // Pipeline runs only (_runData) — scheduled processes are covered by their own
+  // Failed/Stuck-process chips below and must NOT be double-counted here. Flag the
+  // pipeline only when its MOST RECENT run failed/stalled (an older failure that a
+  // later run already recovered from isn't actionable today).
+  const pipe=_runData||[];
+  const latestPipe=pipe[0];   // _runData is newest-first
+  if(latestPipe&&latestPipe.status==='failed'){
+    const n=pipe.filter(r=>r.status==='failed').length;
+    push('crit', n, 'Failed pipeline run'+(n>1?'s':''), "openRunsModal('failed')");
+  }else if(latestPipe&&latestPipe.status==='stale'){
+    const n=pipe.filter(r=>r.status==='stale').length;
+    push('warn', n, 'Stuck pipeline run'+(n>1?'s':''), "openRunsModal('stale')");
+  }
+  // Tables — failed loads (crit) and loaded-empty ETL tables (warn). The empty count
+  // mirrors the Empty Tables card: ETL empties only (app-managed empties are benign).
+  const tc=_tableStatusCounts||{};
+  push('crit', tc.failed||0, 'Failed tables', 'openFailedModal()');
+  push('warn', tc.empty||0,  'Empty tables',  'openEmptyModal()');
+  // Views — errored (crit) vs. stale (warn).
+  const vd=_viewData||[];
+  push('crit', vd.filter(v=>v.status==='error').length, 'Failed views', 'openViewsFailedModal()');
+  push('warn', vd.filter(v=>v.status==='stale').length, 'Stale views',  'openViewsStaleModal()');
+  // Scheduled processes — failed (crit) vs. abandoned/zombie (warn).
+  const pd=_procData||[];
+  push('crit', pd.filter(p=>p.status==='failed').length, 'Failed processes', 'openProcFailedModal()');
+  push('warn', pd.filter(p=>p.status==='stale').length,  'Stuck processes',  'ribbonFocusProcesses()');
+  // Stale tables — no successful load within the freshness window.
+  push('warn', (_staleData||[]).length, 'Stale tables', 'openStaleModal()');
+  // Source files — absent/empty feeds (crit) vs. not-refreshed/old (warn).
+  const sr=_srcRows||[];
+  push('crit', sr.filter(r=>r.health==='missing'||r.health==='empty').length, 'Source files missing', "ribbonGoSrcFiles('missing')");
+  push('warn', sr.filter(r=>r.health==='stale').length, 'Source files stale', "ribbonGoSrcFiles('stale')");
+  return items;
+}
+
+function renderAttentionRibbon(){
+  const ribbon=document.getElementById('attention-ribbon'); if(!ribbon)return;
+  const items=_attentionItems();
+  const stamp=document.getElementById('ribbon-stamp');
+  if(stamp)stamp.textContent='Checked '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+
+  const crit=items.filter(i=>i.sev==='crit'), warn=items.filter(i=>i.sev==='warn');
+  const critN=crit.reduce((a,i)=>a+i.n,0), warnN=warn.reduce((a,i)=>a+i.n,0);
+  const level=crit.length?'crit':warn.length?'warn':'clear';
+  ribbon.className='etl-ribbon '+level;
+
+  const icon=document.getElementById('ribbon-icon');
+  const title=document.getElementById('ribbon-title');
+  const sub=document.getElementById('ribbon-sub');
+  const chipsEl=document.getElementById('ribbon-chips');
+
+  if(level==='clear'){
+    icon.innerHTML='&#10003;';
+    title.textContent='All clear — nothing needs attention';
+    sub.textContent='Tables, views, processes and source files all look healthy.';
+    chipsEl.innerHTML='';
+    return;
+  }
+
+  icon.innerHTML=level==='crit'?'&#33;':'&#9888;';   // "!" for critical, ⚠ for warning-only
+  // Two plain counts that map straight to the chips: red chips total = "failed",
+  // amber chips total = "stale".
+  const parts=[];
+  if(critN)parts.push(`<span class="sum-bad">${critN}</span> failed`);
+  if(warnN)parts.push(`<span class="sum-warn">${warnN}</span> stale`);
+  title.innerHTML='Needs attention today';
+  sub.innerHTML=parts.join(' · ')+' — click any item to see the details.';
+
+  // Critical chips first, then warnings; preserves the category order within each.
+  chipsEl.innerHTML=[...crit, ...warn].map(i=>
+    `<span class="etl-chip ${i.sev}" onclick="${i.act}" title="Click to view ${escHtml(i.label.toLowerCase())}">`+
+    `<span class="etl-chip-n">${i.n}</span>${escHtml(i.label)}<span class="etl-chip-go">&rsaquo;</span></span>`
+  ).join('');
+}
+
 // ── Load all ───────────────────────────────────────────────────────────────────
 async function loadAll(){
   document.getElementById('last-refresh-label').textContent='Refreshing...';
@@ -2803,6 +2976,10 @@ async function loadAll(){
     if(runData&&runData.length){renderDurationTrend(runData);}
     if(_analyticsData){renderAnomalies(_analyticsData.anomalies);renderVolumeTrend(_analyticsData.volume_trend,_analyticsData.volume_excluded);renderProcReliability(_analyticsData.process_reliability);}
   }catch(e){console.error('Chart error:',e);}
+  // Roll the whole-page state up into the at-a-glance attention ribbon. Runs last
+  // so every global it reads (_tableStatusCounts, _viewData, _procData, _staleData,
+  // _allRuns, _srcRows) is already populated by the loaders above.
+  try{renderAttentionRibbon();}catch(e){console.error('Attention ribbon error:',e);}
   document.getElementById('last-refresh-label').textContent='Last refreshed: '+new Date().toLocaleTimeString();
 }
 
