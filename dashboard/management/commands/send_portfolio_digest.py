@@ -12,9 +12,16 @@ Usage:
     # Send to a single recipient for testing:
     python manage.py send_portfolio_digest --to nehal.patel@olympusproperty.com
 
-    # Production (recipients resolved from PortfolioDigestSubscriber table; scheduled via
-    # Z:/app/scheduler/tasks.json — "Daily Portfolio Overview email (Nehal)" task, daily 09:30 CT):
+    # Production (recipients resolved from PortfolioDigestSubscriber table):
     python manage.py send_portfolio_digest
+    #
+    # Scheduled via LINUX CRON on the prod app server 10.200.155.11 (user olympus-dev),
+    # "30 14 * * *" UTC = 09:30 CT, logging to /home/olympus-dev/logs/portfolio_digest.log.
+    # It is a Django command, so it CANNOT run on the Z:/app/scheduler (CCPOLYRM01) box —
+    # that scheduler only runs standalone non-Django scripts. Source of truth for prod
+    # Django cron: Z:/app/scheduler/PROD_CRON_JOBS.md. Deploy code changes with
+    # `python Z:/app/deploy.py` (prod); the cron picks up the pulled code on its next run.
+    # (The Scripts/send_portfolio_digest.bat in this repo is a dead legacy artifact.)
 
 Data path:
   - overview_page()           — populates the 10 headline KPIs into a context dict.
