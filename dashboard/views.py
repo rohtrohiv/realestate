@@ -30042,6 +30042,63 @@ def _merge_notes_for_display(manual_notes, realpage_blob):
 	return '\n'.join(parts)
 
 
+# ── Unified renewal-decision classification (single source of truth) ─────────
+# How an expiring lease is bucketed, shared by the decision donut, the Property
+# Detail table and the YoY comparison so every Renewal Tracker surface classifies
+# leases identically for any property / as-of date. Expects `fl`
+# (web_ai.vw_fact_lease) and `ler` (vw_fact_lease_expiration_renewal) aliases in
+# scope. Keep the doubled %% — psycopg collapses %% to a literal % at execute time.
+_RENEWAL_DECISION_CASE = """CASE
+				WHEN fl.move_out_reason ILIKE '%%transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
+				     THEN 'Transferring'
+				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Skip'
+				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
+				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Notice Given'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
+				WHEN ler.decision = 'MTM' THEN 'MTM'
+				WHEN ler.decision IS NOT NULL THEN ler.decision
+				ELSE 'Unknown'
+			END"""
+
+# Outcomes excluded from the renewal-RATE denominator: 'Unknown' (no decision
+# recorded yet — dominates for new acquisitions / early in a period) plus the
+# involuntary move-outs the resident never chose. What remains (Renewed, Notice
+# Given, MTM, Transferring) are genuine renew/leave decisions, so the rate stays
+# meaningful and stable regardless of how many leases are still undecided.
+_RENEWAL_RATE_EXCLUDE = ('Unknown', 'Eviction', 'Skip', 'Early Termination')
+
+
+def _renewal_decided_rate(cat_counts):
+	"""Return (renewed, decided_denominator, rate_pct) from a {category: count} map.
+
+	rate = Renewed / (leases with a recorded renew/leave decision). Excludes the
+	_RENEWAL_RATE_EXCLUDE buckets so a backlog of undecided ('Unknown') leases
+	can't drag the rate down — same definition for every property / as-of date.
+	"""
+	renewed = int(cat_counts.get('Renewed', 0) or 0)
+	decided = sum(int(v or 0) for k, v in cat_counts.items() if k not in _RENEWAL_RATE_EXCLUDE)
+	return renewed, decided, (round(renewed / decided * 100, 1) if decided else 0.0)
+
+
 def _renewal_property_universe(request, period_end=None):
 	"""Single source of truth for the Renewal Tracker's property set.
 
@@ -30481,46 +30538,25 @@ def renewal_tracking_drillthrough(request):
 			_fl_params.append(filters['expiry_end'])
 		_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
 
+		# One classified row per UNIT (latest lease in the window), so a unit with
+		# two lease rows ending in the window isn't double-counted across categories.
+		# The category sum then equals distinct units expiring — the count every
+		# surface uses.
 		_unified_decision_sql = f"""
-		SELECT
-			CASE
-				WHEN fl.move_out_reason ILIKE '%%transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
-				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
-				     THEN 'Transferring'
-				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
-				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
-				     THEN 'Skip'
-				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.moved_out_date IS NOT NULL
-				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
-				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
-				     THEN 'Early Termination'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
-				     THEN 'Notice Given'
-				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
-				WHEN ler.decision = 'Renewed' THEN 'Renewed'
-				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
-				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
-				WHEN ler.decision = 'MTM' THEN 'MTM'
-				WHEN ler.decision IS NOT NULL THEN ler.decision
-				ELSE 'Unknown'
-			END AS category,
-			COUNT(DISTINCT fl.site_id_property_unit_number) AS cnt
-		FROM web_ai.vw_fact_lease fl
-		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = fl.lease_end_date
-		WHERE {_fl_where_sql}
-		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+		WITH unit_cat AS (
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				{_RENEWAL_DECISION_CASE} AS category
+			FROM web_ai.vw_fact_lease fl
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			WHERE {_fl_where_sql}
+			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+		)
+		SELECT category, COUNT(*) AS cnt
+		FROM unit_cat
 		GROUP BY category
 		ORDER BY cnt DESC
 		"""
@@ -30531,11 +30567,30 @@ def renewal_tracking_drillthrough(request):
 			'labels': [r[0] for r in dec_rows],
 			'values': [r[1] for r in dec_rows],
 		}
-		# Headline totals come from the authoritative LER conversion above
-		# (renewal_metrics), NOT the decision-chart sum, so the KPI cards match
-		# the Portfolio Overview. The donut below stays a vw_fact_lease breakdown
-		# for the richer move-out categories (Early Termination / Skip / Eviction).
 		_decision_chart_total = sum(decision_chart['values'])
+		# Canonical expiration count = the COMPLETE set of leases ending in the
+		# window (this vw_fact_lease decision breakdown). Per Morgan, the tracker
+		# reports EVERY lease ending, not just the subset the LER renewal feed has a
+		# row for — so the headline cards adopt the same complete count the donut,
+		# monthly boxes and Property Detail table use, and they all agree for any
+		# property / date. (Previously the cards used the LER renewal_conversion,
+		# which ran 1-2 lower for properties whose LER feed lags, e.g. new
+		# acquisitions.) Renewed uses the donut's unified 'Renewed' category so the
+		# rate matches the breakdown. NOTE: the tracker's count/rate can now differ
+		# slightly from the Portfolio Overview, which still uses renewal_conversion.
+		# Renewal RATE = Renewed / decided (excludes undecided 'Unknown' + involuntary
+		# move-outs) via the shared _renewal_decided_rate, while the EXPIRATIONS count
+		# stays the complete total. Same definition feeds the per-property table and
+		# the YoY comparison below, so they line up for any property / as-of date.
+		_cat_counts = dict(zip(decision_chart['labels'], decision_chart['values']))
+		_complete_renewed, _decided_den, _decided_rate_pct = _renewal_decided_rate(_cat_counts)
+		if _decision_chart_total:
+			metrics['total_expirations'] = _decision_chart_total
+			metrics['renewed_count'] = _complete_renewed
+			metrics['renewal_denominator'] = _decided_den
+			metrics['renewal_rate'] = _decided_rate_pct
+			if metrics.get('full_year_expirations'):
+				metrics['exp_pct_of_year'] = round(_decision_chart_total / metrics['full_year_expirations'] * 100, 1)
 
 		# Build decision breakdown (YOY now uses KPI data, computed later)
 		_dec_colors = {
@@ -31513,14 +31568,41 @@ def renewal_tracking_drillthrough(request):
 		_cur_ren = metrics['renewed_count']
 		_cur_conv = metrics['renewal_rate']
 		_cur_pct = metrics['avg_increase_pct']
-		# Prior year via the shared authoritative calc (same settings as the
-		# current period, so the YoY comparison is apples-to-apples).
+		# Prior year on the SAME basis as the current period (complete count +
+		# decided-rate from the shared decision classification), so the YoY deltas
+		# are apples-to-apples for any property / as-of date.
 		_py_start = _sel_start - relativedelta(years=1)
 		_py_end = _sel_end - relativedelta(years=1)
-		_py_conv_res = _renewal_conversion(_rt_codes, _py_start, _py_end, exclude_early_moveouts=True, vfl_fallback=True, recap_map=_rt_recap_map)
-		_py_exp = _py_conv_res['expirations']
-		_py_ren = _py_conv_res['renewed']
-		_py_conv = _py_conv_res['rate']
+		_py_where = []
+		_py_params2 = []
+		if prop_nums:
+			_pyph = ','.join(['%s'] * len(set(prop_nums)))
+			_py_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_pyph})")
+			_py_params2.extend(list(set(prop_nums)))
+		_py_where.append("fl.lease_end_date >= %s")
+		_py_params2.append(_py_start)
+		_py_where.append("fl.lease_end_date <= %s")
+		_py_params2.append(_py_end)
+		_py_unified_sql = f"""
+		WITH unit_cat AS (
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				{_RENEWAL_DECISION_CASE} AS category
+			FROM web_ai.vw_fact_lease fl
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			WHERE {' AND '.join(_py_where)}
+			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+		)
+		SELECT category, COUNT(*) AS cnt FROM unit_cat GROUP BY category
+		"""
+		with connection.cursor() as _pyc:
+			_pyc.execute(_py_unified_sql, _py_params2)
+			_py_cat = dict(_pyc.fetchall())
+		_py_ren, _py_decided, _py_conv = _renewal_decided_rate(_py_cat)
+		_py_exp = sum(int(v or 0) for v in _py_cat.values())
 		# Prior-year avg rent-increase % (rent metric, not part of conversion calc)
 		_py_pct_sql = """
 			SELECT AVG(CASE WHEN ler.decision = 'Renewed'
@@ -31560,17 +31642,15 @@ def renewal_tracking_drillthrough(request):
 	# ── Property Detail Summary (per-property renewal metrics) ──
 	_prop_detail_json = '[]'
 	try:
-		# Scope to the canonical active universe (+ recap translation) — the SAME
-		# source the headline KPIs use (get_active_properties_for_period + recap_map,
-		# materialized above as _rt_codes / _rt_recap_map). The old query scoped to
-		# the stale KPI-trend prop_nums and inner-joined raw lease codes to CURRENT
-		# source-of-truth codes, which silently dropped (a) recapped properties whose
-		# leases still carry their old code and (b) properties absent from the KPI
-		# trend table (e.g. Olympus Creekside Park, Olympus at The Woodlands). The
-		# recap CTE rolls old-coded leases up to their current code so they match the
-		# current source-of-truth row and the table agrees with the headline.
-		_pd_codes = list(dict.fromkeys(int(c) for c in _rt_codes))
-		_pd_recap_pairs = [(int(_o), int(_n)) for _o, _n in (_rt_recap_map or {}).items()]
+		# Scope to the SAME population as the headline/donut: prop_nums (the filtered
+		# canonical universe) + the universe recap map. Group by eff_code and resolve
+		# the community NAME from the universe (NOT a re-join to
+		# vw_property_source_of_truth, which uses a different view than the active set
+		# and would drop ~70 leases whose codes lack a current SOT row) — so the table
+		# sums to the EXPIRATIONS card exactly for every property / as-of date.
+		_pd_universe = flt.get('universe') or {}
+		_pd_codes = list(dict.fromkeys(int(c) for c in prop_nums))
+		_pd_recap_pairs = [(int(_o), int(_n)) for _o, _n in (_pd_universe.get('recap_map') or {}).items()]
 		_pd_params = []
 		if _pd_recap_pairs:
 			_pd_recap_values = ', '.join(['(%s, %s)'] * len(_pd_recap_pairs))
@@ -31595,41 +31675,46 @@ def renewal_tracking_drillthrough(request):
 		if filters.get('expiry_end'):
 			_pd_date_where += " AND fl.lease_end_date <= %s"
 			_pd_params.append(filters['expiry_end'])
+		# Per-property breakdown counts the COMPLETE set of leases ending, using the
+		# SAME unified classification (_RENEWAL_DECISION_CASE) the donut + monthly
+		# boxes use, so the table sums to the EXPIRATIONS card. CONVERSION % per
+		# property = renewed / decided (excludes undecided + involuntary move-outs),
+		# the SAME definition as the headline RENEWAL RATE, so they line up for every
+		# property / as-of date.
+		_pd_excl_sql = ', '.join("'" + _c + "'" for _c in _RENEWAL_RATE_EXCLUDE)
 		_pd_sql = f"""
-		WITH {_pd_recap_cte}leases AS (
-			SELECT
+		WITH {_pd_recap_cte}categorized AS (
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
 				{_pd_eff_code} AS eff_code,
-				fl.site_id_property_unit_number,
-				fl.lease_end_date,
-				fl.notice_given_date
+				fl.site_id_property_unit_number AS unit,
+				fl.notice_given_date,
+				ler.new_rent, ler.actual_rent,
+				{_RENEWAL_DECISION_CASE} AS category
 			FROM web_ai.vw_fact_lease fl
 			{_pd_recap_join}
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
 			WHERE {_pd_code_pred}
 			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
 			  {_pd_date_where}
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
 		)
 		SELECT
-			d.community_name AS property_name,
-			COUNT(DISTINCT l.site_id_property_unit_number) AS expirations,
-			COUNT(DISTINCT l.site_id_property_unit_number) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
-			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
-				THEN (ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100
+			c.eff_code,
+			COUNT(DISTINCT c.unit) AS expirations,
+			COUNT(DISTINCT c.unit) FILTER (WHERE c.category = 'Renewed') AS renewed,
+			COUNT(DISTINCT c.unit) FILTER (WHERE c.category NOT IN ({_pd_excl_sql})) AS decided,
+			AVG(CASE WHEN c.category = 'Renewed' AND c.new_rent IS NOT NULL AND c.actual_rent IS NOT NULL AND c.actual_rent::numeric > 0
+				THEN (c.new_rent::numeric - c.actual_rent::numeric) / c.actual_rent::numeric * 100
 				ELSE NULL END) AS avg_increase_pct,
-			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
-				THEN ler.new_rent::numeric - ler.actual_rent::numeric
+			AVG(CASE WHEN c.category = 'Renewed' AND c.new_rent IS NOT NULL AND c.actual_rent IS NOT NULL
+				THEN c.new_rent::numeric - c.actual_rent::numeric
 				ELSE NULL END) AS avg_increase_dollar,
-			COUNT(DISTINCT l.site_id_property_unit_number) FILTER (WHERE l.notice_given_date IS NOT NULL) AS notice_count
-		FROM leases l
-		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = l.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = l.lease_end_date
-		LEFT JOIN web_ai.vw_property_source_of_truth d
-			ON d.property_code = l.eff_code
-		WHERE d.community_name IS NOT NULL
-		  AND d.is_current_flag = 'Y'
-		GROUP BY d.community_name
-		ORDER BY expirations DESC
+			COUNT(DISTINCT c.unit) FILTER (WHERE c.notice_given_date IS NOT NULL) AS notice_count
+		FROM categorized c
+		GROUP BY c.eff_code
 		"""
 		# Flag <90-day acquisitions: their renewal numbers reflect the PRIOR owner's
 		# leasing (renewals not taken over yet), so the template badges them as a
@@ -31642,23 +31727,37 @@ def renewal_tracking_drillthrough(request):
 			_pd_new_acq = _rt_recent_acq(date.today())
 		except Exception:
 			_pd_new_acq = set()
+		# Map eff_code -> community name via the universe (same source as the donut),
+		# aggregating in case two codes resolve to one community.
+		_pd_names = _pd_universe.get('names', {})
+		_pd_agg = {}
 		with connection.cursor() as _pd_cur:
 			_pd_cur.execute(_pd_sql, _pd_params)
-			_pd_rows = []
 			for r in _pd_cur.fetchall():
-				_exp = r[1] or 0
-				_ren = r[2] or 0
-				_pd_rows.append({
-					'name': r[0],
-					'expirations': _exp,
-					'renewed': _ren,
-					'conversion_pct': round(_ren / _exp * 100, 1) if _exp else 0,
-					'avg_increase_pct': round(float(r[3] or 0), 1),
-					'avg_increase_dollar': round(float(r[4] or 0), 0),
-					'notice_count': r[5] or 0,
-					'is_new_acquisition': r[0] in _pd_new_acq,
-				})
-			_prop_detail_json = json.dumps(_pd_rows, default=str)
+				_nm = _pd_names.get(int(r[0])) or f'Property {r[0]}'
+				_a = _pd_agg.setdefault(_nm, {'exp': 0, 'ren': 0, 'dec': 0, 'pcts': [], 'dols': [], 'notice': 0})
+				_a['exp'] += int(r[1] or 0)
+				_a['ren'] += int(r[2] or 0)
+				_a['dec'] += int(r[3] or 0)
+				if r[4] is not None: _a['pcts'].append(float(r[4]))
+				if r[5] is not None: _a['dols'].append(float(r[5]))
+				_a['notice'] += int(r[6] or 0)
+		_pd_rows = []
+		for _nm, _a in _pd_agg.items():
+			_pd_rows.append({
+				'name': _nm,
+				'expirations': _a['exp'],
+				'renewed': _a['ren'],
+				# Conversion = renewed / decided (matches the headline rate); the
+				# displayed 'expirations' stays the complete count.
+				'conversion_pct': round(_a['ren'] / _a['dec'] * 100, 1) if _a['dec'] else 0,
+				'avg_increase_pct': round(sum(_a['pcts']) / len(_a['pcts']), 1) if _a['pcts'] else 0,
+				'avg_increase_dollar': round(sum(_a['dols']) / len(_a['dols']), 0) if _a['dols'] else 0,
+				'notice_count': _a['notice'],
+				'is_new_acquisition': _nm in _pd_new_acq,
+			})
+		_pd_rows.sort(key=lambda x: x['expirations'], reverse=True)
+		_prop_detail_json = json.dumps(_pd_rows, default=str)
 	except Exception as _pd_ex:
 		print('Renewal property detail failed:', _pd_ex)
 		import traceback; traceback.print_exc()
@@ -60990,8 +61089,8 @@ def _etl_normalize_category(value):
 # fine every night while individual entities INSIDE it silently stop updating —
 # e.g. one property's occupancy feed freezing while the other 79 keep flowing.
 # The table's load still succeeds, its row count still grows, so every existing
-# check stays green. (This is exactly how Olympus Falcon Landing sat 10 days stale
-# — and 40 other current properties ~80 days stale — without a single alert.)
+# check stays green. (This is exactly how Olympus Falcon Landing sat stale for days
+# without a single alert.)
 #
 # Each rule below watches one feed at ENTITY granularity:
 #   • lag      — entities whose newest row trails the feed's global max date by
@@ -60999,17 +61098,26 @@ def _etl_normalize_category(value):
 #                to entities last seen within active_window_days so a property that
 #                legitimately left the feed long ago doesn't linger as noise.
 #   • coverage — distinct-entity count in the newest snapshot vs the trailing
-#                baseline (catches a CLUSTER dropping out in one night, like the
-#                117→77 cutover on 2026-04-07 — the next-morning early warning).
+#                baseline (catches a CLUSTER dropping out in one night).
+# IMPORTANT — scope each feed to the Olympus portfolio. These tables physically
+# carry Livcor rows, but Livcor is a separate portfolio that every Olympus report
+# excludes. Without the filter the check flags ~40 Livcor properties (which left the
+# Olympus pipeline on 2026-04-07, as expected) as "stale" — noise that buries the
+# real signal. Use the per-feed `filter` to apply the same exclusion the app uses.
 # Identifiers are hard-coded constants, so they are safe to interpolate into SQL
 # (same trust model as _ETL_EXCLUDED_OBJECTS). Mixed-case names (Property_Name)
 # are double-quoted, so every identifier is quoted uniformly.
+#
+# Livcor exclusion clause (mirrors `.exclude(investor__iexact='Livcor')` elsewhere;
+# keeps NULL equity_partner rows, same as Django's .exclude()).
+_ETL_NOT_LIVCOR = "(equity_partner IS NULL OR lower(equity_partner) <> 'livcor')"
+
 _ETL_FRESHNESS_FEEDS = [
     {
         'label': 'Property occupancy / lease-trend',
         'schema': 'web_ai', 'table': 'olympus_lease_trend_analysis',
         'entity_col': 'property_code', 'label_col': 'community_name',
-        'date_col': 'snapshot_date', 'filter': None,
+        'date_col': 'snapshot_date', 'filter': _ETL_NOT_LIVCOR,
         'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
     },
     {
@@ -61023,7 +61131,7 @@ _ETL_FRESHNESS_FEEDS = [
         'label': 'Unit trend (month-end)',
         'schema': 'web_ai', 'table': 'olympus_unit_trend_analysis_month_end',
         'entity_col': 'property_code', 'label_col': 'community_name',
-        'date_col': 'snapshot_date', 'filter': None,
+        'date_col': 'snapshot_date', 'filter': _ETL_NOT_LIVCOR,
         'cadence': 'monthly', 'max_lag_days': 40, 'active_window_days': 400,
     },
     {
