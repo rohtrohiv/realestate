@@ -23,6 +23,17 @@ def mul(value, arg):
     except (ValueError, TypeError):
         return ''
 
+@register.filter
+def mulf(value, arg):
+    """
+    Multiply preserving floats (unlike `mul`, which truncates to int).
+    Usage: {{ fraction|mulf:100 }}  -> e.g. 0.95 -> 95.0
+    """
+    try:
+        return float(value) * float(arg)
+    except (ValueError, TypeError):
+        return ''
+
 @register.filter(name='add')
 def add_filter(value, arg):
     """

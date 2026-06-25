@@ -1,0 +1,566 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% load custom_filters %}
+{% block title %}Rent Roll YOY — Comparison | Olympus{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+body { font-family: "DM Sans", Inter, system-ui, sans-serif; background: #F8FAFC; }
+.rry-container { max-width: 1680px; margin: 0 auto; padding: 24px; }
+
+.rry-header { background: linear-gradient(135deg, #1C2C4A 0%, #0E555A 60%, #48C9B0 100%); border-radius:16px; padding:28px 36px; margin-bottom:20px; color:#fff; box-shadow:0 4px 20px rgba(14,85,90,.3); }
+.rry-header h1 { margin:0 0 6px; font-size:26px; font-weight:700; font-family:"Playfair Display",Georgia,serif; }
+.rry-header p { margin:0; font-size:13px; opacity:.88; }
+
+.rry-controls { background:#fff; border-radius:10px; padding:14px 18px; box-shadow:0 2px 8px rgba(0,0,0,.06); margin-bottom:14px; display:flex; gap:18px; align-items:flex-end; flex-wrap:wrap; }
+.rry-field { display:flex; flex-direction:column; gap:4px; }
+.rry-field label { font-size:11px; font-weight:700; color:#64748B; text-transform:uppercase; letter-spacing:.04em; }
+.rry-field input[type=date] { padding:7px 12px; border:1.5px solid #CBD5E1; border-radius:7px; font-size:13px; color:#1F3639; outline:none; }
+.rry-apply { padding:8px 18px; background:#0E555A; border:none; border-radius:7px; color:#fff; font-size:13px; font-weight:700; cursor:pointer; }
+.rry-apply:hover { background:#0A3E42; }
+.rry-spacer { flex:1; }
+.rry-reset { padding:7px 12px; background:#fff; border:1.5px solid #CBD5E1; border-radius:7px; font-size:12px; font-weight:700; color:#475569; cursor:pointer; }
+.rry-reset:hover { border-color:#0E555A; color:#0E555A; }
+.rry-export-btn { display:inline-flex; align-items:center; padding:9px 16px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#fff; background:#1C2C4A; border:none; border-radius:7px; text-decoration:none; }
+.rry-export-btn:hover { background:#16223B; text-decoration:none; color:#fff; }
+
+.rry-note { background:#FFFBEB; border-left:4px solid #F59E0B; padding:10px 14px; border-radius:8px; color:#78350F; font-size:12px; margin-bottom:14px; }
+
+.rry-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); overflow:hidden; }
+.rry-scroll { overflow:auto; max-height:74vh; }
+
+table.rry-table { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; }
+table.rry-table th, table.rry-table td { white-space:nowrap; padding:7px 10px; border-bottom:1px solid #F1F5F9; }
+table.rry-table thead th { position:sticky; z-index:3; text-align:right; }
+/* three stacked sticky header rows: Total (top), group band, date sub-header */
+table.rry-table thead tr.totrow th { top:0; height:30px; background:#D9EFF0; color:#0B3A3F; font-size:12px; font-weight:700; text-align:right; border-bottom:2px solid #9EC8CB; z-index:4; }
+table.rry-table thead tr.totrow th.lft { text-align:left; }
+table.rry-table thead tr.grp th { top:30px; background:#0E555A; color:#fff; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; text-align:center; border-left:1px solid rgba(255,255,255,.15); }
+table.rry-table thead tr.sub th { top:60px; background:#1F6B75; color:#fff; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.03em; }
+table.rry-table thead tr.sub th.lft, table.rry-table tbody td.lft { text-align:left; }
+table.rry-table tbody td { text-align:right; font-variant-numeric:tabular-nums; background:#fff; }
+table.rry-table tbody tr:nth-child(even) td { background:#F8FCFC; }
+table.rry-table tbody tr:hover td { background:#EEF6F7; }
+table.rry-table thead tr.totrow th.stick { left:0; z-index:6; }
+table.rry-table thead tr.grp th.stick, table.rry-table thead tr.sub th.stick { left:0; z-index:5; }
+table.rry-table tbody td.stick { position:sticky; left:0; z-index:1; font-weight:600; color:#1F3639; box-shadow:2px 0 0 #E2E8F0; }
+table.rry-table tbody tr:nth-child(even) td.stick { background:#F8FCFC; }
+table.rry-table tbody tr:hover td.stick { background:#EEF6F7; }
+.grpsep { border-left:1px solid #E2E8F0; }
+.pos { color:#10B981; font-weight:700; }
+.neg { color:#EF4444; font-weight:700; }
+.muted { color:#94A3B8; }
+
+/* conditional fill on the current-year Occupancy cell (vs prior year) */
+table.rry-table tbody td.occ-up   { background:#C6F0D2 !important; }
+table.rry-table tbody td.occ-down { background:#FBD0C7 !important; }
+table.rry-table tbody td.occ-flat { background:#FCEFC2 !important; }
+.rry-legend { display:flex; gap:16px; align-items:center; font-size:11px; color:#64748B; margin-bottom:10px; flex-wrap:wrap; }
+.lg-sw { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:middle; margin-right:5px; border:1px solid rgba(0,0,0,.12); }
+
+/* leaderboard widgets */
+.rry-boards { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:16px; margin-bottom:18px; }
+.lb-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); padding:16px 18px; }
+.lb-title { font-size:12px; font-weight:700; color:#1F3639; text-transform:uppercase; letter-spacing:.04em; margin-bottom:12px; }
+.lb-cols { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+.lb-sub { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; margin-bottom:6px; }
+.lb-sub.top { color:#10B981; }
+.lb-sub.bot { color:#EF4444; }
+.lb-row { display:flex; align-items:baseline; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid #F1F5F9; font-size:12px; }
+.lb-row:last-child { border-bottom:none; }
+.lb-name { color:#334155; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lb-rank { color:#94A3B8; font-weight:700; margin-right:7px; font-variant-numeric:tabular-nums; }
+.lb-val { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.lb-empty { color:#94A3B8; font-size:12px; padding:5px 0; }
+
+/* correlation scatter */
+.rry-chart-card { background:#fff; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); padding:16px 18px; margin-bottom:18px; }
+.rry-chart-title { font-size:12px; font-weight:700; color:#1F3639; text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
+.rry-chart-sub { font-size:11px; color:#64748B; margin-bottom:12px; }
+.rry-chart-wrap { position:relative; height:340px; }
+
+/* sortable label + Excel-style filter funnel in each header */
+table.rry-table thead tr.sub th .sortlabel { cursor:pointer; user-select:none; white-space:nowrap; }
+table.rry-table thead tr.sub th .sortlabel:hover { text-decoration:underline; }
+.arw { font-size:9px; opacity:.9; }
+.fbtn { display:inline-block; margin-left:5px; cursor:pointer; font-size:9px; color:#D6EEF1; border:1px solid rgba(255,255,255,.4); border-radius:3px; padding:0 3px; line-height:13px; vertical-align:middle; }
+.fbtn:hover { background:rgba(255,255,255,.22); color:#fff; }
+.fbtn.active { background:#59E6F6; color:#0B3A3F; border-color:#59E6F6; }
+
+/* floating filter dropdown (appended to body) */
+.rry-fdrop { position:fixed; z-index:9999; background:#fff; border:1px solid #CBD5E1; border-radius:8px; box-shadow:0 10px 28px rgba(0,0,0,.2); width:236px; font-size:12px; color:#1F3639; }
+.rry-fdrop .fhead { padding:8px; border-bottom:1px solid #EEF2F4; }
+.rry-fdrop .fsearch { width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid #CBD5E1; border-radius:5px; font-size:12px; outline:none; }
+.rry-flist { max-height:248px; overflow:auto; padding:4px 0; }
+.rry-flist label { display:flex; align-items:center; gap:8px; padding:4px 10px; cursor:pointer; white-space:nowrap; font-weight:500; }
+.rry-flist label:hover { background:#F0FAF9; }
+.rry-flist label.hide { display:none; }
+.rry-flist input { margin:0; flex:none; }
+.rry-ffoot { display:flex; gap:8px; padding:8px; border-top:1px solid #EEF2F4; }
+.rry-fbtn2 { flex:1; padding:6px; border:none; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer; }
+.rry-ok { background:#0E555A; color:#fff; }
+.rry-ok:hover { background:#0A3E42; }
+.rry-clear2 { background:#E2E8F0; color:#334155; }
+.rry-clear2:hover { background:#CBD5E1; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rry-container">
+
+  <div class="rry-header">
+    <h1>Rent Roll YOY — Comparison</h1>
+    <p>Gross rent roll, average lease, and occupancy across two as-of dates. For each unit the in-place lease (between lease start and expiration) on each date is summed — reconstructed from the Lease Trade Out ledger.</p>
+  </div>
+
+  <form method="get" class="rry-controls">
+    <div class="rry-field">
+      <label>Prior date</label>
+      <input type="date" name="date1" value="{{ date1_value }}">
+    </div>
+    <div class="rry-field">
+      <label>Current date</label>
+      <input type="date" name="date2" value="{{ date2_value }}">
+    </div>
+    <button type="submit" class="rry-apply">Apply</button>
+    <button type="button" class="rry-reset" id="rry-reset">Clear filters</button>
+    <label style="font-size:12px;font-weight:600;color:#475569;display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;">
+      <input type="checkbox" id="rry-exclude-flagged"> Exclude flagged ⚠
+    </label>
+    <span style="font-size:12px;color:#64748B;">
+      <span id="rry-count">{{ property_count }} propert{{ property_count|pluralize:"y,ies" }}</span>
+      {% if snap %}· lease ledger snapshot {{ snap|date:"m/d/Y" }}{% endif %}
+    </span>
+    <div class="rry-spacer"></div>
+    <a class="rry-export-btn" href="{% url 'rent_roll_yoy_export' %}?date1={{ date1_value }}&date2={{ date2_value }}">⬇ Export to Excel</a>
+  </form>
+
+  <div class="rry-note" style="background:#EFF6FF;border-left-color:#3B82F6;color:#1E3A5F;">
+    <b>Method:</b> Current column = RealPage rent roll (system of record — complete, includes first-generation leases). Prior column = in-place lease reconstructed from the Lease Trade Out ledger as of {{ date1|date:"m/d/Y" }}. Gross base rent, same-store (properties owned on both dates). Click the <b>▾</b> on any header to filter; the Total subtotals the visible rows.
+  </div>
+  {% if excluded_count or flagged_count %}
+  <div class="rry-note">
+    {% if excluded_count %}{{ excluded_count }} propert{{ excluded_count|pluralize:"y,ies" }} excluded — acquired after {{ date1|date:"m/d/Y" }} or no prior-year data.{% endif %}
+    {% if flagged_count %} <b>⚠ {{ flagged_count }} flagged</b> — prior-year trade-out coverage is low (lease-up a year ago), so the YoY change is suppressed and the property is left out of the Total (its current and prior values are still shown).{% endif %}
+  </div>
+  {% endif %}
+
+  {% if rows %}
+  <div class="rry-boards">
+    <div class="lb-card">
+      <div class="lb-title">Total Rent Roll — % Change YoY</div>
+      <div class="lb-cols">
+        <div>
+          <div class="lb-sub top">▲ Top 5</div>
+          {% for r in lb_top_pct %}
+          <div class="lb-row"><span class="lb-name"><span class="lb-rank">{{ forloop.counter }}</span>{{ r.property_name }}</span><span class="lb-val {% if r.rr_pct < 0 %}neg{% else %}pos{% endif %}">{{ r.rr_pct|mulf:100|floatformat:1 }}%</span></div>
+          {% empty %}<div class="lb-empty">—</div>{% endfor %}
+        </div>
+        <div>
+          <div class="lb-sub bot">▼ Bottom 5</div>
+          {% for r in lb_bot_pct %}
+          <div class="lb-row"><span class="lb-name"><span class="lb-rank">{{ forloop.counter }}</span>{{ r.property_name }}</span><span class="lb-val {% if r.rr_pct < 0 %}neg{% else %}pos{% endif %}">{{ r.rr_pct|mulf:100|floatformat:1 }}%</span></div>
+          {% empty %}<div class="lb-empty">—</div>{% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="lb-card">
+      <div class="lb-title">Total Rent Roll — $ Change YoY</div>
+      <div class="lb-cols">
+        <div>
+          <div class="lb-sub top">▲ Top 5</div>
+          {% for r in lb_top_chg %}
+          <div class="lb-row"><span class="lb-name"><span class="lb-rank">{{ forloop.counter }}</span>{{ r.property_name }}</span><span class="lb-val {% if r.rr_chg < 0 %}neg{% else %}pos{% endif %}">${{ r.rr_chg|floatformat:0|intcomma }}</span></div>
+          {% empty %}<div class="lb-empty">—</div>{% endfor %}
+        </div>
+        <div>
+          <div class="lb-sub bot">▼ Bottom 5</div>
+          {% for r in lb_bot_chg %}
+          <div class="lb-row"><span class="lb-name"><span class="lb-rank">{{ forloop.counter }}</span>{{ r.property_name }}</span><span class="lb-val {% if r.rr_chg < 0 %}neg{% else %}pos{% endif %}">${{ r.rr_chg|floatformat:0|intcomma }}</span></div>
+          {% empty %}<div class="lb-empty">—</div>{% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="lb-card">
+      <div class="lb-title">Occupancy — pp Change YoY</div>
+      <div class="lb-cols">
+        <div>
+          <div class="lb-sub top">▲ Top 5</div>
+          {% for r in lb_top_occ %}
+          <div class="lb-row"><span class="lb-name"><span class="lb-rank">{{ forloop.counter }}</span>{{ r.property_name }}</span><span class="lb-val {% if r.occ_pp < 0 %}neg{% else %}pos{% endif %}">{{ r.occ_pp|mulf:100|floatformat:1 }} pp</span></div>
+          {% empty %}<div class="lb-empty">—</div>{% endfor %}
+        </div>
+        <div>
+          <div class="lb-sub bot">▼ Bottom 5</div>
+          {% for r in lb_bot_occ %}
+          <div class="lb-row"><span class="lb-name"><span class="lb-rank">{{ forloop.counter }}</span>{{ r.property_name }}</span><span class="lb-val {% if r.occ_pp < 0 %}neg{% else %}pos{% endif %}">{{ r.occ_pp|mulf:100|floatformat:1 }} pp</span></div>
+          {% empty %}<div class="lb-empty">—</div>{% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rry-chart-card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
+      <div>
+        <div class="rry-chart-title">Organic vs Rate-Driven Growth — Occupancy Δ vs Rent Roll Δ (YoY)</div>
+        <div class="rry-chart-sub">Each dot is a property. <b>Up &amp; right</b> = rent roll grew with occupancy (organic). <b>Up &amp; left</b> = rent roll grew on flat/declining occupancy (rate-driven). Below the line = rent roll declined.</div>
+      </div>
+      <label style="font-size:11px;color:#475569;font-weight:600;white-space:nowrap;display:flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" id="rry-exclude-leaseups"> Exclude lease-ups (occupancy ≥ +15 pp)
+      </label>
+    </div>
+    <div class="rry-chart-wrap"><canvas id="rry-scatter"></canvas></div>
+  </div>
+  {{ scatter_data|json_script:"rry-scatter-data" }}
+  {% endif %}
+
+  <div class="rry-legend">
+    <span style="font-weight:700;color:#475569;">Current occupancy vs prior year:</span>
+    <span><span class="lg-sw" style="background:#C6F0D2;"></span>Higher</span>
+    <span><span class="lg-sw" style="background:#FBD0C7;"></span>Lower</span>
+    <span><span class="lg-sw" style="background:#FCEFC2;"></span>Within 0.1%</span>
+  </div>
+
+  <div class="rry-card">
+    <div class="rry-scroll" id="rry-scroll">
+      <table class="rry-table" id="rry-table">
+        <thead>
+          {% if rows %}
+          <tr class="totrow">
+            <th class="lft stick">Total</th>
+            <th></th><th></th><th></th><th></th>
+            <th class="grpsep" id="t-rr1">{% if totals.rr1 != None %}${{ totals.rr1|floatformat:0|intcomma }}{% endif %}</th>
+            <th id="t-rr2">{% if totals.rr2 != None %}${{ totals.rr2|floatformat:0|intcomma }}{% endif %}</th>
+            <th id="t-rrchg">{% if totals.rr_chg != None %}<span class="{% if totals.rr_chg < 0 %}neg{% else %}pos{% endif %}">${{ totals.rr_chg|floatformat:0|intcomma }}</span>{% endif %}</th>
+            <th id="t-rrpct">{% if totals.rr_pct != None %}<span class="{% if totals.rr_pct < 0 %}neg{% else %}pos{% endif %}">{{ totals.rr_pct|mulf:100|floatformat:1 }}%</span>{% endif %}</th>
+            <th class="grpsep" id="t-avg1">{% if totals.avg1 != None %}${{ totals.avg1|floatformat:0|intcomma }}{% endif %}</th>
+            <th id="t-avg2">{% if totals.avg2 != None %}${{ totals.avg2|floatformat:0|intcomma }}{% endif %}</th>
+            <th id="t-avgchg">{% if totals.avg_chg != None %}<span class="{% if totals.avg_chg < 0 %}neg{% else %}pos{% endif %}">${{ totals.avg_chg|floatformat:0|intcomma }}</span>{% endif %}</th>
+            <th id="t-avgpct">{% if totals.avg_pct != None %}<span class="{% if totals.avg_pct < 0 %}neg{% else %}pos{% endif %}">{{ totals.avg_pct|mulf:100|floatformat:1 }}%</span>{% endif %}</th>
+            <th class="grpsep" id="t-mo1">{% if totals.mo1 != None %}${{ totals.mo1|floatformat:0|intcomma }}{% endif %}</th>
+            <th id="t-mo2">{% if totals.mo2 != None %}${{ totals.mo2|floatformat:0|intcomma }}{% endif %}</th>
+            <th class="grpsep" id="t-occ1">{% if totals.occ1 != None %}{{ totals.occ1|mulf:100|floatformat:1 }}%{% endif %}</th>
+            <th id="t-occ2">{% if totals.occ2 != None %}{{ totals.occ2|mulf:100|floatformat:1 }}%{% endif %}</th>
+          </tr>
+          {% endif %}
+          <tr class="grp">
+            <th class="stick" colspan="5" style="text-align:left;">&nbsp;</th>
+            <th colspan="4" class="grpsep">Total Rent Roll</th>
+            <th colspan="4" class="grpsep">Average Lease</th>
+            <th colspan="2" class="grpsep">Avg Lease for Month</th>
+            <th colspan="2" class="grpsep">Occupancy</th>
+          </tr>
+          <tr class="sub">
+            <th class="lft stick sortable" data-sort="0"><span class="sortlabel">Property <span class="arw"></span></span><span class="fbtn" data-col="0" title="Filter">▾</span></th>
+            <th class="lft sortable" data-sort="1"><span class="sortlabel">RM <span class="arw"></span></span><span class="fbtn" data-col="1" title="Filter">▾</span></th>
+            <th class="lft sortable" data-sort="2"><span class="sortlabel">Investor <span class="arw"></span></span><span class="fbtn" data-col="2" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="3" data-numeric="1"><span class="sortlabel">Prop # <span class="arw"></span></span><span class="fbtn" data-col="3" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="4"><span class="sortlabel">Acq Date <span class="arw"></span></span><span class="fbtn" data-col="4" title="Filter">▾</span></th>
+            <th class="grpsep sortable" data-sort="5" data-numeric="1"><span class="sortlabel">{{ date1|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="5" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="6" data-numeric="1"><span class="sortlabel">{{ date2|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="6" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="7" data-numeric="1"><span class="sortlabel">$ Chg <span class="arw"></span></span><span class="fbtn" data-col="7" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="8" data-numeric="1"><span class="sortlabel">% Chg <span class="arw"></span></span><span class="fbtn" data-col="8" title="Filter">▾</span></th>
+            <th class="grpsep sortable" data-sort="9" data-numeric="1"><span class="sortlabel">{{ date1|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="9" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="10" data-numeric="1"><span class="sortlabel">{{ date2|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="10" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="11" data-numeric="1"><span class="sortlabel">$ Chg <span class="arw"></span></span><span class="fbtn" data-col="11" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="12" data-numeric="1"><span class="sortlabel">% Chg <span class="arw"></span></span><span class="fbtn" data-col="12" title="Filter">▾</span></th>
+            <th class="grpsep sortable" data-sort="13" data-numeric="1"><span class="sortlabel">{{ date1|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="13" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="14" data-numeric="1"><span class="sortlabel">{{ date2|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="14" title="Filter">▾</span></th>
+            <th class="grpsep sortable" data-sort="15" data-numeric="1"><span class="sortlabel">{{ date1|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="15" title="Filter">▾</span></th>
+            <th class="sortable" data-sort="16" data-numeric="1"><span class="sortlabel">{{ date2|date:"m/d/y" }} <span class="arw"></span></span><span class="fbtn" data-col="16" title="Filter">▾</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr data-rr1="{{ r.rr1|default_if_none:'' }}" data-rr2="{{ r.rr2|default_if_none:'' }}" data-u1="{{ r.u1|default_if_none:'' }}" data-u2="{{ r.u2|default_if_none:'' }}" data-mo1="{{ r.mo1|default_if_none:'' }}" data-mo2="{{ r.mo2|default_if_none:'' }}" data-occ1="{{ r.occ1|default_if_none:'' }}" data-occ2="{{ r.occ2|default_if_none:'' }}" data-occcmp="{{ r.occ_cmp|default:'' }}" data-flagged="{% if r.low_prior_coverage %}1{% else %}0{% endif %}">
+            <td class="lft stick">{% if r.low_prior_coverage %}<span title="Prior-year trade-out coverage low (lease-up) — YoY suppressed, excluded from Total">⚠</span> {% endif %}{{ r.property_name }}</td>
+            <td class="lft">{{ r.rm|default:"" }}</td>
+            <td class="lft">{{ r.investor|default:"" }}</td>
+            <td>{{ r.prop_num }}</td>
+            <td>{% if r.acq_date %}{{ r.acq_date|date:"m/d/Y" }}{% endif %}</td>
+            <td class="grpsep">{% if r.rr1 != None %}${{ r.rr1|floatformat:0|intcomma }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td>{% if r.rr2 != None %}${{ r.rr2|floatformat:0|intcomma }}{% endif %}</td>
+            <td>{% if r.rr_chg != None %}<span class="{% if r.rr_chg < 0 %}neg{% else %}pos{% endif %}">${{ r.rr_chg|floatformat:0|intcomma }}</span>{% endif %}</td>
+            <td>{% if r.rr_pct != None %}<span class="{% if r.rr_pct < 0 %}neg{% else %}pos{% endif %}">{{ r.rr_pct|mulf:100|floatformat:1 }}%</span>{% endif %}</td>
+            <td class="grpsep">{% if r.avg1 != None %}${{ r.avg1|floatformat:0|intcomma }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td>{% if r.avg2 != None %}${{ r.avg2|floatformat:0|intcomma }}{% endif %}</td>
+            <td>{% if r.avg_chg != None %}<span class="{% if r.avg_chg < 0 %}neg{% else %}pos{% endif %}">${{ r.avg_chg|floatformat:0|intcomma }}</span>{% endif %}</td>
+            <td>{% if r.avg_pct != None %}<span class="{% if r.avg_pct < 0 %}neg{% else %}pos{% endif %}">{{ r.avg_pct|mulf:100|floatformat:1 }}%</span>{% endif %}</td>
+            <td class="grpsep">{% if r.mo1 != None %}${{ r.mo1|floatformat:0|intcomma }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td>{% if r.mo2 != None %}${{ r.mo2|floatformat:0|intcomma }}{% endif %}</td>
+            <td class="grpsep">{% if r.occ1 != None %}{{ r.occ1|mulf:100|floatformat:1 }}%{% endif %}</td>
+            <td class="{% if r.occ_cmp %}occ-{{ r.occ_cmp }}{% endif %}">{% if r.occ2 != None %}{{ r.occ2|mulf:100|floatformat:1 }}%{% endif %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="17" style="text-align:center;padding:30px;color:#94A3B8;">No data for the selected dates.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  var table = document.getElementById('rry-table');
+  if (!table) return;
+  var tbody = table.querySelector('tbody');
+  var scroller = document.getElementById('rry-scroll');
+  var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'))
+               .filter(function (r) { return r.hasAttribute('data-rr1'); });
+  var countEl = document.getElementById('rry-count');
+
+  // Numeric columns get sign-bucket filters; the rest get value-list filters.
+  var NUMERIC = {5:1,6:1,7:1,8:1,9:1,10:1,11:1,12:1,13:1,14:1,15:1,16:1};
+  // Current-year occupancy (col 16) filters by its YoY comparison bucket so the
+  // dropdown matches the green/salmon/yellow conditional formatting.
+  var COMPARE = {
+    16: [['up', 'Higher (▲)'], ['down', 'Lower (▼)'], ['flat', 'Flat (within 0.1%)'], ['blank', 'Blank / —']]
+  };
+  var filterState = {};   // col -> Set of allowed tokens (absent/empty = no filter)
+
+  function num(tr, k) { var v = tr.getAttribute('data-' + k); return (v === '' || v === null) ? null : parseFloat(v); }
+  function fmtCur(v) { if (v == null || isNaN(v)) return ''; var s = '$' + Math.abs(Math.round(v)).toLocaleString('en-US'); return v < 0 ? '-' + s : s; }
+  function fmtPct(v) { if (v == null || isNaN(v)) return ''; return (v * 100).toFixed(1) + '%'; }
+  function escapeHtml(s) { return (s + '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function cellText(tr, col) { var c = tr.children[col]; return c ? c.textContent.trim() : ''; }
+  function numBucket(tr, col) {
+    var raw = cellText(tr, col).replace(/[,$%\s]/g, '');
+    if (raw === '' || raw === '—') return 'blank';
+    var f = parseFloat(raw);
+    if (isNaN(f)) return 'blank';
+    return f > 0 ? 'pos' : (f < 0 ? 'neg' : 'zero');
+  }
+  function rowToken(tr, col) {
+    if (COMPARE[col]) return tr.getAttribute('data-occcmp') || 'blank';
+    return NUMERIC[col] ? numBucket(tr, col) : cellText(tr, col);
+  }
+
+  function setTxt(id, v) { var el = document.getElementById(id); if (el) el.textContent = v; }
+  function setChg(id, v, isCur) {
+    var el = document.getElementById(id); if (!el) return;
+    if (v == null || isNaN(v)) { el.innerHTML = ''; return; }
+    var txt = isCur ? fmtCur(v) : (v * 100).toFixed(1) + '%';
+    el.innerHTML = '<span class="' + (v < 0 ? 'neg' : 'pos') + '">' + txt + '</span>';
+  }
+
+  function recompute() {
+    var rr1 = 0, rr2 = 0, u1 = 0, u2 = 0, n = 0, mo1 = [], mo2 = [], o1 = [], o2 = [];
+    rows.forEach(function (tr) {
+      if (tr.style.display === 'none') return;
+      if (tr.getAttribute('data-flagged') === '1') return;   // flagged rows excluded from totals
+      n++;
+      var a = num(tr, 'rr1'), b = num(tr, 'rr2');
+      if (a != null) { rr1 += a; u1 += (num(tr, 'u1') || 0); }
+      if (b != null) { rr2 += b; u2 += (num(tr, 'u2') || 0); }
+      var m1 = num(tr, 'mo1'); if (m1 != null) mo1.push(m1);
+      var m2 = num(tr, 'mo2'); if (m2 != null) mo2.push(m2);
+      var c1 = num(tr, 'occ1'); if (c1 != null) o1.push(c1);
+      var c2 = num(tr, 'occ2'); if (c2 != null) o2.push(c2);
+    });
+    var mean = function (arr) { return arr.length ? arr.reduce(function (s, x) { return s + x; }, 0) / arr.length : null; };
+    var avg1 = u1 ? rr1 / u1 : null, avg2 = u2 ? rr2 / u2 : null;
+    setTxt('t-rr1', fmtCur(rr1)); setTxt('t-rr2', fmtCur(rr2));
+    setChg('t-rrchg', (rr1 && rr2) ? rr2 - rr1 : null, true);
+    setChg('t-rrpct', rr1 ? (rr2 - rr1) / rr1 : null, false);
+    setTxt('t-avg1', fmtCur(avg1)); setTxt('t-avg2', fmtCur(avg2));
+    setChg('t-avgchg', (avg1 != null && avg2 != null) ? avg2 - avg1 : null, true);
+    setChg('t-avgpct', avg1 ? (avg2 - avg1) / avg1 : null, false);
+    setTxt('t-mo1', fmtCur(mean(mo1))); setTxt('t-mo2', fmtCur(mean(mo2)));
+    setTxt('t-occ1', fmtPct(mean(o1))); setTxt('t-occ2', fmtPct(mean(o2)));
+    if (countEl) countEl.textContent = n + (n === 1 ? ' property' : ' properties');
+  }
+
+  var exFlagged = document.getElementById('rry-exclude-flagged');
+  function applyFilters() {
+    var cols = Object.keys(filterState).map(Number).filter(function (c) { return filterState[c] && filterState[c].size; });
+    var hideFlagged = exFlagged && exFlagged.checked;
+    rows.forEach(function (tr) {
+      var vis = cols.every(function (c) { return filterState[c].has(rowToken(tr, c)); });
+      if (vis && hideFlagged && tr.getAttribute('data-flagged') === '1') vis = false;
+      tr.style.display = vis ? '' : 'none';
+    });
+    document.querySelectorAll('.fbtn').forEach(function (b) {
+      var c = +b.getAttribute('data-col');
+      b.classList.toggle('active', !!(filterState[c] && filterState[c].size));
+    });
+    recompute();
+  }
+  if (exFlagged) exFlagged.addEventListener('change', applyFilters);
+
+  function distinctTokens(col) {
+    var seen = {}, out = [];
+    rows.forEach(function (tr) { var v = cellText(tr, col); if (!(v in seen)) { seen[v] = 1; out.push(v); } });
+    if (col === 3) out.sort(function (a, b) { return (parseFloat(a) || 0) - (parseFloat(b) || 0); });
+    else out.sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : (a.toLowerCase() > b.toLowerCase() ? 1 : 0); });
+    return out;
+  }
+
+  // ── Floating filter dropdown ────────────────────────────────────────────
+  var drop = null;
+  function closeDrop() {
+    if (drop) { drop.remove(); drop = null; document.removeEventListener('mousedown', onOutside, true); }
+  }
+  function onOutside(e) {
+    if (drop && !drop.contains(e.target) && !(e.target.classList && e.target.classList.contains('fbtn'))) closeDrop();
+  }
+
+  function openDrop(col, btn) {
+    var wasOpenForThis = drop && drop.getAttribute('data-col') === String(col);
+    closeDrop();
+    if (wasOpenForThis) return;   // toggle off
+
+    var fixed = !!(COMPARE[col] || NUMERIC[col]);   // fixed bucket list (no search)
+    var items = COMPARE[col] ? COMPARE[col]
+      : NUMERIC[col]
+        ? [['pos', 'Positive (▲)'], ['neg', 'Negative (▼)'], ['zero', 'Zero'], ['blank', 'Blank / —']]
+        : distinctTokens(col).map(function (v) { return [v, v === '' ? '(Blanks)' : v]; });
+    var cur = filterState[col];   // Set or undefined
+
+    drop = document.createElement('div');
+    drop.className = 'rry-fdrop';
+    drop.setAttribute('data-col', col);
+    var html = '';
+    if (!fixed) html += '<div class="fhead"><input class="fsearch" placeholder="Search…"></div>';
+    html += '<div class="rry-flist">';
+    html += '<label class="fall"><input type="checkbox" class="cb-all"><b>(Select All)</b></label>';
+    items.forEach(function (it) {
+      var checked = (!cur || cur.has(it[0])) ? 'checked' : '';
+      html += '<label><input type="checkbox" class="cb" value="' + encodeURIComponent(it[0]) + '" ' + checked + '>' + escapeHtml(it[1]) + '</label>';
+    });
+    html += '</div><div class="rry-ffoot"><button type="button" class="rry-fbtn2 rry-ok">Apply</button><button type="button" class="rry-fbtn2 rry-clear2">Clear</button></div>';
+    drop.innerHTML = html;
+    document.body.appendChild(drop);
+
+    var r = btn.getBoundingClientRect();
+    var margin = 8;
+    var left = r.left;
+    if (left + 236 > window.innerWidth) left = window.innerWidth - 244;
+    drop.style.left = Math.max(6, left) + 'px';
+
+    // Vertical placement: keep the whole dropdown (incl. the Apply button) in
+    // view. Prefer below, flip above when there's more room, and cap the list
+    // height so the footer is always reachable near the bottom of the page.
+    var spaceBelow = window.innerHeight - r.bottom - margin;
+    var spaceAbove = r.top - margin;
+    var placeBelow = spaceBelow >= drop.offsetHeight || spaceBelow >= spaceAbove;
+    var avail = placeBelow ? spaceBelow : spaceAbove;
+    if (drop.offsetHeight > avail) {
+      var list = drop.querySelector('.rry-flist');
+      if (list) list.style.maxHeight = Math.max(70, list.offsetHeight - (drop.offsetHeight - avail)) + 'px';
+    }
+    drop.style.top = (placeBelow ? r.bottom + 4 : Math.max(margin, r.top - drop.offsetHeight - 4)) + 'px';
+
+    var cbs = function () { return Array.prototype.slice.call(drop.querySelectorAll('.cb')); };
+    var allBox = drop.querySelector('.cb-all');
+    function syncAll() { var b = cbs(); allBox.checked = b.every(function (c) { return c.checked; }); }
+    syncAll();
+    allBox.addEventListener('change', function () { cbs().forEach(function (c) { if (c.closest('label').style.display !== 'none') c.checked = allBox.checked; }); });
+    cbs().forEach(function (c) { c.addEventListener('change', syncAll); });
+
+    var search = drop.querySelector('.fsearch');
+    if (search) {
+      search.addEventListener('input', function () {
+        var q = search.value.trim().toLowerCase();
+        cbs().forEach(function (c) { var lab = c.closest('label'); lab.style.display = lab.textContent.toLowerCase().indexOf(q) !== -1 ? '' : 'none'; });
+      });
+      search.focus();
+    }
+
+    drop.querySelector('.rry-ok').addEventListener('click', function () {
+      var chosen = cbs().filter(function (c) { return c.checked; }).map(function (c) { return decodeURIComponent(c.value); });
+      if (chosen.length === 0 || chosen.length === items.length) delete filterState[col];   // all/none = no filter
+      else filterState[col] = new Set(chosen);
+      applyFilters();
+      closeDrop();
+    });
+    drop.querySelector('.rry-clear2').addEventListener('click', function () {
+      delete filterState[col];
+      applyFilters();
+      closeDrop();
+    });
+
+    setTimeout(function () { document.addEventListener('mousedown', onOutside, true); }, 0);
+  }
+
+  document.querySelectorAll('.fbtn').forEach(function (btn) {
+    btn.addEventListener('click', function (e) { e.stopPropagation(); openDrop(+btn.getAttribute('data-col'), btn); });
+  });
+  if (scroller) scroller.addEventListener('scroll', closeDrop);
+  var resetBtn = document.getElementById('rry-reset');
+  if (resetBtn) resetBtn.addEventListener('click', function () { filterState = {}; applyFilters(); });
+
+  // ── Sorting (click the label) ───────────────────────────────────────────
+  var sortCol = null, sortDir = 1;
+  Array.prototype.slice.call(table.querySelectorAll('th.sortable')).forEach(function (th) {
+    var label = th.querySelector('.sortlabel');
+    if (!label) return;
+    label.addEventListener('click', function () {
+      var col = parseInt(th.getAttribute('data-sort'), 10);
+      var numeric = th.getAttribute('data-numeric') === '1';
+      if (sortCol === col) sortDir *= -1; else { sortCol = col; sortDir = 1; }
+      var arr = rows.slice();
+      arr.sort(function (ra, rb) {
+        var A, B;
+        if (numeric) {
+          A = parseFloat((ra.children[col].textContent || '').replace(/[$,%\s]/g, ''));
+          B = parseFloat((rb.children[col].textContent || '').replace(/[$,%\s]/g, ''));
+          if (isNaN(A)) A = -Infinity; if (isNaN(B)) B = -Infinity;
+        } else {
+          A = (ra.children[col].textContent || '').trim().toLowerCase();
+          B = (rb.children[col].textContent || '').trim().toLowerCase();
+        }
+        return A < B ? -sortDir : (A > B ? sortDir : 0);
+      });
+      arr.forEach(function (r) { tbody.appendChild(r); });
+      Array.prototype.slice.call(table.querySelectorAll('th.sortable .arw')).forEach(function (s) { s.textContent = ''; });
+      var ind = th.querySelector('.arw'); if (ind) ind.textContent = sortDir > 0 ? '▲' : '▼';
+    });
+  });
+
+  recompute();
+})();
+
+// ── Organic-vs-rate scatter ───────────────────────────────────────────────
+(function () {
+  var el = document.getElementById('rry-scatter');
+  var dataEl = document.getElementById('rry-scatter-data');
+  if (!el || !dataEl || typeof Chart === 'undefined') return;
+  var all = JSON.parse(dataEl.textContent || '[]');
+  if (!all.length) return;
+  var LEASEUP_PP = 15;   // occupancy gain at/above this is treated as a lease-up
+  var chk = document.getElementById('rry-exclude-leaseups');
+  var zeroGrid = function (c) { return c.tick.value === 0 ? '#94A3B8' : '#EEF2F4'; };
+  var chart = new Chart(el, {
+    type: 'scatter',
+    data: { datasets: [{ data: [], pointBackgroundColor: [], pointBorderColor: [], pointRadius: 5, pointHoverRadius: 8 }] },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: function (c) {
+          return c.raw.name + ':  ' + (c.raw.x >= 0 ? '+' : '') + c.raw.x.toFixed(1) + ' pp occ,  ' + (c.raw.y >= 0 ? '+' : '') + c.raw.y.toFixed(1) + '% rent roll';
+        } } }
+      },
+      scales: {
+        x: { title: { display: true, text: 'Occupancy change YoY (percentage points)' }, grid: { color: zeroGrid } },
+        y: { title: { display: true, text: 'Total Rent Roll change YoY (%)' }, grid: { color: zeroGrid } }
+      }
+    }
+  });
+  function render() {
+    var pts = (chk && chk.checked) ? all.filter(function (d) { return d.x < LEASEUP_PP; }) : all;
+    var ds = chart.data.datasets[0];
+    ds.data = pts;
+    ds.pointBackgroundColor = pts.map(function (d) { return d.y >= 0 ? 'rgba(16,185,129,.72)' : 'rgba(239,68,68,.72)'; });
+    ds.pointBorderColor = pts.map(function (d) { return d.y >= 0 ? '#0E9F6E' : '#DC2626'; });
+    chart.update();
+  }
+  if (chk) chk.addEventListener('change', render);
+  render();
+})();
+</script>
+{% endblock %}

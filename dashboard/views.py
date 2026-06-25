@@ -59223,6 +59223,607 @@ def rental_income_page(request):
 	return render(request, 'dashboard/rental_income.html', context)
 
 
+# ── Rent Roll YOY (Comparison) ────────────────────────────────────────────────
+# Recreates the "Comparison" tab of the LTO "Rent Roll YOY" workbook, sourced
+# entirely from the database.
+#
+# Approach (per Charlotte): "back into" the rent roll from the Lease Trade Out
+# report. analytics.fact_lease_trade_out_report stores, per unit, the current
+# lease AND the previous lease — each with a GrossRent (money) and start/end
+# dates. From the latest full-roster snapshot we union every current+previous
+# lease into a per-unit lease timeline, then for any as-of date pick the lease
+# whose [start, expiration] interval contains that date (latest start wins).
+# Summing those gross rents reproduces the in-place gross rent roll as-of the
+# date. We do this for the prior date and the current date to get a true gross
+# YOY, all from real lease-level gross rent.
+#
+# Property # = split_part(site_id_property_unit_number,'-',2) =
+# olympus_lease_trend_analysis.property_code (supplies RM / occupancy). Newly
+# acquired properties (acquisition_date after the prior date) show a blank prior
+# column — Olympus did not own them then — matching the source workbook.
+_RRY_DEFAULT_DATE1 = '2025-07-15'   # prior-year (left) column  — Excel F3
+_RRY_DEFAULT_DATE2 = '2026-06-15'   # current (right) column    — Excel G3
+
+# Per-unit lease timeline = every current lease UNION every previous lease in
+# the chosen snapshot. %(snap)s is bound to the snapshot date.
+_RRY_LEASES_CTE = '''
+WITH snap AS (
+	SELECT * FROM analytics.fact_lease_trade_out_report
+	WHERE "Insert_date"::date = %(snap)s AND COALESCE(is_deleted, 0) = 0
+),
+leases AS (
+	SELECT split_part(site_id_property_unit_number, '-', 2)::int AS code,
+	       site_id_property_unit_number AS unit,
+	       "Current_lease_Lease_Start" AS s, "Current_lease_Lease_End" AS e,
+	       "Current_lease_Gross_Rent"::numeric AS g
+	FROM snap
+	UNION ALL
+	SELECT split_part(site_id_property_unit_number, '-', 2)::int,
+	       site_id_property_unit_number,
+	       "Previous_Lease_Lease_Start",
+	       COALESCE("Previous_Lease_Actual_Lease_End", "Previous_Lease_Scheduled_Lease_End"),
+	       "Previous_Lease_Gross_Rent"::numeric
+	FROM snap
+)
+'''
+
+
+def _rry_parse_date(raw, fallback):
+	from datetime import date as _date
+	try:
+		y, m, d = str(raw).split('-')
+		return _date(int(y), int(m), int(d))
+	except Exception:
+		y, m, d = fallback.split('-')
+		return _date(int(y), int(m), int(d))
+
+
+def _rry_month_window_start(asof):
+	"""Lower bound (exclusive) for 'avg lease for the month' — mirrors the Excel
+	formula EOMONTH(asof, -2) + 15 days (a ~1-month trailing window ending asof)."""
+	import calendar as _cal
+	from datetime import date as _date, timedelta as _td
+	m, y = asof.month - 2, asof.year
+	while m <= 0:
+		m += 12
+		y -= 1
+	eom = _date(y, m, _cal.monthrange(y, m)[1])
+	return eom + _td(days=15)
+
+
+def _rry_norm_occ(val):
+	"""Normalize percentage_occupacy to a 0..1 fraction (some rows store %)."""
+	if val is None:
+		return None
+	try:
+		v = float(val)
+	except (TypeError, ValueError):
+		return None
+	return v / 100.0 if v > 1.5 else v
+
+
+def _rent_roll_yoy_dataset(request):
+	"""Shared data builder for the Rent Roll YOY page and its Excel export."""
+	from django.db import connection
+
+	date1 = _rry_parse_date(request.GET.get('date1'), _RRY_DEFAULT_DATE1)
+	date2 = _rry_parse_date(request.GET.get('date2'), _RRY_DEFAULT_DATE2)
+
+	# RLS / property access scope (None ⇒ full access)
+	allowed_nums, _allowed_names = _get_user_property_access(request)
+	allowed_set = None
+	if allowed_nums is not None:
+		allowed_set = set()
+		for n in allowed_nums:
+			try:
+				allowed_set.add(int(n))
+			except (TypeError, ValueError):
+				pass
+
+	# Latest FULL-roster trade-out snapshot (the day with the most rows; ties →
+	# most recent). Intermediate days hold only incremental turnover rows.
+	with connection.cursor() as cur:
+		cur.execute(
+			'SELECT "Insert_date"::date FROM analytics.fact_lease_trade_out_report '
+			'GROUP BY 1 ORDER BY COUNT(*) DESC, 1 DESC LIMIT 1'
+		)
+		row = cur.fetchone()
+	snap = row[0] if row else None
+
+	def _rollup(asof):
+		"""{code: (units, gross)} — in-place gross rent roll reconstructed as-of asof."""
+		out = {}
+		if not snap:
+			return out
+		with connection.cursor() as cur:
+			cur.execute(
+				_RRY_LEASES_CTE + '''
+				, active AS (
+					SELECT DISTINCT ON (unit) code, unit, g
+					FROM leases
+					WHERE s <= %(asof)s::date AND e >= %(asof)s::date AND g > 0
+					ORDER BY unit, s DESC
+				)
+				SELECT code, COUNT(*) AS units, SUM(g) AS gross FROM active GROUP BY code
+				''',
+				{'snap': snap, 'asof': asof},
+			)
+			for code, units, gross in cur.fetchall():
+				out[code] = (int(units or 0), float(gross or 0))
+		return out
+
+	def _month_avg(asof):
+		"""{code: avg_gross} for leases that STARTED in the trailing month ending asof."""
+		out = {}
+		if not snap:
+			return out
+		win_start = _rry_month_window_start(asof)
+		with connection.cursor() as cur:
+			cur.execute(
+				_RRY_LEASES_CTE + '''
+				, started AS (
+					SELECT DISTINCT code, unit, s, g FROM leases
+					WHERE g > 0 AND s > %(ws)s::date AND s <= %(asof)s::date
+				)
+				SELECT code, AVG(g) FROM started GROUP BY code
+				''',
+				{'snap': snap, 'ws': win_start, 'asof': asof},
+			)
+			for code, avg_g in cur.fetchall():
+				out[code] = float(avg_g or 0)
+		return out
+
+	def _name_map():
+		"""{code: property_name} from the snapshot (most common name per code)."""
+		out = {}
+		if not snap:
+			return out
+		with connection.cursor() as cur:
+			cur.execute(
+				'''
+				SELECT split_part(site_id_property_unit_number,'-',2)::int AS code,
+				       MODE() WITHIN GROUP (ORDER BY "Property_Name") AS nm
+				FROM analytics.fact_lease_trade_out_report
+				WHERE "Insert_date"::date = %s AND COALESCE(is_deleted,0)=0
+				GROUP BY 1
+				''',
+				[snap],
+			)
+			for code, nm in cur.fetchall():
+				out[code] = (nm or '').strip() or None
+		return out
+
+	def _occ_at(asof):
+		"""{code: occ_fraction} at the latest lease-trend snapshot on/before asof."""
+		out = {}
+		with connection.cursor() as cur:
+			cur.execute(
+				'''
+				WITH s AS (
+					SELECT MAX(snapshot_date) AS d
+					FROM web_ai.olympus_lease_trend_analysis WHERE snapshot_date <= %s
+				)
+				SELECT property_code, percentage_occupacy
+				FROM web_ai.olympus_lease_trend_analysis, s
+				WHERE snapshot_date = s.d
+				''',
+				[asof],
+			)
+			for code, occ in cur.fetchall():
+				if code is not None:
+					out[int(code)] = _rry_norm_occ(occ)
+		return out
+
+	# RM / investor from the date2 lease-trend snapshot.
+	meta = {}
+	with connection.cursor() as cur:
+		cur.execute(
+			'''
+			WITH s AS (
+				SELECT MAX(snapshot_date) AS d
+				FROM web_ai.olympus_lease_trend_analysis WHERE snapshot_date <= %s
+			)
+			SELECT property_code, community_name, regional_area_manager, equity_partner
+			FROM web_ai.olympus_lease_trend_analysis, s
+			WHERE snapshot_date = s.d
+			''',
+			[date2],
+		)
+		for code, cname, rm, partner in cur.fetchall():
+			if code is None:
+				continue
+			meta[int(code)] = {
+				'community_name': (cname or '').strip() or None,
+				'rm':             (rm or '').strip() or None,
+				'investor':       None if (partner or '').strip().lower() in ('', 'olympus') else partner.strip(),
+			}
+
+	# Acquisition / management date per property_code (acq preferred).
+	acq = {}
+	with connection.cursor() as cur:
+		cur.execute(
+			'SELECT property_code, MAX(acquisition_date), MAX(management_date) '
+			'FROM web_ai.vw_property_timeline GROUP BY property_code'
+		)
+		for code, a, mgmt in cur.fetchall():
+			try:
+				code = int(code)
+			except (TypeError, ValueError):
+				continue
+			acq[code] = {'date': a or mgmt, 'source': 'acquisition' if a else ('management' if mgmt else None)}
+
+	def _realpage_current():
+		"""Current rent roll from the RealPage system-of-record rent roll (latest
+		snapshot per property), mapped to property_code at the unit level via the
+		trade-out site/unit keys. {code: (units, rent)}. This is the COMPLETE
+		current rent roll — it includes first-generation leases the trade-out
+		report omits. RealPage retains only ~2 weeks, so it backs the current
+		column only; the prior column stays on the trade-out reconstruction."""
+		from collections import defaultdict as _dd
+		out = _dd(lambda: [0, 0.0])
+		with connection.cursor() as cur:
+			# (siteid, unit) -> property_code, and siteid -> set(codes), from the
+			# trade-out snapshot (siteid == RealPage onsiteid).
+			cur.execute(
+				'''
+				SELECT DISTINCT split_part(site_id_property_unit_number,'-',1) AS siteid,
+				       regexp_replace(site_id_property_unit_number,'^[0-9]+-[0-9]+-','') AS unit,
+				       split_part(site_id_property_unit_number,'-',2)::int AS code
+				FROM analytics.fact_lease_trade_out_report
+				WHERE "Insert_date"::date = %s AND COALESCE(is_deleted,0)=0
+				''',
+				[snap],
+			)
+			unit_map, site_codes = {}, _dd(set)
+			for siteid, unit, code in cur.fetchall():
+				unit_map[(siteid, str(unit).strip())] = code
+				site_codes[siteid].add(code)
+			cur.execute(
+				'''
+				WITH latest AS (SELECT property_name, MAX(as_of_date) d
+				                FROM analytics.realpage_rent_roll_lease_charges GROUP BY 1)
+				SELECT r.onsiteid, r.unit, (r.charges_json->>'RENT')::numeric
+				FROM analytics.realpage_rent_roll_lease_charges r
+				JOIN latest l ON r.property_name=l.property_name AND r.as_of_date=l.d
+				WHERE r.unit_lease_status ILIKE 'occupied%%'
+				''',
+			)
+			rp_rows = cur.fetchall()
+		# Pass 1: units that map directly to a code; tally per (site, code).
+		counts = _dd(lambda: _dd(int))
+		firstgen = []
+		for siteid, unit, rent in rp_rows:
+			sid = str(siteid).strip(); u = str(unit).strip(); rent = float(rent or 0)
+			code = unit_map.get((sid, u))
+			if code is not None:
+				out[code][0] += 1; out[code][1] += rent
+				counts[sid][code] += 1
+			else:
+				firstgen.append((sid, rent))
+		# Pass 2: first-gen units (absent from trade-out) -> the site's single code,
+		# or the dominant code for the 3 split sites.
+		for sid, rent in firstgen:
+			cs = site_codes.get(sid)
+			if not cs:
+				continue
+			code = next(iter(cs)) if len(cs) == 1 else max(cs, key=lambda c: counts[sid].get(c, 0))
+			out[code][0] += 1; out[code][1] += rent
+		return {c: (v[0], v[1]) for c, v in out.items()}
+
+	def _occupied_units_at(asof):
+		"""{code: occupied_units} from lease-trend — the actual occupied count, used
+		as the denominator for prior-side trade-out coverage."""
+		out = {}
+		with connection.cursor() as cur:
+			cur.execute(
+				'''
+				WITH s AS (SELECT MAX(snapshot_date) d FROM web_ai.olympus_lease_trend_analysis WHERE snapshot_date <= %s)
+				SELECT property_code, occupied_units FROM web_ai.olympus_lease_trend_analysis, s WHERE snapshot_date = s.d
+				''',
+				[asof],
+			)
+			for code, ou in cur.fetchall():
+				if code is not None and ou is not None:
+					out[int(code)] = int(ou)
+		return out
+
+	r1, r2 = _rollup(date1), _rollup(date2)
+	m1, m2 = _month_avg(date1), _month_avg(date2)
+	occ1, occ2 = _occ_at(date1), _occ_at(date2)
+	names = _name_map()
+	realpage_cur = _realpage_current()       # complete current rent roll (system of record)
+	occ_units_1 = _occupied_units_at(date1)  # actual occupied a year ago (coverage denominator)
+
+	# Universe: properties with a current rent roll (RealPage and/or trade-out).
+	codes = set(realpage_cur.keys()) | set(r2.keys())
+	if allowed_set is not None:
+		codes &= allowed_set
+
+	def _pct(curr, prev):
+		if prev in (None, 0) or curr is None:
+			return None
+		return (curr - prev) / prev
+
+	rows = []
+	excluded = 0   # no reconstructable prior-year (same-store) total
+	flagged = 0    # included, but prior trade-out coverage is low (lease-ups)
+	tot = {'rr1': 0.0, 'rr2': 0.0, 'u1': 0, 'u2': 0}
+	mo1_vals, mo2_vals, occ1_vals, occ2_vals = [], [], [], []
+
+	for code in codes:
+		name = names.get(code) or meta.get(code, {}).get('community_name')
+		if not name:
+			continue
+
+		u1, rr1 = r1.get(code, (None, None))
+		# Current column: COMPLETE RealPage rent roll (system of record) where
+		# available — it includes first-gen leases the trade-out omits; otherwise
+		# fall back to the trade-out reconstruction.
+		rp = realpage_cur.get(code)
+		u2, rr2 = rp if rp else r2.get(code, (None, None))
+		cur_src = 'realpage' if rp else 'trade-out'
+
+		a = acq.get(code, {})
+		acq_date = a.get('date')
+		# True same-store = owned on the prior date AND has a reconstructable
+		# prior-year total. New acquisitions / brand-new lease-ups are dropped.
+		owned_prior = (acq_date is None) or (acq_date <= date1)
+		if not rr1 or not owned_prior:
+			excluded += 1
+			continue
+
+		# Prior-side coverage guard: if the prior trade-out captured materially
+		# fewer units than were actually occupied a year ago (a lease-up), the
+		# prior — and thus the YoY — is understated. Flag it and suppress the
+		# change columns; such rows are also excluded from the totals.
+		occ_u1 = occ_units_1.get(code)
+		low_prior = bool(occ_u1 and u1 and (u1 / occ_u1) < 0.90)
+		if low_prior:
+			flagged += 1
+
+		avg1 = (rr1 / u1) if (rr1 and u1) else None
+		avg2 = (rr2 / u2) if (rr2 and u2) else None
+		mo1, mo2 = m1.get(code), m2.get(code)
+		o1, o2 = occ1.get(code), occ2.get(code)
+		occ_cmp = None
+		if o1 is not None and o2 is not None:
+			diff = o2 - o1
+			occ_cmp = 'flat' if abs(diff) < 0.001 else ('up' if diff > 0 else 'down')
+
+		rr_chg  = None if low_prior else ((rr2 - rr1) if (rr1 is not None and rr2 is not None) else None)
+		rr_pct  = None if low_prior else _pct(rr2, rr1)
+		avg_chg = None if low_prior else ((avg2 - avg1) if (avg1 is not None and avg2 is not None) else None)
+		avg_pct = None if low_prior else _pct(avg2, avg1)
+
+		rows.append({
+			'rm':            meta.get(code, {}).get('rm'),
+			'investor':      meta.get(code, {}).get('investor'),
+			'property_name': name,
+			'prop_num':      code,
+			'acq_date':      a.get('date'),
+			'acq_source':    a.get('source'),
+			'u1': u1, 'u2': u2,
+			'rr1': rr1, 'rr2': rr2,
+			'rr_chg': rr_chg, 'rr_pct': rr_pct,
+			'avg1': avg1, 'avg2': avg2,
+			'avg_chg': avg_chg, 'avg_pct': avg_pct,
+			'mo1': mo1, 'mo2': mo2,
+			'occ1': o1, 'occ2': o2,
+			'occ_cmp': occ_cmp,
+			'occ_pp': (o2 - o1) if (o1 is not None and o2 is not None) else None,
+			'low_prior_coverage': low_prior,
+			'cur_src': cur_src,
+		})
+
+		# Flagged (low prior coverage) rows are kept visible but excluded from the
+		# portfolio totals so the YoY stays trustworthy.
+		if not low_prior:
+			tot['rr1'] += rr1; tot['u1'] += (u1 or 0)
+			if rr2 is not None:
+				tot['rr2'] += rr2; tot['u2'] += (u2 or 0)
+			if mo1 is not None: mo1_vals.append(mo1)
+			if mo2 is not None: mo2_vals.append(mo2)
+			if o1 is not None: occ1_vals.append(o1)
+			if o2 is not None: occ2_vals.append(o2)
+
+	rows.sort(key=lambda r: r['property_name'].lower())
+
+	def _mean(xs):
+		return (sum(xs) / len(xs)) if xs else None
+	t_avg1 = (tot['rr1'] / tot['u1']) if tot['u1'] else None
+	t_avg2 = (tot['rr2'] / tot['u2']) if tot['u2'] else None
+	totals = {
+		'rr1': tot['rr1'] or None, 'rr2': tot['rr2'] or None,
+		'rr_chg': (tot['rr2'] - tot['rr1']) if (tot['rr1'] and tot['rr2']) else None,
+		'rr_pct': _pct(tot['rr2'] or None, tot['rr1'] or None),
+		'avg1': t_avg1, 'avg2': t_avg2,
+		'avg_chg': (t_avg2 - t_avg1) if (t_avg1 and t_avg2) else None,
+		'avg_pct': _pct(t_avg2, t_avg1),
+		# Portfolio averages for the per-lease columns (simple mean across props).
+		'mo1': _mean(mo1_vals), 'mo2': _mean(mo2_vals),
+		'occ1': _mean(occ1_vals), 'occ2': _mean(occ2_vals),
+	}
+
+	return {
+		'rows': rows, 'totals': totals,
+		'date1': date1, 'date2': date2, 'snap': snap,
+		'excluded_count': excluded,
+		'flagged_count': flagged,
+		'property_count': len(rows),
+	}
+
+
+@register_page('rent_roll_yoy', 'Rent Roll YOY', url_prefix='/revenue-management/rent-roll-yoy/')
+@login_required
+def rent_roll_yoy_page(request):
+	"""Rent Roll YOY (Comparison) — gross rent roll, average lease, and occupancy
+	for two as-of dates, reconstructed in-place from the Lease Trade Out ledger."""
+	data = _rent_roll_yoy_dataset(request)
+	rows = data['rows']
+
+	# Leaderboards (over the full included set): top/bottom movers by rent-roll
+	# % change and by rent-roll $ change.
+	def _top_bottom(key, n=5):
+		vals = [r for r in rows if r.get(key) is not None]
+		asc = sorted(vals, key=lambda r: r[key])
+		return list(reversed(asc[-n:])), asc[:n]
+	lb_top_pct, lb_bot_pct = _top_bottom('rr_pct')
+	lb_top_chg, lb_bot_chg = _top_bottom('rr_chg')
+	lb_top_occ, lb_bot_occ = _top_bottom('occ_pp')
+
+	# Scatter: occupancy change (pp, x) vs rent-roll % change (y) per property —
+	# reveals organic (occupancy-driven) vs rate-driven rent-roll growth.
+	scatter_data = [
+		{'x': round(r['occ_pp'] * 100, 2), 'y': round(r['rr_pct'] * 100, 2), 'name': r['property_name']}
+		for r in rows if r.get('occ_pp') is not None and r.get('rr_pct') is not None
+	]
+
+	context = {
+		'rows':                 rows,
+		'totals':               data['totals'],
+		'date1':                data['date1'],
+		'date2':                data['date2'],
+		'date1_value':          data['date1'].isoformat(),
+		'date2_value':          data['date2'].isoformat(),
+		'snap':                 data['snap'],
+		'excluded_count':       data['excluded_count'],
+		'flagged_count':        data['flagged_count'],
+		'property_count':       data['property_count'],
+		'lb_top_pct':           lb_top_pct,
+		'lb_bot_pct':           lb_bot_pct,
+		'lb_top_chg':           lb_top_chg,
+		'lb_bot_chg':           lb_bot_chg,
+		'lb_top_occ':           lb_top_occ,
+		'lb_bot_occ':           lb_bot_occ,
+		'scatter_data':         scatter_data,
+		'sso_profile':          getattr(request, 'sso_profile', {}),
+		'sso_group_names':      getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/rent_roll_yoy.html', context)
+
+
+@login_required
+def rent_roll_yoy_export(request):
+	"""Export the Rent Roll YOY comparison to Excel, mirroring the grouped
+	layout of the source workbook's Comparison tab."""
+	import openpyxl
+	from openpyxl.utils import get_column_letter
+	from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+	from io import BytesIO
+
+	data = _rent_roll_yoy_dataset(request)
+	rows, totals = data['rows'], data['totals']
+	date1, date2 = data['date1'], data['date2']
+	d1s, d2s = date1.strftime('%m/%d/%Y'), date2.strftime('%m/%d/%Y')
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = 'Comparison'
+
+	navy = PatternFill('solid', fgColor='1C2C4A')
+	teal = PatternFill('solid', fgColor='1F6B75')
+	grp  = PatternFill('solid', fgColor='0E555A')
+	total_fill = PatternFill('solid', fgColor='D9EFF0')
+	# Conditional fills for the current-year occupancy column (vs prior year).
+	occ_fill = {
+		'up':   PatternFill('solid', fgColor='C6F0D2'),   # green
+		'down': PatternFill('solid', fgColor='FBD0C7'),   # salmon pink
+		'flat': PatternFill('solid', fgColor='FCEFC2'),   # yellow
+	}
+	white_bold = Font(bold=True, color='FFFFFF', size=11)
+	white_grp  = Font(bold=True, color='FFFFFF', size=10)
+	total_font = Font(bold=True)
+	center = Alignment(horizontal='center', vertical='center')
+	thin = Side(style='thin', color='CBD5E1')
+	border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+	CUR, PCT = '"$"#,##0', '0.0%'
+
+	ws.cell(row=1, column=1, value=f"Rent Roll YOY — Comparison  ({d1s} vs {d2s})").font = Font(bold=True, size=14)
+	ws.cell(row=2, column=1,
+		value=f"{data['property_count']} properties · Gross rent roll reconstructed in-place from the Lease Trade Out ledger · Occupancy as-of each date").font = Font(size=10, italic=True, color='64748B')
+
+	def put(r, c, v, fmt=None, font=None, fill=None):
+		cell = ws.cell(row=r, column=c, value=v)
+		if fmt: cell.number_format = fmt
+		if font: cell.font = font
+		if fill: cell.fill = fill
+		cell.border = border
+		return cell
+
+	# Total row — placed ABOVE the headers (row 3), matching the source workbook
+	# (whose SUBTOTAL totals lived in row 1).
+	total_row = 3
+	put(total_row, 3, 'Total', font=total_font, fill=total_fill)
+	for c in (1, 2, 4, 5):
+		put(total_row, c, None, fill=total_fill)
+	for c, key, fmt in [(6, 'rr1', CUR), (7, 'rr2', CUR), (8, 'rr_chg', CUR), (9, 'rr_pct', PCT),
+	                    (10, 'avg1', CUR), (11, 'avg2', CUR), (12, 'avg_chg', CUR), (13, 'avg_pct', PCT),
+	                    (14, 'mo1', CUR), (15, 'mo2', CUR), (16, 'occ1', PCT), (17, 'occ2', PCT)]:
+		put(total_row, c, totals[key], fmt, total_font, total_fill)
+
+	grp_row, hdr_row = 4, 5
+	# A-E meta | F-I Total Rent Roll | J-M Average Lease | N-O Avg Lease/Month | P-Q Occupancy
+	for title, c0, c1 in [('Total Rent Roll', 6, 9), ('Average Lease', 10, 13),
+	                      ('Avg Lease for Month', 14, 15), ('Occupancy', 16, 17)]:
+		ws.merge_cells(start_row=grp_row, start_column=c0, end_row=grp_row, end_column=c1)
+		cell = ws.cell(row=grp_row, column=c0, value=title)
+		cell.fill = grp; cell.font = white_grp; cell.alignment = center
+
+	headers = ['RM', 'Investor', 'Property Name', 'Prop #', 'Acq Date',
+	           d1s, d2s, '$ Chg', '% Chg', d1s, d2s, '$ Chg', '% Chg', d1s, d2s, d1s, d2s]
+	for i, h in enumerate(headers, 1):
+		c = ws.cell(row=hdr_row, column=i, value=h)
+		c.fill = teal if i > 5 else navy
+		c.font = white_bold; c.alignment = center; c.border = border
+
+	ri = hdr_row + 1
+	for row in rows:
+		put(ri, 1, row['rm']); put(ri, 2, row['investor'])
+		put(ri, 3, ('⚠ ' if row.get('low_prior_coverage') else '') + row['property_name']); put(ri, 4, row['prop_num'])
+		acq_cell = put(ri, 5, row['acq_date']); acq_cell.number_format = 'mm/dd/yyyy'
+		if row['acq_source'] == 'management':
+			acq_cell.font = Font(italic=True)
+		put(ri, 6, row['rr1'], CUR); put(ri, 7, row['rr2'], CUR)
+		put(ri, 8, row['rr_chg'], CUR); put(ri, 9, row['rr_pct'], PCT)
+		put(ri, 10, row['avg1'], CUR); put(ri, 11, row['avg2'], CUR)
+		put(ri, 12, row['avg_chg'], CUR); put(ri, 13, row['avg_pct'], PCT)
+		put(ri, 14, row['mo1'], CUR); put(ri, 15, row['mo2'], CUR)
+		put(ri, 16, row['occ1'], PCT)
+		occ2_cell = put(ri, 17, row['occ2'], PCT)
+		if row.get('occ_cmp') in occ_fill:
+			occ2_cell.fill = occ_fill[row['occ_cmp']]
+		ri += 1
+
+	note = (
+		f"Method: Current = RealPage rent roll (system of record, complete). Prior ({d1s}) = in-place lease "
+		f"reconstructed from the Lease Trade Out ledger. Gross base rent, same-store (owned both dates). "
+		f"{data['excluded_count']} propert{'y' if data['excluded_count']==1 else 'ies'} excluded (acquired after {d1s} / no prior data)."
+	)
+	if data.get('flagged_count'):
+		note += (f"  ⚠ {data['flagged_count']} flagged: low prior-year trade-out coverage (lease-up) — "
+		         f"YoY suppressed and excluded from the Total.")
+	ws.cell(row=ri + 1, column=1, value=note).font = Font(size=9, italic=True, color='64748B')
+
+	widths = [16, 12, 30, 8, 12, 13, 13, 11, 9, 12, 12, 11, 9, 12, 12, 11, 11]
+	for i, w in enumerate(widths, 1):
+		ws.column_dimensions[get_column_letter(i)].width = w
+	ws.freeze_panes = 'F6'
+
+	buf = BytesIO()
+	wb.save(buf)
+	buf.seek(0)
+	from django.utils import timezone as _tz
+	ts = _tz.now().strftime('%Y%m%d_%H%M%S')
+	filename = f"rent_roll_yoy_{date1.isoformat()}_vs_{date2.isoformat()}_{ts}.xlsx"
+	response = HttpResponse(
+		buf.getvalue(),
+		content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	)
+	response['Content-Disposition'] = f'attachment; filename="{filename}"'
+	return response
+
+
 @login_required
 def concession_gl_drillthrough(request):
 	"""Drill-through: each Concession GL contributing to a property's
