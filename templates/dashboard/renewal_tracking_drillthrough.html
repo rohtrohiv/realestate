@@ -389,16 +389,26 @@ td.ren-notes-cell.has-overflow .ren-notes-toggle { display:inline-block; }
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.conversion >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.conversion > 0 %}▲ +{{ kpi_yoy.conversion }}pp{% elif kpi_yoy.conversion < 0 %}▼ {{ kpi_yoy.conversion }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
     <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.renewed_count|default:"0"|intcomma }} of {{ metrics.total_expirations|default:"0"|intcomma }} renewed</div>
   </div>
-  <div id="ren-kpi-avg-increase" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">
+  <div id="ren-kpi-avg-increase" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if not metrics.has_offer_data %}#CBD5E1{% elif metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Avg Renewal Increase</div>
+    {% if not metrics.has_offer_data %}
+    <div style="font-size:28px;font-weight:700;color:#94a3b8;">N/A</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">No renewal offers generated yet</div>
+    {% else %}
     <div style="font-size:28px;font-weight:700;color:{% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">{% if metrics.avg_increase_pct > 0 %}+{% endif %}{{ metrics.avg_increase_pct|floatformat:1|default:"0" }}%</div>
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.rent_pct >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.rent_pct > 0 %}▲ +{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct < 0 %}▼ {{ kpi_yoy.rent_pct }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
     <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{% if metrics.avg_increase_dollar > 0 %}+{% endif %}${{ metrics.avg_increase_dollar|floatformat:0|default:"0" }}/unit avg</div>
+    {% endif %}
   </div>
-  <div id="ren-kpi-avg-rent" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #2E86C1;">
+  <div id="ren-kpi-avg-rent" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if not metrics.has_offer_data %}#CBD5E1{% else %}#2E86C1{% endif %};">
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Avg Effective Rent</div>
+    {% if not metrics.has_offer_data %}
+    <div style="font-size:28px;font-weight:700;color:#94a3b8;">N/A</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:14px;">No renewal offers generated yet</div>
+    {% else %}
     <div style="font-size:28px;font-weight:700;color:#1D1B18;">${{ metrics.avg_current_eff_rent|floatformat:0|intcomma|default:"0" }}</div>
     <div style="font-size:10px;color:#94a3b8;margin-top:14px;">12-mo offer avg: ${{ metrics.avg_12_month_offer|floatformat:0|intcomma|default:"0" }}</div>
+    {% endif %}
   </div>
   <div id="ren-kpi-notice" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #7640BF;">
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Notice Given</div>
@@ -775,19 +785,23 @@ switchChartMode('trend');
 var _renPropData = [];
 try { _renPropData = JSON.parse('{{ prop_detail_json|escapejs }}'); } catch(e){}
 
-var _renRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
-var _renRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+var _renRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A', new:'#1C2C4A'};
+var _renRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track', new:'New Acquisition'};
 var _renSortCol = 'expirations', _renSortAsc = false, _renExpanded = false, _renRiskFilter = null;
 var _renLIMIT = 10;
 
 if (_renPropData && _renPropData.length) {
   _renPropData.forEach(function(p){
-    p.risk = (p.conversion_pct < 20 || p.avg_increase_pct < -2) ? 'high'
+    // Properties acquired < 90 days ago carry the prior owner's renewal numbers,
+    // so they are tagged "New Acquisition" rather than risk-flagged.
+    p.risk = p.is_new_acquisition ? 'new'
+           : (p.conversion_pct < 20 || p.avg_increase_pct < -2) ? 'high'
            : (p.conversion_pct < 40 || p.avg_increase_pct < 0) ? 'watch' : 'ok';
   });
 
+  // Pills count only the three risk tiers; new acquisitions are excluded.
   var _renRiskCounts = {high:0, watch:0, ok:0};
-  _renPropData.forEach(function(p){ _renRiskCounts[p.risk]++; });
+  _renPropData.forEach(function(p){ if (_renRiskCounts.hasOwnProperty(p.risk)) _renRiskCounts[p.risk]++; });
 
   var _renPillsEl = document.getElementById('renPropRiskPills');
   if (_renPillsEl) {
@@ -819,7 +833,7 @@ function _renRender(){
       + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+incClr+';">'+(p.avg_increase_pct > 0 ? '+' : '')+p.avg_increase_pct.toFixed(1)+'%</td>'
       + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+dolClr+';">'+(p.avg_increase_dollar > 0 ? '+' : '')+'$'+Math.round(Math.abs(p.avg_increase_dollar)).toLocaleString()+'</td>'
       + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+(p.notice_count > 0 ? '#D44040' : '#6D6A63')+';">'+p.notice_count+'</td>'
-      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+_renRiskLabels[p.risk]+'</span></td>'
+      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid '+dot+';color:'+dot+';">'+_renRiskLabels[p.risk]+'</span></td>'
       + '</tr>';
   });
   document.getElementById('renPropTableBody').innerHTML = html;

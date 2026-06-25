@@ -30042,6 +30042,107 @@ def _merge_notes_for_display(manual_notes, realpage_blob):
 	return '\n'.join(parts)
 
 
+def _renewal_property_universe(request, period_end=None):
+	"""Single source of truth for the Renewal Tracker's property set.
+
+	Resolves the canonical active portfolio (get_active_properties_for_period +
+	recap mapping + source-of-truth metadata), RLS-scoped, with everything the
+	page needs to filter, populate dropdowns and flag transition-period
+	(newly-acquired) properties. Replaces the page's old reliance on the
+	ETL-populated OlympusLeaseKpisTrendMonthly table, which lagged new
+	acquisitions and carried pre-recap property codes — the root cause of the
+	tracker's "missing property / 0 expirations / whole-portfolio leak" bugs.
+
+	Returns dict:
+	  active_codes  set[int]  current property code per active community
+	  query_codes   set[int]  active_codes + their old recap codes (lease rows can
+	                          still sit under the old code, so IN() filters need it)
+	  recap_map     dict old_code -> new_code     recap_reverse  new_code -> old_code
+	  names/investors/regionals  dict code -> attribute (incl. old recap codes)
+	  new_acq_names set[str]  community names with < MIN_TENURE_DAYS tenure
+	  community_options/investor_options/regional_options  sorted option lists
+	"""
+	from datetime import date as _d
+	import calendar as _cal
+	from .property_utils import get_active_properties_for_period
+
+	if period_end is None:
+		_t = _d.today()
+		period_end = _d(_t.year, _t.month, _cal.monthrange(_t.year, _t.month)[1])
+
+	_apply_sso_context({}, request)
+	allowed_nums, allowed_names = _get_user_property_access(request)
+	try:
+		aps = get_active_properties_for_period(
+			period_end, allowed_property_numbers=allowed_nums,
+			allowed_property_names=allowed_names, exclude_livcor=True)
+	except Exception as _exc:
+		logger.warning('[RenewalTracking] universe resolve failed: %s', _exc)
+		aps = None
+
+	active_codes = set(aps.codes) if aps else set()
+	recap_map = dict(aps.recap_map) if aps else {}
+	recap_reverse = dict(aps.recap_reverse) if aps else {}
+	names = dict(aps.names) if aps else {}
+	investors = dict(aps.investors) if aps else {}
+
+	# Recap fan-out: a recapped property's lease/report rows can still carry its
+	# OLD code, so add it to the query set and carry its metadata across.
+	query_codes = set(active_codes)
+	for _new in list(active_codes):
+		_old = recap_reverse.get(_new)
+		if _old:
+			query_codes.add(_old)
+			names.setdefault(_old, names.get(_new, ''))
+			investors.setdefault(_old, investors.get(_new, ''))
+
+	# regional_area_manager is not carried on ActivePropertySet — pull from SOT.
+	regionals = {}
+	if active_codes:
+		try:
+			from django.db import connection as _conn
+			_ph = ','.join(['%s'] * len(active_codes))
+			with _conn.cursor() as _c:
+				_c.execute(
+					"SELECT property_code, regional_area_manager "
+					"FROM web_ai.vw_property_source_of_truth "
+					f"WHERE is_current_flag = 'Y' AND property_code IN ({_ph})",
+					list(active_codes))
+				for _code, _rm in _c.fetchall():
+					if _code is not None:
+						regionals[int(_code)] = (_rm or '').strip()
+			for _new, _old in recap_reverse.items():
+				if _new in regionals:
+					regionals.setdefault(_old, regionals[_new])
+		except Exception:
+			pass
+
+	# Newly-acquired (< MIN_TENURE_DAYS) communities — shared rule with the digest.
+	try:
+		from dashboard.management.commands.send_portfolio_digest import _recent_acquisition_names
+		new_acq_names = _recent_acquisition_names(_d.today())
+	except Exception:
+		new_acq_names = set()
+
+	community_options = sorted({names[c] for c in active_codes if names.get(c)})
+	investor_options = sorted({investors[c] for c in active_codes if investors.get(c)})
+	regional_options = sorted({regionals[c] for c in active_codes if regionals.get(c)})
+
+	return {
+		'active_codes': active_codes,
+		'query_codes': query_codes,
+		'recap_map': recap_map,
+		'recap_reverse': recap_reverse,
+		'names': names,
+		'investors': investors,
+		'regionals': regionals,
+		'new_acq_names': new_acq_names,
+		'community_options': community_options,
+		'investor_options': investor_options,
+		'regional_options': regional_options,
+	}
+
+
 def _build_renewal_tracking_filters(request):
 	"""Resolve filter parameters and build WHERE clauses for renewal tracking."""
 	from datetime import date
@@ -30061,35 +30162,42 @@ def _build_renewal_tracking_filters(request):
 		expiry_start = today.replace(day=1).isoformat()
 		expiry_end = (today.replace(day=1) + relativedelta(months=3) - relativedelta(days=1)).isoformat()
 
-	# Resolve property filters to property_numbers via KPI table (exclude LivCor)
-	_filter_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
-		investor__iexact='BLACKSTONE/LIVCOR'
-	).exclude(investor__iexact='Livcor')
-	_apply_sso_context({}, request)
-	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
-	if allowed_property_numbers is not None:
-		_filter_qs = _filter_qs.filter(property_number__in=(allowed_property_numbers or []))
-	elif allowed_property_names is not None:
-		_filter_qs = _filter_qs.filter(property_name__in=(allowed_property_names or []))
+	# Canonical, RLS-scoped property universe — the single source of truth for
+	# which properties the renewal tracker covers (see _renewal_property_universe).
+	# Community / investor / regional filters resolve against this metadata, NOT
+	# the KPI-trend table, which lagged new acquisitions and carried pre-recap
+	# codes. Resolution is pure set arithmetic over the universe.
+	universe = _renewal_property_universe(request)
+	_all_codes = universe['query_codes']
+	_names = universe['names']
+	_investors = universe['investors']
+	_regionals = universe['regionals']
+
+	_sel = set(_all_codes)
 	if community_list and community_list[0]:
-		_filter_qs = _filter_qs.filter(property_name__in=community_list)
+		_cset = set(community_list)
+		_sel &= {c for c in _all_codes if _names.get(c) in _cset}
 	if investor_list and investor_list[0]:
-		_filter_qs = _filter_qs.filter(investor__in=investor_list)
+		_iset = set(investor_list)
+		_sel &= {c for c in _all_codes if _investors.get(c) in _iset}
 	if regional_list and regional_list[0]:
-		_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
-	_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+		_rset = set(regional_list)
+		_sel &= {c for c in _all_codes if _regionals.get(c) in _rset}
+
+	# Sentinel: when nothing matches (RLS-empty user or an impossible filter), use
+	# a code that matches no rows. Every downstream `if prop_nums:` consumer then
+	# produces `IN (-1)` → zero rows, instead of dropping the property predicate
+	# and silently leaking whole-portfolio totals.
+	_prop_nums = sorted(_sel) if _sel else [-1]
 
 	where_clauses = []
 	params = []
 
-	# Property number filter (RLS + user filters combined)
-	if _prop_nums:
-		ph = ','.join(['%s'] * len(_prop_nums))
-		where_clauses.append(f"rp.property_number IN ({ph})")
-		params.extend(_prop_nums)
-	elif allowed_property_numbers is not None or allowed_property_names is not None:
-		# RLS active but no matching properties
-		where_clauses.append('1=0')
+	# Property-number filter (always present — canonical universe, or the -1
+	# sentinel when empty; never a bare 1=1 that would leak all properties).
+	ph = ','.join(['%s'] * len(_prop_nums))
+	where_clauses.append(f"rp.property_number IN ({ph})")
+	params.extend(_prop_nums)
 
 	if floor_plan_list and floor_plan_list[0]:
 		ph = ','.join(['%s'] * len(floor_plan_list))
@@ -30121,6 +30229,7 @@ def _build_renewal_tracking_filters(request):
 			'expiry_end': expiry_end,
 		},
 		'prop_nums': _prop_nums,
+		'universe': universe,
 	}
 
 
@@ -30348,6 +30457,11 @@ def renewal_tracking_drillthrough(request):
 			'avg_12_month_offer': round(float(m[2] or 0), 0),
 			'full_year_expirations': full_year_expirations,
 			'exp_pct_of_year': exp_pct_of_year,
+			# Rent/offer/increase metrics are sourced from the ROAR renewal-offer
+			# snapshot. Newly-acquired properties have no offers generated yet
+			# (0 ROAR rows -> AVG over nothing -> $0), so flag absence and let the
+			# template show "N/A" instead of a misleading $0.
+			'has_offer_data': (total_units or 0) > 0,
 		}
 
 		# ── 2. Decision Distribution Chart ──
@@ -30621,43 +30735,18 @@ def renewal_tracking_drillthrough(request):
 			_rt_logger.warning('[RenewalTracking] data_sql fetchall() done — %s rows returned in %.2fs total', len(data_rows), _time.time() - _t0)
 
 		# ── 5. Filter Options ──
-		# Scope the Property/Community (+ Investor / Regional Manager) dropdowns to
-		# the CURRENT active portfolio (~78), NOT the selected expiry window. Keeping
-		# the options pinned to current means the filter is stable across date
-		# changes, so a community selection made for a historic month doesn't get
-		# stranded (a smaller historic set would leave the extra current properties
-		# unselected on return). Mirrors _scope_community_options on other pages.
-		from dashboard.models import OlympusLeaseKpisTrendMonthly as _RTMonthly
-		from .property_utils import get_active_properties_for_period as _rt_active, _load_recap_map as _rt_recap
-		import calendar as _rt_cal
-		from datetime import date as _rt_date
-		_rt_allowed_nums, _rt_allowed_names = _get_user_property_access(request)
-		_rt_today = _rt_date.today()
-		_rt_pe = _rt_date(_rt_today.year, _rt_today.month, _rt_cal.monthrange(_rt_today.year, _rt_today.month)[1])
-		try:
-			_rt_aps = _rt_active(_rt_pe, allowed_property_numbers=_rt_allowed_nums,
-								 allowed_property_names=_rt_allowed_names, exclude_livcor=True)
-			_rt_codes = set(_rt_aps.codes)
-			# Recap fan-out: monthly rows for recapped properties can sit under the
-			# historical (old) code while active codes only carry the new code.
-			_rt_map, _, _ = _rt_recap()
-			for _rt_o, _rt_n in _rt_map.items():
-				if _rt_n in _rt_codes:
-					_rt_codes.add(_rt_o)
-		except Exception as _rt_exc:
-			logger.warning('[RenewalTracking] active-property scoping failed: %s', _rt_exc)
-			_rt_codes = set()
-
-		if _rt_codes:
-			_rt_scoped = _RTMonthly.objects.filter(property_number__in=list(_rt_codes))
-			# Community list = canonical active set (every active property for the
-			# period), so it matches the other drill-throughs (~78 for current)
-			# rather than only the properties that happen to have monthly KPI rows.
-			community_options = sorted(n for n in _rt_aps.name_set() if n)
-			investor_options = sorted(i for i in _rt_scoped.values_list('investor', flat=True).distinct() if i)
-			regional_options = sorted(r for r in _rt_scoped.values_list('regional_area_manager', flat=True).distinct() if r)
-		else:
-			community_options, investor_options, regional_options = [], [], []
+		# Dropdown options come straight from the canonical universe (active set +
+		# recap fan-out, RLS-scoped) — the SAME source the filters resolve against
+		# (see _renewal_property_universe) — so every option is guaranteed to
+		# resolve, including newly-acquired / recapped properties the KPI-trend
+		# table lacks. Pinned to the CURRENT active portfolio, independent of the
+		# selected expiry window, so a historic-month selection isn't stranded.
+		# NOTE: this block intentionally no longer computes `_rt_codes`; the
+		# headline's filter-narrowed `_rt_codes` (section 1) must survive to the
+		# YoY + Property Detail sections below.
+		community_options = flt['universe']['community_options']
+		investor_options = flt['universe']['investor_options']
+		regional_options = flt['universe']['regional_options']
 
 		fp_opts_sql = ROAR_CTE + """
 		SELECT DISTINCT rp."Floor_Plan" FROM roar_pivoted rp
@@ -31471,34 +31560,90 @@ def renewal_tracking_drillthrough(request):
 	# ── Property Detail Summary (per-property renewal metrics) ──
 	_prop_detail_json = '[]'
 	try:
+		# Scope to the canonical active universe (+ recap translation) — the SAME
+		# source the headline KPIs use (get_active_properties_for_period + recap_map,
+		# materialized above as _rt_codes / _rt_recap_map). The old query scoped to
+		# the stale KPI-trend prop_nums and inner-joined raw lease codes to CURRENT
+		# source-of-truth codes, which silently dropped (a) recapped properties whose
+		# leases still carry their old code and (b) properties absent from the KPI
+		# trend table (e.g. Olympus Creekside Park, Olympus at The Woodlands). The
+		# recap CTE rolls old-coded leases up to their current code so they match the
+		# current source-of-truth row and the table agrees with the headline.
+		_pd_codes = list(dict.fromkeys(int(c) for c in _rt_codes))
+		_pd_recap_pairs = [(int(_o), int(_n)) for _o, _n in (_rt_recap_map or {}).items()]
+		_pd_params = []
+		if _pd_recap_pairs:
+			_pd_recap_values = ', '.join(['(%s, %s)'] * len(_pd_recap_pairs))
+			_pd_recap_cte = f"recap(old_code, new_code) AS (VALUES {_pd_recap_values}),\n\t\t"
+			_pd_recap_join = "LEFT JOIN recap rc ON rc.old_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+			_pd_eff_code = "COALESCE(rc.new_code, SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int)"
+			for _o, _n in _pd_recap_pairs:
+				_pd_params.extend([_o, _n])
+		else:
+			_pd_recap_cte = ""
+			_pd_recap_join = ""
+			_pd_eff_code = "SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+		if _pd_codes:
+			_pd_code_pred = f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({','.join(['%s'] * len(_pd_codes))})"
+			_pd_params.extend(_pd_codes)
+		else:
+			_pd_code_pred = "1=0"
+		_pd_date_where = ""
+		if filters.get('expiry_start'):
+			_pd_date_where += " AND fl.lease_end_date >= %s"
+			_pd_params.append(filters['expiry_start'])
+		if filters.get('expiry_end'):
+			_pd_date_where += " AND fl.lease_end_date <= %s"
+			_pd_params.append(filters['expiry_end'])
 		_pd_sql = f"""
+		WITH {_pd_recap_cte}leases AS (
+			SELECT
+				{_pd_eff_code} AS eff_code,
+				fl.site_id_property_unit_number,
+				fl.lease_end_date,
+				fl.notice_given_date
+			FROM web_ai.vw_fact_lease fl
+			{_pd_recap_join}
+			WHERE {_pd_code_pred}
+			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			  {_pd_date_where}
+		)
 		SELECT
 			d.community_name AS property_name,
-			COUNT(DISTINCT fl.site_id_property_unit_number) AS expirations,
-			COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
+			COUNT(DISTINCT l.site_id_property_unit_number) AS expirations,
+			COUNT(DISTINCT l.site_id_property_unit_number) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
 			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
 				THEN (ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100
 				ELSE NULL END) AS avg_increase_pct,
 			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
 				THEN ler.new_rent::numeric - ler.actual_rent::numeric
 				ELSE NULL END) AS avg_increase_dollar,
-			COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (WHERE fl.notice_given_date IS NOT NULL) AS notice_count
-		FROM web_ai.vw_fact_lease fl
+			COUNT(DISTINCT l.site_id_property_unit_number) FILTER (WHERE l.notice_given_date IS NOT NULL) AS notice_count
+		FROM leases l
 		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+			ON ler.site_id_property_unit_number = l.site_id_property_unit_number
 			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = fl.lease_end_date
+			AND ler.lease_end_date = l.lease_end_date
 		LEFT JOIN web_ai.vw_property_source_of_truth d
-			ON d.property_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
-		WHERE {_fl_where_sql}
-		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
-		  AND d.community_name IS NOT NULL
+			ON d.property_code = l.eff_code
+		WHERE d.community_name IS NOT NULL
 		  AND d.is_current_flag = 'Y'
 		GROUP BY d.community_name
 		ORDER BY expirations DESC
 		"""
+		# Flag <90-day acquisitions: their renewal numbers reflect the PRIOR owner's
+		# leasing (renewals not taken over yet), so the template badges them as a
+		# "New Acquisition" and keeps them out of the risk pills instead of
+		# risk-flagging on transition-period data. Single source of truth for the
+		# 90-day rule is MIN_TENURE_DAYS / _recent_acquisition_names in the portfolio
+		# digest command, so this can never drift from the digest's exclusion.
+		try:
+			from dashboard.management.commands.send_portfolio_digest import _recent_acquisition_names as _rt_recent_acq
+			_pd_new_acq = _rt_recent_acq(date.today())
+		except Exception:
+			_pd_new_acq = set()
 		with connection.cursor() as _pd_cur:
-			_pd_cur.execute(_pd_sql, _fl_params)
+			_pd_cur.execute(_pd_sql, _pd_params)
 			_pd_rows = []
 			for r in _pd_cur.fetchall():
 				_exp = r[1] or 0
@@ -31511,6 +31656,7 @@ def renewal_tracking_drillthrough(request):
 					'avg_increase_pct': round(float(r[3] or 0), 1),
 					'avg_increase_dollar': round(float(r[4] or 0), 0),
 					'notice_count': r[5] or 0,
+					'is_new_acquisition': r[0] in _pd_new_acq,
 				})
 			_prop_detail_json = json.dumps(_pd_rows, default=str)
 	except Exception as _pd_ex:
@@ -31858,7 +32004,20 @@ def renewal_tracking_unit_breakdown(request):
 
 	def _money(v):
 		if v is None: return None
-		return float(str(v).replace('$','').replace(',',''))
+		s = str(v).strip().replace('$', '').replace(',', '')
+		if not s:
+			return None
+		neg = False
+		# Accounting-style negatives, e.g. "(302.00)" -> -302.00 (seen in
+		# recently-acquired properties' ledger-formatted LER values).
+		if s.startswith('(') and s.endswith(')'):
+			neg = True
+			s = s[1:-1].strip()
+		try:
+			val = float(s)
+		except (ValueError, TypeError):
+			return None
+		return -val if neg else val
 
 	units = []
 	with connection.cursor() as cur:
