@@ -60757,7 +60757,10 @@ _ETL_EXCLUDED_OBJECTS = [
     ('web_ai',    'vw_to_update_delinquency_column'),
     ('web_ai',    'vw_to_update_delinquency_column_part1'),
     ('web_ai',    'delinquency_drill_through_v2'),
-    ('web_ai',    'fact_unit_renewel_offer_analysis_snapshot'),
+    # NOTE: web_ai.fact_unit_renewel_offer_analysis_snapshot was removed from this
+    # list on 2026-06-25 — it IS consumed by the renewal pages (9 `FROM` queries in
+    # views.py), refreshes nightly, and so must stay monitored. Hiding it meant a
+    # failed refresh of a live read-layer object would not surface anywhere.
     ('web_ai',    'vw_renewal_tracking_drillthrough'),
     ('web_ai',    'occupancy_drill_through'),
     ('web_ai',    'occupancy_revenue_drill_through'),
@@ -60979,6 +60982,144 @@ _ETL_REAL_CATEGORIES = frozenset({
 def _etl_normalize_category(value):
     cat = (value or '').strip().lower()
     return cat if cat in _ETL_REAL_CATEGORIES else 'other'
+
+
+# ── Per-entity data-freshness feeds ───────────────────────────────────────────
+# The rest of the monitor is OBJECT-level: it asks "did this table/view/run load
+# successfully and recently?". That is structurally blind to a feed that loads
+# fine every night while individual entities INSIDE it silently stop updating —
+# e.g. one property's occupancy feed freezing while the other 79 keep flowing.
+# The table's load still succeeds, its row count still grows, so every existing
+# check stays green. (This is exactly how Olympus Falcon Landing sat 10 days stale
+# — and 40 other current properties ~80 days stale — without a single alert.)
+#
+# Each rule below watches one feed at ENTITY granularity:
+#   • lag      — entities whose newest row trails the feed's global max date by
+#                more than max_lag_days (a silent per-entity freeze). Restricted
+#                to entities last seen within active_window_days so a property that
+#                legitimately left the feed long ago doesn't linger as noise.
+#   • coverage — distinct-entity count in the newest snapshot vs the trailing
+#                baseline (catches a CLUSTER dropping out in one night, like the
+#                117→77 cutover on 2026-04-07 — the next-morning early warning).
+# Identifiers are hard-coded constants, so they are safe to interpolate into SQL
+# (same trust model as _ETL_EXCLUDED_OBJECTS). Mixed-case names (Property_Name)
+# are double-quoted, so every identifier is quoted uniformly.
+_ETL_FRESHNESS_FEEDS = [
+    {
+        'label': 'Property occupancy / lease-trend',
+        'schema': 'web_ai', 'table': 'olympus_lease_trend_analysis',
+        'entity_col': 'property_code', 'label_col': 'community_name',
+        'date_col': 'snapshot_date', 'filter': None,
+        'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
+    },
+    {
+        'label': 'Renewal offers',
+        'schema': 'analytics', 'table': 'fact_unit_renewel_offer_analysis_snapshot',
+        'entity_col': 'Property_Name', 'label_col': 'Property_Name',
+        'date_col': 'insert_date', 'filter': None,
+        'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
+    },
+    {
+        'label': 'Unit trend (month-end)',
+        'schema': 'web_ai', 'table': 'olympus_unit_trend_analysis_month_end',
+        'entity_col': 'property_code', 'label_col': 'community_name',
+        'date_col': 'snapshot_date', 'filter': None,
+        'cadence': 'monthly', 'max_lag_days': 40, 'active_window_days': 400,
+    },
+    {
+        'label': 'Yardi rent roll (lease charges)',
+        'schema': 'analytics', 'table': 'yardi_rent_roll_lease_charges',
+        'entity_col': 'property_name', 'label_col': 'property_name',
+        'date_col': 'as_of_date', 'filter': "is_active = 'Y'",
+        'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
+    },
+]
+
+
+def etl_monitor_entity_freshness_api(request):
+    """Per-entity freshness & coverage for the high-value feed tables.
+
+    For every rule in _ETL_FRESHNESS_FEEDS, returns:
+      • global_max — newest date present in the feed
+      • lagging    — entities whose newest row trails global_max by > max_lag_days
+                     (still within active_window_days), newest-freeze first
+      • coverage   — newest distinct-entity count vs the trailing median baseline,
+                     with a short per-date series for the sparkline
+    Each feed is wrapped independently so one bad rule can't take down the rest.
+    """
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    import statistics
+    from datetime import date as _date
+    today = _date.today()
+    feeds_out = []
+    for f in _ETL_FRESHNESS_FEEDS:
+        sch, tbl = f['schema'], f['table']
+        full = '"%s"."%s"' % (sch, tbl)
+        ent = '"%s"' % f['entity_col']
+        lbl = '"%s"' % f['label_col']
+        dt = '"%s"' % f['date_col']
+        where = ('WHERE %s' % f['filter']) if f.get('filter') else ''
+        out = {
+            'label': f['label'], 'schema': sch, 'table': tbl,
+            'full_name': '%s.%s' % (sch, tbl), 'cadence': f['cadence'],
+            'date_col': f['date_col'], 'max_lag_days': f['max_lag_days'],
+            'global_max': None, 'global_max_age_days': None, 'feed_stale': False,
+            'lagging': [], 'coverage': None,
+        }
+        try:
+            with connection.cursor() as cur:
+                cur.execute('SELECT MAX(%s)::date FROM %s %s' % (dt, full, where))
+                gmax = cur.fetchone()[0]
+                out['global_max'] = gmax.isoformat() if gmax else None
+                if gmax:
+                    # Whole-feed freeze: if the NEWEST date in the feed is itself
+                    # older than the per-entity threshold, the entire feed stopped
+                    # (per-entity lag can't catch this — every entity sits at the
+                    # same stale max). Surfaced separately so it can't hide.
+                    age = (today - gmax).days
+                    out['global_max_age_days'] = age
+                    out['feed_stale'] = age > f['max_lag_days']
+                    cur.execute(
+                        'SELECT %s::text AS e, MAX(%s::text) AS lbl, '
+                        '       MAX(%s)::date AS last, '
+                        '       (%%s::date - MAX(%s)::date) AS days_behind '
+                        'FROM %s %s '
+                        'GROUP BY %s '
+                        'HAVING MAX(%s)::date < %%s::date '
+                        '   AND MAX(%s)::date >= %%s::date - %%s '
+                        'ORDER BY MAX(%s)::date DESC, e'
+                        % (ent, lbl, dt, dt, full, where, ent, dt, dt, dt),
+                        [gmax, gmax, gmax, f['active_window_days']],
+                    )
+                    for e, lblv, last, db in cur.fetchall():
+                        if db is not None and int(db) > f['max_lag_days']:
+                            out['lagging'].append({
+                                'entity': e, 'label': lblv,
+                                'last': last.isoformat(), 'days_behind': int(db),
+                            })
+                # Coverage: distinct entities per recent snapshot date.
+                cur.execute(
+                    'SELECT d, c FROM ('
+                    '  SELECT %s::date AS d, COUNT(DISTINCT %s) AS c '
+                    '  FROM %s %s GROUP BY 1 ORDER BY 1 DESC LIMIT 15'
+                    ') x ORDER BY d' % (dt, ent, full, where)
+                )
+                hist = [(d, int(c)) for d, c in cur.fetchall()]
+            if len(hist) >= 4:
+                latest_d, latest_c = hist[-1]
+                base = statistics.median([c for _, c in hist[:-1]])
+                out['coverage'] = {
+                    'latest': latest_c,
+                    'baseline': round(base),
+                    'dropped_by': int(round(base) - latest_c) if base > latest_c else 0,
+                    'series': [{'date': d.isoformat(), 'count': c} for d, c in hist],
+                }
+        except Exception as exc:
+            out['error'] = str(exc)
+        feeds_out.append(out)
+    return JsonResponse(feeds_out, safe=False)
 
 
 def etl_monitor_page(request):

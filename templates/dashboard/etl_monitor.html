@@ -415,6 +415,21 @@
   .modal-table tr:last-child td { border-bottom: none; }
   .modal-table tr:hover td { background: #F8FAFF; }
   .modal-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* Per-feed data-freshness cards */
+  .fresh-feed { border: 1px solid #E5E9F0; border-left: 4px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin-bottom: 14px; background: #fff; }
+  .fresh-feed.ok   { border-left-color: #16A34A; }
+  .fresh-feed.warn { border-left-color: #D97706; background: #FFFCF5; }
+  .fresh-feed.crit { border-left-color: #DC2626; background: #FEF8F8; }
+  .fresh-feed.err  { border-left-color: #94A3B8; }
+  .fresh-feed-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .fresh-feed-name { font-size: 14px; font-weight: 700; color: var(--etl-text); }
+  .fresh-feed-cadence { margin-left: auto; font-size: 11px; color: var(--etl-muted); white-space: nowrap; }
+  .fresh-feed-meta { font-size: 12px; color: var(--etl-muted); margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .fresh-lag-table { width: 100%; margin-top: 10px; border-collapse: collapse; }
+  .fresh-lag-table th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .4px; color: var(--etl-muted); font-weight: 700; padding: 4px 8px; border-bottom: 1px solid #EEF1F4; }
+  .fresh-lag-table td { font-size: 12.5px; color: var(--etl-text); padding: 5px 8px; border-bottom: 1px solid #F6F8FA; }
+  .fresh-lag-table tr:last-child td { border-bottom: none; }
+
   /* Failed-table list (error-forward layout) */
   .fail-item { border-bottom: 1px solid #F3F4F6; padding: 14px 22px; }
   .fail-item:last-child { border-bottom: none; }
@@ -582,6 +597,7 @@
     <button class="etl-tab-btn active" onclick="switchTab('pipeline', event)">Pipeline Runs</button>
     <button class="etl-tab-btn"        onclick="switchTab('tables',   event)">Table Status</button>
     <button class="etl-tab-btn"        onclick="switchTab('views',    event)">View Status</button>
+    <button class="etl-tab-btn"        onclick="switchTab('freshness',event)">&#9201; Data Freshness</button>
     <button class="etl-tab-btn"        onclick="switchTab('charts',   event)">&#9685; Analytics</button>
     <button class="etl-tab-btn"        onclick="switchTab('srcfiles', event)">&#128196; Source Files</button>
     <button class="etl-tab-btn"        onclick="switchTab('datamodel', event)">&#9638; Data Model</button>
@@ -801,6 +817,27 @@
           <tr><td colspan="8" class="etl-loading">Loading...</td></tr>
         </tbody>
       </table>
+    </div>
+  </div>
+
+  <!-- Data Freshness (per-entity) -->
+  <div class="etl-tab-panel" id="tab-freshness">
+    <div class="etl-card">
+      <div class="etl-card-head">
+        <h2>Per-Property Data Freshness</h2>
+      </div>
+      <p style="font-size:12.5px;color:var(--etl-muted);margin:0 0 14px;line-height:1.5">
+        The table/view checks above are object-level: they confirm a feed
+        <em>loaded</em>, not that every property <em>inside</em> it is current. A feed
+        can load successfully every night while individual properties silently stop
+        reporting — the table still grows, so nothing else flags it. These checks watch
+        each key feed at the property level: properties lagging behind the feed&rsquo;s
+        newest date (a silent freeze), feeds whose newest date is itself stale (a
+        whole-feed freeze), and a sudden drop in how many properties reported
+        (a source cut-over). <strong>This is the layer that would have caught Falcon
+        Landing.</strong>
+      </p>
+      <div id="freshness-body"><div class="etl-loading">Loading freshness checks...</div></div>
     </div>
   </div>
 
@@ -1222,9 +1259,15 @@ let _allRuns = [];     // pipeline + scheduled-process runs, time-sorted — fee
 let _tableData = [];
 let _viewData = [];
 let _staleData = [];
+let _freshnessData = [];
 let _excludedData = [];
 let _tableStatusCounts = {};
 const STALE_HOURS = {{ stale_hours|default:25 }};
+// The nightly pipeline runs ~once/day. If the MOST RECENT run is older than this,
+// the flow has silently stopped firing — the page would otherwise keep showing the
+// last (successful) run and stay green. 26h clears the 24h cadence + start jitter
+// while still catching a missed nightly by the next morning.
+const PIPELINE_MAX_GAP_HOURS = 26;
 
 // ── Export engine: Excel (.xlsx) + email (.eml) for every data surface ───────────
 // Mirrors the Overview page pattern: XLSX.aoa_to_sheet for Excel, a multipart
@@ -1491,7 +1534,17 @@ function _buildSummary(sumData, runData) {
     :runStatus==='failed'?`<span class="sum-bad">failed</span>`:`<span class="sum-info">completed</span>`;
   const failStr=tFailed>0?` <span class="sum-bad">${tFailed} table(s) failed</span> and require attention.`:' No table failures detected.';
   const viewStr=vIssues>0?` <span class="sum-warn">${vIssues} view(s) have issues</span> (stale/error/empty).`:' All views are healthy.';
-  document.getElementById('summary-text').innerHTML=
+  // Pipeline heartbeat: when the newest run is older than the daily cadence, lead with
+  // it — a stalled flow makes every "healthy" figure below misleading (it's stale data).
+  let overdueStr='';
+  if(!lastRun){
+    overdueStr=`<span class="sum-bad">&#9888; No pipeline runs found at all.</span> `;
+  }else if(lastRun.started_at){
+    const ageH=(Date.now()-new Date(lastRun.started_at).getTime())/3.6e6;
+    if(ageH>PIPELINE_MAX_GAP_HOURS)
+      overdueStr=`<span class="sum-bad">&#9888; The nightly pipeline has not run in ${Math.floor(ageH)}h &mdash; the figures below may be stale.</span> `;
+  }
+  document.getElementById('summary-text').innerHTML=overdueStr+
     `Pipeline status is ${pStatus} with <span class="sum-info">${totalRuns} run(s)</span> in the last 24 hours. `+
     `The most recent run ${runStr} <span class="sum-info">${runAge}</span>. `+
     `View health is ${vStatus} at ${viewRate}%.`+failStr+viewStr;
@@ -2352,6 +2405,80 @@ async function loadStaleAlerts(){
   return _staleData;
 }
 
+// ── Per-entity data freshness ────────────────────────────────────────────────
+// Catches the failure mode the object-level checks can't see: a feed that loads
+// fine every night while individual properties inside it silently freeze.
+async function loadEntityFreshness(){
+  const rows=await fetch('/etl-monitor/api/entity-freshness/').then(r=>r.json()).catch(()=>[]);
+  _freshnessData=Array.isArray(rows)?rows:[];
+  renderFreshness();
+  return _freshnessData;
+}
+// A coverage drop counts as "major" (red) when a cluster vanishes in one snapshot:
+// >=5 properties or >=10% below the trailing baseline. Smaller drops are amber.
+function _freshCovMajor(cov){
+  if(!cov||!cov.dropped_by)return false;
+  return cov.dropped_by>=5 || (cov.baseline>0 && cov.dropped_by/cov.baseline>=0.10);
+}
+function _freshSparkline(series){
+  const vals=(series||[]).map(p=>p.count);
+  return _sparkline(vals, OLY.aqua);
+}
+function renderFreshness(){
+  const el=document.getElementById('freshness-body'); if(!el)return;
+  const feeds=_freshnessData||[];
+  if(!feeds.length){el.innerHTML='<div class="etl-loading">No freshness feeds configured.</div>';return;}
+  el.innerHTML=feeds.map(f=>{
+    if(f.error){
+      return `<div class="fresh-feed err"><div class="fresh-feed-head">
+        <span class="fresh-feed-name">${escHtml(f.label)}</span>
+        <span class="schema-tag">${escHtml(f.full_name)}</span></div>
+        <div class="fresh-feed-meta" style="color:#B45309">Check failed: ${escHtml(f.error)}</div></div>`;
+    }
+    const lag=f.lagging||[], cov=f.coverage;
+    const covMajor=_freshCovMajor(cov);
+    // Feed-level health badge.
+    let badge, cls;
+    if(f.feed_stale){badge='whole feed stale';cls='crit';}
+    else if(covMajor){badge='coverage dropped';cls='crit';}
+    else if(lag.length){badge=lag.length+' propert'+(lag.length===1?'y':'ies')+' stale';cls='warn';}
+    else if(cov&&cov.dropped_by>0){badge=cov.dropped_by+' fewer today';cls='warn';}
+    else{badge='healthy';cls='ok';}
+    // Coverage line.
+    let covLine='';
+    if(cov){
+      const drop=cov.dropped_by>0
+        ?` &middot; <span class="${covMajor?'sum-bad':'sum-warn'}">${cov.dropped_by} below baseline (${cov.baseline})</span>`
+        :` &middot; matches baseline (${cov.baseline})`;
+      covLine=`<div class="fresh-feed-meta">Reporting today: <strong>${cov.latest}</strong> properties${drop} ${_freshSparkline(cov.series)}</div>`;
+    }
+    const feedStaleLine=f.feed_stale
+      ?`<div class="fresh-feed-meta" style="color:#B91C1C;font-weight:600">&#9888; Newest data is ${f.global_max_age_days}d old (${escHtml(f.global_max||'—')}) — the entire feed has stopped updating.</div>`
+      :'';
+    // Lagging-property table.
+    let lagTable='';
+    if(lag.length){
+      lagTable=`<table class="fresh-lag-table"><thead><tr>
+          <th>Property</th><th>Last reported</th><th class="num-head">Days behind</th></tr></thead><tbody>`+
+        lag.map(l=>`<tr><td>${escHtml(l.label||l.entity)}</td>
+          <td>${escHtml(l.last)}</td>
+          <td class="num-head"><span class="badge ${l.days_behind>30?'badge-failed':'badge-stale'}">${l.days_behind}d</span></td></tr>`).join('')+
+        `</tbody></table>`;
+    }
+    return `<div class="fresh-feed ${cls}">
+      <div class="fresh-feed-head">
+        <span class="fresh-feed-name">${escHtml(f.label)}</span>
+        <span class="schema-tag">${escHtml(f.full_name)}</span>
+        <span class="badge badge-${cls==='crit'?'failed':(cls==='warn'?'stale':'healthy')}">${escHtml(badge)}</span>
+        <span class="fresh-feed-cadence">${escHtml(f.cadence)} &middot; newest ${escHtml(f.global_max||'—')}</span>
+      </div>
+      ${feedStaleLine}
+      ${covLine}
+      ${lagTable}
+    </div>`;
+  }).join('');
+}
+
 // ── Charts ─────────────────────────────────────────────────────────────────────
 // Olympus-cohesive palette: navy + aqua for neutral/volume series, branded
 // green/amber/red (the page's own --etl-* tokens) for semantic health.
@@ -2878,6 +3005,11 @@ function ribbonGoSrcFiles(status){
   _sfStatus=status; applySrcFilters();
   const el=document.getElementById('tab-srcfiles'); if(el)el.scrollIntoView({behavior:'smooth',block:'start'});
 }
+// Data Freshness: jump to the per-property freshness tab.
+function switchToFreshness(){
+  _activateTab('freshness');
+  const el=document.getElementById('tab-freshness'); if(el)el.scrollIntoView({behavior:'smooth',block:'start'});
+}
 // Scheduled Processes: make sure the section is expanded and scroll to it.
 function ribbonFocusProcesses(){
   const body=document.getElementById('rankings-body');
@@ -2894,6 +3026,18 @@ function _attentionItems(){
   // later run already recovered from isn't actionable today).
   const pipe=_runData||[];
   const latestPipe=pipe[0];   // _runData is newest-first
+  // Heartbeat FIRST: a silently-dead pipeline is the worst blind spot — every other
+  // check below reads data the pipeline produces, so if it stops firing the whole
+  // page would otherwise drift green on yesterday's success. Flag when there is no
+  // run at all, or the newest run is older than the daily cadence allows.
+  if(!latestPipe){
+    push('crit', 1, 'No pipeline runs found', "_activateTab('pipeline')");
+  }else if(latestPipe.started_at){
+    const ageH=(Date.now()-new Date(latestPipe.started_at).getTime())/3.6e6;
+    if(ageH>PIPELINE_MAX_GAP_HOURS){
+      push('crit', 1, `Pipeline overdue (${Math.floor(ageH)}h)`, "_activateTab('pipeline')");
+    }
+  }
   if(latestPipe&&latestPipe.status==='failed'){
     const n=pipe.filter(r=>r.status==='failed').length;
     push('crit', n, 'Failed pipeline run'+(n>1?'s':''), "openRunsModal('failed')");
@@ -2916,6 +3060,20 @@ function _attentionItems(){
   push('warn', pd.filter(p=>p.status==='stale').length,  'Stuck processes',  'ribbonFocusProcesses()');
   // Stale tables — no successful load within the freshness window.
   push('warn', (_staleData||[]).length, 'Stale tables', 'openStaleModal()');
+  // Per-property freshness — the object-level checks above can't see inside a feed.
+  // A whole-feed freeze or a one-night coverage cut-over is critical; individual
+  // properties drifting behind the feed's newest date are a warning.
+  const fr=_freshnessData||[];
+  let feedStaleN=0, covMajorN=0, lagN=0;
+  fr.forEach(f=>{
+    if(f.error)return;
+    if(f.feed_stale)feedStaleN++;
+    else if(_freshCovMajor(f.coverage))covMajorN++;
+    lagN+=(f.lagging||[]).length;
+  });
+  push('crit', feedStaleN, 'Feeds frozen',         'switchToFreshness()');
+  push('crit', covMajorN,  'Feeds losing properties','switchToFreshness()');
+  push('warn', lagN,       'Properties stale in feed','switchToFreshness()');
   // Source files — absent/empty feeds (crit) vs. not-refreshed/old (warn).
   const sr=_srcRows||[];
   push('crit', sr.filter(r=>r.health==='missing'||r.health==='empty').length, 'Source files missing', "ribbonGoSrcFiles('missing')");
@@ -2969,7 +3127,7 @@ async function loadAll(){
   // loadAnalytics() stores its result in the _analyticsData global, so it doesn't
   // need a destructured slot here — referenced directly when rendering below.
   const [summaryResult,runData,tableData,viewData]=await Promise.allSettled([
-    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadExcluded(),loadAppManaged(),loadProcesses(),loadAnalytics()
+    loadSummary(),loadRuns(),loadTables(),loadViews(),loadSrcFiles(),loadStaleAlerts(),loadEntityFreshness(),loadExcluded(),loadAppManaged(),loadProcesses(),loadAnalytics()
   ]).then(results=>results.map(r=>r.status==='fulfilled'?r.value:null));
   try{if(summaryResult)_buildSummary(summaryResult,runData);}catch(e){console.error('Summary error:',e);}
   try{
