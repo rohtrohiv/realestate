@@ -29839,8 +29839,17 @@ def _load_realpage_retention_notes_map(site_units):
 			""",
 			[list(site_units)],
 		)
+		_seen = {}
 		for site_unit, adate, by, txt in c.fetchall():
 			line = f"{adate.strftime('%m/%d/%Y')} - {(by or '').strip()}: {(txt or '').strip()}"
+			# Collapse exact-duplicate retention rows (same date + author + text).
+			# These come from source dupes and from the LIKE unit-match pulling the
+			# same note via multiple unit-format rows (e.g. '101' and '1-101'), which
+			# otherwise renders as the identical note line repeated many times.
+			_bucket_seen = _seen.setdefault(site_unit, set())
+			if line in _bucket_seen:
+				continue
+			_bucket_seen.add(line)
 			notes_map.setdefault(site_unit, []).append(line)
 	return {k: '\n'.join(v) for k, v in notes_map.items()}
 
@@ -29958,6 +29967,87 @@ def _load_realpage_contacts_map(site_units):
 			# (e.g. "3/3/2026" per cell).
 			by_unit.setdefault(site_unit, []).append(adate.strftime('%m/%d/%Y'))
 	return by_unit
+
+
+_RENEWAL_CONTACT_TYPES = [
+	'E-mail', 'Email', 'e-mail', 'Phone call', 'phone call',
+	'Text message', 'text message', 'Visit', 'visit', 'Visit -return',
+	'visit -return', 'Resident Retention', 'Follow Up', 'Follow-up',
+]
+
+
+def _renewal_contact_activity(site_units):
+	"""Per-unit RealPage contact-activity timeline for the renewal popup.
+
+	Returns {site_id_property_unit_number: [{'date':'MM/DD/YYYY','type':..,'by':..}, ...]}
+	ascending by date, deduped, scoped to contacts since the current resident's
+	move-in. Uses the SAME LIKE join as the data-details table / retention notes
+	(site_unit LIKE property_id || '-%-' || unit) so it matches every RealPage unit
+	format — including units whose number itself contains a dash (e.g. '1-8102',
+	~1.5M activity rows) that an equality-on-last-segment join silently missed. The
+	LIKE join is slow across the whole portfolio, so the engagement badge loads it
+	asynchronously (renewal_tracking_engagement); the per-lease drill-in calls this
+	for ONE property (small set), where it is fast."""
+	from django.db import connection
+	if not site_units:
+		return {}
+	out = {}
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			WITH um AS (
+				SELECT DISTINCT s FROM unnest(%s::text[]) AS s
+			),
+			cl AS (
+				SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				       fl.site_id_property_unit_number AS s,
+				       COALESCE(ler.move_in_date, fl.lease_start_date) AS movein
+				  FROM analytics.fact_lease fl
+				  LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				    ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				   AND ler.import_type = 'Current'
+				   AND ler.lease_end_date = fl.lease_end_date
+				 WHERE fl.site_id_property_unit_number = ANY(%s)
+				   AND fl.lease_start_date <= CURRENT_DATE
+				 ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC NULLS LAST
+			),
+			typed AS (
+				SELECT um.s AS site_unit,
+				       r.activity_date,
+				       r.created_by,
+				       CASE
+				         WHEN LOWER(r.activity_type) IN ('e-mail','email') THEN 'Email'
+				         WHEN LOWER(r.activity_type) = 'phone call' THEN 'Phone'
+				         WHEN LOWER(r.activity_type) = 'text message' THEN 'Text'
+				         WHEN LOWER(r.activity_type) IN ('visit','visit -return') THEN 'Visit'
+				         WHEN LOWER(r.activity_type) = 'resident retention' THEN 'Retention'
+				         WHEN LOWER(r.activity_type) IN ('follow up','follow-up') THEN 'Follow-up'
+				         ELSE INITCAP(r.activity_type)
+				       END AS ctype,
+				       LEFT(r.notes, 80) AS nh
+				  FROM web_ai.realpage_activity_report r
+				  JOIN um ON um.s LIKE r.property_id::text || '-%%-' || r.unit
+				  LEFT JOIN cl ON cl.s = um.s
+				 WHERE r.activity_type = ANY(%s)
+				   AND (cl.movein IS NULL OR r.activity_date >= cl.movein)
+			),
+			deduped AS (
+				SELECT DISTINCT site_unit, activity_date, ctype, created_by, nh
+				  FROM typed
+			)
+			SELECT site_unit, activity_date, ctype, created_by
+			  FROM deduped
+			 ORDER BY site_unit, activity_date
+			""",
+			[list(site_units), list(site_units), _RENEWAL_CONTACT_TYPES],
+		)
+		for site_unit, adate, ctype, by in c.fetchall():
+			out.setdefault(site_unit, []).append({
+				'date': adate.strftime('%m/%d/%Y'),
+				'type': ctype,
+				'by': (by or '').strip(),
+			})
+	return out
 
 
 def _load_renewal_workbook_map(site_units):
@@ -31956,6 +32046,7 @@ def renewal_tracking_property_breakdown(request):
 
 	import calendar as _cal
 	months = {}
+	_all_units = []  # (property_number, r_year, r_month, site_unit) for engagement
 	for r in rows:
 		ym = (r[2], r[3])
 		if ym not in months:
@@ -31975,17 +32066,203 @@ def renewal_tracking_property_breakdown(request):
 			'other': r[13],
 		})
 
+	# NOTE: the per-property "contacted" engagement count is NOT computed here — the
+	# accurate (LIKE) contact match is too slow over the whole portfolio to block the
+	# modal. The frontend fills the Tracking column asynchronously via the
+	# renewal_tracking_engagement endpoint after this breakdown renders.
+
 	result = []
 	for (yr, mo) in sorted(months.keys()):
 		props = months[(yr, mo)]
 		total = sum(p['expirations'] for p in props)
 		result.append({
 			'label': f"{_cal.month_name[mo]} {yr}",
+			'year': yr,
+			'month': mo,
 			'total': total,
 			'properties': props,
 		})
 
 	return JsonResponse({'months': result})
+
+
+@login_required
+def renewal_tracking_engagement(request):
+	"""API: per-property/month engagement = # of expiring leases with renewal
+	contact activity (RealPage timeline OR workbook/override logged contacts).
+	Loaded ASYNCHRONOUSLY by the Expirations-by-Property modal to fill the Tracking
+	column without blocking modal open — the accurate LIKE contact match is slow
+	across the whole portfolio. Returns {'engagement': {'code|year|month': count}}."""
+	from django.db import connection
+	flt = _build_renewal_tracking_filters(request)
+	prop_nums = flt.get('prop_nums', [])
+	_fl_where, _fl_params = [], []
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_fl_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+		_fl_params.extend(list(set(prop_nums)))
+	_df = flt['filters'].get('expiry_start')
+	_dt2 = flt['filters'].get('expiry_end')
+	if _df:
+		_fl_where.append("fl.lease_end_date >= %s")
+		_fl_params.append(_df)
+	if _dt2:
+		_fl_where.append("fl.lease_end_date <= %s")
+		_fl_params.append(_dt2)
+	_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
+	eng = {}
+	try:
+		with connection.cursor() as cur:
+			cur.execute(f"""
+				SELECT DISTINCT
+					SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int,
+					EXTRACT(YEAR FROM fl.lease_end_date)::int,
+					EXTRACT(MONTH FROM fl.lease_end_date)::int,
+					fl.site_id_property_unit_number
+				FROM web_ai.vw_fact_lease fl
+				WHERE {_fl_where_sql}
+				  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			""", _fl_params)
+			all_units = cur.fetchall()
+		units_list = [u[3] for u in all_units]
+		contacted = {su for su, lst in _renewal_contact_activity(units_list).items() if lst}
+		try:
+			for wkey, wrow in _load_renewal_workbook_map(units_list).items():
+				if any((wrow.get(f'contact_{n}') or '').strip() for n in (1, 2, 3, 4)):
+					contacted.add(wkey.split('|')[0])
+		except Exception:
+			pass
+		try:
+			from .models import RenewalTrackingOverride
+			for o in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=units_list):
+				if any((getattr(o, f'contact_{n}', '') or '').strip() for n in (1, 2, 3, 4)):
+					contacted.add(o.site_id_property_unit_number)
+		except Exception:
+			pass
+		for code, yr, mo, su in all_units:
+			if su in contacted:
+				k = f"{code}|{yr}|{mo}"
+				eng[k] = eng.get(k, 0) + 1
+	except Exception as ex:
+		print('Renewal engagement endpoint failed:', ex)
+	return JsonResponse({'engagement': eng})
+
+
+@login_required
+def renewal_tracking_lease_status(request):
+	"""API: per-lease renewal status for ONE property + month, for the inline
+	drill-in under the Expirations by Property modal. Returns each expiring lease's
+	resident, decision status, contact count + full timeline, merged notes
+	(override > workbook > RealPage retention), agent and offer — the complete
+	renewal-process picture. Lazy-loaded when a property row is expanded."""
+	from django.db import connection
+	prop = request.GET.get('property')
+	year = request.GET.get('year')
+	month = request.GET.get('month')
+	try:
+		prop_i, year_i, month_i = int(prop), int(year), int(month)
+	except (TypeError, ValueError):
+		return JsonResponse({'leases': [], 'count': 0})
+
+	sql = f"""
+	SELECT DISTINCT ON (fl.site_id_property_unit_number)
+		fl.site_id_property_unit_number AS su,
+		fl.lease_end_date,
+		ler.name AS resident,
+		fl.floor_plan,
+		ler.actual_rent, ler.new_rent, ler.new_lease_term,
+		ler.leasing_consultant,
+		{_RENEWAL_DECISION_CASE} AS category
+	FROM web_ai.vw_fact_lease fl
+	LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+		ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+		AND ler.import_type = 'Current'
+		AND ler.lease_end_date = fl.lease_end_date
+	WHERE SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = %s
+	  AND EXTRACT(YEAR FROM fl.lease_end_date)::int = %s
+	  AND EXTRACT(MONTH FROM fl.lease_end_date)::int = %s
+	  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+	ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, [prop_i, year_i, month_i])
+		rows = cur.fetchall()
+
+	site_units = [r[0] for r in rows]
+	contacts = _renewal_contact_activity(site_units)
+	retention = _load_realpage_retention_notes_map(site_units)
+	workbook = _load_renewal_workbook_map(site_units)
+
+	ov_map = {}
+	try:
+		from .models import RenewalTrackingOverride
+		for o in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=site_units):
+			if o.lease_expiration:
+				ov_map[f"{o.site_id_property_unit_number}|{o.lease_expiration.isoformat()}"] = o
+	except Exception:
+		pass
+
+	def _money(v):
+		if v is None:
+			return None
+		try:
+			return float(str(v).replace('$', '').replace(',', '').strip() or 0)
+		except (ValueError, TypeError):
+			return None
+
+	leases = []
+	for r in rows:
+		su, lease_end, resident, fp, actual_rent, new_rent, new_term, consultant, category = r
+		parts = (su or '').split('-')
+		unit = '-'.join(parts[2:]) if len(parts) > 2 else (su or '')
+		key = f"{su}|{lease_end.isoformat()}" if lease_end else su
+		ov = ov_map.get(key)
+		wb = workbook.get(key, {})
+		wb_notes = (wb.get('notes') or '').strip()
+		second = wb_notes if wb_notes else retention.get(su, '')
+		ov_notes = (ov.notes if (ov and getattr(ov, 'notes', '')) else '')
+		merged_notes = _merge_notes_for_display(ov_notes, second)
+		agent = ((ov.agent_assigned if ov else '') or wb.get('agent_assigned', '') or (consultant or '')).strip()
+		decision = ((ov.renewal_decision if ov else '') or wb.get('renewal_decision', '')).strip()
+		ar, nr = _money(actual_rent), _money(new_rent)
+		inc_pct = round((nr - ar) / ar * 100, 1) if (ar and nr and ar > 0) else None
+		inc_dol = round(nr - ar) if (ar is not None and nr is not None) else None
+		# Contacts come from three sources, same as the data-details table: RealPage
+		# activity timeline (rich: date/type/by) PLUS manually-logged contact dates
+		# from the override or renewal workbook (Excel-tracked properties have no
+		# RealPage activity, so without this their contacts show as "none"). Manual
+		# dates are merged in (deduped by date) and labelled "Logged".
+		clist = list(contacts.get(su, []))
+		_seen = {ci['date'] for ci in clist}
+		for _n in (1, 2, 3, 4):
+			_cv = ((getattr(ov, f'contact_{_n}', '') if ov else '') or wb.get(f'contact_{_n}', '') or '').strip()
+			if _cv and _cv not in _seen:
+				clist.append({'date': _cv, 'type': 'Logged', 'by': ''})
+				_seen.add(_cv)
+
+		def _cdate(ci):
+			try:
+				return datetime.strptime(ci['date'], '%m/%d/%Y')
+			except (ValueError, KeyError):
+				return datetime.min
+		clist.sort(key=_cdate)
+		leases.append({
+			'unit': unit,
+			'resident': (resident or '').strip(),
+			'status': category,
+			'contact_count': len(clist),
+			'last_contact': clist[-1]['date'] if clist else '',
+			'contacts': clist,
+			'notes': merged_notes or '',
+			'agent': agent,
+			'decision': decision,
+			'new_term': new_term if new_term else '',
+			'increase_pct': inc_pct,
+			'increase_dollar': inc_dol,
+			'new_rent': nr,
+		})
+	leases.sort(key=lambda x: (-x['contact_count'], x['unit']))
+	return JsonResponse({'leases': leases, 'count': len(leases)})
 
 
 @login_required

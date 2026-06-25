@@ -114,14 +114,15 @@
 #exp-prop-modal {
   display:none; position:fixed; inset:0; z-index:2000;
   background:rgba(0,0,0,.45); align-items:center; justify-content:center;
+  padding:32px; box-sizing:border-box;
 }
 #exp-prop-modal .exp-content {
-  background:#fff; border-radius:14px; width:92%; max-width:720px;
-  max-height:85vh; display:flex; flex-direction:column;
+  background:#fff; border-radius:14px; width:100%; max-width:1080px;
+  max-height:calc(100vh - 64px); display:flex; flex-direction:column;
   box-shadow:0 12px 48px rgba(0,0,0,.25); font-family:'DM Sans',system-ui,sans-serif;
 }
 #exp-prop-modal .exp-header {
-  padding:18px 24px 14px; border-bottom:1px solid #E5E9F0;
+  padding:20px 28px 16px; border-bottom:1px solid #E5E9F0;
   display:flex; align-items:center; justify-content:space-between; flex-shrink:0;
 }
 #exp-prop-modal .exp-header h2 { font-size:18px; font-weight:700; color:#1D1B18; margin:0; }
@@ -131,10 +132,10 @@
 }
 #exp-prop-modal .exp-close:hover { background:#F1F5F9; }
 #exp-prop-modal .exp-search {
-  margin:12px 24px 0; padding:8px 12px; border:1px solid #E5E9F0; border-radius:8px;
-  font-size:13px; width:calc(100% - 48px); font-family:'DM Sans',system-ui,sans-serif;
+  margin:14px 28px 0; padding:9px 14px; border:1px solid #E5E9F0; border-radius:8px;
+  font-size:13px; width:calc(100% - 56px); font-family:'DM Sans',system-ui,sans-serif;
 }
-#exp-prop-modal .exp-body { overflow-y:auto; padding:0 24px 18px; flex:1; }
+#exp-prop-modal .exp-body { overflow-y:auto; padding:0 28px 22px; flex:1; }
 .exp-month-section { margin-top:18px; }
 .exp-month-title {
   font-size:15px; font-weight:700; color:#1D1B18; padding-bottom:6px;
@@ -162,6 +163,36 @@
 /* ── Row clickable hint for renewal tracker ── */
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
 .table-scroll tbody tr[data-site-unit]:hover td { background:#EFF6FF; }
+
+/* ── Expirations-by-Property: engagement + per-lease drill-in ── */
+.exp-prop-row { cursor:pointer; }
+.exp-caret { display:inline-block; color:#94A3B8; font-size:10px; transition:transform .12s; }
+.eng-wrap { display:flex; align-items:center; justify-content:flex-end; gap:6px; }
+.eng-bar { width:46px; height:6px; border-radius:3px; background:#EEF1F5; overflow:hidden; flex:0 0 auto; }
+.eng-fill { height:100%; background:#59E6F6; border-radius:3px; }
+.eng-num { font-size:11px; color:#475569; font-weight:600; min-width:40px; text-align:right; }
+.eng-num.eng-pending { color:#CBD5E1; font-weight:400; }
+.lease-detail-row > td { padding:0 !important; background:#F8FAFC !important; text-align:left !important; border-bottom:1px solid #E5E9F0; }
+.lease-detail-inner { padding:6px 10px 12px 38px; }
+.lease-loading, .lease-empty { padding:10px; color:#6D6A63; font-size:12px; }
+.lease-sub-table { width:100%; border-collapse:collapse; font-size:12px; background:#fff; border:1px solid #E5E9F0; border-radius:8px; overflow:hidden; }
+.lease-sub-table th { text-align:left !important; padding:6px 10px; font-size:10px; font-weight:700; color:#6D6A63; text-transform:uppercase; letter-spacing:.04em; background:#F1F5F9; border-bottom:1px solid #E5E9F0; position:static; }
+.lease-sub-table td { text-align:left !important; padding:6px 10px !important; font-weight:400 !important; border-bottom:1px solid #F3F4F6 !important; vertical-align:top; }
+.lease-sub-table tr:hover td { background:transparent !important; }
+.lease-row:hover > td { background:#FBFCFE !important; }
+.lease-sub { color:#94A3B8; font-size:11px; }
+.status-pill { display:inline-block; padding:2px 8px; border-radius:20px; font-size:10px; font-weight:600; border:1px solid; white-space:nowrap; }
+.contact-badge { display:inline-block; padding:2px 8px; border-radius:12px; background:#EFF6FF; color:#1E40AF; font-size:11px; font-weight:600; }
+.lease-view-toggle { color:#2E86C1; font-weight:600; cursor:pointer; font-size:11px; user-select:none; white-space:nowrap; }
+.lease-view-toggle:hover { text-decoration:underline; }
+.lease-detail2 > td { padding:0 !important; background:#F8FAFC !important; text-align:left !important; }
+.lease-detail2-inner { padding:8px 12px 12px; border-left:3px solid #59E6F6; margin:2px 0 6px 8px; background:#fff; border-radius:0 6px 6px 0; }
+.ld-section { margin-bottom:8px; }
+.ld-label { font-size:10px; font-weight:700; color:#6D6A63; text-transform:uppercase; letter-spacing:.04em; margin-bottom:3px; }
+.ld-timeline { display:flex; flex-wrap:wrap; gap:6px; }
+.ld-contact { background:#F1F5F9; border-radius:6px; padding:3px 8px; font-size:11px; color:#334155; }
+.ld-notes { font-size:12px; color:#1D1B18; white-space:pre-line; line-height:1.55; max-height:150px; overflow-y:auto; padding:8px 10px; background:#F8FAFC; border:1px solid #EEF1F5; border-radius:6px; }
+.ld-meta { font-size:11px; color:#475569; margin-top:6px; padding-top:6px; border-top:1px dashed #E5E9F0; }
 
 /* ── Notes cell: constrain width + clamp height, click to expand ──
    Server-side renders the .ren-notes-body wrapper, so styling applies even
@@ -1778,6 +1809,7 @@ document.addEventListener('DOMContentLoaded', function(){
 <script>
 var _expPropData = null;
 var _expPropSearchQ = '';
+var _engagementMap = null;  // {'code|year|month': contacted} — loaded async
 
 function openExpPropertyModal(){
   document.getElementById('exp-prop-modal').style.display = 'flex';
@@ -1785,6 +1817,7 @@ function openExpPropertyModal(){
   _expPropSearchQ = '';
   if(_expPropData){
     renderExpProps(_expPropData);
+    if(!_engagementMap) loadEngagement();
   } else {
     document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">Loading property data...</div>';
     var qs = window.location.search;
@@ -1793,11 +1826,29 @@ function openExpPropertyModal(){
       .then(function(data){
         _expPropData = data.months || [];
         renderExpProps(_expPropData);
+        loadEngagement();
       })
       .catch(function(){
         document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#DC2626;">Failed to load data.</div>';
       });
   }
+}
+
+// Engagement ("X/Y contacted" Tracking column) loads separately so the modal
+// opens immediately; the accurate contact match is slow across all properties.
+function loadEngagement(){
+  if(_engagementMap){ renderExpProps(_expPropData); return; }
+  var qs = window.location.search;
+  fetch('/drillthrough/renewal-tracking/engagement/' + qs, {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      _engagementMap = d.engagement || {};
+      renderExpProps(_expPropData);
+    })
+    .catch(function(){
+      _engagementMap = {};
+      renderExpProps(_expPropData);
+    });
 }
 
 function closeExpPropertyModal(){
@@ -1808,6 +1859,12 @@ function filterExpProps(){
   _expPropSearchQ = document.getElementById('expPropSearch').value.toLowerCase();
   if(_expPropData) renderExpProps(_expPropData);
 }
+
+var _renStatusColors = {
+  'Renewed':'#22915A','Notice Given':'#D44040','MTM':'#2E86C1','Transferring':'#7640BF',
+  'Early Termination':'#D97706','Skip':'#DC2626','Eviction':'#DC2626','Unknown':'#94A3B8'
+};
+function _renEsc(s){ var d=document.createElement('div'); d.textContent = (s==null?'':String(s)); return d.innerHTML; }
 
 function renderExpProps(months){
   var body = document.getElementById('expPropBody');
@@ -1828,34 +1885,127 @@ function renderExpProps(months){
     html += '<div class="exp-month-section">';
     html += '<div class="exp-month-title">' + mo.label + ' <span>' + moTotal.toLocaleString() + ' expirations</span></div>';
     html += '<table class="exp-prop-table"><thead><tr>';
-    html += '<th style="width:32px;">#</th><th>Property</th><th>Expirations</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Early Term</th><th>Skip</th><th>Eviction</th><th>Unknown</th><th>Other</th>';
+    html += '<th style="width:32px;">#</th><th>Property</th><th>Expirations</th><th title="Expiring leases that have renewal contact activity logged">Tracking</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Early Term</th><th>Skip</th><th>Eviction</th><th>Unknown</th><th>Other</th>';
     html += '</tr></thead><tbody>';
     // Sort by expirations desc
     props = props.slice().sort(function(a,b){ return b.expirations - a.expirations; });
     function _pct(v, total){ return (v && total) ? (v / total * 100).toFixed(1) + '%' : ''; }
+    var sub = function(v,t){ return ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(v, t) + '</span>'; };
     for(var i = 0; i < props.length; i++){
       var p = props[i];
       var exp = p.expirations || 0;
       var rankCls = i < 3 ? 'exp-prop-rank top3' : 'exp-prop-rank';
-      html += '<tr>';
+      var rowId = 'lease_' + m + '_' + i;
+      var engKey = p.property_number + '|' + mo.year + '|' + mo.month;
+      var engCell;
+      if(_engagementMap){
+        var contacted = _engagementMap[engKey] || 0;
+        var engPct = exp ? Math.round(contacted / exp * 100) : 0;
+        engCell = '<div class="eng-wrap" title="' + contacted + ' of ' + exp + ' expiring leases have renewal contact activity logged"><div class="eng-bar"><div class="eng-fill" style="width:' + engPct + '%;"></div></div><span class="eng-num">' + contacted + '/' + exp + '</span></div>';
+      } else {
+        engCell = '<div class="eng-wrap" title="Loading contact activity…"><span class="eng-num eng-pending">…</span></div>';
+      }
+      html += '<tr class="exp-prop-row" data-row="' + rowId + '" data-prop="' + p.property_number + '" data-year="' + mo.year + '" data-month="' + mo.month + '" onclick="toggleLeaseRow(this)">';
       html += '<td><span class="' + rankCls + '">' + (i+1) + '</span></td>';
-      html += '<td>' + p.name + '</td>';
+      html += '<td><span class="exp-caret">&#9656;</span> ' + p.name + '</td>';
       html += '<td>' + exp.toLocaleString() + '</td>';
-      html += '<td>' + (p.renewed || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.renewed || 0, exp) + '</span></td>';
-      html += '<td>' + (p.notice_given || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.notice_given || 0, exp) + '</span></td>';
-      html += '<td>' + (p.mtm || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.mtm || 0, exp) + '</span></td>';
-      html += '<td>' + (p.transferring || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.transferring || 0, exp) + '</span></td>';
-      html += '<td>' + (p.early_termination || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.early_termination || 0, exp) + '</span></td>';
-      html += '<td>' + (p.skip || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.skip || 0, exp) + '</span></td>';
-      html += '<td>' + (p.eviction || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.eviction || 0, exp) + '</span></td>';
-      html += '<td>' + (p.unknown || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.unknown || 0, exp) + '</span></td>';
-      html += '<td>' + (p.other || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.other || 0, exp) + '</span></td>';
+      html += '<td>' + engCell + '</td>';
+      html += '<td>' + (p.renewed || 0) + sub(p.renewed || 0, exp) + '</td>';
+      html += '<td>' + (p.notice_given || 0) + sub(p.notice_given || 0, exp) + '</td>';
+      html += '<td>' + (p.mtm || 0) + sub(p.mtm || 0, exp) + '</td>';
+      html += '<td>' + (p.transferring || 0) + sub(p.transferring || 0, exp) + '</td>';
+      html += '<td>' + (p.early_termination || 0) + sub(p.early_termination || 0, exp) + '</td>';
+      html += '<td>' + (p.skip || 0) + sub(p.skip || 0, exp) + '</td>';
+      html += '<td>' + (p.eviction || 0) + sub(p.eviction || 0, exp) + '</td>';
+      html += '<td>' + (p.unknown || 0) + sub(p.unknown || 0, exp) + '</td>';
+      html += '<td>' + (p.other || 0) + sub(p.other || 0, exp) + '</td>';
       html += '</tr>';
+      html += '<tr class="lease-detail-row" id="' + rowId + '" style="display:none;"><td colspan="13"><div class="lease-detail-inner"></div></td></tr>';
     }
     html += '</tbody></table></div>';
   }
   if(!html) html = '<div style="text-align:center;padding:32px;color:#6D6A63;">No matching properties.</div>';
   body.innerHTML = html;
+}
+
+function toggleLeaseRow(rowEl){
+  var rowId = rowEl.getAttribute('data-row');
+  var detail = document.getElementById(rowId);
+  var caret = rowEl.querySelector('.exp-caret');
+  if(!detail) return;
+  if(detail.style.display === 'none'){
+    detail.style.display = '';
+    if(caret) caret.style.transform = 'rotate(90deg)';
+    if(!detail.getAttribute('data-loaded')){
+      loadLeaseStatus(rowEl.getAttribute('data-prop'), rowEl.getAttribute('data-year'), rowEl.getAttribute('data-month'), detail);
+    }
+  } else {
+    detail.style.display = 'none';
+    if(caret) caret.style.transform = '';
+  }
+}
+
+function loadLeaseStatus(prop, year, month, detail){
+  var inner = detail.querySelector('.lease-detail-inner');
+  inner.innerHTML = '<div class="lease-loading">Loading lease status&hellip;</div>';
+  fetch('/drillthrough/renewal-tracking/lease-status/?property=' + encodeURIComponent(prop) + '&year=' + year + '&month=' + month, {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ detail.setAttribute('data-loaded','1'); renderLeaseList(inner, d.leases || []); })
+    .catch(function(){ inner.innerHTML = '<div style="color:#DC2626;padding:10px;">Failed to load lease status.</div>'; });
+}
+
+function renderLeaseList(inner, leases){
+  if(!leases.length){ inner.innerHTML = '<div class="lease-empty">No expiring leases.</div>'; return; }
+  var h = '<table class="lease-sub-table"><thead><tr><th>Resident</th><th>Unit</th><th>Status</th><th>Contacts</th><th>Notes / Detail</th></tr></thead><tbody>';
+  for(var i = 0; i < leases.length; i++){
+    var L = leases[i];
+    var clr = _renStatusColors[L.status] || '#94A3B8';
+    var hasDetail = (L.contacts && L.contacts.length) || (L.notes && L.notes.length);
+    var contactCell = L.contact_count > 0
+      ? '<span class="contact-badge">' + L.contact_count + ' contact' + (L.contact_count>1?'s':'') + '</span>' + (L.last_contact ? ' <span class="lease-sub">last ' + _renEsc(L.last_contact) + '</span>' : '')
+      : '<span class="lease-sub">none</span>';
+    var notesCell = hasDetail
+      ? '<span class="lease-view-toggle" onclick="toggleLeaseDetail(this)">View &#9656;</span>'
+      : '<span class="lease-sub">&mdash;</span>';
+    h += '<tr class="lease-row">';
+    h += '<td>' + _renEsc(L.resident || '—') + '</td>';
+    h += '<td>' + _renEsc(L.unit) + '</td>';
+    h += '<td><span class="status-pill" style="border-color:' + clr + ';color:' + clr + ';">' + _renEsc(L.status) + '</span></td>';
+    h += '<td>' + contactCell + '</td>';
+    h += '<td>' + notesCell + '</td>';
+    h += '</tr>';
+    if(hasDetail){
+      var dh = '<tr class="lease-detail2" style="display:none;"><td colspan="5"><div class="lease-detail2-inner">';
+      if(L.contacts && L.contacts.length){
+        dh += '<div class="ld-section"><div class="ld-label">Contact timeline (' + L.contacts.length + ')</div><div class="ld-timeline">';
+        for(var j = 0; j < L.contacts.length; j++){
+          var ct = L.contacts[j];
+          dh += '<span class="ld-contact"><b>' + _renEsc(ct.date) + '</b> &middot; ' + _renEsc(ct.type) + (ct.by ? (' &middot; ' + _renEsc(ct.by)) : '') + '</span>';
+        }
+        dh += '</div></div>';
+      }
+      if(L.notes){ dh += '<div class="ld-section"><div class="ld-label">Notes</div><div class="ld-notes">' + _renEsc(L.notes) + '</div></div>'; }
+      var meta = [];
+      if(L.decision) meta.push('Decision: <b>' + _renEsc(L.decision) + '</b>');
+      if(L.agent) meta.push('Agent: ' + _renEsc(L.agent));
+      if(L.new_rent != null && L.increase_pct != null) meta.push('New rent: $' + Math.round(L.new_rent).toLocaleString() + ' (' + (L.increase_pct>0?'+':'') + L.increase_pct + '%)');
+      if(meta.length) dh += '<div class="ld-meta">' + meta.join(' &nbsp;&middot;&nbsp; ') + '</div>';
+      dh += '</div></td></tr>';
+      h += dh;
+    }
+  }
+  h += '</tbody></table>';
+  inner.innerHTML = h;
+}
+
+function toggleLeaseDetail(el){
+  var tr = el.closest('tr');
+  var detail = tr ? tr.nextElementSibling : null;
+  if(detail && detail.classList.contains('lease-detail2')){
+    var open = detail.style.display !== 'none';
+    detail.style.display = open ? 'none' : '';
+    el.innerHTML = open ? 'View &#9656;' : 'Hide &#9662;';
+  }
 }
 
 /* ── Email Functions ── */
