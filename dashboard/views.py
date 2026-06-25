@@ -31973,11 +31973,25 @@ def renewal_tracking_property_breakdown(request):
 
 	_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
 
+	# Recap mapping (old lease code -> current code) so recapped properties show
+	# their CURRENT name + number instead of "Property <old code>". Integer recap
+	# pairs are inlined (our own codes, safe) to avoid param reordering.
+	_pb_recap = (flt.get('universe') or {}).get('recap_map') or {}
+	if _pb_recap:
+		_pb_vals = ', '.join(f'({int(_o)},{int(_n)})' for _o, _n in _pb_recap.items())
+		_pb_recap_cte = f"recap(old_code, new_code) AS (VALUES {_pb_vals}),\n\t"
+		_pb_join = "LEFT JOIN recap rc ON rc.old_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+		_pb_eff = "COALESCE(rc.new_code, SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int)"
+	else:
+		_pb_recap_cte = ""
+		_pb_join = ""
+		_pb_eff = "SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+
 	sql = f"""
-	WITH categorized AS (
+	WITH {_pb_recap_cte}categorized AS (
 		SELECT
 			dip.property_name AS prop_name,
-			SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number,
+			{_pb_eff} AS property_number,
 			EXTRACT(YEAR FROM fl.lease_end_date)::int AS r_year,
 			EXTRACT(MONTH FROM fl.lease_end_date)::int AS r_month,
 			fl.site_id_property_unit_number,
@@ -32016,11 +32030,12 @@ def renewal_tracking_property_breakdown(request):
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
+		{_pb_join}
 		LEFT JOIN (
 			SELECT property_code AS property_number, community_name AS property_name
 			FROM web_ai.vw_property_source_of_truth
 			WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
-		) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+		) dip ON dip.property_number = {_pb_eff}
 		WHERE {_fl_where_sql}
 		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
 	)
@@ -32139,9 +32154,12 @@ def renewal_tracking_engagement(request):
 					contacted.add(o.site_id_property_unit_number)
 		except Exception:
 			pass
+		# Recap-map the code so the key matches the modal's current property number.
+		_recap = (flt.get('universe') or {}).get('recap_map') or {}
 		for code, yr, mo, su in all_units:
 			if su in contacted:
-				k = f"{code}|{yr}|{mo}"
+				ecode = _recap.get(int(code), int(code))
+				k = f"{ecode}|{yr}|{mo}"
 				eng[k] = eng.get(k, 0) + 1
 	except Exception as ex:
 		print('Renewal engagement endpoint failed:', ex)
@@ -32164,6 +32182,19 @@ def renewal_tracking_lease_status(request):
 	except (TypeError, ValueError):
 		return JsonResponse({'leases': [], 'count': 0})
 
+	# The modal shows the CURRENT property code, but a recapped property's lease
+	# data still lives under its OLD code — include both so the drill-in finds it.
+	_codes = [prop_i]
+	try:
+		from .property_utils import _load_recap_map
+		_rmap, _rrev, _ = _load_recap_map()
+		_old = _rrev.get(prop_i)
+		if _old and _old not in _codes:
+			_codes.append(_old)
+	except Exception:
+		pass
+	_code_ph = ','.join(['%s'] * len(_codes))
+
 	sql = f"""
 	SELECT DISTINCT ON (fl.site_id_property_unit_number)
 		fl.site_id_property_unit_number AS su,
@@ -32178,14 +32209,14 @@ def renewal_tracking_lease_status(request):
 		ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 		AND ler.import_type = 'Current'
 		AND ler.lease_end_date = fl.lease_end_date
-	WHERE SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = %s
+	WHERE SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_code_ph})
 	  AND EXTRACT(YEAR FROM fl.lease_end_date)::int = %s
 	  AND EXTRACT(MONTH FROM fl.lease_end_date)::int = %s
 	  AND fl.occupancy_status IN ('Current resident', 'Former resident')
 	ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
 	"""
 	with connection.cursor() as cur:
-		cur.execute(sql, [prop_i, year_i, month_i])
+		cur.execute(sql, _codes + [year_i, month_i])
 		rows = cur.fetchall()
 
 	site_units = [r[0] for r in rows]

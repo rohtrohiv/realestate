@@ -159,6 +159,8 @@
   background:#F1F5F9; color:#64748B;
 }
 .exp-prop-rank.top3 { background:#273B56; color:#fff; }
+.exp-prop-num { display:inline-block; font-size:12px; font-weight:700; color:#64748B; }
+.exp-prop-num.top3 { color:#273B56; }
 
 /* ── Row clickable hint for renewal tracker ── */
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
@@ -1885,7 +1887,7 @@ function renderExpProps(months){
     html += '<div class="exp-month-section">';
     html += '<div class="exp-month-title">' + mo.label + ' <span>' + moTotal.toLocaleString() + ' expirations</span></div>';
     html += '<table class="exp-prop-table"><thead><tr>';
-    html += '<th style="width:32px;">#</th><th>Property</th><th>Expirations</th><th title="Expiring leases that have renewal contact activity logged">Tracking</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Early Term</th><th>Skip</th><th>Eviction</th><th>Unknown</th><th>Other</th>';
+    html += '<th style="width:54px;">Prop #</th><th>Property</th><th>Expirations</th><th title="Expiring leases that have renewal contact activity logged">Tracking</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Early Term</th><th>Skip</th><th>Eviction</th><th>Unknown</th><th>Other</th>';
     html += '</tr></thead><tbody>';
     // Sort by expirations desc
     props = props.slice().sort(function(a,b){ return b.expirations - a.expirations; });
@@ -1894,7 +1896,7 @@ function renderExpProps(months){
     for(var i = 0; i < props.length; i++){
       var p = props[i];
       var exp = p.expirations || 0;
-      var rankCls = i < 3 ? 'exp-prop-rank top3' : 'exp-prop-rank';
+      var rankCls = i < 3 ? 'exp-prop-num top3' : 'exp-prop-num';
       var rowId = 'lease_' + m + '_' + i;
       var engKey = p.property_number + '|' + mo.year + '|' + mo.month;
       var engCell;
@@ -1906,7 +1908,7 @@ function renderExpProps(months){
         engCell = '<div class="eng-wrap" title="Loading contact activity…"><span class="eng-num eng-pending">…</span></div>';
       }
       html += '<tr class="exp-prop-row" data-row="' + rowId + '" data-prop="' + p.property_number + '" data-year="' + mo.year + '" data-month="' + mo.month + '" onclick="toggleLeaseRow(this)">';
-      html += '<td><span class="' + rankCls + '">' + (i+1) + '</span></td>';
+      html += '<td><span class="' + rankCls + '">' + (p.property_number != null ? p.property_number : '') + '</span></td>';
       html += '<td><span class="exp-caret">&#9656;</span> ' + p.name + '</td>';
       html += '<td>' + exp.toLocaleString() + '</td>';
       html += '<td>' + engCell + '</td>';
