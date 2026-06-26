@@ -30066,12 +30066,20 @@ def _load_renewal_workbook_map(site_units):
 	with connection.cursor() as c:
 		c.execute(
 			"""
+			-- Resolve a workbook row's property_name to property code(s) robustly:
+			-- case-insensitively, against BOTH dim_info_property AND the SOT
+			-- community_name (the name the importer writes). This handles case
+			-- diffs ("Del" vs "del") and properties not in dim_info_property, so
+			-- imported workbook notes display for ALL properties, not just ones
+			-- whose name happens to match dim exactly.
 			WITH prop AS (
-				SELECT DISTINCT ON (property_number)
-				       property_number, property_name
+				SELECT DISTINCT property_number AS code, LOWER(property_name) AS lname
 				  FROM analytics.dim_info_property
-				 WHERE property_number IS NOT NULL
-				 ORDER BY property_number, modified_date DESC NULLS LAST
+				 WHERE property_number IS NOT NULL AND property_name IS NOT NULL
+				UNION
+				SELECT DISTINCT property_code AS code, LOWER(community_name) AS lname
+				  FROM web_ai.vw_property_source_of_truth
+				 WHERE property_code IS NOT NULL AND community_name IS NOT NULL
 			)
 			SELECT fl.site_id_property_unit_number,
 			       fl.lease_end_date,
@@ -30081,9 +30089,9 @@ def _load_renewal_workbook_map(site_units):
 			       wbr.renewal_decision, wbr.agent_assigned,
 			       wbr.id
 			  FROM web_ai.renewal_workbook_row wbr
-			  JOIN prop p ON p.property_name = wbr.property_name
+			  JOIN prop p ON p.lname = LOWER(wbr.property_name)
 			  JOIN analytics.fact_lease fl
-			    ON SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = p.property_number
+			    ON SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = p.code
 			   AND fl.site_id_property_unit_number LIKE '%%-' || wbr.apt
 			   AND EXTRACT(YEAR  FROM fl.lease_end_date)::int = wbr.year
 			   AND EXTRACT(MONTH FROM fl.lease_end_date)::int = wbr.month
