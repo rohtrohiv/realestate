@@ -119,6 +119,34 @@ def _get_user_override(email: str, path: str):
     return None
 
 
+def _user_has_any_grant(email: str, request=None) -> bool:
+    """True if the user has at least one 'grant' override.
+
+    Used so a per-user grant ALSO satisfies the shared-child check (/api/, /ai-,
+    /verification/). Without this, a user granted a page via UserAccessOverride
+    but with no group membership could open the page shell but every AJAX/data
+    call (e.g. /api/renewal-workbook/) would 403 — making the page unusable.
+    Cached on the request to avoid a query per shared-child path.
+    """
+    if not email:
+        return False
+    if request is not None:
+        cached = getattr(request, '_has_any_grant', None)
+        if cached is not None:
+            return cached
+    val = False
+    try:
+        from .models import UserAccessOverride
+        val = UserAccessOverride.objects.filter(
+            email__iexact=email, override_type='grant'
+        ).exists()
+    except Exception:
+        val = False
+    if request is not None:
+        request._has_any_grant = val
+    return val
+
+
 # ── Always-allowed paths (independent of DB policy) ──────────────────────────
 _SYSTEM_PREFIXES = (
     '/static/',
@@ -182,10 +210,12 @@ def _is_path_allowed(path: str, group_slugs: set, user_email: str = '', request=
         if norm.startswith(p):
             return True
 
-    # ── Shared child paths — allowed if user has access to at least one page ──
+    # ── Shared child paths — allowed if user has access to at least one page,
+    # OR has at least one per-user grant override (so an override-only user can
+    # actually USE the page's AJAX/data endpoints). ──
     for child in _SHARED_CHILD_PREFIXES:
         if norm.startswith(child):
-            if allowed_prefixes:  # user has at least one allowed page
+            if allowed_prefixes or _user_has_any_grant(user_email, request):
                 return True
 
     return False

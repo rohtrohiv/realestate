@@ -30482,6 +30482,7 @@ def _build_renewal_missing_properties_json(prop_nums):
 		return json.dumps({'total_current': 0, 'total_in_roar': 0, 'showing': 0, 'missing_count': 0, 'not_in_roar_count': 0, 'old_code_count': 0, 'items': []})
 
 
+@register_page('renewal_tracking', 'Renewal Tracker', url_prefix='/drillthrough/renewal-tracking/')
 @login_required
 def renewal_tracking_drillthrough(request):
 	"""Renewal Tracking drillthrough -- unit-level renewal offer analysis from ROAR snapshot."""
