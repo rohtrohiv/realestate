@@ -32764,17 +32764,78 @@ def _sanitize_renewal_segment(s: str) -> str:
 	return _re.sub(r'\s+', ' ', clean).strip()
 
 
-def _renewal_workbook_site_path(property_name: str) -> str:
+# Connective words (articles/prepositions) dropped in every name variant.
+_RENEWAL_CONNECTIVES = {'the', 'at', 'on', 'of', 'a', 'an', 'and', 'in'}
+# Additional words dropped in the most-aggressive variant: subsite slugs use
+# shorthand marketing names that routinely omit the chain prefix ("Olympus")
+# and generic suffixes — e.g. "Olympus Falcon Landing" -> falconlanding,
+# "Angelene Apartments" -> angelene, "The Enclave" -> enclave.
+_RENEWAL_SLUG_STOPWORDS = _RENEWAL_CONNECTIVES | {
+	'olympus', 'apartments', 'apartment', 'homes', 'luxury', 'phase',
+	'station', 'residences',
+}
+
+
+def _renewal_slug_norm(s: str) -> str:
+	"""Lowercase + strip every non-alphanumeric char (for slug comparison)."""
+	return re.sub(r'[^a-z0-9]', '', (s or '').lower())
+
+
+def _renewal_name_variants(property_name: str) -> set:
+	"""Normalized name forms compared (by exact equality) against subsite slugs:
+	  • full        — every token joined ("olympusatdaybreak")
+	  • connective  — drop only articles/prepositions ("olympusdaybreak")
+	  • stripped    — also drop chain prefix + generic suffixes ("daybreak")
+	Only exact equality is ever accepted, so a match is unambiguous and a
+	workbook is never routed to the wrong property's site. "Olympus Falcon
+	Landing" yields {'olympusfalconlanding', 'falconlanding'} (matches slug
+	'falconlanding'); "Olympus at Daybreak" yields 'olympusdaybreak'."""
+	toks = [t for t in re.split(r'[^a-z0-9]+', (property_name or '').lower()) if t]
+	full = ''.join(toks)
+	connective = ''.join(t for t in toks if t not in _RENEWAL_CONNECTIVES)
+	stripped = ''.join(t for t in toks if t not in _RENEWAL_SLUG_STOPWORDS)
+	return {v for v in (full, connective, stripped) if v}
+
+
+def _resolve_renewal_slug(property_name: str, *, allow_graph: bool = True) -> str:
+	"""Resolve a dashboard property name to its SharePoint subsite slug.
+
+	Resolution order (safe → fuzzy; only exact matches are ever auto-chosen so
+	a workbook is never routed to the wrong property's site):
+	  1. RENEWAL_WORKBOOK_SLUG_OVERRIDES — curated map for non-derivable
+	     shorthand slugs (e.g. "1818 Church" -> "1818", "Oceanside Lantana"
+	     -> "townlantana"). Verified against each site's existing renewal files.
+	  2. Exact normalized-name match against the live /MyProperties subsite list
+	     (full name OR stopword-stripped name). Handles the bulk of properties
+	     automatically — incl. new ones — without hardcoding.
+	  3. Legacy fallback: sanitize + strip spaces. Usually 404s for shorthand
+	     subsites, which surfaces the "no site configured" message.
+	"""
+	name = (property_name or '').strip()
+	overrides = getattr(settings, 'RENEWAL_WORKBOOK_SLUG_OVERRIDES', {}) or {}
+	if name in overrides:
+		return overrides[name]
+	if allow_graph:
+		try:
+			from . import graph_api as _gx
+			host = getattr(settings, 'RENEWAL_WORKBOOK_SITE_HOST', '')
+			if host:
+				want = _renewal_name_variants(name)
+				for sub in _gx.list_property_subsites(host):
+					if _renewal_slug_norm(sub.get('slug', '')) in want:
+						return sub['slug']
+		except Exception as exc:
+			print(f'[RENEWAL_WORKBOOK] subsite resolve failed for {name!r}: {exc}')
+	return _sanitize_renewal_segment(name).replace(' ', '') or 'Unknown'
+
+
+def _renewal_workbook_site_path(property_name: str, *, allow_graph: bool = True) -> str:
 	"""Server-relative SharePoint site path for a property's subsite.
 
-	Default slug rule: sanitize, then strip spaces (Olympus convention —
-	"Odyssey Lake" → "OdysseyLake"). RENEWAL_WORKBOOK_SLUG_OVERRIDES wins
-	for exceptions ("1818 Church" → "1818").
+	Slug resolution is delegated to _resolve_renewal_slug (overrides →
+	live exact-name match → legacy strip rule).
 	"""
-	overrides = getattr(settings, 'RENEWAL_WORKBOOK_SLUG_OVERRIDES', {}) or {}
-	slug = overrides.get((property_name or '').strip())
-	if not slug:
-		slug = _sanitize_renewal_segment(property_name).replace(' ', '') or 'Unknown'
+	slug = _resolve_renewal_slug(property_name, allow_graph=allow_graph)
 	template = getattr(settings, 'RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE', '/MyProperties/{slug}')
 	return template.format(slug=slug)
 
@@ -32851,14 +32912,15 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 			else:
 				continue
 			# Month — padded number with digit-boundary guard (so "05" doesn't match "2050").
+			month_hit = False
 			if _re.search(rf'(?<!\d){month_padded}(?!\d)', full_lower):
-				score += 10
+				score += 10; month_hit = True
 			elif _re.search(rf'(?<!\d){month_unpadded}(?!\d)', full_lower):
-				score += 6
+				score += 6; month_hit = True
 			if month_name in full_lower:
-				score += 10
+				score += 10; month_hit = True
 			elif month_abbr in full_lower and month_abbr != month_name[:3]:
-				score += 5
+				score += 5; month_hit = True
 			# Property name in filename — strong signal.
 			if prop_lower and prop_lower in name_lower:
 				score += 8
@@ -32866,9 +32928,17 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 				# Partial token match (Odyssey OR Lake)
 				if any(t in name_lower for t in prop_tokens):
 					score += 4
-			# "Renewal" in filename = right kind of file, not e.g. a budget sheet.
-			if 'renewal' in name_lower:
-				score += 5
+			# Hard gates: a real monthly renewal workbook has BOTH a month signal
+			# AND "renewal" somewhere in its PATH — either the filename or a
+			# parent "Renewals" folder. Checking the full path (not just the name)
+			# keeps legitimately-named files that live inside a Renewals folder
+			# but don't repeat "renewal" in the filename, while still rejecting
+			# generic property files that share only year + property name (e.g.
+			# "<Property> Google Tracker.xlsx" or monthly MMR/ROS reports) which
+			# would otherwise wrongly block Create (409) or open the wrong file.
+			if not month_hit or 'renewal' not in full_lower:
+				continue
+			score += 5  # "renewal" present (already gated above)
 			# Attach full library-relative path so the caller can display it.
 			item['path'] = full
 			candidates.append((score, item))
@@ -32941,13 +33011,51 @@ _RENEWAL_TEMPLATE_DATA_ROW_START = 13
 _RENEWAL_TEMPLATE_DATA_ROW_END = 91
 
 
+def _resolve_renewal_property_codes(property_name: str) -> list:
+	"""Resolve a dashboard property name to ALL of its property codes — current
+	AND historical/recap — so lease data filed under an old code is still found.
+	(E.g. "Ocio Plaza Del Rio" is SOT code 369, but every lease lives under the
+	pre-recap code 351.) Matches case-insensitively against both the SOT
+	community_name — the dropdown's own source — and dim_info_property
+	(which keeps a row per code, so it surfaces old codes too), and tolerates a
+	leading "<code>-" prefix on the dropdown label."""
+	from django.db import connection
+	import re as _re
+	name = (property_name or '').strip()
+	if not name:
+		return []
+	m = _re.match(r'^\s*\d+\s*-\s*(.+)$', name)  # strip a "123-Name" prefix if present
+	bare = m.group(1).strip() if m else name
+	codes = set()
+	try:
+		with connection.cursor() as c:
+			c.execute(
+				"SELECT DISTINCT property_code FROM web_ai.vw_property_source_of_truth "
+				"WHERE community_name ILIKE %s OR community_name ILIKE %s",
+				[name, bare])
+			codes.update(int(r[0]) for r in c.fetchall() if r[0] is not None)
+			c.execute(
+				"SELECT DISTINCT property_number FROM analytics.dim_info_property "
+				"WHERE property_name ILIKE %s OR property_name ILIKE %s",
+				[name, bare])
+			codes.update(int(r[0]) for r in c.fetchall() if r[0] is not None)
+	except Exception as exc:
+		print(f'[RENEWAL_WORKBOOK] code resolve failed for {name!r}: {exc}')
+	return sorted(codes)
+
+
 def _query_units_for_renewal_workbook(property_name: str, year: int, month: int) -> list[dict]:
 	"""Pull every unit expiring in the given (property, year, month) with
 	the columns the workbook pre-fills. Reuses the same SQL shape as the
-	renewal tracker page so behavior stays aligned."""
+	renewal tracker page so behavior stays aligned. Resolves the property to
+	ALL its codes (current + recap) so data under an old code is still found."""
 	from django.db import connection
 	from datetime import date
 	import calendar as _cal
+
+	codes = _resolve_renewal_property_codes(property_name)
+	if not codes:
+		return []
 
 	last_day = _cal.monthrange(year, month)[1]
 	start = date(year, month, 1)
@@ -32982,13 +33090,6 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	     WHERE r.insert_date::date = ls.max_date
 	     GROUP BY r.site_id_property_unit_number, r."Floor_Plan"
 	),
-	prop AS (
-	    SELECT DISTINCT ON (property_number)
-	           property_number, property_name
-	      FROM analytics.dim_info_property
-	     WHERE property_name = %s
-	     ORDER BY property_number, modified_date DESC NULLS LAST
-	),
 	joined AS (
 	    SELECT
 	        fl.site_id_property_unit_number,
@@ -33020,7 +33121,6 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	        (ler.name IS NOT NULL) AS has_ler,
 	        (rp.offer_12_month IS NOT NULL) AS has_roar
 	      FROM web_ai.vw_fact_lease fl
-	      JOIN prop p ON p.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 	      LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 	        ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 	       AND ler.import_type = 'Current'
@@ -33034,7 +33134,8 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	           offer data. */
 	        ON rp.site_id_property_unit_number =
 	           REPLACE(fl.site_id_property_unit_number, '-N/A-', '-')
-	     WHERE fl.lease_end_date >= %s
+	     WHERE SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = ANY(%s)
+	       AND fl.lease_end_date >= %s
 	       AND fl.lease_end_date <= %s
 	       AND fl.occupancy_status IN ('Current resident', 'Former resident')
 	)
@@ -33048,100 +33149,242 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	"""
 	rows: list[dict] = []
 	with connection.cursor() as c:
-		c.execute(sql, [property_name, start, end])
+		c.execute(sql, [codes, start, end])
 		cols = [d[0] for d in c.description]
 		for r in c.fetchall():
 			rows.append(dict(zip(cols, r)))
 	return rows
 
 
-def _build_renewal_workbook_from_template(property_name: str, year: int, month: int) -> bytes:
-	"""Load the master template, fill the banner + data rows for the given
-	(property, year, month), and return the .xlsx bytes ready to upload."""
+# The sheet in the workbook that carries the unit grid (master template + the
+# full Enclave-format team workbooks both name it this).
+_RENEWAL_WORKSHEET_NAME = 'Renewal Worksheet'
+
+# Columns that are pure source-system data — always overwritten on a refresh.
+_RENEWAL_OVERWRITE_COLS = (
+	'apt', 'floorplan', 'resident_name', 'first_name', 'last_name',
+	'move_in', 'lease_start', 'lease_end', 'current_term',
+	'aip', 'mo12_offer', 'other_billings', 'best_rate', 'mtm_offer',
+)
+# Columns the team may negotiate/decide — only filled when the cell is empty, so
+# a refresh never clobbers a manually entered value. Everything NOT listed in
+# _RENEWAL_DATA_COLS (contacts, notes, sqft, best_rate_term…) is never touched.
+_RENEWAL_FILL_IF_EMPTY_COLS = ('new_lease', 'renewal_decision')
+
+
+def _renewal_unit_cell_values(u: dict) -> tuple:
+	"""Map one unit row (from _query_units_for_renewal_workbook) to
+	({col_letter: value} for overwrite cols, {col_letter: value} for
+	fill-if-empty cols). Splits resident name and derives current term."""
+	import datetime as _dt
+	first_name, last_name = '', ''
+	rn = u.get('resident_name')
+	if rn and ',' in str(rn):
+		parts = str(rn).split(',', 1)
+		last_name, first_name = parts[0].strip(), parts[1].strip()
+	elif rn:
+		first_name = str(rn).strip()
+	current_term = u.get('current_lease_term')
+	if current_term is None and u.get('lease_start_date') and u.get('lease_end_date'):
+		ls, le = u['lease_start_date'], u['lease_end_date']
+		if isinstance(ls, _dt.date) and isinstance(le, _dt.date):
+			current_term = (le.year - ls.year) * 12 + (le.month - ls.month)
+
+	overwrite = {
+		_RENEWAL_DATA_COLS['apt']:            u.get('apt') or '',
+		_RENEWAL_DATA_COLS['floorplan']:      u.get('floor_plan') or '',
+		_RENEWAL_DATA_COLS['resident_name']:  u.get('resident_name') or '',
+		_RENEWAL_DATA_COLS['first_name']:     first_name,
+		_RENEWAL_DATA_COLS['last_name']:      last_name,
+		_RENEWAL_DATA_COLS['move_in']:        u.get('move_in_date'),
+		_RENEWAL_DATA_COLS['lease_start']:    u.get('lease_start_date'),
+		_RENEWAL_DATA_COLS['lease_end']:      u.get('lease_end_date'),
+		_RENEWAL_DATA_COLS['current_term']:   current_term,
+		_RENEWAL_DATA_COLS['aip']:            u.get('actual_rent'),
+		_RENEWAL_DATA_COLS['mo12_offer']:     u.get('offer_12_month'),
+		_RENEWAL_DATA_COLS['other_billings']: u.get('other_billings'),
+		_RENEWAL_DATA_COLS['best_rate']:      u.get('best_rate'),
+		_RENEWAL_DATA_COLS['mtm_offer']:      u.get('offer_mtm'),
+	}
+	fill_if_empty = {}
+	new_rent = u.get('new_rent')
+	decision = (u.get('decision') or '').strip()
+	if new_rent and decision.lower() in ('renewed', 'renew'):
+		fill_if_empty[_RENEWAL_DATA_COLS['new_lease']] = new_rent
+	if decision and decision.lower() not in ('', 'pending'):
+		fill_if_empty[_RENEWAL_DATA_COLS['renewal_decision']] = decision
+	return overwrite, fill_if_empty
+
+
+def _fill_renewal_worksheet(ws, property_name: str, year: int, month: int) -> dict:
+	"""Populate the banner + unit grid on `ws` for (property, year, month),
+	matching existing rows by apartment number so manual columns (contacts,
+	notes, negotiated values) are preserved on a re-run. Works for both a fresh
+	template (all rows empty → everything appended) and an existing workbook
+	(rows matched in place, new expirations appended). Returns fill stats."""
 	import calendar as _cal
 	import datetime as _dt
+
+	# Banner — safe to (re)write every time. as_of_date reflects this run.
+	last_day = _cal.monthrange(year, month)[1]
+	today = _dt.date.today()
+	ws[_RENEWAL_BANNER_CELLS['property']]    = property_name
+	ws[_RENEWAL_BANNER_CELLS['as_of_date']]  = f"As of Date: {today.month}/{today.day}/{today.year}"
+	ws[_RENEWAL_BANNER_CELLS['expir_start']] = _dt.datetime(year, month, 1)
+	ws[_RENEWAL_BANNER_CELLS['expir_end']]   = _dt.datetime(year, month, last_day)
+
+	apt_col = _RENEWAL_DATA_COLS['apt']
+	rownum_col = _RENEWAL_DATA_COLS['row_num']
+
+	def _apt_key(v):
+		return str(v).strip() if v not in (None, '') else ''
+
+	# Map existing apt -> row, and find the first free row.
+	apt_to_row, free_rows = {}, []
+	for r in range(_RENEWAL_TEMPLATE_DATA_ROW_START, _RENEWAL_TEMPLATE_DATA_ROW_END + 1):
+		key = _apt_key(ws[f"{apt_col}{r}"].value)
+		if key:
+			apt_to_row.setdefault(key, r)
+		else:
+			free_rows.append(r)
+	free_iter = iter(free_rows)
+
+	units = _query_units_for_renewal_workbook(property_name, year, month)
+	stats = {
+		'units': len(units), 'matched': 0, 'appended': 0, 'written': 0, 'truncated': 0,
+		# Data-availability counts so the UI can warn when a month is "too far
+		# out" to have data yet (and tell the user to Refresh later).
+		'has_resident': sum(1 for u in units if u.get('resident_name')),
+		'has_offer':    sum(1 for u in units if u.get('offer_12_month') or u.get('offer_mtm') or u.get('best_rate')),
+		'has_decision': sum(1 for u in units if (u.get('decision') or '').strip()),
+	}
+
+	for u in units:
+		overwrite, fill_if_empty = _renewal_unit_cell_values(u)
+		key = _apt_key(u.get('apt'))
+		row = apt_to_row.get(key)
+		if row is None:
+			row = next(free_iter, None)
+			if row is None:
+				stats['truncated'] += 1
+				continue  # grid full — team can extend the sheet manually
+			ws[f"{rownum_col}{row}"] = (row - _RENEWAL_TEMPLATE_DATA_ROW_START + 1)
+			if key:
+				apt_to_row[key] = row
+			stats['appended'] += 1
+		else:
+			stats['matched'] += 1
+		for col, val in overwrite.items():
+			ws[f"{col}{row}"] = val
+		for col, val in fill_if_empty.items():
+			cur = ws[f"{col}{row}"].value
+			if cur in (None, ''):
+				ws[f"{col}{row}"] = val
+		stats['written'] += 1
+	return stats
+
+
+def _build_renewal_workbook_from_template(property_name: str, year: int, month: int) -> tuple:
+	"""Load the master template, fill the banner + data rows for the given
+	(property, year, month). Returns (xlsx_bytes, fill_stats)."""
 	import openpyxl
 	from io import BytesIO
-	from openpyxl.utils import get_column_letter
 
 	if not os.path.exists(RENEWAL_WORKBOOK_TEMPLATE_PATH):
 		raise FileNotFoundError(
 			f"Master template not found at {RENEWAL_WORKBOOK_TEMPLATE_PATH}. "
 			f"Run `python scripts/build_renewal_template_master.py` to regenerate."
 		)
-
 	wb = openpyxl.load_workbook(RENEWAL_WORKBOOK_TEMPLATE_PATH, data_only=False)
 	ws = wb.active  # 'Renewal Worksheet' is the only sheet in the master
-
-	# Banner cells
-	last_day = _cal.monthrange(year, month)[1]
-	today = _dt.date.today()
-	as_of_str = f"{today.month}/{today.day}/{today.year}"  # platform-agnostic no-leading-zero
-	ws[_RENEWAL_BANNER_CELLS['property']]    = property_name
-	ws[_RENEWAL_BANNER_CELLS['as_of_date']]  = f"As of Date: {as_of_str}"
-	ws[_RENEWAL_BANNER_CELLS['expir_start']] = _dt.datetime(year, month, 1)
-	ws[_RENEWAL_BANNER_CELLS['expir_end']]   = _dt.datetime(year, month, last_day)
-
-	# Pre-fill data rows
-	units = _query_units_for_renewal_workbook(property_name, year, month)
-	row_idx = _RENEWAL_TEMPLATE_DATA_ROW_START
-	for i, u in enumerate(units, 1):
-		if row_idx > _RENEWAL_TEMPLATE_DATA_ROW_END:
-			# Template only has 79 data rows. Log and stop. The team can
-			# extend manually if a property has >79 expirations in one month.
-			break
-		# Split resident name (format usually "Last, First")
-		first_name, last_name = '', ''
-		if u.get('resident_name') and ',' in str(u['resident_name']):
-			parts = str(u['resident_name']).split(',', 1)
-			last_name = parts[0].strip()
-			first_name = parts[1].strip()
-		elif u.get('resident_name'):
-			first_name = str(u['resident_name']).strip()
-		# Current term: months between lease_start and lease_end (use ROAR's
-		# value if available, else compute from dates)
-		current_term = u.get('current_lease_term')
-		if current_term is None and u.get('lease_start_date') and u.get('lease_end_date'):
-			ls = u['lease_start_date']
-			le = u['lease_end_date']
-			if isinstance(ls, _dt.date) and isinstance(le, _dt.date):
-				months = (le.year - ls.year) * 12 + (le.month - ls.month)
-				current_term = months
-
-		def _set(col_letter, value):
-			ws[f"{col_letter}{row_idx}"] = value
-
-		_set(_RENEWAL_DATA_COLS['row_num'], i)
-		_set(_RENEWAL_DATA_COLS['apt'], u.get('apt') or '')
-		_set(_RENEWAL_DATA_COLS['floorplan'], u.get('floor_plan') or '')
-		# sqft: no reliable source — leave blank
-		_set(_RENEWAL_DATA_COLS['resident_name'], u.get('resident_name') or '')
-		_set(_RENEWAL_DATA_COLS['first_name'], first_name)
-		_set(_RENEWAL_DATA_COLS['last_name'], last_name)
-		_set(_RENEWAL_DATA_COLS['move_in'], u.get('move_in_date'))
-		_set(_RENEWAL_DATA_COLS['lease_start'], u.get('lease_start_date'))
-		_set(_RENEWAL_DATA_COLS['lease_end'], u.get('lease_end_date'))
-		_set(_RENEWAL_DATA_COLS['current_term'], current_term)
-		_set(_RENEWAL_DATA_COLS['aip'], u.get('actual_rent'))
-		# New Lease: only fill if the team has actually decided a renewal
-		new_rent = u.get('new_rent')
-		decision = (u.get('decision') or '').strip()
-		if new_rent and decision.lower() in ('renewed', 'renew'):
-			_set(_RENEWAL_DATA_COLS['new_lease'], new_rent)
-		_set(_RENEWAL_DATA_COLS['mo12_offer'], u.get('offer_12_month'))
-		_set(_RENEWAL_DATA_COLS['other_billings'], u.get('other_billings'))
-		# Best Rate Term: derived from ROAR best_rate offer's term (not in
-		# pivot today — leave blank, team can fill).
-		_set(_RENEWAL_DATA_COLS['best_rate'], u.get('best_rate'))
-		_set(_RENEWAL_DATA_COLS['mtm_offer'], u.get('offer_mtm'))
-		# Renewal Decision: only fill if already decided in LER
-		if decision and decision.lower() not in ('', 'pending'):
-			_set(_RENEWAL_DATA_COLS['renewal_decision'], decision)
-		row_idx += 1
-
+	stats = _fill_renewal_worksheet(ws, property_name, year, month)
 	buf = BytesIO()
 	wb.save(buf)
-	return buf.getvalue()
+	return buf.getvalue(), stats
+
+
+def _refresh_renewal_workbook_bytes(existing_bytes: bytes, property_name: str,
+                                    year: int, month: int) -> tuple:
+	"""Re-pull DB data into an EXISTING workbook's 'Renewal Worksheet',
+	overwriting source-data columns and filling-if-empty negotiated columns,
+	while leaving contacts/notes and all other cells untouched. Returns
+	(new_bytes, stats). Raises ValueError if the workbook isn't in the
+	supported Renewal-Worksheet format (so we never corrupt a foreign layout)."""
+	import openpyxl
+	from io import BytesIO
+
+	wb = openpyxl.load_workbook(BytesIO(existing_bytes), data_only=False)
+	if _RENEWAL_WORKSHEET_NAME in wb.sheetnames:
+		ws = wb[_RENEWAL_WORKSHEET_NAME]
+	else:
+		raise ValueError(
+			f"This workbook has no '{_RENEWAL_WORKSHEET_NAME}' sheet, so it isn't "
+			f"in the format this tool manages. Refresh only works on workbooks "
+			f"created by the Renewal Tracker."
+		)
+	stats = _fill_renewal_worksheet(ws, property_name, year, month)
+	buf = BytesIO()
+	wb.save(buf)
+	return buf.getvalue(), stats
+
+
+def _renewal_data_readiness(property_name: str, year: int, month: int) -> dict | None:
+	"""Counts + a `reason` for the modal so the user sees what will flow in and,
+	when nothing does, WHY — distinguishing "too far out" (data exists for this
+	property, just not this far ahead) from "no data feed for this property"
+	(nothing in the system under any of its codes). Returns None on failure.
+
+	reason ∈ {ok, no_offers, too_far_out, none_this_month, no_property_data}.
+	"""
+	from django.db import connection
+	from datetime import date
+	import calendar as _cal
+	try:
+		rows = _query_units_for_renewal_workbook(property_name, year, month)
+	except Exception as exc:
+		print(f'[RENEWAL_WORKBOOK] readiness query failed: {exc}')
+		return None
+	units = len(rows)
+	has_offer = sum(1 for r in rows if r.get('offer_12_month') or r.get('offer_mtm') or r.get('best_rate'))
+	out = {
+		'units':        units,
+		'has_resident': sum(1 for r in rows if r.get('resident_name')),
+		'has_offer':    has_offer,
+		'has_decision': sum(1 for r in rows if (r.get('decision') or '').strip()),
+		'reason':       'ok',
+	}
+	if units > 0:
+		if out['has_resident'] == 0:
+			out['reason'] = 'lease_only'   # on the lease feed but not LER/ROAR yet
+		elif has_offer == 0:
+			out['reason'] = 'no_offers'
+		else:
+			out['reason'] = 'ok'
+		return out
+
+	# 0 units — figure out why so the note is accurate, not a blanket "too far out".
+	codes = _resolve_renewal_property_codes(property_name)
+	if not codes:
+		out['reason'] = 'no_property_data'
+		return out
+	try:
+		with connection.cursor() as c:
+			c.execute(
+				"SELECT COUNT(*), MAX(lease_end_date) FROM web_ai.vw_fact_lease "
+				"WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int = ANY(%s) "
+				"AND occupancy_status IN ('Current resident', 'Former resident')",
+				[codes])
+			total, max_end = c.fetchone()
+	except Exception as exc:
+		print(f'[RENEWAL_WORKBOOK] readiness horizon query failed: {exc}')
+		total, max_end = 0, None
+	if not total:
+		out['reason'] = 'no_property_data'        # property has no lease feed at all
+	elif max_end and date(year, month, 1) > max_end:
+		out['reason'] = 'too_far_out'             # beyond the property's known horizon
+	else:
+		out['reason'] = 'none_this_month'         # has data, just no expirations this month
+	return out
 
 
 def _build_blank_renewal_workbook() -> bytes:
@@ -33195,6 +33438,7 @@ def renewal_workbook_api(request):
 		raw_property = str(body.get('property', '')).strip()
 		raw_year = str(body.get('year', '')).strip()
 		raw_month = str(body.get('month', '')).strip()
+		post_action = str(body.get('action', 'create')).strip().lower()
 	else:
 		return JsonResponse({'error': 'GET or POST required'}, status=405)
 
@@ -33228,16 +33472,22 @@ def renewal_workbook_api(request):
 			'path': path_preview,
 			'full_path': f'{display_url}/{library or "Documents"}/{path_preview}',
 			'site_url': display_url,
+			'readiness': _renewal_data_readiness(raw_property, year, month),
 		})
 
 	drive_id = _gx.resolve_drive_id(site_host, site_path, library)
 	if not drive_id:
 		return JsonResponse({
-			'error': (f"Couldn't reach the SharePoint site for this property "
-			          f"({display_url}). Either the subsite name is different "
-			          f"from the property name (add an entry to "
-			          f"RENEWAL_WORKBOOK_SLUG_OVERRIDES) or the app's service "
-			          f"principal doesn't have access to this site yet."),
+			'error': (
+				f"No SharePoint site is configured for “{raw_property}” yet, "
+				f"so there's nowhere to open or create its renewal workbook. "
+				f"Expected a subsite at {display_url}. Ask an admin to set up the "
+				f"property's /MyProperties subsite (or, if it exists under a "
+				f"different name, add a "
+				f"RENEWAL_WORKBOOK_SLUG_OVERRIDES entry mapping “{raw_property}” "
+				f"to that subsite slug)."
+			),
+			'reason': 'no_subsite',
 			'site_url': display_url,
 		}, status=502)
 
@@ -33273,21 +33523,67 @@ def renewal_workbook_api(request):
 			})
 		return JsonResponse({'exists': False, 'path': path, 'full_path': full_display})
 
-	# POST → create. First check the allowlist — the master template matches
-	# the Enclave/Odyssey workbook format. Other properties (Aiya, Cedar
-	# Park, etc.) use different layouts; creating an Enclave-format workbook
-	# for them would generate the wrong shape. Return 400 with a clear
-	# message so the UI can guide the user.
-	if raw_property not in RENEWAL_WORKBOOK_CREATE_ALLOWED:
+	# POST action=refresh → re-pull DB data into an EXISTING workbook, preserving
+	# the team's manual contact/notes columns (matched by apartment number), and
+	# re-upload it. This is how a workbook created early (before offers/decisions
+	# existed) gets its data filled in once it becomes available — and how a sheet
+	# stays current as offers/decisions change day to day.
+	if post_action == 'refresh':
+		target = _gx.get_drive_item_by_path(drive_id, path)
+		ref_path = path
+		if not target:
+			smart = _find_renewal_file_smart(drive_id, raw_property, year, month)
+			if smart:
+				target = smart
+				ref_path = smart.get('path', path)
+		if not target:
+			return JsonResponse({
+				'error': (f"No existing workbook found for {raw_property} to refresh. "
+				          f"Use Create new first."),
+				'reason': 'not_found',
+			}, status=404)
+		raw = _gx.download_drive_item_content(
+			drive_id, item_id=target.get('id', ''), path=ref_path,
+		)
+		if raw is None:
+			return JsonResponse({
+				'error': 'Could not download the existing workbook to refresh it.',
+				'full_path': full_display,
+			}, status=502)
+		try:
+			content, stats = _refresh_renewal_workbook_bytes(raw, raw_property, year, month)
+		except ValueError as exc:
+			return JsonResponse({'error': str(exc), 'reason': 'unsupported_format'}, status=422)
+		except Exception as exc:
+			import traceback
+			traceback.print_exc()
+			return JsonResponse({
+				'error': f"Refresh failed: {type(exc).__name__}: {exc}",
+			}, status=500)
+		item = _gx.upload_drive_item_by_path(
+			drive_id, ref_path, content,
+			content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+			conflict_behavior='replace',
+		)
+		if not item:
+			return JsonResponse({
+				'error': f'Refresh built OK but re-upload failed at {full_display}.',
+				'full_path': full_display,
+			}, status=502)
 		return JsonResponse({
-			'error': (
-				f'Create New is only available for {", ".join(RENEWAL_WORKBOOK_CREATE_ALLOWED)} '
-				f'right now. Other properties use different workbook formats. '
-				f'You can still OPEN existing workbooks for {raw_property} via this modal.'
-			),
-			'reason': 'property_not_allowlisted',
-			'allowed': RENEWAL_WORKBOOK_CREATE_ALLOWED,
-		}, status=400)
+			'refreshed': True,
+			'webUrl': item.get('webUrl', '') or target.get('webUrl', ''),
+			'path': ref_path,
+			'full_path': full_display,
+			'stats': stats,
+		})
+
+	# POST → create. Create New is available for ALL properties: the master
+	# template (Enclave/Odyssey layout) is property-agnostic — the build query
+	# fills it with whatever property+month is requested. The only per-property
+	# requirement is a resolvable SharePoint subsite (handled by the drive_id
+	# check above, which now returns a clear "no site configured" message when
+	# a property has no /MyProperties subsite yet).
 
 	# Hard-block when a file already exists at the target path OR when the
 	# smart search finds one under a slightly different filename (so the team
@@ -33322,7 +33618,7 @@ def renewal_workbook_api(request):
 	# No existing file — build from the master template (pre-filled with
 	# the property's units for this month) and upload.
 	try:
-		content = _build_renewal_workbook_from_template(raw_property, year, month)
+		content, stats = _build_renewal_workbook_from_template(raw_property, year, month)
 	except FileNotFoundError as exc:
 		return JsonResponse({'error': str(exc)}, status=503)
 	except Exception as exc:
@@ -33342,12 +33638,25 @@ def renewal_workbook_api(request):
 			'error': f'Failed to create workbook at {full_display}. Check server logs for the Graph API error.',
 			'full_path': full_display,
 		}, status=502)
+	# Classify the data state so the UI shows an accurate note (not a blanket
+	# "too far out"). units>0 is cheap; only the empty case needs the horizon check.
+	if stats.get('units'):
+		if not stats.get('has_resident'):
+			stats['reason'] = 'lease_only'
+		elif not stats.get('has_offer'):
+			stats['reason'] = 'no_offers'
+		else:
+			stats['reason'] = 'ok'
+	else:
+		_rd = _renewal_data_readiness(raw_property, year, month)
+		stats['reason'] = (_rd or {}).get('reason', 'no_property_data')
 	return JsonResponse({
 		'created': True,
 		'exists': True,
 		'webUrl': item.get('webUrl', ''),
 		'path': path,
 		'full_path': full_display,
+		'stats': stats,
 	})
 
 

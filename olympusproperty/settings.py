@@ -65,7 +65,54 @@ except Exception:
     RENEWAL_WORKBOOK_SLUG_OVERRIDES = {}
 # Add exceptions inline here too (survives env-var typos). Keys are the property
 # name as it appears in the dashboard dropdown.
-RENEWAL_WORKBOOK_SLUG_OVERRIDES.setdefault("1818 Church", "1818")
+#
+# Most properties resolve automatically: dashboard/views.py:_resolve_renewal_slug
+# does an exact normalized-name match against the live /MyProperties subsite list
+# (e.g. "The Enclave" -> enclave, "Olympus Falcon Landing" -> falconlanding).
+# The entries below cover the ~20 properties whose subsite uses a shorthand /
+# marketing slug that can't be derived from the dashboard name. Each was verified
+# against the renewal files actually stored in that subsite (so a workbook is
+# never created in the wrong property's site). Verified 2026-06-25.
+_RENEWAL_VERIFIED_SLUGS = {
+    "1818 Church": "1818",
+    "Canopy at Citrus Park": "citruspark",
+    "Capital Crest at Godley Station": "capitalcrest",
+    "Mirador": "MiradorRiverCity",
+    "Nova North Valley": "novanorth",
+    "Olympus at Arroyo Verde": "arroyo",
+    "Olympus Chandler at the Park": "chandleratthepark",
+    "Olympus de Santa Fe": "olympussantafe",
+    "Olympus Encantada - San Pedro": "olympusencantada",
+    "Olympus Encantada - Santa Monica": "olympusencantada",
+    "Primrose at Santa Rosa Beach": "primrose",
+    "Stovall": "StovallRiverCity",
+    "Tacara at Westover Hills": "Tacara",
+    "The Guild North Hollywood": "northhollywood",
+    "The Legends at White Oak": "legendsatwhiteoak",
+    "The Lock at Flatirons": "flatirons",
+    "The Tessera": "encoretessera",
+    # ── Flagged: evidence-verified but worth a human sanity-check ──
+    # zolympusalameda has a "z" prefix (Olympus convention for archived sites);
+    # confirm new workbooks should still be created there vs a live subsite.
+    "Olympus Alameda - Phase l": "zolympusalameda",
+    "Olympus Alameda - Phase ll": "zolympusalameda",
+    # Two "tradewinds" subsites exist (tradewindsmid, TradewindsWillowbrook);
+    # tradewindsmid had the matching renewal files for this property.
+    "Tradewinds Apartments": "tradewindsmid",
+    # Slug "townlantana" (likely a prior name) — its renewal files reference
+    # both "Oceanside" and "Lantana", so it's this property's site.
+    "Oceanside Lantana": "townlantana",
+}
+for _ren_prop, _ren_slug in _RENEWAL_VERIFIED_SLUGS.items():
+    RENEWAL_WORKBOOK_SLUG_OVERRIDES.setdefault(_ren_prop, _ren_slug)
+# Still unresolved (no SharePoint subsite found, or genuinely ambiguous): the
+# Create/Open modal returns a clear "no site configured" message for these until
+# a subsite is set up (or an override is added):
+#   No subsite at all : 207 East, Edgewater at the Cove, Eterno, Lirio,
+#                       Olympus Emerald Coast, Solay Fort Worth
+#   Ambiguous (pick the right subsite, then add above): Canyon Falls,
+#                       Lakeline at Bartram Park, The Preserve at Greenway Park,
+#                       University Commons
 if not SECRET_KEY:
     raise RuntimeError("DJANGO_SECRET_KEY is not set")
 

@@ -2189,6 +2189,7 @@ document.addEventListener('click', function(e){
         <div id="renWbCreateTooltip" role="tooltip" style="display:none;position:absolute;bottom:calc(100% + 8px);right:-8px;width:280px;padding:10px 12px;background:#1C2C4A;color:#fff;border-radius:8px;font-size:12px;line-height:1.45;box-shadow:0 6px 20px rgba(0,0,0,0.25);z-index:10;font-weight:400;text-align:left;"></div>
         <button type="button" id="renWbCreateBtn" onclick="renWbCreate()" style="padding:8px 16px;border:1px solid #22915A;background:#fff;color:#22915A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Create new</button>
       </div>
+      <button type="button" id="renWbRefreshBtn" onclick="renWbRefresh()" title="Re-pull the latest unit/lease/offer data into an existing workbook. Your contact and notes columns are kept." style="padding:8px 16px;border:1px solid #2563EB;background:#fff;color:#2563EB;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Refresh data</button>
       <button type="button" id="renWbOpenBtn" onclick="renWbOpen()" style="padding:8px 16px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing</button>
     </div>
   </div>
@@ -2197,6 +2198,12 @@ document.addEventListener('click', function(e){
 <script>
 (function(){
   'use strict';
+  // CSRF token for the Create POST. Declared locally because this IIFE is a
+  // separate scope from the renewal-edit-modal IIFE where the page's other
+  // csrfToken lives — referencing that one here throws ReferenceError under
+  // 'use strict' and silently aborts renWbCreate before the fetch is sent
+  // (spinner hangs forever with no message).
+  var csrfToken = '{{ csrf_token }}';
   var cfg;
   try {
     cfg = JSON.parse('{{ renewal_workbook_config_json|escapejs }}');
@@ -2268,29 +2275,23 @@ document.addEventListener('click', function(e){
     document.getElementById('renWorkbookModal').style.display = 'none';
   };
 
-  /* Create New only generates Enclave-format workbooks. Disable the button
-     when the selected property isn't on the allowlist; the explanation
-     lives in a small "i" icon next to the button that shows a tooltip on
-     hover. Open existing stays enabled for all properties. */
+  /* Create New is available for ALL properties — the workbook template is
+     property-agnostic (filled from the selected property's unit data). The
+     button always stays enabled; if a property has no SharePoint subsite
+     configured yet, the backend returns a clear "no site configured" message
+     that surfaces in the status area. The old "i"-icon allowlist tooltip is
+     no longer used. */
   function refreshCreateButtonState(){
-    var prop = document.getElementById('renWbProperty').value || '';
     var btn = document.getElementById('renWbCreateBtn');
     var info = document.getElementById('renWbCreateInfo');
     var tooltip = document.getElementById('renWbCreateTooltip');
-    var supported = createAllowed.indexOf(prop) !== -1;
     if (btn) {
-      btn.disabled = !supported;
-      btn.style.opacity = supported ? '1' : '0.45';
-      btn.style.cursor = supported ? 'pointer' : 'not-allowed';
+      btn.disabled = false;
+      btn.style.opacity = '1';
+      btn.style.cursor = 'pointer';
     }
-    if (info) info.style.display = supported ? 'none' : 'inline-block';
-    if (tooltip) {
-      tooltip.textContent = supported ? '' :
-        ('Create New only works for ' + createAllowed.join(' and ') +
-         ' right now. Other properties use different workbook layouts.');
-      /* Always hide initially; hover/focus binds reveal it. */
-      tooltip.style.display = 'none';
-    }
+    if (info) info.style.display = 'none';
+    if (tooltip) tooltip.style.display = 'none';
   }
 
   /* Hover/focus on the "i" icon shows the tooltip. Bind once. */
@@ -2316,6 +2317,62 @@ document.addEventListener('click', function(e){
   function setBusy(busy){
     document.getElementById('renWbOpenBtn').disabled = busy;
     document.getElementById('renWbCreateBtn').disabled = busy;
+    var rb = document.getElementById('renWbRefreshBtn');
+    if (rb) rb.disabled = busy;
+  }
+  /* Contextual callout driven by the server's `reason` so it's accurate — NOT
+     a blanket "too far out". `rd` is the readiness/stats object
+     {units, has_resident, has_offer, has_decision, reason}. Returns '' when
+     data is fully available (reason 'ok'). */
+  function dataNote(rd){
+    if (!rd) return '';
+    var reason = rd.reason || (rd.units > 0 ? 'ok' : 'too_far_out');
+    var msg = '', amber = true;
+    if (reason === 'ok') {
+      return '';
+    } else if (reason === 'lease_only') {
+      msg = 'Only the unit/lease list flowed in — this property isn\'t on the ' +
+            'renewal data feed yet, so resident, rent, and offer data aren\'t ' +
+            'available. The sheet is still created (and its folders set up); click ' +
+            '<b>Refresh data</b> later if it joins the feed.';
+    } else if (reason === 'no_offers') {
+      msg = 'Resident &amp; rent data is loaded, but renewal offers aren\'t ' +
+            'generated yet (typically ~90 days before expiration). Create now and ' +
+            'click <b>Refresh data</b> later to pull the offers in.';
+    } else if (reason === 'too_far_out') {
+      msg = 'This month is beyond the data window — leases aren\'t in the system ' +
+            'this far out yet. The sheet will be created empty; click ' +
+            '<b>Refresh data</b> later once the leases come within range.';
+    } else if (reason === 'none_this_month') {
+      amber = false;
+      msg = 'No leases expire this month for this property, so there\'s nothing to ' +
+            'pre-fill. You can still create the sheet, or pick a different month.';
+    } else if (reason === 'no_property_data') {
+      msg = 'No renewal data was found for this property in the system yet — it may ' +
+            'not be on the same data feed as the other communities. You can still ' +
+            '<b>Create new</b> to set up the SharePoint folder and a blank tracking ' +
+            'sheet, then <b>Refresh data</b> if/when its data becomes available.';
+    } else {
+      return '';
+    }
+    var bg = amber ? '#FEF3C7' : '#F1F5F9', fg = amber ? '#92400E' : '#475569',
+        bd = amber ? '#FCD34D' : '#CBD5E1', icon = amber ? '⚠ ' : 'ℹ ';
+    return '<div style="margin-top:8px;padding:9px 11px;background:' + bg + ';color:' + fg +
+           ';border:1px solid ' + bd + ';border-radius:6px;font-size:11px;line-height:1.45;">' +
+           icon + msg + '</div>';
+  }
+  // Back-compat alias (older call sites).
+  function tooFarOutNote(rd){ return dataNote(rd); }
+
+  // Render a one-line "data readiness" summary (units / resident / offers)
+  // followed by the too-far-out callout when applicable.
+  function readinessLine(rd){
+    if (!rd) return '';
+    return '<div style="font-size:11px;color:#1C2C4A;margin-top:6px;padding-top:6px;border-top:1px solid #E5E9F0;">' +
+           '<b>Data available:</b> ' + rd.units + ' units · ' + rd.has_resident +
+           ' with resident/rent · ' + rd.has_offer + ' with renewal offers · ' +
+           rd.has_decision + ' decided</div>' +
+           tooFarOutNote(rd);
   }
   function getParams(){
     return {
@@ -2352,9 +2409,11 @@ document.addEventListener('click', function(e){
             escapeHtml(res.data.full_path) +
           '</div>' +
           '<div style="font-size:11px;color:#6D6A63;margin-top:6px;">' +
-            '<b>Open existing</b> looks for any matching file (handles different naming conventions). ' +
-            '<b>Create new</b> writes a blank workbook at exactly this path.' +
-          '</div>',
+            '<b>Open existing</b> looks for any matching file. ' +
+            '<b>Create new</b> builds the sheet pre-filled with unit data. ' +
+            '<b>Refresh data</b> re-pulls data into an existing sheet (keeps your contacts/notes).' +
+          '</div>' +
+          readinessLine(res.data.readiness),
           ''
         );
       })
@@ -2370,9 +2429,31 @@ document.addEventListener('click', function(e){
     }
   });
 
+  /* Reliable new-tab open that survives popup blockers. The fetch callbacks
+     below run OUTSIDE the click gesture, so window.open() there is silently
+     blocked by Chrome/Edge (the symptom: "nothing happened, the popup just
+     closed"). We pre-open a blank tab synchronously in the click handler
+     (preopenTab) and navigate it on success (navTab); if even that was blocked
+     we always render an inline "Open workbook ↗" link so nothing is lost. */
+  function preopenTab(){
+    try { return window.open('about:blank', '_blank'); } catch (e) { return null; }
+  }
+  function navTab(winRef, url){
+    if (!url) { closeTabIfOpen(winRef); return false; }
+    if (winRef && !winRef.closed) { try { winRef.location.href = url; return true; } catch (e) {} }
+    var w = null; try { w = window.open(url, '_blank', 'noopener'); } catch (e) {}
+    return !!w;
+  }
+  function closeTabIfOpen(winRef){ if (winRef) { try { winRef.close(); } catch (e) {} } }
+  function openLinkHtml(url){
+    return url ? ' <a href="' + url + '" target="_blank" rel="noopener" ' +
+      'style="color:#0E555A;font-weight:700;text-decoration:underline;">Open workbook ↗</a>' : '';
+  }
+
   window.renWbOpen = function(){
     var p = getParams();
     if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    var winRef = preopenTab();
     setBusy(true);
     setStatus('Looking up workbook on SharePoint…');
     var qs = 'property=' + encodeURIComponent(p.property)
@@ -2382,28 +2463,30 @@ document.addEventListener('click', function(e){
       .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
       .then(function(res){
         setBusy(false);
-        if (!res.ok) { setStatus(res.data.error || 'Lookup failed.', 'error'); return; }
+        if (!res.ok) { closeTabIfOpen(winRef); setStatus(res.data.error || 'Lookup failed.', 'error'); return; }
         if (res.data.exists && res.data.webUrl) {
-          if (res.data.matched_by === 'smart_search') {
-            setStatus('Found via fuzzy match: ' + (res.data.matched_filename || res.data.path) +
-                      ' (score ' + (res.data.match_score || '?') + '). Opening…', 'ok');
-          } else {
-            setStatus('Opening in Excel Online…', 'ok');
-          }
-          window.open(res.data.webUrl, '_blank', 'noopener');
-          setTimeout(closeRenWorkbookModal, 900);
+          var opened = navTab(winRef, res.data.webUrl);
+          var pre = (res.data.matched_by === 'smart_search')
+            ? ('Found via fuzzy match: ' + (res.data.matched_filename || res.data.path) +
+               ' (score ' + (res.data.match_score || '?') + '). ')
+            : '';
+          setStatus(pre + (opened ? 'Opening in Excel Online…' : 'Ready.') +
+                    openLinkHtml(res.data.webUrl), 'ok');
+          if (opened) setTimeout(closeRenWorkbookModal, 1500);
         } else {
+          closeTabIfOpen(winRef);
           var where = res.data.full_path || res.data.path || 'that path';
           setStatus('No workbook found at ' + where +
                     '. Click "Create new" to make a blank one, or check that the property name matches the SharePoint subsite.', 'error');
         }
       })
-      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+      .catch(function(err){ closeTabIfOpen(winRef); setBusy(false); setStatus('Network error: ' + err, 'error'); });
   };
 
   window.renWbCreate = function(){
     var p = getParams();
     if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    var winRef = preopenTab();
     setBusy(true);
     setStatus('Building renewal workbook from template (pre-filling unit data)…');
     fetch('/api/renewal-workbook/', {
@@ -2420,21 +2503,77 @@ document.addEventListener('click', function(e){
            fallback. User must pick a different month/property OR explicitly
            use the Open button to view the existing file. */
         if (res.status === 409) {
+          closeTabIfOpen(winRef);
           showCreateConflictPopup(res.data, p);
           return;
         }
-        if (!res.ok) { setStatus(res.data.error || 'Create failed.', 'error'); return; }
+        if (!res.ok) { closeTabIfOpen(winRef); setStatus(res.data.error || 'Create failed.', 'error'); return; }
         if (res.data.created) {
-          setStatus('Created at ' + (res.data.full_path || res.data.path) + '. Opening in Excel Online…', 'ok');
-          if (res.data.webUrl) window.open(res.data.webUrl, '_blank', 'noopener');
-          setTimeout(closeRenWorkbookModal, 800);
+          var s = res.data.stats || {};
+          var note = (typeof s.written === 'number')
+            ? (' — ' + s.written + ' units pre-filled' +
+               (s.truncated ? ', ' + s.truncated + ' beyond grid (extend manually)' : ''))
+            : '';
+          var warn = tooFarOutNote(s);  // amber note when this month is too far out
+          var opened = navTab(winRef, res.data.webUrl);
+          setStatus('Created' + note + (opened ? '. Opening in Excel Online…' : '.') +
+                    openLinkHtml(res.data.webUrl) + warn, 'ok');
+          /* Auto-close only when the file actually opened AND there's no note to
+             read. If the tab was blocked, or data was thin (note shown), keep the
+             modal open so the Open link / "refresh later" note stay visible. */
+          if (opened && !warn) setTimeout(closeRenWorkbookModal, 1500);
         } else {
           /* Defensive: a non-409 non-created response shouldn't happen with
              the new backend, but if it does, surface the message. */
+          closeTabIfOpen(winRef);
           setStatus(res.data.message || 'Workbook already exists at this path.', 'error');
         }
       })
-      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+      .catch(function(err){ closeTabIfOpen(winRef); setBusy(false); setStatus('Network error: ' + err, 'error'); });
+  };
+
+  /* Refresh data — re-pull the latest unit/lease/offer data into an EXISTING
+     workbook. The backend overwrites only the source-data columns and fills
+     negotiated columns when empty, so the team's contact and notes columns are
+     preserved. This is how a sheet created early (before offers/decisions
+     existed) gets filled in later, and how it stays current over time. */
+  window.renWbRefresh = function(){
+    var p = getParams();
+    if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    var winRef = preopenTab();
+    setBusy(true);
+    setStatus('Refreshing data into the existing workbook (keeping your contacts & notes)…');
+    fetch('/api/renewal-workbook/', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+      body: JSON.stringify({property: p.property, year: p.year, month: p.month, action: 'refresh'}),
+    })
+      .then(function(r){ return r.json().then(function(j){ return {status: r.status, ok: r.ok, data: j}; }); })
+      .then(function(res){
+        setBusy(false);
+        if (res.status === 404) {
+          closeTabIfOpen(winRef);
+          setStatus(res.data.error || 'No existing workbook found to refresh — use Create new first.', 'error');
+          return;
+        }
+        if (!res.ok) { closeTabIfOpen(winRef); setStatus(res.data.error || 'Refresh failed.', 'error'); return; }
+        if (res.data.refreshed) {
+          var s = res.data.stats || {};
+          var note = (typeof s.written === 'number')
+            ? (s.matched + ' updated' + (s.appended ? ', ' + s.appended + ' added' : '') +
+               (s.truncated ? ', ' + s.truncated + ' beyond grid' : ''))
+            : 'done';
+          var opened = navTab(winRef, res.data.webUrl);
+          setStatus('Refreshed — ' + note + (opened ? '. Opening in Excel Online…' : '.') +
+                    openLinkHtml(res.data.webUrl), 'ok');
+          if (opened) setTimeout(closeRenWorkbookModal, 1500);
+        } else {
+          closeTabIfOpen(winRef);
+          setStatus('Refresh completed.', 'ok');
+        }
+      })
+      .catch(function(err){ closeTabIfOpen(winRef); setBusy(false); setStatus('Network error: ' + err, 'error'); });
   };
 
   /* Popup overlay shown when the server returns 409. Mirrors the styling
