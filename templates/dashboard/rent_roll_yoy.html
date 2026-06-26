@@ -84,6 +84,9 @@ table.rry-table tbody td.occ-flat { background:#FCEFC2 !important; }
 table.rry-table thead tr.sub th .sortlabel { cursor:pointer; user-select:none; white-space:nowrap; }
 table.rry-table thead tr.sub th .sortlabel:hover { text-decoration:underline; }
 .arw { font-size:9px; opacity:.9; }
+table.rry-table thead tr.grp th[title] { cursor:help; }
+.hdr-info { display:inline-block; margin-left:5px; width:14px; height:14px; line-height:14px; text-align:center; border-radius:50%; background:rgba(255,255,255,.28); color:#fff; font-size:10px; font-weight:700; font-family:Georgia,serif; font-style:italic; vertical-align:middle; }
+table.rry-table thead tr.grp th[title]:hover .hdr-info { background:rgba(255,255,255,.6); }
 .fbtn { display:inline-block; margin-left:5px; cursor:pointer; font-size:9px; color:#D6EEF1; border:1px solid rgba(255,255,255,.4); border-radius:3px; padding:0 3px; line-height:13px; vertical-align:middle; }
 .fbtn:hover { background:rgba(255,255,255,.22); color:#fff; }
 .fbtn.active { background:#59E6F6; color:#0B3A3F; border-color:#59E6F6; }
@@ -248,8 +251,8 @@ table.rry-table thead tr.sub th .sortlabel:hover { text-decoration:underline; }
           <tr class="grp">
             <th class="stick" colspan="5" style="text-align:left;">&nbsp;</th>
             <th colspan="4" class="grpsep">Total Rent Roll</th>
-            <th colspan="4" class="grpsep">Average Lease</th>
-            <th colspan="2" class="grpsep">Avg Lease for Month</th>
+            <th colspan="4" class="grpsep" title="Average gross rent across ALL in-place leases on this date (Total Rent Roll ÷ occupied units) — the entire resident base, long-term and new alike.">Average Lease <span class="hdr-info">i</span></th>
+            <th colspan="2" class="grpsep" title="Average gross rent of only the leases that STARTED in the ~30 days ending on this date (new move-ins &amp; renewals that month) — reflects current leasing rates, not the whole roster.">Avg Lease for Month <span class="hdr-info">i</span></th>
             <th colspan="2" class="grpsep">Occupancy</th>
           </tr>
           <tr class="sub">

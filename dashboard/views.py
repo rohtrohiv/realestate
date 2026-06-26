@@ -59762,6 +59762,13 @@ def rent_roll_yoy_export(request):
 	                    (14, 'mo1', CUR), (15, 'mo2', CUR), (16, 'occ1', PCT), (17, 'occ2', PCT)]:
 		put(total_row, c, totals[key], fmt, total_font, total_fill)
 
+	from openpyxl.comments import Comment
+	grp_notes = {
+		'Average Lease': "Average gross rent across ALL in-place leases on this date "
+		                 "(Total Rent Roll / occupied units) - the entire resident base, long-term and new alike.",
+		'Avg Lease for Month': "Average gross rent of only the leases that STARTED in the ~30 days ending on this date "
+		                       "(new move-ins & renewals that month) - reflects current leasing rates, not the whole roster.",
+	}
 	grp_row, hdr_row = 4, 5
 	# A-E meta | F-I Total Rent Roll | J-M Average Lease | N-O Avg Lease/Month | P-Q Occupancy
 	for title, c0, c1 in [('Total Rent Roll', 6, 9), ('Average Lease', 10, 13),
@@ -59769,6 +59776,8 @@ def rent_roll_yoy_export(request):
 		ws.merge_cells(start_row=grp_row, start_column=c0, end_row=grp_row, end_column=c1)
 		cell = ws.cell(row=grp_row, column=c0, value=title)
 		cell.fill = grp; cell.font = white_grp; cell.alignment = center
+		if title in grp_notes:
+			cell.comment = Comment(grp_notes[title], 'Rent Roll YOY')
 
 	headers = ['RM', 'Investor', 'Property Name', 'Prop #', 'Acq Date',
 	           d1s, d2s, '$ Chg', '% Chg', d1s, d2s, '$ Chg', '% Chg', d1s, d2s, d1s, d2s]
