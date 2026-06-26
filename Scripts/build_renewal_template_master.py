@@ -1,140 +1,105 @@
-"""One-time setup: strip 'Copy of 07_The Enclave July 2026 Renewals.xlsx'
-into a clean master template for the Create New Renewal Spreadsheet flow.
+r"""Rebuild the renewal master template from the team's current renewal workbook.
 
-Run once from the project root:
-    ./venv/Scripts/python.exe scripts/build_renewal_template_master.py
+Strips a full multi-tab renewal workbook down to a single clean
+'Renewal Worksheet' (headers / legend / decision dropdown preserved, all data
+rows and cross-sheet formulas removed), then writes it to the app-bundled
+location the Create New flow loads:
 
-Steps:
-  1. Make a fully-independent binary copy of the source file (so we never
-     touch Morgan's working file)
-  2. Open the copy with openpyxl
-  3. Drop every sheet except 'Renewal Worksheet'
-  4. Clear cross-sheet formula cells in the title banner (rows 1-11) and
-     header row 12 that referenced the now-dropped sheets
-  5. Clear every data row (13-91) so the template is empty
-  6. Save as Z:\\BI_Reports\\Scripts\\Renewal Workbooks\\renewal_template_master.xlsx
+    dashboard/data/renewal_template_master.xlsx
 
-After this runs:
-  - The master template lives on Z:\\, accessible to both the Django app
-    and the standalone scheduler script
-  - The create endpoint downloads it on each create, fills in the title
-    banner (property name, month dates, as-of date) + data rows, and
-    uploads to SharePoint at the target path
+Bundling it inside the app (vs the old Z:\ path) is what lets Create New work on
+the Linux production server — a Windows Z:\ path doesn't exist there.
+
+Re-run this whenever the team changes their template format:
+    ./venv/Scripts/python.exe Scripts/build_renewal_template_master.py \
+        --source "Z:\\Theresas_Folder\\Renewal Spread Sheet Template_Morgan'sCopy.xlsx"
+
+Then commit the regenerated dashboard/data/renewal_template_master.xlsx.
 """
 from __future__ import annotations
 
-import os
+import argparse
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import openpyxl
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, column_index_from_string
 
-
-SOURCE = Path(r"C:\Users\morga\OneDrive\OlympusAI\Desktop\Copy of 07_The Enclave July 2026 Renewals.xlsx")
-WORKING_COPY = Path(r"C:\Users\morga\OneDrive\OlympusAI\Desktop\olympus-django-app\scripts\_template_working_copy.xlsx")
-DEST = Path(r"Z:\BI_Reports\Scripts\Renewal Workbooks\renewal_template_master.xlsx")
+# Default source = the team's current template (Morgan's reviewed copy).
+DEFAULT_SOURCE = Path(r"Z:\Theresas_Folder\Renewal Spread Sheet Template_Morgan'sCopy.xlsx")
+# Default dest = bundled inside the app so it loads on any OS / server.
+DEFAULT_DEST = Path(__file__).resolve().parent.parent / "dashboard" / "data" / "renewal_template_master.xlsx"
 
 KEEP_SHEET = "Renewal Worksheet"
-
-# Cross-sheet formula cells in the title banner that pulled from the
-# sheets we're dropping (Import Rent Roll, READRR, READROAR). Replace with
-# None so the create endpoint can set them with literal values per workbook.
-TITLE_BANNER_CLEAR = {
-    "N6": "property name (was ='Import Rent Roll'!A1)",
-    "K9": "as-of date label (was ='Import Rent Roll'!A4)",
-    "I9": "expirations start (will be set per month)",
-    "J9": "expirations end (will be set per month)",
-    "N11": "(was ='READROAR'!U lookup match)",
-}
-
-# Header row 12 cells in cols R-AL that referenced READRR per-charge
-# categories. Those vary by property; clear to None so the create
-# endpoint can populate (or leave blank).
-HEADER_R_TO_AL_CLEAR_RANGE = ("R", "AL")
-
-# Data rows to clear. Template uses rows 13-91 (79 rows = 79 unit slots).
-DATA_ROW_START = 13
-DATA_ROW_END = 91
-
-
-def col_range(start: str, end: str) -> list:
-    """Inclusive column letter range, e.g. ('R','AL') -> ['R','S',...,'AL']."""
-    from openpyxl.utils import column_index_from_string
-    s = column_index_from_string(start)
-    e = column_index_from_string(end)
-    return [get_column_letter(i) for i in range(s, e + 1)]
+DATA_ROW_START, DATA_ROW_END = 13, 91
+# R-AL on row 12 are the READRR-driven per-charge term headers — always cleared.
+TERM_GRID_COLS = ("R", "AL")
 
 
 def main() -> int:
-    if not SOURCE.exists():
-        print(f"ERROR: source not found: {SOURCE}")
+    ap = argparse.ArgumentParser(description="Rebuild the renewal master template.")
+    ap.add_argument("--source", type=Path, default=DEFAULT_SOURCE,
+                    help=f"Source workbook to strip (default: {DEFAULT_SOURCE})")
+    ap.add_argument("--dest", type=Path, default=DEFAULT_DEST,
+                    help=f"Output master template (default: {DEFAULT_DEST})")
+    args = ap.parse_args()
+
+    if not args.source.exists():
+        print(f"ERROR: source not found: {args.source}")
         return 2
 
-    print(f"[1/5] Binary-copy source to working location:")
-    print(f"        from: {SOURCE}")
-    print(f"        to:   {WORKING_COPY}")
-    shutil.copy2(SOURCE, WORKING_COPY)
-    print(f"      copy size: {WORKING_COPY.stat().st_size:,} bytes (matches source: {WORKING_COPY.stat().st_size == SOURCE.stat().st_size})")
+    # Work on an independent binary copy so we never touch the source file.
+    tmp = Path(tempfile.gettempdir()) / "_renewal_template_working.xlsx"
+    shutil.copy2(args.source, tmp)
+    print(f"[1/5] copied source -> {tmp}")
 
-    print(f"[2/5] Open working copy with openpyxl (preserving formulas)...")
-    wb = openpyxl.load_workbook(WORKING_COPY, data_only=False)
-    print(f"      sheets present: {wb.sheetnames}")
-
+    wb = openpyxl.load_workbook(tmp, data_only=False)
+    print(f"[2/5] source sheets: {wb.sheetnames}")
     if KEEP_SHEET not in wb.sheetnames:
         print(f"ERROR: expected sheet {KEEP_SHEET!r} not found")
         return 2
 
-    print(f"[3/5] Drop every sheet except {KEEP_SHEET!r}...")
-    to_drop = [n for n in wb.sheetnames if n != KEEP_SHEET]
-    for name in to_drop:
-        del wb[name]
-        print(f"      dropped: {name}")
-
+    dropped = [n for n in wb.sheetnames if n != KEEP_SHEET]
+    for n in dropped:
+        del wb[n]
+    print(f"[3/5] dropped sheets: {dropped}")
     ws = wb[KEEP_SHEET]
-    print(f"      remaining sheet: {ws.title} ({ws.max_row} rows x {ws.max_column} cols)")
 
-    print(f"[4/5] Clear cross-sheet formula cells...")
-    # Title-banner cells
-    for coord, reason in TITLE_BANNER_CLEAR.items():
-        before = ws[coord].value
-        ws[coord] = None
-        print(f"      cleared {coord}: was {str(before)[:50]!r} -> None  ({reason})")
-    # Row 12 cols R-AL (per-charge category headers driven by READRR)
-    cleared_count = 0
-    for col_letter in col_range(*HEADER_R_TO_AL_CLEAR_RANGE):
-        cell = ws[f"{col_letter}12"]
-        if cell.value is not None:
-            cell.value = None
-            cleared_count += 1
-    print(f"      cleared {cleared_count} formula cells in row 12 cols {HEADER_R_TO_AL_CLEAR_RANGE[0]}-{HEADER_R_TO_AL_CLEAR_RANGE[1]}")
+    # Neutralize any banner/header (rows 1-12) formula that referenced a now-
+    # dropped sheet, so the stripped template shows no #REF errors. Detect by
+    # the dropped sheet names appearing in the formula text.
+    tokens = [n.lower() for n in dropped]
+    cleared = []
+    for r in range(1, 13):
+        for c in range(1, ws.max_column + 1):
+            v = ws.cell(row=r, column=c).value
+            if isinstance(v, str) and v.startswith("=") and any(t in v.lower() for t in tokens):
+                ws.cell(row=r, column=c).value = None
+                cleared.append(f"{get_column_letter(c)}{r}")
+    # Always clear the R-AL term-grid headers on row 12.
+    for c in range(column_index_from_string(TERM_GRID_COLS[0]),
+                   column_index_from_string(TERM_GRID_COLS[1]) + 1):
+        ws.cell(row=12, column=c).value = None
+    print(f"[4/5] cleared {len(cleared)} cross-sheet banner/header formulas + R-AL term grid")
 
-    print(f"[5/5] Clear data rows {DATA_ROW_START}-{DATA_ROW_END}...")
-    cleared_data = 0
+    n = 0
     for r in range(DATA_ROW_START, DATA_ROW_END + 1):
         for c in range(1, ws.max_column + 1):
-            cell = ws.cell(row=r, column=c)
-            if cell.value is not None:
-                cell.value = None
-                cleared_data += 1
-    print(f"      cleared {cleared_data:,} non-empty data cells")
+            if ws.cell(row=r, column=c).value is not None:
+                ws.cell(row=r, column=c).value = None
+                n += 1
+    print(f"[5/5] cleared {n:,} data cells (rows {DATA_ROW_START}-{DATA_ROW_END})")
 
-    DEST.parent.mkdir(parents=True, exist_ok=True)
-    print(f"      saving to {DEST}...")
-    wb.save(DEST)
-    print(f"      master template size: {DEST.stat().st_size:,} bytes")
-
-    # Clean up the working copy
+    args.dest.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(args.dest)
     try:
-        WORKING_COPY.unlink()
-        print(f"      removed working copy: {WORKING_COPY.name}")
-    except OSError as e:
-        print(f"      WARNING: failed to remove working copy: {e}")
-
-    print()
-    print("DONE. Master template ready at:")
-    print(f"  {DEST}")
+        tmp.unlink()
+    except OSError:
+        pass
+    print(f"\nDONE. Master template written: {args.dest} ({args.dest.stat().st_size:,} bytes)")
+    print("Commit the regenerated file so it deploys with the app.")
     return 0
 
 

@@ -32963,12 +32963,19 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 	return best_item
 
 
-# Path to the stripped master template (built by
-# scripts/build_renewal_template_master.py from the Enclave file). Single sheet
-# 'Renewal Worksheet', headers preserved, data rows empty. The create endpoint
-# loads this on every create, fills in banner cells + pre-filled unit rows,
-# and uploads to SharePoint at the target path.
-RENEWAL_WORKBOOK_TEMPLATE_PATH = r"Z:\BI_Reports\Scripts\Renewal Workbooks\renewal_template_master.xlsx"
+# Path to the stripped master template (single sheet 'Renewal Worksheet',
+# headers/legend/dropdown preserved, data rows empty; rebuilt from the team's
+# current template by scripts/build_renewal_template_master.py). The create
+# endpoint loads it on every create, fills banner cells + pre-filled unit rows,
+# and uploads to SharePoint.
+#
+# BUNDLED INSIDE THE APP (dashboard/data/) so it loads on the Linux prod server —
+# the old hardcoded Z:\ path only exists on Windows workstations, so Create New
+# failed in production with "Master template not found". An env var can override.
+RENEWAL_WORKBOOK_TEMPLATE_PATH = os.getenv(
+	"RENEWAL_WORKBOOK_TEMPLATE_PATH",
+	os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "renewal_template_master.xlsx"),
+)
 
 # Properties whose teams already use the Enclave-format workbook (which is
 # what the master template is built from). Create New only works for these.
