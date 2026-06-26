@@ -859,8 +859,22 @@ def process_file_local(conn, file_item: dict, parser, parser_cls, *, dry: bool):
     """Read .xlsx bytes from a local filesystem path, parse, upsert.
     source_file is the absolute path."""
     source_file = file_item.get("path") or ""
-    with open(source_file, "rb") as fh:
-        raw = fh.read()
+    # Read the bytes with a few retries. These workbooks live on a synced share, so
+    # a file that is briefly locked (open in Excel) or mid-OneDrive-sync when the job
+    # hits it raises OSError [Errno 22] on read — a transient condition that clears
+    # within seconds. Retrying avoids failing the whole run over a momentary blip.
+    raw = None
+    for attempt in range(3):
+        try:
+            with open(source_file, "rb") as fh:
+                raw = fh.read()
+            break
+        except OSError as exc:
+            if attempt == 2:
+                raise
+            log(f"  read retry {attempt + 1}/2 for {file_item.get('name')} "
+                f"after {type(exc).__name__}: {exc}")
+            time.sleep(3)
     wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=False)
 
     rows_read = 0
@@ -1165,8 +1179,32 @@ def main() -> int:
         f"files_failed={totals['files_failed']} "
         f"rows_read={totals['rows_read']} rows_inserted={totals['rows_inserted']}"
     )
-    return 0 if totals["files_failed"] == 0 else 1
+    # Exit code reflects partial success so a single skipped file doesn't flag the
+    # whole run as failed:
+    #   0 — every file imported
+    #   2 — some files imported, some failed (process_tracker records 'partial'/amber)
+    #   1 — nothing imported at all (a real, total failure -> 'failed'/red)
+    if totals["files_failed"] == 0:
+        return 0
+    if totals["files_ok"] > 0:
+        return 2
+    return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Real runs are wrapped so the ETL monitor's "Daily Processes" section sees
+    # this job's outcome. Tracking is best-effort: it never alters the import
+    # logic or its exit code, and if the helper is missing the job runs exactly
+    # as before. Dry-runs aren't tracked (no DB writes, exploratory only).
+    if "--dry-run" in sys.argv:
+        sys.exit(main())
+    else:
+        try:
+            from process_tracker import track_process
+        except ImportError:
+            track_process = None
+        if track_process is None:
+            sys.exit(main())
+        else:
+            with track_process("import_renewal_workbooks", group="Renewals"):
+                sys.exit(main())
