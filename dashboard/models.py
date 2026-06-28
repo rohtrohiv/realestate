@@ -1910,6 +1910,20 @@ class Expense(models.Model):
     gl_code = models.CharField(max_length=50, blank=True, default='')
     paid_date = models.DateField(null=True, blank=True)
     paid_reference = models.CharField(max_length=255, blank=True, default='')
+
+    # Cost-allocation / Navan-parity fields. These drive the GL journal export
+    # (department -> DEPT_ID, the OMM-vs-property split via subsidiary/legal
+    # entity) and policy/reporting. Most are optional and can derive from the
+    # property; participants/trip_* are usually manual.
+    department = models.CharField(max_length=100, blank=True, default='')
+    cost_center = models.CharField(max_length=100, blank=True, default='')
+    region = models.CharField(max_length=100, blank=True, default='')
+    subsidiary = models.CharField(max_length=100, blank=True, default='')
+    legal_entity = models.CharField(max_length=100, blank=True, default='')
+    trip_name = models.CharField(max_length=255, blank=True, default='')
+    trip_purpose = models.TextField(blank=True, default='')
+    participants = models.TextField(blank=True, default='')
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -2068,6 +2082,68 @@ class ExpenseGLAccount(models.Model):
 
     def __str__(self):
         return f"{self.code} — {self.name}"
+
+
+class ExpenseGLPattern(models.Model):
+    """Anonymized historical merchant/category -> GL coding patterns.
+
+    Seeds Olly's GL suggestions from real approved data instead of brittle
+    hand-written regexes. Two flavors per `match_type`:
+      - 'merchant': normalized merchant name -> GL  (specific signal)
+      - 'mcc':      merchant-category slug -> GL     (coarse fallback signal)
+
+    Rows are AGGREGATED and PII-free: no cardholder name/email, amount, date,
+    or receipt URL is ever stored — only the match key, the GL it was coded
+    to, a frequency, a derived confidence, and one genericized sample
+    description. `source` distinguishes the one-time Navan migration corpus
+    from the self-learning loop that folds in approved Spend Smart expenses
+    after the July 2026 cutover.
+    """
+    MATCH_TYPES = [('merchant', 'Merchant name'), ('mcc', 'Merchant category')]
+
+    match_type = models.CharField(max_length=10, choices=MATCH_TYPES, db_index=True)
+    match_key = models.CharField(max_length=255, db_index=True)
+    gl_code = models.CharField(max_length=50)
+    gl_name = models.CharField(max_length=255, blank=True, default='')
+    category = models.CharField(max_length=100, blank=True, default='')
+    sample_description = models.CharField(max_length=255, blank=True, default='')
+    frequency = models.IntegerField(default=1)
+    confidence = models.FloatField(default=1.0)
+    source = models.CharField(max_length=40, default='navan_2026_03', db_index=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_gl_pattern"'
+        unique_together = [('match_type', 'match_key', 'gl_code', 'source')]
+        ordering = ['match_type', 'match_key', '-frequency']
+
+    def __str__(self):
+        return f"{self.match_type}:{self.match_key} → {self.gl_code} ({self.frequency}x)"
+
+
+class ExpenseApproverAssignment(models.Model):
+    """Manual expense-approver override, set from the Approval Tree page.
+
+    Keyed by EMAIL (not a User FK) on purpose: most employees won't have a
+    Django login until the in-house launch, but approvers need to be assignable
+    now. The approval router (expense_email._supervisor_user_for) consults this
+    first and resolves approver_email -> User at routing time, so an assignment
+    made today takes effect automatically once that approver logs in.
+    """
+    submitter_email = models.CharField(max_length=255, unique=True, db_index=True)
+    approver_email = models.CharField(max_length=255)
+    approver_name = models.CharField(max_length=255, blank=True, default='')
+    assigned_by = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"web_ai"."expense_approver_assignment"'
+
+    def __str__(self):
+        return f"{self.submitter_email} -> {self.approver_email}"
 
 
 class ExpenseCategory(models.Model):

@@ -1,0 +1,357 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Approval Tree | Olympus{% endblock %}
+{% block extra_head %}
+<style>
+  .at-wrap{padding:22px 32px 16px;color:#1A1A2E;font-size:14px}
+  .at-head{max-width:1100px;margin:0 auto}
+  .at-title{font-size:24px;font-weight:700;color:#1C2C4A;letter-spacing:-0.02em}
+  .at-sub{font-size:13px;color:#7A7A8E;margin-top:4px}
+  .at-stats{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+  .at-chip{background:#fff;border:1px solid #E5E3DA;border-radius:10px;padding:9px 15px;min-width:118px}
+  .at-chip .n{font-size:21px;font-weight:700;color:#1C2C4A;line-height:1}
+  .at-chip .l{font-size:11px;color:#7A7A8E;text-transform:uppercase;letter-spacing:0.08em;margin-top:5px}
+  .at-chip.warn .n{color:#A32020}
+  .at-toolbar{display:flex;gap:10px;align-items:center;margin:0 auto 4px;max-width:1100px;flex-wrap:wrap}
+  .at-search{flex:1;min-width:220px;max-width:380px;padding:9px 12px;border:1px solid #DCDAD0;border-radius:8px;font-family:inherit;font-size:13.5px;background:#FAFAF8;outline:none}
+  .at-search:focus{border-color:#C9A96E;background:#fff}
+  .at-btn{background:transparent;color:#4A4A5E;border:1px solid #DCDAD0;border-radius:7px;padding:7px 12px;font-size:13px;font-family:inherit;cursor:pointer}
+  .at-btn:hover{background:#F4F3EF}
+  .at-legend{display:flex;gap:16px;align-items:center;font-size:11.5px;color:#7A7A8E;margin-left:auto;flex-wrap:wrap}
+  .at-legend .sw{display:inline-block;width:13px;height:13px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+
+  /* ── Org chart canvas (pan by scroll, zoom by transform) ── */
+  .at-canvas{margin-top:10px;border:1px solid #E5E3DA;border-radius:12px;background:#FDFCFA;overflow:auto;padding:28px 20px}
+  .at-zoomwrap{transform-origin:top center;transition:transform .12s ease;display:inline-block;min-width:100%}
+  /* Horizontal (left-to-right): manager on the left, reports fan out to the
+     right. This is the vertical org-chart CSS transposed (top↔left axes). */
+  .chart, .chart ul{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:0;margin:0;list-style:none}
+  .chart li{position:relative;padding:10px 0 10px 34px;display:flex;flex-direction:row;align-items:center}
+  /* connector lines on the left edge of each node */
+  .chart li::before,.chart li::after{content:'';position:absolute;left:0;bottom:50%;border-left:2px solid #D8D3C8;height:50%;width:34px}
+  .chart li::after{bottom:auto;top:50%;border-left:0;border-top:2px solid #D8D3C8}
+  .chart li:only-child::before,.chart li:only-child::after{display:none}
+  .chart li:first-child::before,.chart li:last-child::after{border:0 none}
+  .chart li:last-child::before{border-bottom:2px solid #D8D3C8;border-radius:0 0 0 6px}
+  .chart li:first-child::after{border-radius:6px 0 0 0}
+  /* stem from a parent node out to its children's vertical bus */
+  .chart>li>ul::before,.chart li>ul::before{content:'';position:absolute;left:0;top:50%;border-top:2px solid #D8D3C8;height:0;width:34px}
+  .chart>li::before,.chart>li::after{display:none}
+
+  .node{position:relative;display:inline-flex;flex-direction:column;gap:2px;min-width:172px;max-width:230px;padding:10px 13px;border-radius:10px;cursor:pointer;background:#fff;border:1.5px solid #D8D3C8;box-shadow:0 1px 3px rgba(28,44,74,.06);transition:box-shadow .12s,transform .12s}
+  .node:hover{box-shadow:0 4px 14px rgba(28,44,74,.13);transform:translateY(-1px)}
+  .node.approver{background:#1C2C4A;border-color:#1C2C4A;color:#fff}
+  .node.hit{outline:3px solid #C9A96E;outline-offset:1px}
+  .node .nm{font-size:13.5px;font-weight:700;line-height:1.2}
+  .node .tt{font-size:11px;opacity:.85;line-height:1.25}
+  .node.approver .tt{color:#Bcd}
+  .node .pr{font-size:10.5px;opacity:.7}
+  .node .row{display:flex;gap:6px;align-items:center;margin-top:5px;flex-wrap:wrap}
+  .nb{font-size:10px;font-weight:600;padding:1px 7px;border-radius:9px;white-space:nowrap}
+  .nb-rep{background:#59E6F6;color:#0A3A45}
+  .node:not(.approver) .nb-rep{background:#EAF7FA;color:#11657A;border:1px solid #B6E4EC}
+  .nb-mgr{background:#EBF6EF;color:#1E6B3E}
+  .nb-fin{background:#EEF3FB;color:#2D5A9E}
+  .nb-nolog{background:#FDF5E8;color:#92600A}
+  .nb-unres{background:#FDEDED;color:#A32020}
+  .node.approver .nb-mgr,.node.approver .nb-fin,.node.approver .nb-nolog,.node.approver .nb-unres{opacity:.95}
+  .caret{position:absolute;right:-11px;top:50%;transform:translateY(-50%);width:22px;height:22px;border-radius:50%;background:#fff;border:1.5px solid #C9A96E;color:#B8964A;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;z-index:2;cursor:pointer}
+  .caret:hover{background:#C9A96E;color:#fff}
+  .at-hint{max-width:1100px;margin:8px auto 0;font-size:12px;color:#9A9AAE}
+
+  /* assign-approver affordances on a node */
+  .napprover{font-size:10.5px;margin-top:6px;color:#1E6B3E;font-weight:600}
+  .node.approver .napprover{color:#7CF2A8}
+  .nassign{font-size:10.5px;margin-top:5px;color:#2D5A9E;font-weight:600;cursor:pointer;display:inline-block;border:1px solid #C2D5EA;background:#EEF3FB;border-radius:8px;padding:2px 9px}
+  .nassign:hover{background:#DCE8FA}
+  .node.approver .nassign{color:#Bcdfff;border-color:#3a4f73;background:rgba(255,255,255,.08)}
+  .node.approver .nassign:hover{background:rgba(255,255,255,.16)}
+
+  /* assign-approver modal */
+  .ap-overlay{display:none;position:fixed;inset:0;background:rgba(28,44,74,.34);z-index:1000;align-items:center;justify-content:center}
+  .ap-modal{background:#fff;border-radius:14px;width:440px;max-width:94vw;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.25);overflow:hidden}
+  .ap-hd{display:flex;align-items:flex-start;justify-content:space-between;padding:16px 18px 8px}
+  .ap-title{font-size:16px;font-weight:700;color:#1C2C4A}
+  .ap-sub{font-size:12.5px;color:#7A7A8E;margin-top:3px}
+  .ap-x{background:none;border:none;font-size:22px;color:#9A9AAE;cursor:pointer;line-height:1}
+  .ap-cur{font-size:12.5px;color:#5A5A6E;padding:0 18px 10px}
+  .ap-search{margin:0 18px;padding:9px 12px;border:1px solid #DCDAD0;border-radius:8px;font-family:inherit;font-size:13.5px;background:#FAFAF8;outline:none}
+  .ap-search:focus{border-color:#C9A96E;background:#fff}
+  .ap-list{margin:10px 18px;border:1px solid #ECEAE5;border-radius:8px;max-height:240px;overflow:auto}
+  .ap-item{padding:8px 12px;font-size:13px;cursor:pointer;border-bottom:1px solid #F4F3EF}
+  .ap-item span{color:#9A9AAE;font-size:11.5px}
+  .ap-item:hover{background:#F8F7F3}
+  .ap-item.sel{background:#EAF7FA;box-shadow:inset 3px 0 0 #1E6B3E}
+  .ap-empty{padding:16px;text-align:center;color:#9A9AAE;font-size:12.5px}
+  .ap-allwrap{display:flex;align-items:center;gap:8px;margin:0 18px 6px;font-size:13px;color:#1A1A2E;cursor:pointer}
+  .ap-foot{display:flex;align-items:center;gap:10px;padding:12px 18px 16px;border-top:1px solid #F0EFEA}
+  .ap-savebtn{background:#1C2C4A;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .ap-savebtn:disabled{background:#C8CCD4;cursor:default}
+</style>
+{% endblock %}
+
+{% block content %}
+{{ approval_tree_json|json_script:"approval-tree-data" }}
+<div class="at-wrap">
+  <div class="at-head">
+    <div class="at-title">Expense Approval Tree</div>
+    <div class="at-sub">Who approves whom, from the UKG employee roster (each person's supervisor). Click a box to expand the people who report to them.</div>
+    <div class="at-stats">
+      <div class="at-chip"><div class="n">{{ approval_tree_stats.employees }}</div><div class="l">Active employees</div></div>
+      <div class="at-chip"><div class="n">{{ approval_tree_stats.approvers }}</div><div class="l">Approvers</div></div>
+      <div class="at-chip {% if approval_tree_stats.unresolved %}warn{% endif %}"><div class="n">{{ approval_tree_stats.unresolved }}</div><div class="l">Supervisor not found</div></div>
+    </div>
+  </div>
+
+  <div class="at-toolbar">
+    <input id="at-search" class="at-search" type="text" placeholder="Search a person, title, or property…">
+    <button class="at-btn" onclick="atZoom(0.1)">＋</button>
+    <button class="at-btn" onclick="atZoom(-0.1)">－</button>
+    <button class="at-btn" onclick="atReset()">Reset</button>
+    <div class="at-legend">
+      <span><span class="sw" style="background:#1C2C4A"></span>Approver (has reports)</span>
+      <span><span class="sw" style="background:#fff;border:1.5px solid #D8D3C8"></span>Individual</span>
+      <span><span class="nb nb-rep" style="padding:0 6px">N</span> direct reports</span>
+    </div>
+  </div>
+  <div class="at-hint">Tip: the navy circle (＋ / −) on a box expands or collapses that person's reports. Use search to jump to anyone.</div>
+
+  <div id="at-canvas" class="at-canvas">
+    <div id="at-zoom" class="at-zoomwrap"><ul id="at-chart" class="chart"></ul></div>
+  </div>
+</div>
+
+<div id="assign-panel" class="ap-overlay">
+  <div class="ap-modal" onclick="event.stopPropagation()">
+    <div class="ap-hd">
+      <div>
+        <div class="ap-title">Assign expense approver</div>
+        <div class="ap-sub"></div>
+      </div>
+      <button id="ap-cancel" class="ap-x">&times;</button>
+    </div>
+    <div class="ap-cur"></div>
+    <input id="ap-search" class="ap-search" type="text" placeholder="Search a person to approve their expenses…">
+    <div class="ap-list"></div>
+    <label class="ap-allwrap"><input type="checkbox" id="ap-allreports"><span class="ap-alllabel"></span></label>
+    <div class="ap-foot">
+      <button id="ap-clear" class="at-btn" style="color:#A32020;border-color:#F4B8B8;">Clear assignment</button>
+      <div style="flex:1"></div>
+      <button id="ap-cancel2" class="at-btn" onclick="document.getElementById('assign-panel').style.display='none'">Cancel</button>
+      <button id="ap-save" class="ap-savebtn" disabled>Pick an approver</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var ROOTS = JSON.parse(document.getElementById('approval-tree-data').textContent || '[]');
+  // Synthetic company root so the whole org hangs off one clean top box.
+  var ROOT = {id:'__root__', name:'Olympus Property', title:'All employees', synthetic:true,
+              children:ROOTS, direct_reports:ROOTS.length,
+              total_reports:ROOTS.reduce(function(s,n){return s+1+(n.total_reports||0);},0)};
+
+  var byId={}, parentOf={};
+  (function index(n,par){ byId[n.id]=n; parentOf[n.id]=par;
+    (n.children||[]).forEach(function(c){index(c,n);}); })(ROOT,null);
+
+  var expanded={};            // id -> true when its children are shown
+  expanded[ROOT.id]=true;     // show the top level by default
+
+  var chart=document.getElementById('at-chart');
+
+  function esc(s){var d=document.createElement('div');d.textContent=s==null?'':s;return d.innerHTML;}
+
+  function roleBadge(role){
+    if(role==='manager') return '<span class="nb nb-mgr">manager</span>';
+    if(role==='finance_admin') return '<span class="nb nb-fin">finance</span>';
+    return '';
+  }
+
+  function nodeHTML(n){
+    var approver=(n.direct_reports||0)>0;
+    var cls='node'+(approver?' approver':'')+(n._hit?' hit':'');
+    var badges='';
+    if(approver) badges+='<span class="nb nb-rep" title="'+(n.total_reports||0)+' total in chain">'+n.direct_reports+'</span>';
+    if(!n.synthetic){
+      badges+=roleBadge(n.role);
+      if(n.unresolved_sup) badges+='<span class="nb nb-unres">sup?</span>';
+    }
+    var h='<div class="'+cls+'" data-id="'+esc(n.id)+'">';
+    h+='<div class="nm">'+esc(n.name)+'</div>';
+    if(n.title) h+='<div class="tt">'+esc(n.title)+'</div>';
+    if(n.property) h+='<div class="pr">'+esc(n.property)+'</div>';
+    if(badges) h+='<div class="row">'+badges+'</div>';
+    if(!n.synthetic && n.email){
+      if(n.assigned_approver)
+        h+='<div class="napprover" title="Expense approver (override)">▸ approver: '+esc(n.assigned_approver)+'</div>';
+      h+='<div class="nassign" data-id="'+esc(n.id)+'">'+(n.assigned_approver?'change approver':'assign approver')+'</div>';
+    }
+    if((n.children||[]).length){
+      h+='<div class="caret" data-id="'+esc(n.id)+'">'+(expanded[n.id]?'−':'+')+'</div>';
+    }
+    h+='</div>';
+    return h;
+  }
+
+  function liHTML(n){
+    var h='<li>'+nodeHTML(n);
+    var kids=n.children||[];
+    if(kids.length && expanded[n.id]){
+      h+='<ul>'+kids.map(liHTML).join('')+'</ul>';
+    }
+    h+='</li>';
+    return h;
+  }
+
+  function render(){ chart.innerHTML=liHTML(ROOT); }
+  render();
+
+  // Clicking "assign approver" opens the panel; caret / box toggles expand.
+  chart.addEventListener('click',function(e){
+    var a=e.target.closest('.nassign');
+    if(a){ e.stopPropagation(); openAssign(a.getAttribute('data-id')); return; }
+    var c=e.target.closest('.caret');
+    var box=e.target.closest('.node');
+    var id=c?c.getAttribute('data-id'):(box?box.getAttribute('data-id'):null);
+    if(!id) return;
+    var n=byId[id];
+    if(!n||!(n.children||[]).length) return;
+    expanded[id]=!expanded[id];
+    render();
+  });
+
+  // ── Assign-approver panel ──────────────────────────────────────────────
+  var CSRF='{{ csrf_token }}';
+  // Flat people list (real employees with an email) for the picker, + email->node.
+  var PEOPLE=[], emailToNode={};
+  Object.keys(byId).forEach(function(k){
+    var n=byId[k];
+    if(n.synthetic||!n.email) return;
+    PEOPLE.push(n);
+    emailToNode[n.email.toLowerCase()]=n;
+  });
+  PEOPLE.sort(function(a,b){return a.name.toLowerCase()<b.name.toLowerCase()?-1:1;});
+
+  var panel=document.getElementById('assign-panel');
+  var ASN={node:null, approver:null};
+
+  function openAssign(id){
+    var n=byId[id]; if(!n) return;
+    ASN={node:n, approver:null};
+    var nReports=(n.children||[]).length;
+    var cur=n.assigned_approver ? ('Currently <strong>'+esc(n.assigned_approver)+'</strong> (override)')
+                                : 'Currently routes to their supervisor';
+    panel.querySelector('.ap-sub').innerHTML='for <strong>'+esc(n.name)+'</strong> &middot; '+esc(n.title||'');
+    panel.querySelector('.ap-cur').innerHTML=cur;
+    panel.querySelector('#ap-search').value='';
+    panel.querySelector('#ap-allreports').checked=false;
+    var allWrap=panel.querySelector('.ap-allwrap');
+    allWrap.style.display = nReports>0 ? 'flex' : 'none';
+    panel.querySelector('.ap-alllabel').textContent='Also apply to all '+nReports+' direct report'+(nReports===1?'':'s')+' of '+n.name;
+    panel.querySelector('#ap-clear').style.display = n.assigned_approver ? 'inline-flex' : 'none';
+    renderPicker('');
+    setSaveState();
+    panel.style.display='flex';
+    setTimeout(function(){panel.querySelector('#ap-search').focus();},40);
+  }
+  function closeAssign(){ panel.style.display='none'; ASN={node:null,approver:null}; }
+
+  function renderPicker(q){
+    q=(q||'').trim().toLowerCase();
+    var list=panel.querySelector('.ap-list');
+    var items=PEOPLE.filter(function(p){
+      if(ASN.node && p.email===ASN.node.email) return false;  // not self
+      if(!q) return true;
+      return (p.search || ((p.name||'')+' '+(p.title||'')).toLowerCase()).indexOf(q)>=0;
+    }).slice(0,60);
+    list.innerHTML = items.length ? items.map(function(p){
+      var sel=ASN.approver&&ASN.approver.email===p.email;
+      return '<div class="ap-item'+(sel?' sel':'')+'" data-email="'+esc(p.email)+'">'
+        +'<strong>'+esc(p.name)+'</strong>'+(p.title?' <span>'+esc(p.title)+'</span>':'')+'</div>';
+    }).join('') : '<div class="ap-empty">No matches</div>';
+  }
+  function setSaveState(){
+    panel.querySelector('#ap-save').disabled=!ASN.approver;
+    panel.querySelector('#ap-save').textContent=ASN.approver?('Set '+ASN.approver.name+' as approver'):'Pick an approver';
+  }
+
+  panel.querySelector('#ap-search').addEventListener('input',function(){renderPicker(this.value);});
+  panel.querySelector('.ap-list').addEventListener('click',function(e){
+    var it=e.target.closest('.ap-item'); if(!it) return;
+    ASN.approver=emailToNode[it.getAttribute('data-email').toLowerCase()]||null;
+    renderPicker(panel.querySelector('#ap-search').value); setSaveState();
+  });
+  panel.querySelector('#ap-cancel').addEventListener('click',closeAssign);
+  panel.addEventListener('click',function(e){ if(e.target===panel) closeAssign(); });
+
+  function targetsFor(node){
+    var t=[node.email];
+    if(panel.querySelector('#ap-allreports').checked){
+      (node.children||[]).forEach(function(c){ if(c.email) t.push(c.email); });
+    }
+    return t;
+  }
+  function postAssign(payload, onok){
+    fetch('/api/expense-assign-approver/',{method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},
+      body:JSON.stringify(payload)})
+      .then(function(r){return r.json();})
+      .then(function(d){ if(d&&d.ok) onok(d); else alert((d&&d.error)||'Save failed'); })
+      .catch(function(){ alert('Network error'); });
+  }
+  panel.querySelector('#ap-save').addEventListener('click',function(){
+    if(!ASN.approver||!ASN.node) return;
+    var targets=targetsFor(ASN.node);
+    postAssign({submitter_emails:targets, approver_email:ASN.approver.email, approver_name:ASN.approver.name},
+      function(){
+        targets.forEach(function(em){ var nd=emailToNode[em.toLowerCase()]; if(nd) nd.assigned_approver=ASN.approver.name; });
+        closeAssign(); render();
+      });
+  });
+  panel.querySelector('#ap-clear').addEventListener('click',function(){
+    if(!ASN.node) return;
+    var targets=targetsFor(ASN.node);
+    postAssign({submitter_emails:targets, approver_email:''},
+      function(){
+        targets.forEach(function(em){ var nd=emailToNode[em.toLowerCase()]; if(nd) nd.assigned_approver=''; });
+        closeAssign(); render();
+      });
+  });
+
+  // ── zoom ──
+  var zoom=1, zwrap=document.getElementById('at-zoom');
+  window.atZoom=function(d){zoom=Math.min(1.6,Math.max(0.4,zoom+d));zwrap.style.transform='scale('+zoom+')';};
+  window.atReset=function(){zoom=1;zwrap.style.transform='scale(1)';for(var k in expanded)delete expanded[k];expanded[ROOT.id]=true;render();
+    document.getElementById('at-canvas').scrollLeft=(zwrap.scrollWidth-document.getElementById('at-canvas').clientWidth)/2;};
+
+  // ── search: expand the path to every match, highlight, scroll to first ──
+  var search=document.getElementById('at-search'), t;
+  search.addEventListener('input',function(){clearTimeout(t);t=setTimeout(run,180);});
+  function clearHits(){Object.keys(byId).forEach(function(k){byId[k]._hit=false;});}
+  function run(){
+    var q=search.value.trim().toLowerCase();
+    clearHits();
+    if(!q){ render(); return; }
+    var first=null;
+    Object.keys(byId).forEach(function(k){
+      var n=byId[k]; if(n.synthetic) return;
+      var hay=(n.search||'')+' '+((n.name||'')+' '+(n.title||'')+' '+(n.property||'')).toLowerCase();
+      if(hay.indexOf(q)>=0){
+        n._hit=true; if(!first) first=n;
+        var p=parentOf[k];                 // open the whole chain up to root
+        while(p){ expanded[p.id]=true; p=parentOf[p.id]; }
+      }
+    });
+    render();
+    if(first){
+      var el=chart.querySelector('.node[data-id="'+(''+first.id).replace(/"/g,'')+'"]');
+      if(el) el.scrollIntoView({block:'center',inline:'center'});
+    }
+  }
+
+  // center the top box on first paint
+  setTimeout(window.atReset, 30);
+})();
+</script>
+{% endblock %}

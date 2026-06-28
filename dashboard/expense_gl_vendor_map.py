@@ -16,6 +16,22 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+_EMAIL_RE = re.compile(r'\S+@\S+')
+_WS_RE = re.compile(r'\s+')
+
+
+def normalize_merchant(name: str) -> str:
+    """Normalize a merchant string into the same lookup key the importer uses
+    (see import_navan_expense_history._norm_merchant). Keep the two in sync."""
+    if not name:
+        return ''
+    s = str(name).strip().lower()
+    s = _EMAIL_RE.sub('', s)
+    s = re.sub(r'#\s*\d+', '', s)
+    s = re.sub(r"[^a-z0-9&\s'-]", ' ', s)
+    s = _WS_RE.sub(' ', s).strip()
+    return s
+
 
 # (regex, gl_code) - first match wins
 VENDOR_PATTERNS: list[tuple[re.Pattern, str]] = [
@@ -82,9 +98,78 @@ def gl_account_name(code: str) -> Optional[str]:
 
 
 def suggest_gl_for_vendor(vendor: str) -> Optional[tuple[str, str]]:
-    """Convenience: return (code, name) for a vendor, or None."""
+    """Convenience: return (code, name) for a vendor, or None.
+
+    Backward-compatible wrapper (used by the SMS receipt pipeline). Prefers the
+    data-backed layered suggester and falls back to the regex map."""
+    result = suggest_gl(vendor)
+    if result:
+        return result[0], result[1]
+    return None
+
+
+# Placeholder / catch-all GL codes that exist in historical data but must never
+# be *suggested* — they mean "ops didn't assign a real code yet".
+PLACEHOLDER_GL = {'5635', '5635.01'}
+
+
+def _best_pattern(qs):
+    """Return the highest-frequency, non-placeholder row from a queryset, or None."""
+    return qs.exclude(gl_code__in=PLACEHOLDER_GL).order_by('-frequency', '-confidence').first()
+
+
+def suggest_gl(vendor: str, merchant_category: Optional[str] = None):
+    """Layered GL suggestion, best signal first:
+
+      1. Historical MERCHANT-name match  (specific; from approved past coding)
+      2. Historical MERCHANT-CATEGORY match  (coarse fallback)
+      3. Regex VENDOR_PATTERNS  (last resort; hand-written guesses)
+
+    Returns (code, name, confidence, signal) or None.
+      signal ∈ {'history-merchant', 'history-category', 'regex'}
+    DB access is guarded so a missing table / DB error degrades to regex.
+    """
+    norm = normalize_merchant(vendor)
+
+    # Layers 1 & 2 — data-backed history.
+    try:
+        from dashboard.models import ExpenseGLPattern
+
+        if norm:
+            row = _best_pattern(
+                ExpenseGLPattern.objects.filter(
+                    match_type='merchant', match_key=norm, is_active=True)
+            )
+            if not row:
+                # Tolerant match for noisy merchant strings (e.g. trailing city/loc).
+                # The merchant table is small (tens of rows); a Python scan is fine.
+                best = None
+                for cand in ExpenseGLPattern.objects.filter(
+                        match_type='merchant', is_active=True).exclude(
+                        gl_code__in=PLACEHOLDER_GL):
+                    k = cand.match_key
+                    if k and (k in norm or norm in k):
+                        if best is None or cand.frequency > best.frequency:
+                            best = cand
+                row = best
+            if row:
+                return (row.gl_code, row.gl_name, row.confidence, 'history-merchant')
+
+        if merchant_category:
+            mcc = normalize_merchant(merchant_category)
+            if mcc:
+                row = _best_pattern(
+                    ExpenseGLPattern.objects.filter(
+                        match_type='mcc', match_key=mcc, is_active=True)
+                )
+                if row:
+                    return (row.gl_code, row.gl_name, row.confidence, 'history-category')
+    except Exception:
+        # Table not migrated yet, or transient DB error — fall through to regex.
+        pass
+
+    # Layer 3 — regex fallback.
     code = suggest_gl_code(vendor)
-    if not code:
-        return None
-    name = gl_account_name(code) or ''
-    return code, name
+    if code:
+        return code, (gl_account_name(code) or ''), 0.3, 'regex'
+    return None

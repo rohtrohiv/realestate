@@ -13,6 +13,13 @@ load_dotenv(BASE_DIR / ".env", interpolate=False, override=True)
 # ======================
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+# Single source of truth for the Claude model used by all AI features (Olly chat,
+# voice greeting, image analysis, web-search assistant, incident-email summaries).
+# Anthropic retires dated model versions on a schedule; keep this on a stable
+# alias and change it here (or via the ANTHROPIC_MODEL env var) when migrating —
+# never hardcode a model string in views.py again. The check_claude_model
+# management command pings this model and alerts if it stops responding.
+ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-opus-4-8")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID", "")
 AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")

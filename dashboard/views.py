@@ -36181,7 +36181,7 @@ def _ai_chat_incidents(request, user_message, mode, page_label, filters_dict, fi
 	try:
 		client = _anthropic.Anthropic(api_key=api_key)
 		response = client.messages.create(
-			model='claude-sonnet-4-20250514',
+			model=settings.ANTHROPIC_MODEL,
 			max_tokens=1024,
 			system=incident_context,
 			messages=[{'role': 'user', 'content': user_message}],
@@ -36599,7 +36599,7 @@ def _ai_chat_inner(request):
 		try:
 			_gc = _greet_anthropic.Anthropic(api_key=api_key)
 			_gr = _gc.messages.create(
-				model='claude-sonnet-4-20250514',
+				model=settings.ANTHROPIC_MODEL,
 				max_tokens=150,
 				system=(
 				"You are Olly, the friendly voice assistant for Olympus Property Management. "
@@ -39558,7 +39558,7 @@ def ai_file_chat(request):
 			try:
 				client = _anthropic.Anthropic(api_key=api_key)
 				response = client.messages.create(
-					model='claude-sonnet-4-20250514',
+					model=settings.ANTHROPIC_MODEL,
 					max_tokens=2048,
 					system=system_prompt,
 					messages=[{
@@ -39605,7 +39605,7 @@ def ai_file_chat(request):
 	try:
 		client   = _anthropic.Anthropic(api_key=api_key)
 		response = client.messages.create(
-			model='claude-sonnet-4-20250514',
+			model=settings.ANTHROPIC_MODEL,
 			max_tokens=2048,
 			system=system_prompt,
 			messages=[{'role': 'user', 'content': user_message}],
@@ -39796,7 +39796,7 @@ def _ai_agent_incidents(request, user_message, filters_dict, api_key):
 
 		for _ in range(MAX_ITERATIONS):
 			response = client.messages.create(
-				model='claude-sonnet-4-20250514',
+				model=settings.ANTHROPIC_MODEL,
 				max_tokens=2048,
 				system=system_prompt,
 				tools=tools,
@@ -40667,7 +40667,7 @@ def ai_agent(request):
 
 		for _ in range(MAX_ITERATIONS):
 			response = client.messages.create(
-				model='claude-sonnet-4-20250514',
+				model=settings.ANTHROPIC_MODEL,
 				max_tokens=2048,
 				system=system_prompt,
 				tools=tools,
@@ -41238,8 +41238,8 @@ def expense_properties_api(request):
 # Sourced from "Expense - GL Code List.xlsx" (Linh Luu, Accounting, 2026-06-01).
 # Replace these tuples when Accounting publishes an updated sheet.
 EXPENSE_GL_CODES = [
-    ('4310', 'Rent Discount'),
-    ('5110', 'Due Diligence Costs'),
+    ('4310', 'Employee Rental Discount'),   # Navan
+    ('5110', 'Due Diligence'),              # Navan
     ('5130', 'Investor Relations'),
     ('5615', 'Dues & Subscriptions'),
     ('5620', 'Permits & Licenses'),
@@ -41248,7 +41248,9 @@ EXPENSE_GL_CODES = [
     ('5640.01', '100 ONLY - Training - Leadership Conference'),
     ('5640.04', '100 ONLY - Training - Ambassadors'),
     ('5641', '100 ONLY - Registration and Conferences'),
+    ('5642', 'Recruiting'),
     ('5645', 'Travel Reimbursements'),
+    ('5645.01', 'Travel Reimb - Leadership Conf'),
     ('5646', 'Travel - Per Diem Allowance'),
     ('5647', '100 ONLY - LivCor Operational Costs Non-Reimburseable to Properties'),
     ('5650', 'Employee Relations'),
@@ -41257,25 +41259,44 @@ EXPENSE_GL_CODES = [
     ('5650.03', '100 ONLY - Employee Relations - Regional Retreat'),
     ('5655', 'Computer & Office Supplies/Equipment'),
     ('5655.01', 'Software Subscriptions'),
+    ('5660', 'Office Equipment'),                 # Navan
+    ('5665', 'Stationery & Printing'),            # Navan
     ('5670', 'Postage'),
     ('5695', 'Uniforms'),
+    ('5915.09', 'Visual Media / Photography'),    # Navan
     ('5925', 'Promotions'),
     ('5925.01', 'Prospect Refreshments'),
     ('5925.01.01', 'Res Retention & Activities'),
     ('5925.03', 'Model Expense'),
     ('5935', 'Sign, Banners & Flags'),
+    ('5940', 'Hospitality'),                      # Navan
+    ('5950', 'Marketing Training'),               # Navan
     ('6010', 'Cont Serv - Landscape'),
     ('6019', 'Cont Serv - Gate Systems'),
+    ('6040', 'Cont Serv - Pest Control'),         # Navan
+    ('6062', 'Cont Serv - Scent'),                # Navan
     ('6115', 'Appliance Supplies/Repair Services'),
     ('6120', 'Cleaning Supplies'),
+    ('6125', 'Doors/ Window/Glass/Screen Supplies'),   # Navan
+    ('6135', 'Electrical Supplies/Repair Services'),   # Navan
     ('6150', 'Equipment Repair & Supplies'),
+    ('6155', 'Fire/ Alarm Repair & Supplies'),
     ('6160', 'Hardware Supplies'),
     ('6190', 'Landscape Supplies'),
+    ('6620', 'Gas - Common Area'),                # Navan
+    ('6910', 'Partnership Services'),
+    ('6910.02', 'Legal - Property Operations'),   # Navan
     ('6925', 'Lease-up/Start-up Costs'),
     ('6940', 'Other Partnership Expenses'),
     ('8010', 'HVAC'),
+    ('8032', 'Light Fixtures & Bulbs'),
+    ('8125', 'Cptl - Computer/ Software'),        # Navan
+    ('8130', 'Cptl - Equipment Purchase'),        # Navan
     ('8132', 'Cptl - Exterior Lighting (Other than Building)'),
     ('8150', 'Cptl - Furniture/ Clubhouse'),
+    ('8155', 'Cptl - Furniture/ Office'),         # Navan
+    ('8180', 'Cptl - Plumbing'),                  # Navan
+    ('8185', 'Cptl - Door/Window/Lock Replacements'),  # Navan
     ('601012-00', 'LivCor ONLY - Corresponds to Olympus GL 5650 - Employee Relations'),
     ('601025-00', 'LivCor ONLY - Corresponds to Olympus GL 5645 - Travel Reimbursements'),
     ('612045-00', 'LivCor ONLY - Corresponds to Olympus GL 5925.01 - Prospect Refreshments'),
@@ -41311,6 +41332,9 @@ def expense_portal(request):
     from django.conf import settings as _settings
     context['google_maps_key'] = getattr(_settings, 'GOOGLE_MAPS_API_KEY', '')
     context['gsa_api_key'] = getattr(_settings, 'GSA_API_KEY', '')
+    # DEV-only flag: enables the "file as <email>" prompt at report submit so a
+    # developer can test approval routing as another user on this branch.
+    context['expense_debug_mode'] = bool(_settings.DEBUG)
 
     # Pre-fetch static lookups (properties + categories) and embed in template.
     # Eliminates 2 API round-trips on every page load.
@@ -41361,11 +41385,212 @@ def expense_portal(request):
     # GL codes — sourced from "Expense - GL Code List.xlsx" (Linh Luu, 2026-06-01).
     # Keep here as a static list; if Accounting publishes a new sheet, replace
     # these tuples. Each entry: (code_as_string, account_name).
-    context['expense_gl_codes'] = [
-        {'code': code, 'name': name} for code, name in EXPENSE_GL_CODES
-    ]
+    context['expense_gl_codes'] = sorted(
+        ({'code': code, 'name': name} for code, name in EXPENSE_GL_CODES),
+        key=lambda g: g['name'].lower(),
+    )
 
     return render(request, 'dashboard/expenses.html', context)
+
+
+@register_page('expense_approval_tree', 'Approval Tree', url_prefix='/expense-approval-tree/')
+@login_required
+def spend_smart_diagrams(request):
+    """Static system-diagram reference for Spend Smart (flowchart, PFD,
+    workflow, architecture, DFD, UML activity, swimlane) + a grounded
+    gaps/roadmap tab. Self-contained template (Mermaid via CDN); used for
+    demo prep and planning future add-ons."""
+    context = {}
+    _apply_sso_context(context, request)
+    resp = render(request, 'dashboard/spend_smart_diagrams.html', context)
+    # Reference page edited frequently during demo prep — never let the browser
+    # serve a stale copy (it caused "fixed but still shows the old error").
+    resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
+
+
+@login_required
+def expense_approval_tree(request):
+    """Expense approval hierarchy, built from OllyEmployee.supervisor_name.
+
+    Shows who approves whom (the same chain `_supervisor_user_for` walks when
+    routing an expense), annotated with launch-readiness: whether each person
+    has a Django login and an ExpenseUserRole, and flagging supervisor names
+    that don't resolve to an active employee (those break auto-routing).
+    Cycle-safe so a self/loop supervisor reference can't hang the build.
+    """
+    from .models import OllyEmployee, ExpenseUserRole
+    from django.contrib.auth import get_user_model
+    context = {}
+    _apply_sso_context(context, request)
+    U = get_user_model()
+
+    emps = [e for e in OllyEmployee.objects.all()
+            if (e.employment_status or '').strip().lower() not in ('terminated', 'term')]
+
+    # Resolve a supervisor name to an employee by a normalized full-name
+    # "signature": lowercase all tokens, drop single-letter middle initials and
+    # generational suffixes. Robust to compound first OR last names — e.g.
+    # "Tania A. Lopez Herrerias" and "Lace Russel S. Sagadraca" both match.
+    _SUFFIXES = {'jr', 'sr', 'ii', 'iii', 'iv', 'v'}
+
+    def _name_sig(s):
+        toks = [t for t in (s or '').lower().replace('.', ' ').split()
+                if len(t) > 1 and t not in _SUFFIXES]
+        return ' '.join(toks)
+
+    by_sig = {}
+    for e in emps:
+        by_sig.setdefault(_name_sig(f"{e.first_name} {e.last_name}"), e)
+
+    def resolve_sup(e):
+        sig = _name_sig(e.supervisor_name)
+        return by_sig.get(sig) if sig else None
+
+    user_emails = {x.lower() for x in U.objects.values_list('email', flat=True) if x}
+    role_by_email = {}
+    for r in ExpenseUserRole.objects.select_related('user'):
+        if r.user and r.user.email:
+            role_by_email[r.user.email.lower()] = r.role
+
+    # Manual approver overrides set from this page (email-keyed).
+    from .models import ExpenseApproverAssignment
+    assigned = {a.submitter_email.lower(): a.approver_name or a.approver_email
+                for a in ExpenseApproverAssignment.objects.all()}
+
+    nodes, sup_of = {}, {}
+    for e in emps:
+        em = (e.email or '').lower()
+        disp_first = (e.preferred_name or e.first_name or '').strip()
+        nodes[e.id] = {
+            'id': e.id,
+            # Show the name people go by (preferred name when set, e.g. "Peggie").
+            'name': (f"{disp_first} {e.last_name}").strip() or (e.email or 'Unknown'),
+            # Searchable across legal name, preferred name, email, and title so
+            # the tree search + approver picker find people either way.
+            'search': ' '.join(p for p in [e.first_name, e.last_name,
+                     e.preferred_name, e.email, e.job_title] if p).lower(),
+            'title': e.job_title or '',
+            'property': e.property_name or (str(e.property_code) if e.property_code else ''),
+            'email': e.email or '',
+            'has_login': em in user_emails,
+            'role': role_by_email.get(em, ''),
+            'assigned_approver': assigned.get(em, ''),
+            'supervisor_raw': e.supervisor_name or '',
+            'unresolved_sup': False,
+            'children': [],
+        }
+    for e in emps:
+        sup = resolve_sup(e)
+        sup_of[e.id] = sup.id if (sup and sup.id != e.id) else None
+        if (e.supervisor_name or '').strip() and sup_of[e.id] is None:
+            nodes[e.id]['unresolved_sup'] = True
+
+    # This is a functional graph (each node has ≤1 parent), so every component
+    # is a tree hanging off either a true root (no supervisor) or a single
+    # cycle (e.g. President↔CEO referencing each other). Detect cycles and pick
+    # ONE node per cycle to act as a synthetic root, so all nodes get placed.
+    root_ids = {i for i in nodes if sup_of[i] is None}
+    state = {}                      # id -> 'done' once its chain is processed
+    for start in nodes:
+        if state.get(start) == 'done':
+            continue
+        path, pos, u = [], {}, start
+        while u is not None and state.get(u) != 'done':
+            if u in pos:            # re-entered current path → cycle; break here
+                nodes[u]['in_cycle'] = True
+                root_ids.add(u)
+                break
+            pos[u] = len(path)
+            path.append(u)
+            u = sup_of[u]
+        for n in path:
+            state[n] = 'done'
+
+    # Attach every non-root node under its supervisor (root edges are cut).
+    roots = [nodes[i] for i in root_ids]
+    for i, sup_id in sup_of.items():
+        if i not in root_ids and sup_id is not None:
+            nodes[sup_id]['children'].append(nodes[i])
+
+    seen = set()
+    def finalize(node):
+        if node['id'] in seen:      # safety net; structure is already acyclic
+            node['children'] = []
+            return 0
+        seen.add(node['id'])
+        node['children'].sort(key=lambda c: c['name'].lower())
+        total = len(node['children'])
+        for c in node['children']:
+            total += finalize(c)
+        node['direct_reports'] = len(node['children'])
+        node['total_reports'] = total
+        return total
+    for r in roots:
+        finalize(r)
+    roots.sort(key=lambda c: (-c['total_reports'], c['name'].lower()))
+
+    approvers = sum(1 for n in nodes.values() if n['direct_reports'] > 0)
+    # Pass the raw list — json_script in the template serializes it safely.
+    context['approval_tree_json'] = roots
+    context['approval_tree_stats'] = {
+        'employees': len(emps),
+        'approvers': approvers,
+        'unresolved': sum(1 for n in nodes.values() if n['unresolved_sup']),
+        # Only approvers need a login (to approve) — leaf employees just report up.
+        'no_login': sum(1 for n in nodes.values()
+                        if n['direct_reports'] > 0 and not n['has_login']),
+    }
+    return render(request, 'dashboard/expense_approval_tree.html', context)
+
+
+@login_required
+def expense_assign_approver_api(request):
+    """Set (or clear) the expense approver for one or more people from the
+    Approval Tree. Writes ExpenseApproverAssignment (email-keyed).
+
+    POST JSON: {submitter_emails: [...], approver_email, approver_name}
+    Empty approver_email clears the assignment for those submitters.
+    Admin-gated: superuser, full-access SSO group, or expense finance_admin.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    from .models import ExpenseApproverAssignment, ExpenseUserRole
+    role = ExpenseUserRole.objects.filter(user=request.user).first()
+    full_access = bool(_get_user_group_slugs(request) &
+                       {'spcorporate', 'spregionalmanager', 'spdeveloper'})
+    if not (request.user.is_superuser or full_access
+            or (role and role.role == 'finance_admin')):
+        return JsonResponse({'error': 'forbidden'}, status=403)
+
+    try:
+        body = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    subs = [e.strip().lower() for e in (body.get('submitter_emails') or []) if e and e.strip()]
+    approver_email = (body.get('approver_email') or '').strip().lower()
+    approver_name = (body.get('approver_name') or '').strip()
+    if not subs:
+        return JsonResponse({'error': 'No submitter_emails given'}, status=400)
+    by = request.user.email or request.user.get_username()
+
+    if approver_email:
+        # Don't let someone be assigned to approve their own expenses.
+        subs = [s for s in subs if s != approver_email]
+        for s in subs:
+            ExpenseApproverAssignment.objects.update_or_create(
+                submitter_email=s,
+                defaults={'approver_email': approver_email,
+                          'approver_name': approver_name, 'assigned_by': by},
+            )
+        return JsonResponse({'ok': True, 'assigned': len(subs),
+                             'approver_email': approver_email,
+                             'approver_name': approver_name})
+    else:
+        n, _ = ExpenseApproverAssignment.objects.filter(submitter_email__in=subs).delete()
+        return JsonResponse({'ok': True, 'cleared': n})
+
 
 @login_required
 def financial_dashboard(request):
@@ -41848,7 +42073,7 @@ def market_rent_search(request):
     try:
         client = _anthropic.Anthropic(api_key=api_key)
         response = client.messages.create(
-            model='claude-sonnet-4-20250514',
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=16000,
             system=system_prompt,
             tools=[{'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': 20}],
@@ -44493,7 +44718,7 @@ def critical_incident_email_report(request):
                 )
                 client = _anthropic.Anthropic(api_key=_api_key)
                 resp = client.messages.create(
-                    model='claude-sonnet-4-20250514',
+                    model=settings.ANTHROPIC_MODEL,
                     max_tokens=4000,
                     messages=[{'role': 'user', 'content': prompt}],
                 )
@@ -45556,53 +45781,116 @@ def _get_delegator_scopes(user):
     return extra_props
 
 
+def _emp_name_sig(s):
+    """Normalized full-name signature (drops middle initials + suffixes). Keep in
+    sync with the Approval Tree resolver so 'who approves whom' matches the tree."""
+    _SUF = {'jr', 'sr', 'ii', 'iii', 'iv', 'v'}
+    return ' '.join(t for t in (s or '').lower().replace('.', ' ').split()
+                    if len(t) > 1 and t not in _SUF)
+
+
+def _approvee_emails_for(user):
+    """Lowercased emails of everyone whose expense approver is `user` — via an
+    ExpenseApproverAssignment override, or (absent an override) because their
+    org-chart supervisor resolves to this user. This is the set a non-admin
+    approver is allowed to see/approve."""
+    from .models import OllyEmployee, ExpenseApproverAssignment
+    me = (getattr(user, 'email', '') or '').lower()
+    if not me:
+        return set()
+    assigned_to_me = {e.lower() for e in ExpenseApproverAssignment.objects.filter(
+        approver_email__iexact=me).values_list('submitter_email', flat=True)}
+    all_assigned = {e.lower() for e in ExpenseApproverAssignment.objects.values_list(
+        'submitter_email', flat=True)}
+    approvees = set(assigned_to_me)
+    my_emp = OllyEmployee.objects.filter(email__iexact=me).first()
+    if my_emp:
+        my_sig = _emp_name_sig(f"{my_emp.first_name} {my_emp.last_name}")
+        if my_sig:
+            for sup, em in OllyEmployee.objects.exclude(email='').values_list(
+                    'supervisor_name', 'email'):
+                e = (em or '').lower()
+                if not e or e in all_assigned:        # override wins over supervisor
+                    continue
+                if _emp_name_sig(sup) == my_sig:
+                    approvees.add(e)
+    return approvees
+
+
 def _scoped_expense_qs(user, role_obj=None):
-    """Return Expense queryset scoped to what this user can see."""
+    """Expenses this user can see: finance-admin (or explicit all-properties) see
+    everything; everyone else sees their own + submissions by people they approve."""
     from .models import Expense
+    from django.db.models.functions import Lower
     if role_obj is None:
         role_obj = _get_expense_role(user)
     role = role_obj.role if role_obj else 'employee'
-    if role == 'finance_admin':
+    if role == 'finance_admin' or (role_obj and role_obj.all_properties):
         return Expense.objects.all()
-    if role == 'manager':
-        if role_obj.all_properties:
-            return Expense.objects.all()
-        scoped = list(role_obj.scoped_property_numbers or [])
-        # Include delegated scopes
-        delegated = _get_delegator_scopes(user)
-        if delegated is None:
-            return Expense.objects.all()
-        scoped.extend(delegated)
-        return Expense.objects.filter(
-            Q(submitted_by=user) | Q(property_number__in=scoped)
-        )
-    return Expense.objects.filter(submitted_by=user)
+    approvees = _approvee_emails_for(user)
+    return Expense.objects.annotate(_sem=Lower('submitted_by__email')).filter(
+        Q(submitted_by=user) | Q(_sem__in=approvees))
 
 
 def _scoped_report_qs(user, role_obj=None):
-    """Return ExpenseReport queryset scoped to what this user can see."""
-    from .models import ExpenseReport, Expense
+    """Reports this user can see: finance-admin (or explicit all-properties) see
+    everything; everyone else sees their own + reports by people they approve."""
+    from .models import ExpenseReport
+    from django.db.models.functions import Lower
     if role_obj is None:
         role_obj = _get_expense_role(user)
     role = role_obj.role if role_obj else 'employee'
-    if role == 'finance_admin':
+    if role == 'finance_admin' or (role_obj and role_obj.all_properties):
         return ExpenseReport.objects.all()
-    if role == 'manager':
-        if role_obj.all_properties:
-            return ExpenseReport.objects.all()
-        scoped = list(role_obj.scoped_property_numbers or [])
-        # Include delegated scopes
-        delegated = _get_delegator_scopes(user)
-        if delegated is None:
-            return ExpenseReport.objects.all()
-        scoped.extend(delegated)
-        scoped_report_ids = Expense.objects.filter(
-            property_number__in=scoped
-        ).values_list('report_id', flat=True).distinct()
-        return ExpenseReport.objects.filter(
-            Q(submitted_by=user) | Q(id__in=scoped_report_ids)
-        )
-    return ExpenseReport.objects.filter(submitted_by=user)
+    approvees = _approvee_emails_for(user)
+    return ExpenseReport.objects.annotate(_sem=Lower('submitted_by__email')).filter(
+        Q(submitted_by=user) | Q(_sem__in=approvees))
+
+
+def _can_review(user, obj):
+    """May `user` approve / reject / return `obj` (Expense or ExpenseReport)?
+    True for a finance-admin/superuser, or the submitter's RESOLVED APPROVER
+    (org-tree / assignment). Never your own submission. This is what lets an
+    approver act without needing a formal 'manager' role assigned."""
+    if getattr(obj, 'submitted_by_id', None) == user.id:
+        return False
+    if user.is_superuser or _expense_role_name(user) == 'finance_admin':
+        return True
+    sub_email = (getattr(obj.submitted_by, 'email', '') or '').lower()
+    return bool(sub_email) and sub_email in _approvee_emails_for(user)
+
+
+def _preview_scope_user(request):
+    """Admin/dev preview of another approver's queue via ?as=<email>. Returns that
+    User (read-only scoping only) or None. Lets an admin see exactly what a given
+    approver would see — used by the approval email's 'Review approvals' link."""
+    em = (request.GET.get('as') or '').strip().lower()
+    if not em:
+        return None
+    is_admin = (request.user.is_superuser
+                or _expense_role_name(request.user) == 'finance_admin'
+                or bool(_get_user_group_slugs(request) &
+                        {'spcorporate', 'spregionalmanager', 'spdeveloper'}))
+    if not is_admin:
+        return None
+    from django.contrib.auth import get_user_model
+    return get_user_model().objects.filter(email__iexact=em).first()
+
+
+def _approver_queue_expense_qs(approver):
+    """Expenses an approver should review: their approvees' only (NOT their own —
+    nobody approves their own expenses). Used by the ?as= approvals preview."""
+    from .models import Expense
+    from django.db.models.functions import Lower
+    return Expense.objects.annotate(_sem=Lower('submitted_by__email')).filter(
+        _sem__in=_approvee_emails_for(approver))
+
+
+def _approver_queue_report_qs(approver):
+    from .models import ExpenseReport
+    from django.db.models.functions import Lower
+    return ExpenseReport.objects.annotate(_sem=Lower('submitted_by__email')).filter(
+        _sem__in=_approvee_emails_for(approver))
 
 
 def _next_expense_number():
@@ -45681,6 +45969,15 @@ def _serialize_expense(exp, user=None):
         'paid_reference': exp.paid_reference or '',
         'mileage_origin': exp.mileage_origin or '',
         'mileage_destination': exp.mileage_destination or '',
+        # Cost-allocation / Navan-parity fields (drive the GL journal + policy).
+        'department': exp.department or '',
+        'cost_center': exp.cost_center or '',
+        'region': exp.region or '',
+        'subsidiary': exp.subsidiary or '',
+        'legal_entity': exp.legal_entity or '',
+        'trip_name': exp.trip_name or '',
+        'trip_purpose': exp.trip_purpose or '',
+        'participants': exp.participants or '',
         'created_at': exp.created_at.isoformat(),
         'attachments': attachments,
         'comments': comments,
@@ -45752,7 +46049,9 @@ def expense_list_api(request):
     role = role_obj.role if role_obj else 'employee'
 
     if request.method == 'GET':
-        qs = _scoped_expense_qs(request.user, role_obj).select_related(
+        _preview = _preview_scope_user(request)
+        qs = (_approver_queue_expense_qs(_preview) if _preview
+              else _scoped_expense_qs(request.user, role_obj)).select_related(
             'submitted_by', 'reviewed_by'
         ).prefetch_related('attachments', 'db_comments__author', 'audit_entries__actor').order_by('-created_at')
 
@@ -45762,8 +46061,15 @@ def expense_list_api(request):
         total = qs.count()
         start = (page - 1) * page_size
         expenses = list(qs[start:start + page_size])
+        _appr = _approvee_emails_for(request.user)
+        _isadm = request.user.is_superuser or role == 'finance_admin'
+        def _ser_exp(e):
+            d = _serialize_expense(e)
+            d['can_approve'] = (e.submitted_by_id != request.user.id) and (
+                _isadm or (e.submitted_by.email or '').lower() in _appr)
+            return d
         return JsonResponse({
-            'expenses': [_serialize_expense(e) for e in expenses],
+            'expenses': [_ser_exp(e) for e in expenses],
             'page': page,
             'page_size': page_size,
             'total': total,
@@ -45802,6 +46108,14 @@ def expense_list_api(request):
             gl_code=data.get('gl_code', ''),
             mileage_origin=data.get('mileage_origin', ''),
             mileage_destination=data.get('mileage_destination', ''),
+            department=data.get('department', ''),
+            cost_center=data.get('cost_center', ''),
+            region=data.get('region', ''),
+            subsidiary=data.get('subsidiary', ''),
+            legal_entity=data.get('legal_entity', ''),
+            trip_name=data.get('trip_name', ''),
+            trip_purpose=data.get('trip_purpose', ''),
+            participants=data.get('participants', ''),
         )
         ExpenseAuditLog.objects.create(
             expense=exp,
@@ -45852,6 +46166,8 @@ def expense_detail_api(request, pk):
         'perdiem_days', 'perdiem_daily_rate', 'perdiem_city', 'perdiem_state',
         'report_id', 'split_group_key', 'gl_code',
         'is_split', 'split_total_amount', 'split_pct',
+        'department', 'cost_center', 'region', 'subsidiary', 'legal_entity',
+        'trip_name', 'trip_purpose', 'participants',
     ]
     for field in editable:
         if field in data:
@@ -45936,12 +46252,12 @@ def expense_approve_api(request, pk):
     from .models import Expense, ExpenseAuditLog, ExpenseApprovalSettings
     from .expense_email import notify_approved
     role = _expense_role_name(request.user)
-    if role not in ('manager', 'finance_admin'):
-        return JsonResponse({'error': 'Forbidden'}, status=403)
     try:
         exp = _scoped_expense_qs(request.user).get(pk=pk)
     except Expense.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, exp):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
     if exp.status != 'pending':
         return JsonResponse({'error': 'Expense is not pending'}, status=400)
 
@@ -45976,12 +46292,12 @@ def expense_reject_api(request, pk):
     from .models import Expense, ExpenseAuditLog
     from .expense_email import notify_rejected
     role = _expense_role_name(request.user)
-    if role not in ('manager', 'finance_admin'):
-        return JsonResponse({'error': 'Forbidden'}, status=403)
     try:
         exp = _scoped_expense_qs(request.user).get(pk=pk)
     except Expense.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, exp):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
     if exp.status != 'pending':
         return JsonResponse({'error': 'Expense is not pending'}, status=400)
     try:
@@ -46058,6 +46374,33 @@ def attachment_download_api(request, att_pk):
     return FileResponse(att.file.open('rb'), as_attachment=True, filename=att.original_filename)
 
 
+from django.views.decorators.clickjacking import xframe_options_sameorigin
+
+
+@login_required
+@require_http_methods(['GET'])
+@xframe_options_sameorigin
+def attachment_view_api(request, att_pk):
+    """Serve a receipt INLINE and frame-allowed (same-origin) so it can render
+    inside the detail drawer's iframe. The download endpoint forces a download
+    and Django's default X-Frame-Options: DENY blocks framing."""
+    from .models import ExpenseAttachment
+    try:
+        att = ExpenseAttachment.objects.select_related('expense__submitted_by').get(pk=att_pk)
+    except ExpenseAttachment.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    role = _expense_role_name(request.user)
+    if role not in ('manager', 'finance_admin') and att.expense.submitted_by != request.user:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    resp = FileResponse(att.file.open('rb'), as_attachment=False, filename=att.original_filename)
+    fn = (att.original_filename or '').lower()
+    if att.content_type:
+        resp['Content-Type'] = att.content_type
+    elif fn.endswith('.pdf'):
+        resp['Content-Type'] = 'application/pdf'
+    return resp
+
+
 @login_required
 @require_http_methods(['DELETE'])
 def attachment_delete_api(request, att_pk):
@@ -46068,7 +46411,7 @@ def attachment_delete_api(request, att_pk):
         return JsonResponse({'error': 'Not found'}, status=404)
     if att.expense.submitted_by != request.user:
         return JsonResponse({'error': 'Forbidden'}, status=403)
-    if att.expense.status not in ('draft', 'rejected'):
+    if att.expense.status not in ('draft', 'rejected', 'info_requested', 'awaiting_receipt'):
         return JsonResponse({'error': 'Cannot delete attachment on submitted expense'}, status=400)
     fname = att.original_filename
     att.file.delete(save=False)
@@ -46241,7 +46584,9 @@ def report_list_api(request):
     role_obj = _get_expense_role(request.user)
 
     if request.method == 'GET':
-        qs = _scoped_report_qs(request.user, role_obj).select_related(
+        _preview = _preview_scope_user(request)
+        qs = (_approver_queue_report_qs(_preview) if _preview
+              else _scoped_report_qs(request.user, role_obj)).select_related(
             'submitted_by', 'reviewed_by'
         ).prefetch_related(
             'expenses__attachments', 'expenses__db_comments__author',
@@ -46255,8 +46600,15 @@ def report_list_api(request):
         total = qs.count()
         start = (page - 1) * page_size
         reports = list(qs[start:start + page_size])
+        _appr = _approvee_emails_for(request.user)
+        _isadm = request.user.is_superuser or (role_obj and role_obj.role == 'finance_admin')
+        def _ser_rpt(r):
+            d = _serialize_report(r)
+            d['can_approve'] = (r.submitted_by_id != request.user.id) and (
+                _isadm or (r.submitted_by.email or '').lower() in _appr)
+            return d
         return JsonResponse({
-            'reports': [_serialize_report(r) for r in reports],
+            'reports': [_ser_rpt(r) for r in reports],
             'page': page,
             'page_size': page_size,
             'total': total,
@@ -46580,7 +46932,7 @@ def expense_olly_review_lines_api(request):
       summary: "Olly checked N lines, found M gaps."
     }
     """
-    from .expense_gl_vendor_map import suggest_gl_for_vendor
+    from .expense_gl_vendor_map import suggest_gl
 
     try:
         body = json.loads(request.body)
@@ -46614,6 +46966,7 @@ def expense_olly_review_lines_api(request):
         return ''
 
     questions = []
+    auto_apply = []   # high-confidence codings Olly applies without asking
     gaps = 0
     skipped = 0
 
@@ -46629,9 +46982,11 @@ def expense_olly_review_lines_api(request):
         except (TypeError, ValueError):
             amount = 0.0
         date = item.get('date') or ''
+        receipt = (item.get('receiptName') or '').strip()
 
-        # Skip empty rows the user hasn't filled in yet
-        if not (vendor or desc or amount):
+        # Skip truly-empty rows (no data AND no receipt). A receipt-only line
+        # still needs coding, so we keep it and walk the gaps.
+        if not (vendor or desc or amount or receipt):
             continue
 
         # Per Diem + Mileage have their own dedicated UI flows (overnight
@@ -46641,58 +46996,84 @@ def expense_olly_review_lines_api(request):
             continue
 
         line_label = ' · '.join(filter(None, [
-            vendor or 'Line',
+            vendor or receipt or 'Line',
             ('$%.2f' % amount) if amount else '',
             date,
         ]))
 
-        # 1. Missing property
-        if not prop:
+        # 0. Missing amount — we have a receipt but no amount was read off it.
+        if (not amount) and receipt:
             gaps += 1
-            suggested = suggest_property_from_where(where)
             questions.append({
                 'line_index': idx,
-                'field': 'property',
+                'field': 'amount',
                 'line_label': line_label,
-                'question': 'Which property should this be charged to?',
-                'input_type': 'property',
-                'suggested_value': suggested,
-                'suggested_label': suggested,
-                'reasoning': (
-                    f"You said you went to '{where}' — that looks like {suggested}."
-                    if suggested else
-                    "Pick from the property list. Use the split feature if it covers more than one."
-                ),
+                'question': 'How much was this expense?',
+                'input_type': 'amount',
+                'suggested_value': '',
+                'suggested_label': '',
+                'reasoning': f"I attached the receipt ({receipt}) but couldn't read a total off it — what was the amount?",
             })
 
-        # 2. Missing GL code (Standard lines only)
-        if not gl and line_type == 'standard':
+        # 1. Missing property — ALWAYS ask via a multi-select picker. Pick one
+        #    (single property) or several (even split). Any property names found
+        #    in the trip context are pre-checked.
+        if not prop:
             gaps += 1
-            sug = suggest_gl_for_vendor(vendor) if vendor else None
-            sug_code = sug[0] if sug else ''
-            sug_name = sug[1] if sug else ''
-            if sug:
-                reasoning = (
-                    f"{vendor} usually maps to GL {sug_code} - {sug_name}. "
-                    f"Accept if that fits, or pick a different code."
-                )
-            elif vendor:
-                reasoning = (
-                    f"No clean vendor match for '{vendor}'. "
-                    f"Pick the GL that best matches what was purchased."
-                )
-            else:
-                reasoning = 'Pick the GL that best matches this expense.'
+            prop_names_in_where = [label for nm, label in prop_by_name.items() if nm and nm in where]
             questions.append({
                 'line_index': idx,
-                'field': 'glCode',
+                'field': '__split__',
                 'line_label': line_label,
-                'question': 'Which GL code?',
-                'input_type': 'gl',
-                'suggested_value': sug_code,
-                'suggested_label': (f"{sug_code} - {sug_name}" if sug_code else ''),
-                'reasoning': reasoning,
+                'question': 'Which property (or properties) should this be charged to?',
+                'input_type': 'split',
+                'suggested_value': '',
+                'suggested_properties': prop_names_in_where,
+                'reasoning': ("Pick one property, or pick several and I'll split it evenly "
+                              "(turn off \"split evenly\" to set each property's amount)."),
             })
+
+        # 2. Missing GL code (Standard lines only) — Olly auto-applies a
+        #    confident coding (vendor history, MCC, or travel keywords like
+        #    tolls -> 5645) and only ASKS when it genuinely can't tell.
+        if not gl and line_type == 'standard':
+            mcc = (item.get('merchantCategory') or '').strip() or None
+            sug = suggest_gl(vendor, mcc) if vendor else None
+            # Fallback: no vendor match, but the receipt name / description /
+            # trip context clearly reads as travel (tolls, parking, rideshare,
+            # fuel, airfare, lodging) -> Travel Reimbursements (5645).
+            if not sug:
+                blob = ' '.join([vendor, desc, receipt, where, purpose]).lower()
+                travel_kw = ('toll', 'ntta', 'ez pass', 'ezpass', 'tollway', 'turnpike',
+                             'parking', 'uber', 'lyft', 'taxi', 'mileage', 'airfare',
+                             'flight', 'airline', 'hotel', 'lodging', 'gas ', 'fuel')
+                if any(k in blob for k in travel_kw):
+                    sug = ('5645', 'Travel Reimbursements', 0.4, 'keyword')
+            sug_code = sug[0] if sug else ''
+            sug_name = sug[1] if sug else ''
+            if sug_code:
+                # Confident — set it, don't ask. User can still change it on the line.
+                auto_apply.append({
+                    'line_index': idx,
+                    'field': 'glCode',
+                    'value': sug_code,
+                    'label': (f'{sug_code} - {sug_name}' if sug_name else sug_code),
+                })
+            else:
+                gaps += 1
+                questions.append({
+                    'line_index': idx,
+                    'field': 'glCode',
+                    'line_label': line_label,
+                    'question': 'Which GL code?',
+                    'input_type': 'gl',
+                    'suggested_value': '',
+                    'suggested_label': '',
+                    'reasoning': (
+                        f"I couldn't confidently match {vendor or 'this expense'} to a GL code — "
+                        "pick the one that best fits what was purchased."
+                    ),
+                })
 
         # 3. Thin / missing description (under 8 chars and we have trip context)
         if len(desc) < 8 and (where or who_text or purpose):
@@ -46751,11 +47132,38 @@ def expense_olly_review_lines_api(request):
                     'reasoning': "Larger amounts usually need more than a generic description for approval.",
                 })
 
+    # Recently-used properties for THIS user, most-recent first — surfaced at
+    # the top of the property picker (then the rest alphabetically on the
+    # frontend). Matched to the picker labels by property code prefix.
+    recent_properties = []
+    try:
+        from .models import Expense
+        code_to_label = {}
+        for p in properties:
+            s = str(p)
+            code = s.split(' - ', 1)[0].strip() if ' - ' in s else s.strip()
+            code_to_label[code] = s
+        seen_codes = set()
+        for pn in (Expense.objects.filter(submitted_by=request.user)
+                   .exclude(property_number__isnull=True)
+                   .order_by('-created_at')
+                   .values_list('property_number', flat=True)[:300]):
+            label = code_to_label.get(str(pn))
+            if label and label not in seen_codes:
+                seen_codes.add(label)
+                recent_properties.append(label)
+            if len(recent_properties) >= 8:
+                break
+    except Exception:
+        recent_properties = []
+
     return JsonResponse({
         'questions': questions,
+        'auto_apply': auto_apply,
+        'recent_properties': recent_properties,
         'summary': (
-            f"Olly checked {len(line_items)} line{'s' if len(line_items) != 1 else ''}, "
-            f"found {gaps} gap{'s' if gaps != 1 else ''}."
+            f"I went through your {len(line_items)} line item{'s' if len(line_items) != 1 else ''} — "
+            f"just {gaps} quick question{'s' if gaps != 1 else ''} to finish."
         ),
         'gap_count': gaps,
     })
@@ -47197,6 +47605,48 @@ def report_submit_api(request, pk):
     if rpt.status not in ('draft', 'rejected'):
         return JsonResponse({'error': f'Cannot submit from {rpt.status}'}, status=400)
 
+    # DEV-ONLY (this branch / DEBUG): file the report AS another user by passing
+    # {"submit_as": "<email>"} so approval routing can be tested end-to-end
+    # without separate logins. Strictly gated to DEBUG + impersonator role;
+    # ignored entirely in production.
+    try:
+        _body = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        _body = {}
+    submit_as = (_body.get('submit_as') or '').strip()
+    dev_test_recipient = None  # when filing-as in DEBUG, email the tester (not the real approver)
+    if submit_as:
+        from django.conf import settings as dj_settings
+        from .impersonation import _is_impersonator_role
+        if dj_settings.DEBUG and _is_impersonator_role(request.user):
+            from django.contrib.auth import get_user_model
+            from .models import OllyEmployee
+            U = get_user_model()
+            tgt = (U.objects.filter(email__iexact=submit_as).first()
+                   or U.objects.filter(username__iexact=submit_as).first())
+            if not tgt:
+                # Most employees are roster-only pre-launch (no Django login).
+                # Create a lightweight stub so the report can be filed AS them
+                # and routing resolves their real approver. DEV-only.
+                emp = OllyEmployee.objects.filter(email__iexact=submit_as).first()
+                if emp:
+                    tgt = U.objects.create(
+                        username=submit_as, email=submit_as,
+                        first_name=(emp.first_name or ''), last_name=(emp.last_name or ''),
+                        is_active=True,
+                    )
+                    tgt.set_unusable_password()
+                    tgt.save()
+            if not tgt:
+                return JsonResponse({'error': f'No employee found for "{submit_as}" (not in the roster).'}, status=400)
+            rpt.submitted_by = tgt
+            rpt.expenses.update(submitted_by=tgt)
+            dev_test_recipient = request.user.email
+            ExpenseAuditLog.objects.create(
+                report=rpt, actor=request.user, action='dev_submit_as',
+                note=f'[DEBUG] filed as {tgt.email or tgt.username} by {request.user.email or request.user.username}',
+            )
+
     # Enforce approval rules
     warnings = []
     try:
@@ -47222,7 +47672,7 @@ def report_submit_api(request, pk):
     rpt.submitted_at = timezone.now()
     rpt.save()
     ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='submitted')
-    notify_submission(rpt)
+    notify_submission(rpt, test_recipient_email=dev_test_recipient)
     return JsonResponse({'report': _serialize_report(rpt), 'warnings': warnings})
 
 
@@ -47249,12 +47699,12 @@ def report_approve_api(request, pk):
     from .models import ExpenseReport, ExpenseAuditLog, ExpenseApprovalSettings
     from .expense_email import notify_approved
     role = _expense_role_name(request.user)
-    if role not in ('manager', 'finance_admin'):
-        return JsonResponse({'error': 'Forbidden'}, status=403)
     try:
         rpt = _scoped_report_qs(request.user).get(pk=pk)
     except ExpenseReport.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, rpt):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
     if rpt.status != 'pending':
         return JsonResponse({'error': 'Report is not pending'}, status=400)
 
@@ -47289,12 +47739,12 @@ def report_reject_api(request, pk):
     from .models import ExpenseReport, ExpenseAuditLog
     from .expense_email import notify_rejected
     role = _expense_role_name(request.user)
-    if role not in ('manager', 'finance_admin'):
-        return JsonResponse({'error': 'Forbidden'}, status=403)
     try:
         rpt = _scoped_report_qs(request.user).get(pk=pk)
     except ExpenseReport.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, rpt):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
     if rpt.status != 'pending':
         return JsonResponse({'error': 'Report is not pending'}, status=400)
     try:
@@ -47321,12 +47771,12 @@ def report_request_info_api(request, pk):
     from .models import ExpenseReport, ExpenseAuditLog, ExpenseComment
     from .expense_email import notify_comment
     role = _expense_role_name(request.user)
-    if role not in ('manager', 'finance_admin'):
-        return JsonResponse({'error': 'Forbidden'}, status=403)
     try:
         rpt = _scoped_report_qs(request.user).get(pk=pk)
     except ExpenseReport.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, rpt):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
     if rpt.status not in ('pending', 'info_requested', 'awaiting_receipt'):
         return JsonResponse({'error': 'Report is not in a state that can be moved to info_requested'}, status=400)
     try:
@@ -47358,12 +47808,12 @@ def report_awaiting_receipt_api(request, pk):
     from .models import ExpenseReport, ExpenseAuditLog, ExpenseComment
     from .expense_email import notify_comment
     role = _expense_role_name(request.user)
-    if role not in ('manager', 'finance_admin'):
-        return JsonResponse({'error': 'Forbidden'}, status=403)
     try:
         rpt = _scoped_report_qs(request.user).get(pk=pk)
     except ExpenseReport.DoesNotExist:
         return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, rpt):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
     if rpt.status not in ('pending', 'info_requested', 'awaiting_receipt'):
         return JsonResponse({'error': 'Report is not in a state that can be moved to awaiting_receipt'}, status=400)
     try:
@@ -47380,6 +47830,72 @@ def report_awaiting_receipt_api(request, pk):
     ExpenseAuditLog.objects.create(report=rpt, actor=request.user, action='awaiting_receipt', note=note[:200])
     notify_comment(rpt, comment)
     return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_POST
+def expense_request_info_api(request, pk):
+    """Approver flags a pending single expense as needing more info from the
+    submitter (mirrors report_request_info_api). Sets status info_requested."""
+    from .models import Expense, ExpenseAuditLog, ExpenseComment
+    from .expense_email import notify_comment
+    role = _expense_role_name(request.user)
+    try:
+        exp = _scoped_expense_qs(request.user).get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, exp):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    if exp.status not in ('pending', 'info_requested', 'awaiting_receipt'):
+        return JsonResponse({'error': 'Expense cannot be moved to info_requested'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    note = (data.get('note') or '').strip()
+    if not note:
+        return JsonResponse({'error': 'A note explaining what info is needed is required'}, status=400)
+    exp.status = 'info_requested'
+    exp.reviewed_by = request.user
+    exp.reviewed_at = timezone.now()
+    exp.approver_note = note
+    exp.save()
+    comment = ExpenseComment.objects.create(expense=exp, author=request.user, text=f'[Info requested] {note}')
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='info_requested', note=note[:200])
+    notify_comment(exp, comment)
+    return JsonResponse({'expense': _serialize_expense(exp)})
+
+
+@login_required
+@require_POST
+def expense_awaiting_receipt_api(request, pk):
+    """Approver flags a pending single expense as needing a missing receipt
+    (mirrors report_awaiting_receipt_api). Sets status awaiting_receipt."""
+    from .models import Expense, ExpenseAuditLog, ExpenseComment
+    from .expense_email import notify_comment
+    role = _expense_role_name(request.user)
+    try:
+        exp = _scoped_expense_qs(request.user).get(pk=pk)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if not _can_review(request.user, exp):
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+    if exp.status not in ('pending', 'info_requested', 'awaiting_receipt'):
+        return JsonResponse({'error': 'Expense cannot be moved to awaiting_receipt'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    note = (data.get('note') or '').strip() or 'Missing receipt — please attach and resubmit.'
+    exp.status = 'awaiting_receipt'
+    exp.reviewed_by = request.user
+    exp.reviewed_at = timezone.now()
+    exp.approver_note = note
+    exp.save()
+    comment = ExpenseComment.objects.create(expense=exp, author=request.user, text=f'[Awaiting receipt] {note}')
+    ExpenseAuditLog.objects.create(expense=exp, actor=request.user, action='awaiting_receipt', note=note[:200])
+    notify_comment(exp, comment)
+    return JsonResponse({'expense': _serialize_expense(exp)})
 
 
 @login_required
@@ -47408,7 +47924,49 @@ def report_resubmit_to_pending_api(request, pk):
         report=rpt, actor=request.user, action='resubmitted',
         note=(data.get('note') or '')[:200],
     )
+    # Re-notify the approver — a resubmit returns the item to their queue, and
+    # without this email it would sit there unseen.
+    try:
+        from .expense_email import notify_submission
+        notify_submission(rpt)
+    except Exception as e:
+        print(f'[expense] resubmit notify failed for report {rpt.pk}: {e}')
     return JsonResponse({'report': _serialize_report(rpt)})
+
+
+@login_required
+@require_POST
+def expense_resubmit_to_pending_api(request, pk):
+    """Submitter resubmits a single expense returned in info_requested or
+    awaiting_receipt status — moves it back to pending for the approver
+    (mirrors report_resubmit_to_pending_api)."""
+    from .models import Expense, ExpenseAuditLog
+    try:
+        exp = Expense.objects.get(pk=pk, submitted_by=request.user)
+    except Expense.DoesNotExist:
+        return JsonResponse({'error': 'Not found'}, status=404)
+    if exp.status not in ('info_requested', 'awaiting_receipt'):
+        return JsonResponse({'error': f'Cannot resubmit an expense in status {exp.status}'}, status=400)
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+    exp.status = 'pending'
+    exp.submitted_at = timezone.now()
+    exp.approver_note = ''
+    exp.save()
+    ExpenseAuditLog.objects.create(
+        expense=exp, actor=request.user, action='resubmitted',
+        note=(data.get('note') or '')[:200],
+    )
+    # Re-notify the approver — a resubmit returns the item to their queue, and
+    # without this email it would sit there unseen.
+    try:
+        from .expense_email import notify_submission
+        notify_submission(exp)
+    except Exception as e:
+        print(f'[expense] resubmit notify failed for expense {exp.pk}: {e}')
+    return JsonResponse({'expense': _serialize_expense(exp)})
 
 
 @login_required
@@ -47827,163 +48385,112 @@ def expense_mileage_export_api(request):
     return response
 
 
-# ── Receipt OCR (Google Vision) ────────────────────────────────────────
+# ── Receipt OCR (Claude Vision — images AND PDFs) ──────────────────────
 @login_required
 @require_http_methods(['POST'])
 def expense_receipt_scan_api(request):
-    """Scan a receipt image using Google Cloud Vision and extract fields."""
-    import base64, re, requests as http_requests
+    """Scan a receipt (image OR PDF) with Claude and extract structured fields.
+
+    Replaces the old Google Vision path, which only read images via
+    TEXT_DETECTION — toll statements and most vendor receipts are PDFs, so
+    those came back with a $0 amount. Claude reads both images and PDFs and
+    returns vendor / amount / date / category directly. Uses the project's
+    configured model (settings.ANTHROPIC_MODEL).
+    """
+    import base64
     from django.conf import settings as dj_settings
 
-    api_key = getattr(dj_settings, 'GOOGLE_VISION_API_KEY', '')
+    api_key = getattr(dj_settings, 'ANTHROPIC_API_KEY', '')
     if not api_key:
-        return JsonResponse({'error': 'Vision API not configured'}, status=500)
+        return JsonResponse({'error': 'AI not configured'}, status=503)
 
     f = request.FILES.get('file')
     if not f:
         return JsonResponse({'error': 'No file provided'}, status=400)
 
-    # Read and encode the image
-    image_bytes = f.read()
-    b64_image = base64.b64encode(image_bytes).decode('utf-8')
+    data = f.read()
+    if not data:
+        return JsonResponse({'error': 'Empty file'}, status=400)
+    b64 = base64.b64encode(data).decode('utf-8')
 
-    # Call Google Vision TEXT_DETECTION
-    vision_url = f'https://vision.googleapis.com/v1/images:annotate?key={api_key}'
-    payload = {
-        'requests': [{
-            'image': {'content': b64_image},
-            'features': [{'type': 'TEXT_DETECTION'}]
-        }]
-    }
+    name = (getattr(f, 'name', '') or '').lower()
+    ctype = (getattr(f, 'content_type', '') or '').lower()
+    if 'pdf' in ctype or name.endswith('.pdf'):
+        source_block = {'type': 'document',
+                        'source': {'type': 'base64', 'media_type': 'application/pdf', 'data': b64}}
+    else:
+        media_type = ctype if ctype in ('image/jpeg', 'image/png', 'image/gif', 'image/webp') else 'image/jpeg'
+        source_block = {'type': 'image',
+                        'source': {'type': 'base64', 'media_type': media_type, 'data': b64}}
+
+    prompt = (
+        'Read this receipt or invoice (it may be a multi-line statement such as a '
+        'toll statement). Extract and return ONLY valid JSON, no other text:\n'
+        '{\n'
+        '  "vendor": "merchant / company name",\n'
+        '  "amount": 0.00,\n'
+        '  "date": "YYYY-MM-DD",\n'
+        '  "category": "one of: travel, meals, office, marketing, maintenance, professional, technology, other"\n'
+        '}\n'
+        'amount is the TOTAL paid/owed (grand total) as a number with no $ or commas. '
+        'For a statement covering a date range, use the statement/end date. If a field '
+        'is unreadable, use empty string for text or 0 for amount.'
+    )
+
     try:
-        resp = http_requests.post(vision_url, json=payload, timeout=15)
-        resp.raise_for_status()
-        result = resp.json()
+        import anthropic
+        client = anthropic.Anthropic(api_key=api_key)
+        msg = client.messages.create(
+            model=getattr(dj_settings, 'ANTHROPIC_MODEL', 'claude-opus-4-8'),
+            max_tokens=1024,
+            messages=[{'role': 'user', 'content': [source_block, {'type': 'text', 'text': prompt}]}],
+        )
+        raw = ''.join(b.text for b in msg.content if getattr(b, 'type', '') == 'text').strip()
+        if raw.startswith('```'):
+            raw = raw.strip('`')
+            if raw.lower().startswith('json'):
+                raw = raw[4:].strip()
+        parsed = json.loads(raw)
     except Exception as e:
-        return JsonResponse({'error': f'Vision API error: {str(e)}'}, status=502)
+        return JsonResponse({'error': f'Could not read receipt: {str(e)[:200]}'}, status=502)
 
-    annotations = result.get('responses', [{}])[0].get('textAnnotations', [])
-    if not annotations:
-        return JsonResponse({'error': 'No text detected in image'}, status=400)
-
-    full_text = annotations[0].get('description', '')
-
-    # Parse common receipt fields from the OCR text
-    extracted = {'raw_text': full_text, 'vendor': '', 'amount': '', 'date': ''}
-
-    lines = [l.strip() for l in full_text.split('\n') if l.strip()]
-
-    # Vendor: usually the first non-empty line
-    if lines:
-        extracted['vendor'] = lines[0]
-
-    # Amount: look for total patterns
-    amount_patterns = [
-        r'(?:TOTAL|AMOUNT|GRAND\s*TOTAL|BALANCE\s*DUE|AMOUNT\s*DUE)[:\s]*\$?\s*([\d,]+\.?\d{0,2})',
-        r'\$\s*([\d,]+\.\d{2})',
-    ]
-    amounts = []
-    for pattern in amount_patterns:
-        for m in re.finditer(pattern, full_text, re.IGNORECASE):
-            try:
-                val = float(m.group(1).replace(',', ''))
-                amounts.append(val)
-            except ValueError:
-                pass
-    # Pick the largest amount labeled as "total", or the largest dollar amount
-    if amounts:
-        extracted['amount'] = str(max(amounts))
-
-    # Date: look for common date patterns
-    date_patterns = [
-        r'(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})',
-        r'(\w{3,9}\s+\d{1,2},?\s+\d{4})',
-    ]
-    for pattern in date_patterns:
-        m = re.search(pattern, full_text)
-        if m:
-            raw_date = m.group(1)
-            # Try to normalize to YYYY-MM-DD
-            from datetime import datetime as dt
-            for fmt in ('%m/%d/%Y', '%m/%d/%y', '%m-%d-%Y', '%m-%d-%y', '%B %d, %Y', '%B %d %Y', '%b %d, %Y', '%b %d %Y'):
-                try:
-                    parsed = dt.strptime(raw_date, fmt)
-                    extracted['date'] = parsed.strftime('%Y-%m-%d')
-                    break
-                except ValueError:
-                    continue
-            if not extracted['date']:
-                extracted['date'] = raw_date
-            break
-
-    # Category: auto-detect from OCR text and vendor
-    text_lower = full_text.lower()
-    vendor_lower = extracted.get('vendor', '').lower()
-    category_keywords = {
-        'Travel & Transportation': [
-            'airline', 'airlines', 'southwest', 'american airlines', 'united airlines',
-            'delta', 'frontier', 'spirit', 'jetblue', 'flight', 'boarding pass',
-            'uber', 'lyft', 'taxi', 'cab fare', 'rental car', 'hertz', 'enterprise',
-            'avis', 'budget rent', 'parking', 'garage', 'toll', 'gas station',
-            'shell', 'chevron', 'exxon', 'bp ', 'fuel', 'gasoline', 'hotel',
-            'marriott', 'hilton', 'hyatt', 'hampton', 'holiday inn', 'airbnb',
-            'motel', 'lodging', 'boarding', 'amtrak', 'train', 'greyhound',
-        ],
-        'Meals & Entertainment': [
-            'restaurant', 'cafe', 'coffee', 'starbucks', 'mcdonald', 'chick-fil-a',
-            'chipotle', 'subway', 'wendy', 'burger', 'pizza', 'taco', 'diner',
-            'grill', 'bar ', 'pub ', 'brewery', 'catering', 'doordash', 'grubhub',
-            'uber eats', 'postmates', 'lunch', 'dinner', 'breakfast', 'bakery',
-            'food', 'kitchen', 'bistro', 'steakhouse', 'sushi', 'buffet',
-        ],
-        'Office Supplies': [
-            'staples', 'office depot', 'officemax', 'paper', 'toner', 'ink ',
-            'printer', 'pens', 'folders', 'binder', 'envelopes', 'stamps',
-            'usps', 'fedex', 'ups store', 'shipping', 'postage', 'office supply',
-        ],
-        'Marketing & Advertising': [
-            'facebook ads', 'google ads', 'meta ads', 'advertising', 'marketing',
-            'billboard', 'signage', 'promo', 'print shop', 'banner', 'flyer',
-            'brochure', 'social media', 'canva', 'mailchimp', 'ad campaign',
-        ],
-        'Maintenance & Repairs': [
-            'home depot', 'lowes', 'lowe\'s', 'ace hardware', 'menards',
-            'plumbing', 'electric', 'hvac', 'roofing', 'paint', 'lumber',
-            'repair', 'maintenance', 'contractor', 'handyman', 'appliance',
-            'parts', 'supply house', 'ferguson', 'grainger',
-        ],
-        'Professional Services': [
-            'attorney', 'law firm', 'legal', 'accounting', 'cpa ', 'consultant',
-            'advisory', 'appraisal', 'inspection', 'surveyor', 'audit',
-            'notary', 'title company', 'escrow', 'insurance',
-        ],
-        'Technology & Software': [
-            'microsoft', 'adobe', 'google workspace', 'zoom', 'slack',
-            'software', 'subscription', 'saas', 'cloud', 'aws ', 'azure',
-            'dropbox', 'license', 'app store', 'apple.com', 'domain',
-            'hosting', 'godaddy', 'computer', 'laptop', 'monitor',
-        ],
+    try:
+        amt = float(parsed.get('amount') or 0)
+    except (TypeError, ValueError):
+        amt = 0.0
+    cat_display = {
+        'travel': 'Travel & Transportation', 'meals': 'Meals & Entertainment',
+        'office': 'Office Supplies', 'marketing': 'Marketing & Advertising',
+        'maintenance': 'Maintenance & Repairs', 'professional': 'Professional Services',
+        'technology': 'Technology & Software', 'other': 'Other',
+    }.get(str(parsed.get('category') or '').strip().lower(), '')
+    extracted = {
+        'vendor': str(parsed.get('vendor') or '')[:255],
+        'amount': amt,
+        'date': str(parsed.get('date') or '')[:10],
+        'category': cat_display,
     }
-    detected_category = ''
-    for category, keywords in category_keywords.items():
-        for kw in keywords:
-            if kw in text_lower or kw in vendor_lower:
-                detected_category = category
-                break
-        if detected_category:
-            break
-    if detected_category:
-        extracted['category'] = detected_category
-
     return JsonResponse({'extracted': extracted})
+
 
 
 # ── Payroll Export ─────────────────────────────────────────────────────
 @login_required
 @require_http_methods(['POST'])
 def expense_payroll_export_api(request):
-    """Export approved expenses as a payroll-ready CSV grouped by employee."""
-    from .models import Expense, ExpenseReport, ExpenseExportMapping, ExpenseCategory
+    """Export the payroll reimbursement file Nehal sends to Kyla.
+
+    Summary-only: one row per employee — Employee ID, Name, and total
+    reimbursement for the selected approved items — plus a grand total.
+    Line-item detail is intentionally omitted (that's all payroll needs).
+
+    Employee ID is the UKG roster `OllyEmployee.employee_number` (zero-padded),
+    which matches Navan's CARDHOLDER_EMPLOYEE_ID, joined by email.
+    """
+    import io as _io
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    from .models import Expense, ExpenseReport, OllyEmployee
     if _expense_role_name(request.user) != 'finance_admin':
         return JsonResponse({'error': 'Forbidden'}, status=403)
 
@@ -47998,103 +48505,258 @@ def expense_payroll_export_api(request):
     if not expense_pks and not report_pks:
         return JsonResponse({'error': 'No items selected'}, status=400)
 
-    # Build GL mapping lookup
-    cat_slug_by_name = {}
-    for c in ExpenseCategory.objects.all():
-        cat_slug_by_name[c.name] = c.slug
-        cat_slug_by_name[c.slug] = c.slug
+    # Aggregate reimbursement by employee (the submitter).
+    by_emp = {}  # key -> {'name', 'email', 'total'}
 
-    gl_mappings = {}
-    gl_defaults = {}
-    for m in ExpenseExportMapping.objects.select_related('category', 'gl_account').all():
-        if m.property_number:
-            gl_mappings[(m.category.slug, m.property_number)] = m.gl_account.code
-        else:
-            gl_defaults[m.category.slug] = m.gl_account.code
+    def _add(user, amount):
+        if not user:
+            return
+        email = (user.email or '').lower()
+        key = email or f'user-{user.pk}'
+        if key not in by_emp:
+            by_emp[key] = {
+                'name': user.get_full_name() or user.email or 'Unknown',
+                'email': user.email or '',
+                'total': 0.0,
+            }
+        by_emp[key]['total'] += float(amount or 0)
 
-    def resolve_gl(exp):
-        slug = cat_slug_by_name.get(exp.category, '')
-        if slug and exp.property_number:
-            specific = gl_mappings.get((slug, exp.property_number))
-            if specific:
-                return specific
-        if slug:
-            default = gl_defaults.get(slug)
-            if default:
-                return default
-        return exp.gl_code or ''
+    if expense_pks:
+        for exp in Expense.objects.filter(pk__in=expense_pks, status='approved').select_related('submitted_by'):
+            _add(exp.submitted_by, exp.amount)
+    if report_pks:
+        for rpt in (ExpenseReport.objects.filter(pk__in=report_pks, status='approved')
+                    .select_related('submitted_by').prefetch_related('expenses')):
+            for item in rpt.expenses.all():
+                _add(rpt.submitted_by, item.amount)
+
+    if not by_emp:
+        return JsonResponse({'error': 'No approved items in selection'}, status=400)
+
+    # Resolve Employee ID (UKG employee_number) by email.
+    emails = [v['email'].lower() for v in by_emp.values() if v['email']]
+    id_by_email = {}
+    if emails:
+        for e in OllyEmployee.objects.filter(email__in=emails).values('email', 'employee_number'):
+            id_by_email[(e['email'] or '').lower()] = e['employee_number'] or ''
+
+    rows = [{
+        'emp_id': id_by_email.get(v['email'].lower(), ''),
+        'name': v['name'],
+        'total': round(v['total'], 2),
+    } for v in by_emp.values()]
+    rows.sort(key=lambda r: r['total'], reverse=True)  # match Navan: highest first
+    grand_total = round(sum(r['total'] for r in rows), 2)
+
+    # Build the .xlsx — single "Payroll Summary" sheet.
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Payroll Summary'
+    hdr_fill = PatternFill('solid', fgColor='1C2C4A')
+    hdr_font = Font(bold=True, color='FFFFFF', size=11)
+    total_fill = PatternFill('solid', fgColor='EAF6FB')
+    thin = Side(style='thin', color='D0D0D8')
+
+    ws['A1'] = 'Expense Reimbursement — Payroll'
+    ws['A1'].font = Font(bold=True, size=14, color='1C2C4A')
+    ws['A2'] = f"Generated {timezone.now().strftime('%m/%d/%Y')}"
+    ws['A2'].font = Font(italic=True, size=10, color='7A7A8E')
+
+    hrow = 4
+    for ci, h in enumerate(['Employee ID', 'Employee Name', 'Reimbursement Amount'], 1):
+        c = ws.cell(row=hrow, column=ci, value=h)
+        c.fill = hdr_fill
+        c.font = hdr_font
+        c.alignment = Alignment(horizontal=('left' if ci == 2 else 'center'))
+
+    r = hrow + 1
+    for row in rows:
+        ws.cell(row=r, column=1, value=row['emp_id']).alignment = Alignment(horizontal='center')
+        ws.cell(row=r, column=2, value=row['name'])
+        amt = ws.cell(row=r, column=3, value=row['total'])
+        amt.number_format = '#,##0.00'
+        for ci in range(1, 4):
+            ws.cell(row=r, column=ci).border = Border(bottom=thin)
+        r += 1
+
+    ws.cell(row=r, column=2, value='GRAND TOTAL').font = Font(bold=True)
+    ws.cell(row=r, column=2).fill = total_fill
+    gt = ws.cell(row=r, column=3, value=grand_total)
+    gt.font = Font(bold=True)
+    gt.number_format = '#,##0.00'
+    gt.fill = total_fill
+
+    ws.column_dimensions['A'].width = 14
+    ws.column_dimensions['B'].width = 30
+    ws.column_dimensions['C'].width = 22
+    ws.freeze_panes = f'A{hrow + 1}'
+
+    buf = _io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    response = HttpResponse(
+        buf.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    ts = timezone.now().strftime('%Y%m%d')
+    response['Content-Disposition'] = f'attachment; filename="payroll_reimbursement_{ts}.xlsx"'
+    return response
+
+
+# ── GL Journal Export ──────────────────────────────────────────────────
+# Clearing/offset account that each property's reimbursement expense is
+# credited to (the "money owed/paid" side). Matches the current Navan
+# properties.csv. Change here if Accounting moves the bucket.
+GL_JOURNAL_PROPERTIES_CLEARING_ACCT = '2185'
+# Location codes treated as corporate / Home Office rather than a real
+# property. These are set aside for the OMM journal (which has entity-specific
+# offset accounts Accounting must define), not included in the properties file.
+GL_JOURNAL_CORPORATE_LOCATIONS = {'1', '001', '100', '0', ''}
+GL_JOURNAL_CODE = 'GJB'
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_gl_journal_export_api(request):
+    """Export the property GL journal Accounting posts — a balanced Sage
+    Intacct GJB import. Replaces the manual 'NAVAN - properties.csv' step.
+
+    For each approved expense charged to a real property: a DEBIT to its GL
+    account (gl_code -> ACCT_NO) at its property (property_number -> LOCATION_ID).
+    Then ONE CREDIT per property to the clearing account
+    (GL_JOURNAL_PROPERTIES_CLEARING_ACCT) for the sum of that property's debits,
+    so every location nets to zero and the file balances (DR == CR).
+
+    v1 = properties only. Corporate / Home-Office expenses (location 001/100)
+    are set aside and reported in the response summary; the OMM journal needs
+    entity-specific offset accounts (001->3210, 100->1225, ...) that Accounting
+    must confirm before we generate it.
+
+    Request body: {expense_pks: [], report_pks: [], period_date?: 'YYYY-MM-DD'}
+    Response: text/csv download (or JSON error).
+    """
+    from .models import Expense, ExpenseReport
+    if _expense_role_name(request.user) != 'finance_admin':
+        return JsonResponse({'error': 'Forbidden'}, status=403)
+
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        data = {}
+
+    expense_pks = data.get('expense_pks', [])
+    report_pks = data.get('report_pks', [])
+    if not expense_pks and not report_pks:
+        return JsonResponse({'error': 'No items selected'}, status=400)
+
+    # Resolve the journal/period date.
+    period_raw = (data.get('period_date') or '').strip()
+    period_date = None
+    if period_raw:
+        try:
+            period_date = datetime.strptime(period_raw, '%Y-%m-%d').date()
+        except ValueError:
+            period_date = None
+    if period_date is None:
+        period_date = timezone.now().date()
+    # M/D/YYYY with no zero-padding (matches the Navan files), platform-safe.
+    date_str = f'{period_date.month}/{period_date.day}/{period_date.year}'
+    period_label = period_date.strftime('%m.%d.%y')
+    description = f'Spend Smart Reimb {period_label}'
+
+    # Gather every approved expense line (standalone + report items).
+    line_exps = []
+    if expense_pks:
+        line_exps += list(Expense.objects.filter(pk__in=expense_pks, status='approved')
+                          .select_related('submitted_by'))
+    if report_pks:
+        for rpt in (ExpenseReport.objects.filter(pk__in=report_pks, status='approved')
+                    .select_related('submitted_by').prefetch_related('expenses')):
+            for item in rpt.expenses.all():
+                line_exps.append(item)
+
+    if not line_exps:
+        return JsonResponse({'error': 'No approved items in selection'}, status=400)
+
+    def _loc(exp):
+        n = exp.property_number
+        return str(n) if n not in (None, '') else ''
+
+    def _employee(exp):
+        u = exp.submitted_by
+        return (u.get_full_name() or u.email or 'Unknown') if u else 'Unknown'
+
+    # Split into property lines vs corporate/unassigned (set aside).
+    prop_lines = []
+    set_aside = []
+    for exp in line_exps:
+        loc = _loc(exp)
+        if loc in GL_JOURNAL_CORPORATE_LOCATIONS:
+            set_aside.append(exp)
+            continue
+        prop_lines.append(exp)
+
+    if not prop_lines:
+        return JsonResponse({
+            'error': 'No property-charged expenses in selection. '
+                     f'{len(set_aside)} corporate/Home-Office item(s) need the OMM journal '
+                     '(pending Accounting offset rules).',
+        }, status=400)
+
+    # Build debit lines, accumulate per-location credit totals.
+    from collections import OrderedDict
+    debits = []          # (acct, loc, dept, amount, memo)
+    loc_totals = OrderedDict()
+    missing_gl = 0
+    for exp in prop_lines:
+        loc = _loc(exp)
+        acct = (exp.gl_code or '').strip()
+        if not acct:
+            missing_gl += 1
+        dept = (exp.department or '').strip()
+        amount = round(float(exp.amount or 0), 2)
+        if amount == 0:
+            continue
+        memo_bits = [description, _employee(exp), (exp.vendor or '').strip(),
+                     (exp.description or '').strip()]
+        memo = ' - '.join(b for b in memo_bits if b)[:250]
+        debits.append((acct, loc, dept, amount, memo))
+        loc_totals[loc] = round(loc_totals.get(loc, 0.0) + amount, 2)
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow([
-        'Employee Name', 'Employee Email', 'Expense #', 'Date',
-        'Category', 'Property', 'Description', 'Amount',
-        'GL Code', 'Type',
-    ])
+    writer.writerow(['DONOTIMPORT', 'JOURNAL', 'DATE', 'REVERSEDATE', 'DESCRIPTION',
+                     'REFERENCE_NO', 'LINE_NO', 'ACCT_NO', 'LOCATION_ID', 'DEPT_ID',
+                     'DOCUMENT', 'MEMO', 'DEBIT', 'CREDIT'])
 
-    # Collect individual expenses
-    rows = []
-    if expense_pks:
-        exps = Expense.objects.filter(pk__in=expense_pks, status='approved').select_related('submitted_by')
-        for exp in exps:
-            rows.append({
-                'name': exp.submitted_by.get_full_name() or exp.submitted_by.email,
-                'email': exp.submitted_by.email,
-                'expense_number': exp.expense_number,
-                'date': exp.expense_date.isoformat() if exp.expense_date else '',
-                'category': exp.category,
-                'property': f'{exp.property_name or ""} ({exp.property_number or ""})',
-                'description': exp.description,
-                'amount': float(exp.amount) if exp.amount else 0,
-                'gl_code': resolve_gl(exp),
-                'type': 'Expense',
-            })
+    def _amt(v):
+        return f'{v:.2f}'
 
-    # Collect report line items
-    if report_pks:
-        rpts = ExpenseReport.objects.filter(pk__in=report_pks, status='approved').select_related('submitted_by').prefetch_related('expenses')
-        for rpt in rpts:
-            for item in rpt.expenses.all():
-                rows.append({
-                    'name': rpt.submitted_by.get_full_name() or rpt.submitted_by.email,
-                    'email': rpt.submitted_by.email,
-                    'expense_number': item.expense_number if hasattr(item, 'expense_number') else f'RPT-{rpt.pk}',
-                    'date': item.expense_date.isoformat() if item.expense_date else '',
-                    'category': item.category,
-                    'property': f'{item.property_name or ""} ({item.property_number or ""})',
-                    'description': item.description,
-                    'amount': float(item.amount) if item.amount else 0,
-                    'gl_code': resolve_gl(item),
-                    'type': 'Report',
-                })
+    line_no = 0
+    # All debits first (grouped by location, matching the Navan layout).
+    for loc in loc_totals:
+        for acct, l, dept, amount, memo in debits:
+            if l != loc:
+                continue
+            line_no += 1
+            writer.writerow(['', GL_JOURNAL_CODE, date_str, '', description, '',
+                             line_no, acct, loc, dept, '', memo, _amt(amount), ''])
+    # Then one credit per location to the clearing account.
+    for loc, total in loc_totals.items():
+        line_no += 1
+        writer.writerow(['', GL_JOURNAL_CODE, date_str, '', description, '',
+                         line_no, GL_JOURNAL_PROPERTIES_CLEARING_ACCT, loc, '', '',
+                         description, '', _amt(total)])
 
-    # Sort by employee name then date
-    rows.sort(key=lambda r: (r['name'].lower(), r['date']))
-
-    for r in rows:
-        writer.writerow([
-            r['name'], r['email'], r['expense_number'], r['date'],
-            r['category'], r['property'], r['description'],
-            r['amount'], r['gl_code'], r['type'],
-        ])
-
-    # Add summary section
-    writer.writerow([])
-    writer.writerow(['=== PAYROLL SUMMARY ==='])
-    writer.writerow(['Employee Name', 'Employee Email', 'Total Reimbursement', 'Item Count'])
-    by_emp = {}
-    for r in rows:
-        key = (r['name'], r['email'])
-        if key not in by_emp:
-            by_emp[key] = {'total': 0, 'count': 0}
-        by_emp[key]['total'] += r['amount']
-        by_emp[key]['count'] += 1
-    for (name, email), info in sorted(by_emp.items()):
-        writer.writerow([name, email, round(info['total'], 2), info['count']])
-
+    total_dr = round(sum(loc_totals.values()), 2)
     response = HttpResponse(output.getvalue(), content_type='text/csv')
-    ts = timezone.now().strftime('%Y%m%d')
-    response['Content-Disposition'] = f'attachment; filename="payroll_reimbursement_{ts}.csv"'
+    fn = f"gl_journal_properties_{period_date.strftime('%Y%m%d')}.csv"
+    response['Content-Disposition'] = f'attachment; filename="{fn}"'
+    # Surface set-aside / warnings as headers the frontend can read & toast.
+    response['X-Journal-Total'] = f'{total_dr:.2f}'
+    response['X-Journal-Locations'] = str(len(loc_totals))
+    response['X-Journal-SetAside'] = str(len(set_aside))
+    response['X-Journal-MissingGL'] = str(missing_gl)
     return response
 
 
@@ -48566,10 +49228,17 @@ def expense_policy_api(request):
     })
 
 
-# ── One-Click Expense Action (from email) ──────────────────────────────
-@login_required
+from django.views.decorators.csrf import csrf_exempt
+
+
+# ── One-Click Expense Action (from email — token IS the auth, no login) ─
+@csrf_exempt
 def expense_action_token_api(request, token):
-    """Handle one-click approve/reject from email links."""
+    """Handle one-click approve/reject from email links.
+
+    NOT @login_required: the single-use, expiring token authorizes the action,
+    so an approver can act straight from the email without signing in. The
+    action is attributed to the token's user (tok.user)."""
     from .models import ExpenseActionToken, Expense, ExpenseReport, ExpenseAuditLog
 
     try:
@@ -48602,15 +49271,8 @@ def expense_action_token_api(request, token):
             content_type='text/html',
         )
 
-    # Verify the logged-in user matches the token user
-    if request.user != tok.user:
-        return HttpResponse(
-            '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
-            f'<h2>Wrong account</h2>'
-            f'<p>This link was sent to {tok.user.email}. Please log in with that account.</p>'
-            '</body></html>',
-            content_type='text/html',
-        )
+    # The token itself authorizes the action — act as the token's user.
+    actor = tok.user
 
     try:
         if tok.entity_type == 'expense':
@@ -48630,14 +49292,65 @@ def expense_action_token_api(request, token):
                 content_type='text/html',
             )
 
+        # Request-info / Flag-missing-receipt — these need a note, so show a
+        # short form on GET and apply on POST (still no login; token = auth).
+        if tok.action in ('info', 'receipt'):
+            from .models import ExpenseComment
+            from .expense_email import notify_comment
+            is_info = tok.action == 'info'
+            title = 'Request more info' if is_info else 'Flag missing receipt'
+            placeholder = ('What information do you need from the submitter?' if is_info
+                           else 'Which receipt(s) are missing? (optional)')
+            submitter_name = obj.submitted_by.get_full_name() or obj.submitted_by.email
+            if request.method != 'POST':
+                return HttpResponse(
+                    '<html><body style="font-family:DM Sans,Arial,sans-serif;background:#FDFCFA;padding:40px;">'
+                    '<div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #E5E3DA;border-radius:12px;padding:28px;">'
+                    f'<h2 style="color:#1C2C4A;margin:0 0 4px;">{title}</h2>'
+                    f'<p style="color:#7A7A8E;margin:0 0 18px;">{ref} from {submitter_name}</p>'
+                    '<form method="post">'
+                    f'<textarea name="note" rows="4" placeholder="{placeholder}" style="width:100%;padding:10px;border:1px solid #D9D7CE;border-radius:8px;font-family:inherit;font-size:14px;box-sizing:border-box;"></textarea>'
+                    '<button type="submit" style="margin-top:14px;background:#1C2C4A;color:#fff;border:none;font-weight:600;font-size:14px;padding:11px 24px;border-radius:9px;cursor:pointer;">Send to submitter</button>'
+                    '</form></div></body></html>',
+                    content_type='text/html',
+                )
+            note = (request.POST.get('note') or '').strip()
+            if is_info and not note:
+                return HttpResponse(
+                    '<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
+                    '<h2>A note is required</h2><p>Please go back and describe what info you need.</p>'
+                    '</body></html>', content_type='text/html')
+            obj.status = 'info_requested' if is_info else 'awaiting_receipt'
+            obj.reviewed_by = actor
+            obj.reviewed_at = timezone.now()
+            obj.approver_note = note or ('' if is_info else 'Receipt(s) missing')
+            obj.save()
+            ctext = (f'[Info requested] {note}' if is_info
+                     else (f'[Missing receipt] {note}' if note else '[Missing receipt] Please attach the receipt(s).'))
+            comment = ExpenseComment.objects.create(**({tok.entity_type: obj}), author=actor, text=ctext)
+            ExpenseAuditLog.objects.create(
+                **({tok.entity_type: obj}), actor=actor,
+                action=('info_requested' if is_info else 'awaiting_receipt'), note=note[:200],
+            )
+            notify_comment(obj, comment)
+            tok.used = True
+            tok.save()
+            label = 'Info requested' if is_info else 'Receipt requested'
+            return HttpResponse(
+                f'<html><body style="font-family:DM Sans,Arial,sans-serif;padding:40px;text-align:center">'
+                f'<div style="display:inline-block;padding:18px 36px;border-radius:12px;background:#92600A;color:#fff;font-size:22px;font-weight:bold;margin-bottom:18px">{label}</div>'
+                f'<h2>{ref}</h2><p>The submitter has been notified.</p>'
+                f'<p style="margin-top:18px"><a href="/expenses/" style="color:#1C2C4A;font-weight:bold">Go to Expense Portal</a></p>'
+                f'</body></html>', content_type='text/html')
+
         if tok.action == 'approve':
             obj.status = 'approved'
-            obj.reviewed_by = request.user
+            obj.reviewed_by = actor
             obj.reviewed_at = timezone.now()
             obj.save()
             ExpenseAuditLog.objects.create(
                 **({tok.entity_type: obj}),
-                actor=request.user,
+                actor=actor,
                 action='approved',
                 note='Approved via email one-click',
             )
@@ -48646,13 +49359,13 @@ def expense_action_token_api(request, token):
             notify_approved(obj)
         else:
             obj.status = 'rejected'
-            obj.reviewed_by = request.user
+            obj.reviewed_by = actor
             obj.reviewed_at = timezone.now()
             obj.approver_note = 'Rejected via email (no note provided)'
             obj.save()
             ExpenseAuditLog.objects.create(
                 **({tok.entity_type: obj}),
-                actor=request.user,
+                actor=actor,
                 action='rejected',
                 note='Rejected via email one-click',
             )

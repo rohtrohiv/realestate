@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Spend Smart — System Diagrams</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#1C2C4A; --aqua:#59E6F6; --bg:#FDFCFA; --ink:#1A1A2E;
+    --muted:#7A7A8E; --line:#E0E3EC; --card:#ffffff; --accent:#2D5A9E;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--ink);}
+  header{background:var(--navy);color:#fff;padding:20px 28px;display:flex;align-items:center;gap:16px;}
+  header .badge{width:42px;height:42px;border-radius:11px;background:var(--aqua);color:var(--navy);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;flex-shrink:0;}
+  header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:-.2px;}
+  header p{margin:2px 0 0;font-size:12.5px;color:#B9C4D6;}
+  .wrap{max-width:1180px;margin:0 auto;padding:22px;}
+  .tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;}
+  .tab{border:1px solid var(--line);background:#fff;color:var(--navy);border-radius:9px;padding:9px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .12s;}
+  .tab:hover{border-color:var(--accent);}
+  .tab.active{background:var(--navy);color:#fff;border-color:var(--navy);}
+  .panel{display:none;}
+  .panel.active{display:block;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 24px;box-shadow:0 2px 10px rgba(28,44,74,.05);}
+  .card h2{margin:0 0 4px;font-size:18px;color:var(--navy);}
+  .card .sub{margin:0 0 18px;font-size:13px;color:var(--muted);max-width:760px;line-height:1.5;}
+  .diagram{overflow-x:auto;padding:6px;background:#FAFBFD;border:1px dashed var(--line);border-radius:10px;}
+  .mermaid{display:flex;justify-content:center;min-height:60px;}
+  .legend{margin-top:14px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:14px;}
+  .legend b{color:var(--navy);}
+  /* Gaps tab */
+  .gap-grid{display:grid;grid-template-columns:1fr;gap:12px;}
+  .gap{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:13px 16px;background:#fff;}
+  .gap.confirmed{border-left-color:#C77D11;background:#FFFBF3;}
+  .gap.todo{border-left-color:#A32020;background:#FFF6F6;}
+  .gap.future{border-left-color:#2E7D52;background:#F4FBF6;}
+  .gap .t{font-weight:700;font-size:13.5px;color:var(--navy);margin-bottom:3px;}
+  .gap .d{font-size:12.5px;color:#46465A;line-height:1.5;}
+  .gap .tag{display:inline-block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 7px;border-radius:5px;margin-left:8px;vertical-align:middle;}
+  .tag.confirmed{background:#F4E2C4;color:#7A4A06;}
+  .tag.todo{background:#F6CFCF;color:#7A1414;}
+  .tag.future{background:#CDE9D8;color:#1C5234;}
+  .tag.q{background:#D6E2F4;color:#1C3A66;}
+  footer{max-width:1180px;margin:8px auto 36px;padding:0 22px;font-size:11.5px;color:var(--muted);}
+  code{background:#EEF1F6;padding:1px 5px;border-radius:4px;font-size:11.5px;}
+</style>
+</head>
+<body>
+<header>
+  <div class="badge">S</div>
+  <div>
+    <h1>Spend Smart — System Diagrams</h1>
+    <p>In-house expense &amp; reimbursement portal (replacing Navan) · seven views of the same system · reference + gap-check</p>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="tabs" id="tabs"></div>
+
+  <!-- 1. FLOWCHART -->
+  <div class="panel" data-tab="flow">
+    <div class="card">
+      <h2>1 · Flowchart</h2>
+      <p class="sub">Step-by-step logic and decision points across an expense's full life — from how the receipt is captured to reimbursement. Diamonds are decisions.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A(["Employee has an expense"]) --> B{"How is the receipt captured?"}
+  B -->|"Text photo to 817-546-5043"| C["Twilio MMS webhook"]
+  B -->|"Upload file in portal"| D["Upload in portal"]
+  B -->|"No receipt yet"| E["Start a blank line"]
+  C --> F["Claude Vision OCR<br/>vendor · amount · date"]
+  D --> F
+  F --> G["Lands in Inbox<br/>+ draft line created"]
+  E --> H
+  G --> H["Build report with Olly<br/>where · who · purpose"]
+  H --> I["Olly auto-codes GL<br/>merchant → MCC → regex"]
+  I --> J{"Lines complete?<br/>property · GL · amount · receipt"}
+  J -->|"No — gaps"| K["Olly asks targeted questions"]
+  K --> J
+  J -->|"Yes"| L["Submit report"]
+  L --> M{"Approver resolved?"}
+  M -->|"Override / Tree assignment / Supervisor"| N["Route to approver + email"]
+  M -->|"None found"| O["Unassigned — needs approver"]
+  O --> N
+  N --> P{"Approver decision"}
+  P -->|"Approve"| Q["Approved"]
+  P -->|"Reject"| R["Rejected"]
+  P -->|"Request info"| S["Info requested"]
+  P -->|"Missing receipt"| T["Awaiting receipt"]
+  S --> U["Employee resubmits"]
+  T --> U
+  U --> N
+  R --> V(["End — not reimbursed"])
+  Q --> W["Accounting: payroll export"]
+  W --> X["Mark paid"]
+  X --> Y(["Paid / reimbursed"])
+  Q -.->|"Phase 2"| Z["Closed loop: approved coding<br/>→ ExpenseGLPattern"]
+</pre></div>
+      <div class="legend"><span><b>([ ])</b> start/end</span><span><b>[ ]</b> action</span><span><b>{ }</b> decision</span><span><b>- -&gt;</b> not built yet</span></div>
+    </div>
+  </div>
+
+  <!-- 2. PROCESS FLOW DIAGRAM -->
+  <div class="panel" data-tab="pfd">
+    <div class="card">
+      <h2>2 · Process Flow Diagram (PFD)</h2>
+      <p class="sub">The 30,000-ft view: six phases from capture to learning. Each box is a stage, not a screen. The dashed feedback shows how approved data should improve future coding.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart LR
+  P1["1 · Capture<br/>SMS · upload · manual"] --> P2["2 · Draft &amp; Code<br/>Olly interview + GL suggest"]
+  P2 --> P3["3 · Submit &amp; Route<br/>approver resolution"]
+  P3 --> P4["4 · Review &amp; Approve<br/>approve · reject · info"]
+  P4 --> P5["5 · Reimburse<br/>payroll export + mark paid"]
+  P5 --> P6["6 · Learn<br/>approved coding → patterns"]
+  P6 -. "feeds back" .-> P2
+</pre></div>
+    </div>
+  </div>
+
+  <!-- 3. WORKFLOW DIAGRAM -->
+  <div class="panel" data-tab="workflow">
+    <div class="card">
+      <h2>3 · Workflow Diagram</h2>
+      <p class="sub">The movement of tasks and information between the people and the AI. Solid arrows are the happy path; the dashed arrow is the "send it back" loop.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph EMP["🧑 Employee"]
+    e1["Snap / upload receipt"]
+    e2["Answer Olly's questions"]
+    e3["Submit report"]
+  end
+  subgraph OLLY["🤖 Olly (AI)"]
+    o1["OCR receipt"]
+    o2["Suggest GL + property"]
+    o3["Draft title / purpose"]
+  end
+  subgraph APP["✅ Approver"]
+    a1["Review queue"]
+    a2["Approve / reject / request info"]
+  end
+  subgraph ACC["💵 Accounting"]
+    c1["Payroll export"]
+    c2["Mark paid"]
+  end
+  e1 --> o1 --> o2 --> e2 --> o3 --> e3 --> a1 --> a2 --> c1 --> c2
+  a2 -. "request info" .-> e2
+</pre></div>
+    </div>
+  </div>
+
+  <!-- 4. SYSTEM ARCHITECTURE -->
+  <div class="panel" data-tab="arch">
+    <div class="card">
+      <h2>4 · System Architecture Diagram</h2>
+      <p class="sub">How the pieces connect: the React SPA talks to Django API endpoints, which read/write the PostgreSQL <code>web_ai</code> schema and call out to five external services. Auth is Azure AD SSO via middleware.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TB
+  subgraph CLIENT["Browser"]
+    SPA["React SPA<br/>templates/dashboard/expenses.html"]
+  end
+  subgraph DJ["Django · olympusproperty"]
+    MW["Middleware<br/>SSO · idle · access control"]
+    VIEWS["Expense API endpoints<br/>views.py · ~60 routes"]
+    EMAIL["expense_email.py<br/>notify_*"]
+    SMS["sms_receipt.py<br/>webhook + OCR"]
+    GLM["expense_gl_vendor_map.py<br/>suggest_gl"]
+  end
+  subgraph DB["PostgreSQL · web_ai schema"]
+    T1[("expense · expense_report")]
+    T2[("expense_attachment")]
+    T3[("expense_gl_pattern")]
+    T4[("olly_employee · roles · assignments")]
+    T5[("expense_audit_log")]
+  end
+  AAD(["Azure AD SSO"])
+  TW(["Twilio SMS/MMS"])
+  CL(["Anthropic Claude<br/>Vision OCR + Haiku"])
+  GR(["Microsoft Graph<br/>outbound email"])
+  GM(["Google Distance Matrix<br/>mileage"])
+  UKG(["UKG roster CSV<br/>daily 05:30 import"])
+
+  AAD --> MW
+  SPA <--> VIEWS
+  MW --- VIEWS
+  VIEWS <--> T1
+  VIEWS <--> T2
+  VIEWS --> T5
+  TW --> SMS
+  SMS --> CL
+  SMS --> T2
+  VIEWS --> GLM
+  GLM <--> T3
+  VIEWS --> EMAIL
+  EMAIL --> GR
+  EMAIL --> T4
+  VIEWS --> CL
+  VIEWS --> GM
+  UKG --> T4
+</pre></div>
+    </div>
+  </div>
+
+  <!-- 5. DATA FLOW DIAGRAM -->
+  <div class="panel" data-tab="dfd">
+    <div class="card">
+      <h2>5 · Data Flow Diagram (DFD)</h2>
+      <p class="sub">Level-1 DFD: how data actually moves. Hexagons are external entities, stadium nodes are processes (numbered), cylinders are data stores (D1–D5). Arrows are labeled with the data that flows.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart LR
+  EMP{{"Employee"}}
+  APR{{"Approver"}}
+  ACC{{"Accounting"}}
+  TWILIO{{"Twilio"}}
+  CLAUDE{{"Claude API"}}
+  GRAPH{{"MS Graph"}}
+
+  P1(["1.0 Capture receipt"])
+  P2(["2.0 Build &amp; code expense"])
+  P3(["3.0 Approve"])
+  P4(["4.0 Reimburse"])
+  P5(["5.0 Learn GL"])
+
+  D1[("D1 Expense / Report")]
+  D2[("D2 Attachments")]
+  D3[("D3 GL Patterns")]
+  D4[("D4 Roster / Roles")]
+  D5[("D5 Audit Log")]
+
+  EMP -->|"photo"| TWILIO
+  TWILIO -->|"MMS"| P1
+  EMP -->|"upload"| P1
+  P1 -->|"image"| CLAUDE
+  CLAUDE -->|"vendor/amt/date"| P1
+  P1 -->|"file"| D2
+  P1 -->|"draft line"| P2
+  EMP -->|"where/who/purpose"| P2
+  P2 -->|"lookup"| D3
+  P2 -->|"expense"| D1
+  P2 -->|"submit"| P3
+  P3 -->|"approver lookup"| D4
+  P3 -->|"decision"| D1
+  P3 -->|"notify"| GRAPH
+  GRAPH -->|"email"| APR
+  APR -->|"approve/reject"| P3
+  P3 -->|"approved"| P4
+  P4 -->|"export"| ACC
+  P4 -->|"mark paid"| D1
+  P3 -->|"events"| D5
+  P3 -.->|"approved coding"| P5
+  P5 -.-> D3
+</pre></div>
+    </div>
+  </div>
+
+  <!-- 6. UML ACTIVITY -->
+  <div class="panel" data-tab="uml">
+    <div class="card">
+      <h2>6 · UML Activity Diagram</h2>
+      <p class="sub">Software-engineering view of the submit flow, with a fork showing the two things that happen in parallel at submit (queue + email) and a join before the approver acts.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart TD
+  S(("●")) --> A["Capture receipts"]
+  A --> B["Olly interview: context"]
+  B --> C["Auto-suggest GL &amp; property"]
+  C --> D{"Receipt attached<br/>and amount valid?"}
+  D -->|"No"| E["Flag / request receipt"]
+  E --> C
+  D -->|"Yes"| F["Submit"]
+  F --> FK["▭ fork ▭"]
+  FK --> G1["Add to approver queue"]
+  FK --> G2["Send approval email (Graph)"]
+  G1 --> JN["▭ join ▭"]
+  G2 --> JN
+  JN --> H{"Approver review"}
+  H -->|"Approve"| I["Export to payroll"]
+  H -->|"Reject"| X(("◉ rejected"))
+  H -->|"Needs info"| B
+  I --> K["Mark paid"]
+  K --> Z(("◉ reimbursed"))
+</pre></div>
+    </div>
+  </div>
+
+  <!-- 7. SWIMLANE -->
+  <div class="panel" data-tab="swim">
+    <div class="card">
+      <h2>7 · Swimlane Diagram</h2>
+      <p class="sub">Same flow as the workflow diagram, but each step sits in the lane of <em>who is responsible</em> for it — Employee, Olly/System, Approver, Accounting. Cross-lane arrows are the handoffs.</p>
+      <div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph L1["🧑 Employee"]
+    direction TB
+    s1["Capture receipt"]
+    s2["Answer Olly"]
+    s3["Submit"]
+    s7["Resubmit if returned"]
+  end
+  subgraph L2["🤖 Olly / System"]
+    direction TB
+    m1["OCR receipt"]
+    m2["Suggest GL / property"]
+    m3["Draft header"]
+    m4["Resolve approver"]
+    m5["Send email (Graph)"]
+  end
+  subgraph L3["✅ Approver"]
+    direction TB
+    p1["Open queue"]
+    p2["Decide"]
+  end
+  subgraph L4["💵 Accounting"]
+    direction TB
+    c1["Payroll export"]
+    c2["Mark paid"]
+  end
+  s1 --> m1 --> m2 --> s2 --> m3 --> s3 --> m4 --> m5 --> p1 --> p2
+  p2 -->|"approve"| c1
+  c1 --> c2
+  p2 -->|"return"| s7
+  s7 --> m4
+</pre></div>
+    </div>
+  </div>
+
+  <!-- GAPS & ROADMAP -->
+  <div class="panel" data-tab="gaps">
+    <div class="card">
+      <h2>Gaps &amp; Roadmap — "what are we missing?"</h2>
+      <p class="sub">Grounded against the current code on branch <code>pipeline/unassigned-receipts-inbox</code>. Tags: <span class="tag todo">TODO/RISK</span> needs attention before/at launch · <span class="tag confirmed">PENDING</span> planned, not built · <span class="tag future">FUTURE</span> nice-to-have · <span class="tag q">CONFIRM</span> I could not verify — please check.</p>
+      <div class="gap-grid">
+
+        <div class="gap todo">
+          <div class="t">Twilio webhook has no signature validation <span class="tag todo">TODO/RISK</span></div>
+          <div class="d"><code>sms_receipt.py</code> carries a <code>TODO: Add Twilio request signature validation for production</code>. Until then, anyone who learns the URL could POST a fake receipt. Should be closed before relying on SMS intake in prod.</div>
+        </div>
+
+        <div class="gap confirmed">
+          <div class="t">Olly Phase 2 — pre-submit smarts <span class="tag confirmed">PENDING</span></div>
+          <div class="d">Not built yet: FLAG warnings (excessive tipping, amount exceeded policy, per-diem double-dip, duplicate receipt), Olly Q&amp;A on an expense, and LLM description rewrites. These are the "AI catches problems before the approver does" features.</div>
+        </div>
+
+        <div class="gap confirmed">
+          <div class="t">Closed-loop GL learning not running <span class="tag confirmed">PENDING</span></div>
+          <div class="d">The <code>ExpenseGLPattern</code> model already has a <code>source</code> field designed to separate the one-time Navan corpus from a self-learning loop — but the loop that folds <em>approved Spend Smart</em> codings back into the patterns isn't wired. Today GL suggestions only learn from the March Navan import.</div>
+        </div>
+
+        <div class="gap confirmed">
+          <div class="t">Navan parity fields missing on the expense <span class="tag confirmed">PENDING</span></div>
+          <div class="d">No fields yet for Participants, Department, Cost Center, Region, Subsidiary, Legal entity, or Trip name/purpose. Some can derive from the property; some are manual. Needed for full Navan parity and clean GL/cost-center exports.</div>
+        </div>
+
+        <div class="gap confirmed">
+          <div class="t">Reimbursement is manual <span class="tag confirmed">PENDING</span></div>
+          <div class="d">Approved → payroll export (CSV) → a human marks it paid. There's no direct push to the payroll/ERP system, and no status callback confirming the deposit actually landed.</div>
+        </div>
+
+        <div class="gap q">
+          <div class="t">Amount-threshold / multi-tier approval escalation <span class="tag q">CONFIRM</span></div>
+          <div class="d">Routing today resolves a single approver (override → Approval-Tree assignment → derived supervisor, with delegation swap). An <code>ExpenseApprovalSettings</code> model exists — please confirm whether it drives dollar-threshold escalation (e.g. &gt;$5k needs a second sign-off) or that's still to build.</div>
+        </div>
+
+        <div class="gap q">
+          <div class="t">Duplicate / fraud detection on receipts <span class="tag q">CONFIRM</span></div>
+          <div class="d">Is there a check that the same receipt image / amount+date+vendor isn't submitted twice (or already came in via P-Card)? Listed under Phase 2 "duplicate" flag — confirm it's not partially live.</div>
+        </div>
+
+        <div class="gap future">
+          <div class="t">Mileage rate auto-refresh <span class="tag future">FUTURE</span></div>
+          <div class="d">Mileage uses Google Distance Matrix for distance; confirm the IRS cents-per-mile rate updates automatically each year rather than being hard-coded.</div>
+        </div>
+
+        <div class="gap future">
+          <div class="t">Approver mobile / email one-click actions <span class="tag future">FUTURE</span></div>
+          <div class="d">An <code>ExpenseActionToken</code> + <code>/api/expense-action/&lt;token&gt;/</code> endpoint exists for tokenized actions — worth confirming the approval emails actually expose Approve/Reject buttons that work without logging in.</div>
+        </div>
+
+        <div class="gap future">
+          <div class="t">Analytics &amp; spend reporting <span class="tag future">FUTURE</span></div>
+          <div class="d">Beyond per-user stats, is there a finance dashboard (spend by property / category / month, policy-exception rate, time-to-reimburse)? Natural next add-on once the corpus grows.</div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  Generated for demo prep · diagrams reflect code on <code>pipeline/unassigned-receipts-inbox</code> as of 2026-06-27.
+  Items tagged <b>CONFIRM</b> are my best read of the code and may be wrong — verify before treating as fact.
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  const TABS=[
+    {id:'flow',label:'1 · Flowchart'},
+    {id:'pfd',label:'2 · Process Flow'},
+    {id:'workflow',label:'3 · Workflow'},
+    {id:'arch',label:'4 · Architecture'},
+    {id:'dfd',label:'5 · Data Flow'},
+    {id:'uml',label:'6 · UML Activity'},
+    {id:'swim',label:'7 · Swimlane'},
+    {id:'gaps',label:'⚠ Gaps & Roadmap'},
+  ];
+  mermaid.initialize({
+    startOnLoad:false,
+    theme:'base',
+    securityLevel:'loose',
+    themeVariables:{
+      fontFamily:"'DM Sans',sans-serif",
+      primaryColor:'#EAF6FB',
+      primaryBorderColor:'#1C2C4A',
+      primaryTextColor:'#1C2C4A',
+      lineColor:'#5A6B86',
+      tertiaryColor:'#F4F7FB',
+    }
+  });
+  const rendered=new Set();
+  async function renderTab(id){
+    const panel=document.querySelector('.panel[data-tab="'+id+'"]');
+    if(!panel||rendered.has(id)){return;}
+    const nodes=panel.querySelectorAll('.mermaid');
+    if(nodes.length){
+      try{ await mermaid.run({nodes:[...nodes]}); }catch(e){ console.error('mermaid',id,e); }
+    }
+    rendered.add(id);
+  }
+  function activate(id){
+    document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.id===id));
+    document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('active',p.dataset.tab===id));
+    renderTab(id);
+    if(history.replaceState){history.replaceState(null,'','#'+id);}
+  }
+  const tabsEl=document.getElementById('tabs');
+  TABS.forEach(t=>{
+    const b=document.createElement('button');
+    b.className='tab';b.textContent=t.label;b.dataset.id=t.id;
+    b.onclick=()=>activate(t.id);
+    tabsEl.appendChild(b);
+  });
+  const start=(location.hash||'').replace('#','');
+  activate(TABS.some(t=>t.id===start)?start:'flow');
+</script>
+</body>
+</html>
