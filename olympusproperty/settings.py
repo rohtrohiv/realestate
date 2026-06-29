@@ -292,21 +292,19 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Olympus Expenses <noreply@
 # CACHING
 # ======================
 CACHES = {
-    # TEMP 2026-04-20: swapped default from DatabaseCache → LocMemCache because
-    # olympus_ai lacks perms on django_cache table. To revert: uncomment the
-    # DatabaseCache block below and delete this LocMemCache block.
+    # Shared across all gunicorn workers; entries live in web_ai.django_cache.
+    # The connection's search_path=web_ai (see DATABASES['default']['OPTIONS'])
+    # resolves the unqualified 'django_cache' name to web_ai.django_cache, where
+    # olympus_ai has full CRUD privileges (verified 2026-06-16). The temporary
+    # LocMemCache swap from 2026-04-20 is reverted — the original permissions
+    # blocker no longer applies, and LocMemCache was per-process so the cache
+    # hit rate was effectively divided by the worker count under gunicorn.
     'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'default-locmem-cache',
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'django_cache',
         'OPTIONS': {'MAX_ENTRIES': 2000},
         'TIMEOUT': 1800,
     },
-    # 'default': {
-    #     'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
-    #     'LOCATION': 'django_cache',
-    #     'OPTIONS': {'MAX_ENTRIES': 2000},
-    #     'TIMEOUT': 1800,
-    # },
     # Fast process-local cache for hot-path lookups (Graph group names, etc.)
     'locmem': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
