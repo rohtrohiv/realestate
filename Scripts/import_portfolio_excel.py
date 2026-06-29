@@ -85,6 +85,11 @@ COLUMN_MAP = {
     30: 'irr',
     # 31: skip (Column3)
     32: 'js_name',
+    # NOTE: management_end_date is intentionally NOT mapped here. It is a
+    # DB-maintained column (set via the set_management_end_date management
+    # command), not sourced from the portfolio Excel. Keeping it out of
+    # COLUMN_MAP / DB_COLS means this loader never reads, sets, or clears it,
+    # so values survive every re-import. Do NOT add it here.
 }
 
 DB_COLS = [c for c in COLUMN_MAP.values()] + ['is_current_flag']
