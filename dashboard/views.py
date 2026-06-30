@@ -35101,10 +35101,24 @@ def overview_page(request):
 	rc_py_rate = None
 	try:
 		if latest_kpi_date and _rc_codes:
-			_rc_py_month = latest_kpi_date.month
-			_rc_py_year = latest_kpi_date.year - 1
-			# v2 key: method changed from fact_lease_report to renewal_metrics.
-			_rc_py_cache_key = f'overview_rc_py_v2_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			# Anchor PY to the latest COMPLETE KPI month <= as-of — the same month
+			# the snapshot uses for the current-side renewal value. The current
+			# calendar month is incomplete (no KPI row yet), so the displayed
+			# renewal % comes from the prior complete month (e.g. on 06/30 the card
+			# shows May). Keying PY off latest_kpi_date.month instead compared the
+			# current value (May 2026) against prior-year June 2025 — a month
+			# mismatch. Resolve the effective month so both sides are the same
+			# calendar month (May 2026 vs May 2025).
+			_rc_eff_month = (
+				kpi_qs.filter(enddateofmonth__lte=latest_kpi_date)
+				      .aggregate(_m=Max('enddateofmonth'))['_m']
+			) or latest_kpi_date
+			_rc_py_month = _rc_eff_month.month
+			_rc_py_year = _rc_eff_month.year - 1
+			# v3 key: PY now anchored to the resolved effective month (v2 used raw
+			# latest_kpi_date.month, which drifted a month when the current-month
+			# KPI row was missing).
+			_rc_py_cache_key = f'overview_rc_py_v3_{_rls_key}_{_state_filter_raw}_{_rc_eff_month.year}_{_rc_eff_month.month:02d}'
 			rc_py_rate = _ov_cache.get(_rc_py_cache_key)
 			if rc_py_rate is None:
 				import calendar as _rc_cal_py
@@ -36409,12 +36423,69 @@ def overview_page(request):
 					if exp_curr_rate is not None and exp_py_rate is not None
 					else None
 				)
-				# Delinquency YoY always uses KPI-snapshot current-side value
-				# (_del_curr_kpi_pct, preserved before the collections override) so
-				# methodology matches prior-side py_delinquency_pct. Headline card
-				# display continues to show avg_delinquency (which may be the
-				# collections-based override). Updated 2026-04-24.
-				health_yoy['delinquency'] = _pp_yoy(_del_curr_kpi_pct, py_delinquency_pct)
+				# Delinquency YoY — compare on the SAME basis as the headline card.
+				# The card shows a COLLECTIONS-based delinquency % (balance ÷ collected)
+				# for the current fiscal period, sourced from delinquency_drill_through /
+				# management_fee_collected, which are populated for the in-progress month
+				# even though the KPI monthly table is not. The old behavior compared a
+				# KPI-MODEL current value against a KPI-model prior value; in the current
+				# calendar month the KPI table has no row, so the current side was 0 and
+				# the pill showed a meaningless "improvement to zero" (e.g. ▼1.75%).
+				# Fix: when the card is collections-based, compute the prior-year
+				# collections-based delinquency for the SAME fiscal month so the pill is
+				# consistent with the headline (headline − Δ == prior year) and reflects
+				# the real trend. Same property scope (today's portfolio) on both sides.
+				_del_yoy = None
+				if _delinquency_source == 'collections' and _collections_total and avg_delinquency is not None:
+					try:
+						_del_py_fp = f'{latest_kpi_date.month:02d}{latest_kpi_date.year - 1}'
+						_del_yoy_names = list(_kpi_scope_names) if _kpi_scope_names else (
+							list(_active_props.names.values()) if _active_props and _active_props.names else []
+						)
+						if _del_yoy_names:
+							_dyn_ph = ','.join(['%s'] * len(_del_yoy_names))
+							with connection.cursor() as _dpy_cur:
+								# PY delinquency balance (same scope + filters as the card numerator)
+								_dpy_cur.execute(
+									f'SELECT SUM(total_delinquent::numeric) '
+									f'FROM web_ai.delinquency_drill_through '
+									f"WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%' "
+									f'  AND total_delinquent::numeric > 0 '
+									f'  AND "Fiscal As Of month Year" = %s '
+									f'  AND community_name IN ({_dyn_ph})',
+									[_del_py_fp] + _del_yoy_names,
+								)
+								_pyb = _dpy_cur.fetchone()
+								# PY collections (same latest-report-per-property logic as the card denom)
+								_dpy_cur.execute(
+									f'SELECT SUM(c.collected_amount) '
+									f'FROM web_ai.vw_property_source_of_truth sot '
+									f'INNER JOIN web_ai.management_fee_collected c '
+									f'  ON c.property_code = CAST(sot.property_code AS INTEGER) '
+									f'INNER JOIN (SELECT property_code, MAX(report_date) AS max_date '
+									f'            FROM web_ai.management_fee_collected '
+									f'            WHERE fiscal_period = %s GROUP BY property_code) latest '
+									f'  ON c.property_code = latest.property_code '
+									f'     AND c.report_date = latest.max_date '
+									f'     AND c.fiscal_period = %s '
+									f"WHERE sot.is_current_flag = 'Y' "
+									f'  AND sot.community_name IN ({_dyn_ph})',
+									[_del_py_fp, _del_py_fp] + _del_yoy_names,
+								)
+								_pyc = _dpy_cur.fetchone()
+							_py_bal = float(_pyb[0]) if _pyb and _pyb[0] is not None else None
+							_py_coll = float(_pyc[0]) if _pyc and _pyc[0] is not None else None
+							if _py_bal is not None and _py_coll and _py_coll > 0:
+								_py_del_pct = round(_py_bal / _py_coll * 100, 2)
+								_del_yoy = _pp_yoy(avg_delinquency, _py_del_pct)
+					except Exception as _del_yoy_exc:
+						print(f'[OVERVIEW] collections-based delinquency YoY failed: {_del_yoy_exc}')
+				# Fallback — KPI-model on both sides (the pre-2026-06 methodology), but
+				# ONLY when the current month actually has a KPI row. Never compare a
+				# current value of 0 (missing current-month KPI data) against prior year.
+				if _del_yoy is None and _del_curr_kpi_pct and _del_curr_kpi_pct > 0:
+					_del_yoy = _pp_yoy(_del_curr_kpi_pct, py_delinquency_pct)
+				health_yoy['delinquency'] = _del_yoy
 				# Service requests: relative % change, up = bad
 				health_yoy['service_requests'] = _pct_yoy(total_service, py_service)
 				# Avg turn time: absolute day diff (not relative %), up = bad
