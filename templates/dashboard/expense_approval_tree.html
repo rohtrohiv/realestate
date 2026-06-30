@@ -13,8 +13,16 @@
   .at-chip .l{font-size:11px;color:#7A7A8E;text-transform:uppercase;letter-spacing:0.08em;margin-top:5px}
   .at-chip.warn .n{color:#A32020}
   .at-toolbar{display:flex;gap:10px;align-items:center;margin:0 auto 4px;max-width:1100px;flex-wrap:wrap}
-  .at-search{flex:1;min-width:220px;max-width:380px;padding:9px 12px;border:1px solid #DCDAD0;border-radius:8px;font-family:inherit;font-size:13.5px;background:#FAFAF8;outline:none}
+  .at-search-wrap{flex:1;min-width:220px;max-width:380px;position:relative}
+  .at-search{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid #DCDAD0;border-radius:8px;font-family:inherit;font-size:13.5px;background:#FAFAF8;outline:none}
   .at-search:focus{border-color:#C9A96E;background:#fff}
+  .at-suggest{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:50;background:#fff;border:1px solid #E5E3DA;border-radius:8px;box-shadow:0 8px 24px rgba(28,44,74,.14);max-height:280px;overflow:auto}
+  .at-suggest-item{padding:8px 12px;cursor:pointer;border-bottom:1px solid #F4F3EF}
+  .at-suggest-item:last-child{border-bottom:none}
+  .at-suggest-item:hover,.at-suggest-item.active{background:#F4F3EF}
+  .at-suggest-item .nm{font-size:13px;font-weight:600;color:#1C2C4A}
+  .at-suggest-item .mt{font-size:11.5px;color:#9A9AAE;margin-top:1px}
+  .at-suggest-empty{padding:10px 12px;font-size:12.5px;color:#9A9AAE}
   .at-btn{background:transparent;color:#4A4A5E;border:1px solid #DCDAD0;border-radius:7px;padding:7px 12px;font-size:13px;font-family:inherit;cursor:pointer}
   .at-btn:hover{background:#F4F3EF}
   .at-legend{display:flex;gap:16px;align-items:center;font-size:11.5px;color:#7A7A8E;margin-left:auto;flex-wrap:wrap}
@@ -149,7 +157,10 @@
   </div>
 
   <div class="at-toolbar">
-    <input id="at-search" class="at-search" type="text" placeholder="Search a person, title, or property…">
+    <div class="at-search-wrap">
+      <input id="at-search" class="at-search" type="text" placeholder="Search a person, title, or property…" autocomplete="off">
+      <div id="at-suggest" class="at-suggest" style="display:none"></div>
+    </div>
     <button class="at-btn" onclick="atZoom(0.1)">＋</button>
     <button class="at-btn" onclick="atZoom(-0.1)">－</button>
     <button class="at-btn" onclick="atReset()">Reset</button>
@@ -370,30 +381,84 @@
   window.atReset=function(){zoom=1;zwrap.style.transform='scale(1)';for(var k in expanded)delete expanded[k];expanded[ROOT.id]=true;render();
     document.getElementById('at-canvas').scrollLeft=(zwrap.scrollWidth-document.getElementById('at-canvas').clientWidth)/2;};
 
-  // ── search: expand the path to every match, highlight, scroll to first ──
-  var search=document.getElementById('at-search'), t;
-  search.addEventListener('input',function(){clearTimeout(t);t=setTimeout(run,180);});
+  // ── search: type to see matching people in a dropdown; the tree only jumps
+  //    once you PICK someone (we don't filter/scroll on every keystroke). ──
+  var search=document.getElementById('at-search');
+  var suggest=document.getElementById('at-suggest');
+  var matches=[], activeIdx=-1, t;
   function clearHits(){Object.keys(byId).forEach(function(k){byId[k]._hit=false;});}
-  function run(){
-    var q=search.value.trim().toLowerCase();
-    clearHits();
-    if(!q){ render(); return; }
-    var first=null;
+
+  function hideSuggest(){ suggest.style.display='none'; matches=[]; activeIdx=-1; }
+
+  function buildMatches(q){
+    q=q.trim().toLowerCase();
+    if(!q) return [];
+    var out=[];
     Object.keys(byId).forEach(function(k){
       var n=byId[k]; if(n.synthetic) return;
       var hay=(n.search||'')+' '+((n.name||'')+' '+(n.title||'')+' '+(n.property||'')).toLowerCase();
-      if(hay.indexOf(q)>=0){
-        n._hit=true; if(!first) first=n;
-        var p=parentOf[k];                 // open the whole chain up to root
-        while(p){ expanded[p.id]=true; p=parentOf[p.id]; }
-      }
+      if(hay.indexOf(q)>=0) out.push(n);
     });
-    render();
-    if(first){
-      var el=chart.querySelector('.node[data-id="'+(''+first.id).replace(/"/g,'')+'"]');
-      if(el) el.scrollIntoView({block:'center',inline:'center'});
-    }
+    // Name matches first, then alphabetical; cap the list.
+    out.sort(function(a,b){
+      var an=(a.name||'').toLowerCase().indexOf(q)>=0, bn=(b.name||'').toLowerCase().indexOf(q)>=0;
+      if(an!==bn) return an?-1:1;
+      return (a.name||'').toLowerCase().localeCompare((b.name||'').toLowerCase());
+    });
+    return out.slice(0,12);
   }
+
+  function renderSuggest(){
+    if(!matches.length){
+      suggest.innerHTML='<div class="at-suggest-empty">No matches</div>';
+      suggest.style.display='block';
+      return;
+    }
+    suggest.innerHTML=matches.map(function(n,i){
+      var sub=[n.title,n.property].filter(Boolean).join(' · ');
+      return '<div class="at-suggest-item'+(i===activeIdx?' active':'')+'" data-id="'+(''+n.id).replace(/"/g,'')+'">'
+        +'<div class="nm">'+esc(n.name)+'</div>'+(sub?'<div class="mt">'+esc(sub)+'</div>':'')+'</div>';
+    }).join('');
+    suggest.style.display='block';
+  }
+
+  // Actually jump to (and highlight) the chosen person — only on selection.
+  function pick(n){
+    if(!n) return;
+    clearHits();
+    n._hit=true;
+    var p=parentOf[n.id];                  // open the whole chain up to root
+    while(p){ expanded[p.id]=true; p=parentOf[p.id]; }
+    search.value=n.name||'';
+    hideSuggest();
+    render();
+    var el=chart.querySelector('.node[data-id="'+(''+n.id).replace(/"/g,'')+'"]');
+    if(el) el.scrollIntoView({block:'center',inline:'center'});
+  }
+
+  search.addEventListener('input',function(){
+    clearTimeout(t);
+    var q=search.value;
+    // Clearing the box resets the tree highlight; otherwise just refresh the
+    // suggestion list (no tree change until a pick).
+    if(!q.trim()){ hideSuggest(); clearHits(); render(); return; }
+    t=setTimeout(function(){ matches=buildMatches(q); activeIdx=-1; renderSuggest(); },140);
+  });
+  search.addEventListener('keydown',function(e){
+    if(suggest.style.display==='none') return;
+    if(e.key==='ArrowDown'){ e.preventDefault(); activeIdx=Math.min(activeIdx+1,matches.length-1); renderSuggest(); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); activeIdx=Math.max(activeIdx-1,0); renderSuggest(); }
+    else if(e.key==='Enter'){ e.preventDefault(); if(activeIdx>=0&&matches[activeIdx]) pick(matches[activeIdx]); else if(matches.length===1) pick(matches[0]); }
+    else if(e.key==='Escape'){ hideSuggest(); }
+  });
+  suggest.addEventListener('mousedown',function(e){
+    var it=e.target.closest('.at-suggest-item'); if(!it) return;
+    e.preventDefault();
+    pick(byId[it.getAttribute('data-id')]);
+  });
+  document.addEventListener('mousedown',function(e){
+    if(!suggest.contains(e.target)&&e.target!==search) hideSuggest();
+  });
 
   // center the top box on first paint
   setTimeout(window.atReset, 30);
