@@ -3688,7 +3688,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
   // (header, receipt drop zone, the add/build controls, totals) so the user
   // concentrates on finishing the current line and clicks Done before moving on.
   const focusMode=!!activeKey;
-  const dimStyle=focusMode?{opacity:0.38,filter:'grayscale(0.25)',pointerEvents:'none',transition:'opacity .15s,filter .15s'}:{transition:'opacity .15s,filter .15s'};
+  const dimStyle=focusMode?{opacity:0.25,filter:'grayscale(0.4)',pointerEvents:'none',transition:'opacity .15s,filter .15s'}:{transition:'opacity .15s,filter .15s'};
 
   return(
     <div style={{maxWidth:'100%'}}>
@@ -3833,12 +3833,12 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         onClose={()=>setShowReceiptPicker(false)}
         onAdd={(selected)=>{setShowReceiptPicker(false);stageReceipts(selected);showToast(selected.length+' receipt'+(selected.length!==1?'s':'')+' staged. Save the report to attach.');}}
       />}
-      <div className="report-items-card">
-        <div className="report-items-header"><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
+      <div className="report-items-card" style={focusMode?{overflow:'visible'}:undefined}>
+        <div className="report-items-header" style={focusMode?dimStyle:undefined}><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
           item.key===activeKey
-            ?<div key={item.key} style={{boxShadow:'inset 4px 0 0 #C9A96E',background:'#FFFDF7'}}><LineItemRow item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} unassignedReceipts={unassignedReceipts}/></div>
-            :<div key={item.key} style={focusMode?{opacity:0.38,filter:'grayscale(0.25)',pointerEvents:'none',transition:'opacity .15s'}:{transition:'opacity .15s'}}><CollapsedRow item={item} idx={idx}/></div>
+            ?<div key={item.key} style={{position:'relative',zIndex:5,background:'#fff',border:'1px solid #EDE9DF',borderRadius:14,boxShadow:'0 2px 4px rgba(28,44,74,0.10), 0 18px 40px rgba(28,44,74,0.22), 0 40px 80px rgba(28,44,74,0.16)',transform:'scale(1.025)',transformOrigin:'center top',margin:'10px 4px 22px'}}><LineItemRow item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} unassignedReceipts={unassignedReceipts}/></div>
+            :<div key={item.key} style={focusMode?{opacity:0.25,filter:'grayscale(0.4)',pointerEvents:'none',transition:'opacity .15s'}:{transition:'opacity .15s'}}><CollapsedRow item={item} idx={idx}/></div>
         )}
         <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6',display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',...dimStyle}}>
           <span className="type-segmented">
