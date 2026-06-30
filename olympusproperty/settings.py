@@ -364,6 +364,14 @@ LOGGING = {
             "level": "WARNING",
             "propagate": False,
         },
+        # Route unhandled 500 tracebacks to the console (→ systemd journal) so
+        # production errors are diagnosable. Without this, django.request errors
+        # under DEBUG=False go nowhere and a 500 leaves no trace.
+        "django.request": {
+            "handlers": ["console"],
+            "level": "ERROR",
+            "propagate": False,
+        },
     },
 }
 
