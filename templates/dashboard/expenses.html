@@ -2266,9 +2266,9 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
           </span>
         </span>
         <div style={{display:'flex',gap:6,alignItems:'center'}}>
-          {onCollapse&&<button type="button" className="li-remove-btn" onClick={onCollapse} title="Collapse this line item" style={{color:'#1C2C4A'}}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
-            Close
+          {onCollapse&&<button type="button" onClick={onCollapse} title="Finish this line item" style={{display:'inline-flex',alignItems:'center',gap:6,background:'#1C2C4A',color:'#fff',border:'none',borderRadius:8,padding:'7px 16px',fontWeight:600,fontSize:13,cursor:'pointer'}}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            Done
           </button>}
           {canRemove&&<button className="li-remove-btn" onClick={()=>{if(confirm('Remove this line item?'))onRemove(item.key);}}><IcoTrash/> Remove</button>}
         </div>
@@ -3662,6 +3662,12 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     );
   }
 
+  // Focus mode: while a line item is open for editing, dim everything else
+  // (header, receipt drop zone, the add/build controls, totals) so the user
+  // concentrates on finishing the current line and clicks Done before moving on.
+  const focusMode=!!activeKey;
+  const dimStyle=focusMode?{opacity:0.38,filter:'grayscale(0.25)',pointerEvents:'none',transition:'opacity .15s,filter .15s'}:{transition:'opacity .15s,filter .15s'};
+
   return(
     <div style={{maxWidth:'100%'}}>
       <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:16,gap:10}}>
@@ -3733,7 +3739,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
           />
         </div>
       </div>}
-      <div className="page-header-enhanced">
+      <div className="page-header-enhanced" style={dimStyle}>
         <div className="page-title-row" style={{alignItems:'flex-start'}}>
           <div className="page-icon" style={{marginTop:4}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></div>
           <div style={{flex:1,minWidth:0,display:'flex',flexDirection:'column',alignItems:'flex-start'}}>
@@ -3773,7 +3779,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         onDragOver={e=>{e.preventDefault();e.stopPropagation();setDropHover(true);}}
         onDragLeave={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);}}
         onDrop={e=>{e.preventDefault();e.stopPropagation();setDropHover(false);handleReceiptDrop(e.dataTransfer.files);}}
-        style={{position:'relative'}}
+        style={{position:'relative',...dimStyle}}
       >
         {bulkScanning>0?(
           <>
@@ -3809,10 +3815,10 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         <div className="report-items-header"><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
           item.key===activeKey
-            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} unassignedReceipts={unassignedReceipts}/>
-            :<CollapsedRow key={item.key} item={item} idx={idx}/>
+            ?<div key={item.key} style={{boxShadow:'inset 4px 0 0 #C9A96E',background:'#FFFDF7'}}><LineItemRow item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} unassignedReceipts={unassignedReceipts}/></div>
+            :<div key={item.key} style={focusMode?{opacity:0.38,filter:'grayscale(0.25)',pointerEvents:'none',transition:'opacity .15s'}:{transition:'opacity .15s'}}><CollapsedRow item={item} idx={idx}/></div>
         )}
-        <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6',display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
+        <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6',display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',...dimStyle}}>
           <span className="type-segmented">
             {['standard','perdiem','mileage'].map(t=>(
               <button key={t} type="button" className={'type-seg-btn'+(nextLineType===t?' active':'')} onClick={()=>setNextLineType(t)}>{t==='standard'?'Standard':t==='perdiem'?'Per Diem':'Mileage'}</button>
@@ -3839,7 +3845,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         const byProp=reportByProperty(rItems);
         const showSplit=byProp.length>1;
         return(
-          <div className="report-total-bar" style={{flexDirection:'column',alignItems:'stretch',gap:0}}>
+          <div className="report-total-bar" style={{flexDirection:'column',alignItems:'stretch',gap:0,...dimStyle}}>
             {showSplit&&<div style={{padding:'2px 0 10px',borderBottom:'1px solid #E5E3DA',marginBottom:10}}>
               <div style={{fontSize:11,fontWeight:600,color:'#7A7A8E',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>By property</div>
               {byProp.map(([prop,amt])=>
@@ -3856,7 +3862,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
           </div>
         );
       })()}
-      <div className="report-actions">
+      <div className="report-actions" style={dimStyle}>
         <button className="btn btn-secondary" onClick={onClearReport}>Clear report</button>
         <button className="btn btn-primary" onClick={()=>onSubmitReport()}><IcoSave/> Save Report Draft</button>
       </div>
