@@ -648,12 +648,16 @@ const PropertyInput=({value,onChange,className,onSelectMultiple})=>{
   const[picked,setPicked]=useState([]);
   const searchRef=useRef();
   const q=search.toLowerCase();
-  // Plain alphabetical by property NAME (values are "CODE - Name") — no
-  // recently-used grouping (it got in the way).
+  // Recently-used properties first (alphabetized), then everything else
+  // (alphabetized). Values are "CODE - Name"; sort/match on the Name.
   const nameKey=p=>{const i=p.indexOf(' - ');return (i>=0?p.slice(i+3):p).trim().toLowerCase();};
   const byName=(a,b)=>nameKey(a).localeCompare(nameKey(b));
-  const filtered=(q?PROPERTIES.filter(p=>p.toLowerCase().includes(q)):PROPERTIES.slice()).sort(byName);
-  const recentCount=0;  // no recently-used section
+  const recentSet=new Set((RECENT_PROPERTIES||[]).map(s=>s.toLowerCase()));
+  const base=q?PROPERTIES.filter(p=>p.toLowerCase().includes(q)):PROPERTIES.slice();
+  const recent=base.filter(p=>recentSet.has(p.toLowerCase())).sort(byName);
+  const rest=base.filter(p=>!recentSet.has(p.toLowerCase())).sort(byName);
+  const filtered=[...recent,...rest];
+  const recentCount=recent.length;
   const openModal=()=>{if(multi)setPicked(value?[value]:[]);setOpen(true);};
   const close=()=>{setOpen(false);setSearch('');};
   const pick=v=>{onChange(v);close();};
