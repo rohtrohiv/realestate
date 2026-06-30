@@ -20,6 +20,11 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 # never hardcode a model string in views.py again. The check_claude_model
 # management command pings this model and alerts if it stops responding.
 ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-opus-4-8")
+# DEV-only: when DEBUG and this is set, ALL Spend Smart emails redirect to this
+# address (with a banner showing the real recipient) so a developer can test the
+# full submit/approve/request-info loop from one inbox without emailing real
+# employees. Ignored entirely when DEBUG is False.
+DEV_EXPENSE_NOTIFY_OVERRIDE = os.getenv("DEV_EXPENSE_NOTIFY_OVERRIDE", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 AZURE_TENANT_ID = os.getenv("AZURE_TENANT_ID", "")
 AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")

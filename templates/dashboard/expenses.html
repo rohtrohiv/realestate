@@ -402,6 +402,9 @@ input[type="checkbox"]{width:15px;height:15px;cursor:pointer;accent-color:#1C2C4
 
 {% block extra_scripts %}
 {{ expense_properties|json_script:"expense-properties-data" }}
+{{ expense_recent_properties|json_script:"expense-recent-properties-data" }}
+{{ expense_employees|json_script:"expense-employees-data" }}
+{{ expense_recent_participants|json_script:"expense-recent-participants-data" }}
 {{ expense_property_locations|json_script:"expense-property-locations-data" }}
 {{ expense_categories|json_script:"expense-categories-data" }}
 {{ expense_gl_codes|json_script:"expense-gl-codes-data" }}
@@ -424,9 +427,14 @@ const {useState,useRef,useEffect,useCallback}=React;
 // Static lookups embedded server-side via json_script (no API round-trip on load).
 const _readEmbedded=(id,fallback)=>{try{const el=document.getElementById(id);return el?JSON.parse(el.textContent):fallback;}catch{return fallback;}};
 let PROPERTIES=_readEmbedded('expense-properties-data',['HQ / Corporate']);
+let RECENT_PROPERTIES=_readEmbedded('expense-recent-properties-data',[]);
+let EMPLOYEES=_readEmbedded('expense-employees-data',[]);
+let RECENT_PARTICIPANTS=_readEmbedded('expense-recent-participants-data',[]);
 let PROPERTY_LOCATIONS=_readEmbedded('expense-property-locations-data',[]);
 let CATEGORIES=_readEmbedded('expense-categories-data',['Travel & Transportation','Meals & Entertainment','Office Supplies','Marketing & Advertising','Maintenance & Repairs','Professional Services','Technology & Software','Other']);
 const GL_CODES=_readEmbedded('expense-gl-codes-data',[]);
+// Friendly GL label: "5650 — Employee Relations" (falls back to the bare code).
+const glCodeLabel=(code)=>{if(!code)return '';const g=GL_CODES.find(x=>x.code===code);return g?(g.code+' — '+g.name):code;};
 const USER_INFO=window.EXPENSE_USER||{name:'User',initials:'U',email:''};
 const IRS_RATES={2024:0.670,2025:0.700,2026:0.725};
 const CUR_YEAR=new Date().getFullYear();
@@ -566,11 +574,11 @@ const todayStr=()=>new Date().toISOString().split('T')[0];
 const nextExpNum=exps=>{const nums=exps.map(e=>{const m=e.id.match(/EXP-(\d+)/);return m?+m[1]:0});return Math.max(...nums,0)+1};
 const nextRptNum=rpts=>{const nums=rpts.map(r=>{const m=r.id.match(/RPT-(\d+)/);return m?+m[1]:0});return Math.max(...nums,0)+1};
 const newAllocRow=()=>({key:uid(),property:'',amount:'',pct:''});
-const newLineItem=(type='standard')=>({key:uid(),expenseType:type,date:todayStr(),category:type==='perdiem'?'Per Diem':type==='mileage'?'Mileage':'',property:'',amount:'',description:'',glCode:'',vendor:'',receiptName:null,receiptFile:null,splitMode:false,allocations:[newAllocRow(),newAllocRow()],_err:null,
+const newLineItem=(type='standard')=>({key:uid(),expenseType:type,date:todayStr(),category:type==='perdiem'?'Per Diem':type==='mileage'?'Mileage':'',property:'',amount:'',description:'',glCode:type==='mileage'?'5645':'',vendor:'',receiptName:null,receiptFile:null,splitMode:false,allocations:[newAllocRow(),newAllocRow()],_err:null,
   // Per Diem fields
   pdCity:'',pdState:'TX',pdStartDate:'',pdEndDate:'',pdGsaData:null,pdMealGrid:{},
   // Mileage fields
-  mlOrigin:'',mlDestination:'',mlMiles:'',mlPurpose:'',mlVehicle:'personal',
+  mlOrigin:'',mlDestination:'',mlStops:[],mlMiles:'',mlPurpose:'',mlVehicle:'personal',
 });
 
 const policyWarnings=(category,amount,receiptName)=>{
@@ -640,11 +648,22 @@ const PropertyInput=({value,onChange,className,onSelectMultiple})=>{
   const[picked,setPicked]=useState([]);
   const searchRef=useRef();
   const q=search.toLowerCase();
-  const filtered=q?PROPERTIES.filter(p=>p.toLowerCase().includes(q)):PROPERTIES;
+  // Plain alphabetical by property NAME (values are "CODE - Name") — no
+  // recently-used grouping (it got in the way).
+  const nameKey=p=>{const i=p.indexOf(' - ');return (i>=0?p.slice(i+3):p).trim().toLowerCase();};
+  const byName=(a,b)=>nameKey(a).localeCompare(nameKey(b));
+  const filtered=(q?PROPERTIES.filter(p=>p.toLowerCase().includes(q)):PROPERTIES.slice()).sort(byName);
+  const recentCount=0;  // no recently-used section
   const openModal=()=>{if(multi)setPicked(value?[value]:[]);setOpen(true);};
   const close=()=>{setOpen(false);setSearch('');};
   const pick=v=>{onChange(v);close();};
-  const toggle=p=>setPicked(arr=>arr.includes(p)?arr.filter(x=>x!==p):[...arr,p]);
+  const toggle=p=>{
+    const adding=!picked.includes(p);
+    setPicked(arr=>arr.includes(p)?arr.filter(x=>x!==p):[...arr,p]);
+    // When ADDING a property in multi-select, clear the search so you can type
+    // the next one without backspacing (deselecting leaves your search alone).
+    if(adding&&multi){setSearch('');setHl(-1);if(searchRef.current)searchRef.current.focus();}
+  };
   const commitMulti=()=>{close();if(picked.length<=1){onChange(picked[0]||'');}else{onSelectMultiple(picked);}};
   const onKey=e=>{
     if(e.key==='ArrowDown'){e.preventDefault();setHl(h=>Math.min(h+1,filtered.length-1))}
@@ -680,11 +699,18 @@ const PropertyInput=({value,onChange,className,onSelectMultiple})=>{
                 const code=d>-1?p.slice(0,d):'';
                 const name=d>-1?p.slice(d+3):p;
                 const isSel=multi?picked.includes(p):p===value;
-                return <div key={p} className={'prop-modal-item'+(i===hl?' hl':'')+(isSel?' selected':'')} onMouseEnter={()=>setHl(i)} onClick={()=>multi?toggle(p):pick(p)}>
-                  {multi&&<span style={{width:16,height:16,flexShrink:0,marginRight:9,borderRadius:4,border:'1.5px solid '+(isSel?'#1E6B3E':'#C4C2B8'),background:isSel?'#1E6B3E':'#fff',display:'inline-flex',alignItems:'center',justifyContent:'center'}}>{isSel&&<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 8.5L6 11.5L13 4.5" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>}
-                  {code&&<span className="prop-code">{code}</span>}{name}
-                  {!multi&&isSel&&<svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{marginLeft:'auto',flexShrink:0}}><path d="M3 8.5L6 11.5L13 4.5" stroke="#1E6B3E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
-                </div>;
+                const hdrStyle={padding:'8px 14px 4px',fontSize:10,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase',color:'#9A9AAE'};
+                const showRecentHdr=!q&&recentCount>0&&i===0;
+                const showAllHdr=!q&&recentCount>0&&i===recentCount;
+                return <React.Fragment key={p}>
+                  {showRecentHdr&&<div style={hdrStyle}>Recently used</div>}
+                  {showAllHdr&&<div style={hdrStyle}>All properties</div>}
+                  <div className={'prop-modal-item'+(i===hl?' hl':'')+(isSel?' selected':'')} onMouseEnter={()=>setHl(i)} onClick={()=>multi?toggle(p):pick(p)}>
+                    {multi&&<span style={{width:16,height:16,flexShrink:0,marginRight:9,borderRadius:4,border:'1.5px solid '+(isSel?'#1E6B3E':'#C4C2B8'),background:isSel?'#1E6B3E':'#fff',display:'inline-flex',alignItems:'center',justifyContent:'center'}}>{isSel&&<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 8.5L6 11.5L13 4.5" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>}
+                    {code&&<span className="prop-code">{code}</span>}{name}
+                    {!multi&&isSel&&<svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{marginLeft:'auto',flexShrink:0}}><path d="M3 8.5L6 11.5L13 4.5" stroke="#1E6B3E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                  </div>
+                </React.Fragment>;
               })}
             </div>
             <div className="prop-modal-footer">
@@ -699,6 +725,67 @@ const PropertyInput=({value,onChange,className,onSelectMultiple})=>{
         </div>
       )}
     </>
+  );
+};
+
+// -- Participant multi-select: active employees (recent-first, sortable by
+//    first/last name) + free-add for non-employees (guest / vendor / business).
+//    Stores a comma-separated string in item.participants. --
+const ParticipantInput=({value,onChange,className})=>{
+  const[open,setOpen]=useState(false);
+  const[search,setSearch]=useState('');
+  const[sortBy,setSortBy]=useState('last');
+  const[hl,setHl]=useState(-1);
+  const ref=useRef();const boxRef=useRef();
+  const chips=(value||'').split(',').map(s=>s.trim()).filter(Boolean);
+  const has=n=>chips.some(c=>c.toLowerCase()===String(n).toLowerCase());
+  const add=n=>{n=String(n).trim();if(!n||has(n))return;onChange([...chips,n].join(', '));setSearch('');setHl(-1);if(ref.current)ref.current.focus();};
+  const remove=n=>onChange(chips.filter(c=>c.toLowerCase()!==String(n).toLowerCase()).join(', '));
+  const q=search.trim().toLowerCase();
+  const nameKey=e=>(sortBy==='first'?(e.f+' '+e.l):(e.l+' '+e.f)).toLowerCase();
+  // Prefix match: typing "D" shows everyone whose first (or last) name starts
+  // with D; "De" narrows to De…; "Delia Z" matches the full "First Last" prefix.
+  const matches=(EMPLOYEES||[]).filter(e=>{
+    if(!q)return true;
+    const fn=(e.f||'').toLowerCase(),ln=(e.l||'').toLowerCase(),full=(e.f+' '+e.l).toLowerCase();
+    return fn.startsWith(q)||ln.startsWith(q)||full.startsWith(q);
+  });
+  const recentSet=new Set((RECENT_PARTICIPANTS||[]).map(s=>s.toLowerCase()));
+  const recent=matches.filter(e=>recentSet.has(e.n.toLowerCase())&&!has(e.n)).sort((a,b)=>nameKey(a).localeCompare(nameKey(b)));
+  const rest=matches.filter(e=>!recentSet.has(e.n.toLowerCase())&&!has(e.n)).sort((a,b)=>nameKey(a).localeCompare(nameKey(b)));
+  const list=[...recent,...rest].slice(0,60);
+  const recentCount=recent.length;
+  const showAddFree=q.length>=2&&!(EMPLOYEES||[]).some(e=>e.n.toLowerCase()===q)&&!has(search.trim());
+  useEffect(()=>{const h=e=>{if(boxRef.current&&!boxRef.current.contains(e.target))setOpen(false);};document.addEventListener('mousedown',h);return()=>document.removeEventListener('mousedown',h);},[]);
+  return(
+    <div ref={boxRef} style={{position:'relative'}}>
+      <div className={className||'form-input'} style={{minHeight:38,display:'flex',flexWrap:'wrap',gap:5,alignItems:'center',cursor:'text',padding:'5px 8px'}} onClick={()=>{setOpen(true);if(ref.current)ref.current.focus();}}>
+        {chips.map(c=><span key={c} style={{display:'inline-flex',alignItems:'center',gap:5,background:'#EEF3FB',border:'1px solid #C5D9F5',color:'#1C2C4A',borderRadius:12,padding:'2px 8px',fontSize:12}}>{c}<span onClick={e=>{e.stopPropagation();remove(c);}} style={{cursor:'pointer',color:'#7A7A8E',fontWeight:700}}>×</span></span>)}
+        <input ref={ref} value={search} onChange={e=>{setSearch(e.target.value);setOpen(true);setHl(-1);}} onFocus={()=>setOpen(true)}
+          onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(hl>=0&&list[hl])add(list[hl].n);else if(showAddFree)add(search.trim());}else if(e.key==='Backspace'&&!search&&chips.length){remove(chips[chips.length-1]);}else if(e.key==='ArrowDown'){e.preventDefault();setHl(h=>Math.min(h+1,list.length-1));}else if(e.key==='ArrowUp'){e.preventDefault();setHl(h=>Math.max(h-1,0));}else if(e.key==='Escape'){setOpen(false);}}}
+          placeholder={chips.length?'':'Add participants…'} style={{flex:1,minWidth:120,border:'none',outline:'none',fontFamily:'inherit',fontSize:13,background:'transparent'}}/>
+      </div>
+      {open&&<div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:40,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 8px 24px rgba(0,0,0,0.10)',marginTop:4,maxHeight:280,overflowY:'auto'}}>
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'6px 10px',borderBottom:'1px solid #F0EFEA',position:'sticky',top:0,background:'#fff'}}>
+          <span style={{fontSize:10.5,color:'#9A9AAE',fontWeight:700,textTransform:'uppercase',letterSpacing:'.04em'}}>Employees</span>
+          <span style={{fontSize:11,color:'#7A7A8E'}}>Sort:
+            <button type="button" onMouseDown={e=>{e.preventDefault();setSortBy('first');}} style={{border:'none',background:'none',cursor:'pointer',fontWeight:sortBy==='first'?700:400,color:sortBy==='first'?'#1C2C4A':'#9A9AAE',padding:'0 4px'}}>First</button>|
+            <button type="button" onMouseDown={e=>{e.preventDefault();setSortBy('last');}} style={{border:'none',background:'none',cursor:'pointer',fontWeight:sortBy==='last'?700:400,color:sortBy==='last'?'#1C2C4A':'#9A9AAE',padding:'0 4px'}}>Last</button>
+          </span>
+        </div>
+        {showAddFree&&<div onMouseDown={e=>{e.preventDefault();add(search.trim());}} style={{padding:'8px 11px',cursor:'pointer',fontSize:13,borderBottom:'1px solid #F0EFEA',color:'#1C2C4A'}}>+ Add “<strong>{search.trim()}</strong>” <span style={{color:'#9A9AAE',fontSize:11}}>— not an employee (guest / vendor / business)</span></div>}
+        {list.length===0&&!showAddFree&&<div style={{padding:'12px',color:'#9A9AAE',fontSize:12.5,textAlign:'center'}}>No matches</div>}
+        {list.map((e,i)=>{
+          const showRecHdr=!q&&recentCount>0&&i===0;
+          const showAllHdr=!q&&recentCount>0&&i===recentCount;
+          return <React.Fragment key={e.n+i}>
+            {showRecHdr&&<div style={{padding:'6px 11px 3px',fontSize:10,fontWeight:700,color:'#9A9AAE',textTransform:'uppercase',letterSpacing:'.05em'}}>Recently added</div>}
+            {showAllHdr&&<div style={{padding:'6px 11px 3px',fontSize:10,fontWeight:700,color:'#9A9AAE',textTransform:'uppercase',letterSpacing:'.05em'}}>All employees</div>}
+            <div onMouseDown={ev=>{ev.preventDefault();add(e.n);}} onMouseEnter={()=>setHl(i)} style={{padding:'7px 11px',cursor:'pointer',fontSize:13,background:i===hl?'#F4F3EF':'transparent'}}>{e.n}</div>
+          </React.Fragment>;
+        })}
+      </div>}
+    </div>
   );
 };
 
@@ -932,6 +1019,8 @@ const CommentThread=({comments,onAdd,userName,initials})=>{
 // -- Policy warnings inline --
 // -- Expense Detail Modal --
 const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprove,onReject,onWithdraw,onResubmit,onMarkPaid,reloadAll,reloadDetail,showToast})=>{
+  // Line-item sort: default Date oldest→newest; click any header to sort, again to reverse.
+  const[liSort,setLiSort]=useState({col:'date',dir:'asc'});
   const[note,setNote]=useState('');
   const[rejectNote,setRejectNote]=useState('');
   const[showReject,setShowReject]=useState(false);
@@ -941,6 +1030,8 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
   const[infoNote,setInfoNote]=useState('');
   const[showAwaitRec,setShowAwaitRec]=useState(false);
   const[recNote,setRecNote]=useState('');
+  const[ollyBusy,setOllyBusy]=useState(false);
+  const[ollyMsg,setOllyMsg]=useState('');
   if(!item)return null;
   const isRpt=isReport;
   const amt=isRpt?item.items.reduce((s,i)=>s+i.amount,0):item.amount;
@@ -967,6 +1058,20 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
   };
   const doRequestInfo=async()=>{const r=await apiPostRpt('request-info',{note:infoNote});if(r){showToast&&showToast('Info request sent to submitter');onClose();}};
   const doAwaitingReceipt=async()=>{const r=await apiPostRpt('awaiting-receipt',{note:recNote});if(r){showToast&&showToast('Submitter notified — awaiting receipt');onClose();}};
+  // Same "Rewrite with Olly" polish the email forms get, in-app.
+  const ollyRewrite=async(text,kind,setter)=>{
+    const t=(text||'').trim();
+    if(!t){setOllyMsg('Type a note first, then Olly will polish it.');return;}
+    setOllyBusy(true);setOllyMsg('');
+    try{
+      const r=await fetch('/api/expense-rewrite-note/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({note:t,kind})});
+      const d=await r.json();
+      if(d.rewritten){setter(d.rewritten);setOllyMsg('Polished by Olly – edit freely before sending.');}
+      else setOllyMsg(d.error||'Olly could not rewrite that.');
+    }catch(e){setOllyMsg('Network error – try again.');}
+    setOllyBusy(false);
+  };
+  const OllyBtn=({text,kind,setter})=><button type="button" className="btn btn-secondary btn-sm" disabled={ollyBusy} onClick={()=>ollyRewrite(text,kind,setter)} style={{borderColor:'#59E6F6',display:'inline-flex',alignItems:'center',gap:6}}><span style={{width:8,height:8,borderRadius:'50%',background:'#59E6F6',display:'inline-block'}}/>{ollyBusy?'Olly is rewriting…':'Rewrite with Olly'}</button>;
   const doResubmit=async()=>{const r=await apiPostRpt('resubmit-to-pending');if(r){showToast&&showToast('Resubmitted for review');onClose();}};
   // Submitter can swap receipts while the item is editable (draft / bounced back).
   const fileRef=useRef();
@@ -1119,19 +1224,31 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
         </div>}
 
         {/* Report line items */}
-        {isRpt&&<div style={{marginBottom:16}}>
+        {isRpt&&(()=>{
+          const liSortBy=(col)=>setLiSort(s=>s.col===col?{col,dir:s.dir==='asc'?'desc':'asc'}:{col,dir:'asc'});
+          const liArrow=(col)=>liSort.col===col?(liSort.dir==='asc'?' ▲':' ▼'):'';
+          const sortedLi=(item.items||[]).map((li,i)=>({li,i})).sort((a,b)=>{
+            const dir=liSort.dir==='asc'?1:-1;const c=liSort.col;
+            if(c==='num')return (a.i-b.i)*dir;
+            if(c==='amount')return ((parseFloat(a.li.amount)||0)-(parseFloat(b.li.amount)||0))*dir;
+            if(c==='date'){const av=a.li.date||'',bv=b.li.date||'';return (av<bv?-1:av>bv?1:a.i-b.i)*dir;}
+            const get=x=>String((c==='category'?x.category:c==='property'?x.property:c==='description'?x.description:'')||'').toLowerCase();
+            const r=get(a.li).localeCompare(get(b.li));return (r!==0?r:a.i-b.i)*dir;
+          }).map(o=>o.li);
+          const thS={padding:'7px 8px',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5',cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'};
+          return <div style={{marginBottom:16}}>
           <div style={{fontSize:11,fontWeight:600,color:'#6D6A63',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:8}}>Line Items ({item.items.length})</div>
           <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
             <thead><tr style={{background:'#F9F8F5'}}>
-              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>#</th>
-              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Date</th>
-              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Category</th>
-              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Property</th>
-              <th style={{padding:'7px 8px',textAlign:'left',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Description</th>
-              <th style={{padding:'7px 8px',textAlign:'right',fontSize:9,fontWeight:600,color:'#A8A49D',textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'2px solid #ECEAE5'}}>Amount</th>
+              <th style={{...thS,textAlign:'left'}} onClick={()=>liSortBy('num')} title="Sort">#{liArrow('num')}</th>
+              <th style={{...thS,textAlign:'left'}} onClick={()=>liSortBy('date')} title="Sort by date">Date{liArrow('date')}</th>
+              <th style={{...thS,textAlign:'left'}} onClick={()=>liSortBy('category')} title="Sort by category">Category{liArrow('category')}</th>
+              <th style={{...thS,textAlign:'left'}} onClick={()=>liSortBy('property')} title="Sort by property">Property{liArrow('property')}</th>
+              <th style={{...thS,textAlign:'left'}} onClick={()=>liSortBy('description')} title="Sort by description">Description{liArrow('description')}</th>
+              <th style={{...thS,textAlign:'right'}} onClick={()=>liSortBy('amount')} title="Sort by amount">Amount{liArrow('amount')}</th>
             </tr></thead>
             <tbody>
-              {item.items.map((li,i)=><tr key={li.key} onMouseEnter={e=>e.currentTarget.style.background='#F9F8F5'} onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+              {sortedLi.map((li,i)=><tr key={li.key} onMouseEnter={e=>e.currentTarget.style.background='#F9F8F5'} onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
                 <td style={{padding:'6px 8px',color:'#A8A49D',borderBottom:'1px solid #F3F2EE'}}>{i+1}</td>
                 <td style={{padding:'6px 8px',borderBottom:'1px solid #F3F2EE'}}>{fmtDate(li.date)}</td>
                 <td style={{padding:'6px 8px',borderBottom:'1px solid #F3F2EE'}}>{li.category}</td>
@@ -1155,7 +1272,8 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
               </tfoot>;
             })()}
           </table>
-        </div>}
+        </div>;
+        })()}
 
         {/* Audit trail */}
         {item.auditLog&&item.auditLog.length>0&&<details style={{marginBottom:14}}>
@@ -1193,16 +1311,26 @@ const ExpenseDetailModal=({item,isReport,onClose,onAddComment,user,role,onApprov
             <button className="btn btn-sm" style={{background:'#CC3D3D',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} disabled={!rejectNote.trim()} onClick={()=>{onReject(isRpt,item,rejectNote);onClose();}}>Confirm Reject</button>
             <button className="btn btn-secondary btn-sm" onClick={()=>setShowReject(false)}>Cancel</button>
           </>}
-          {showInfoReq&&<>
-            <input value={infoNote} onChange={e=>setInfoNote(e.target.value)} placeholder="What info is needed? (required)" style={{padding:'7px 12px',borderRadius:6,border:'1px solid #ECEAE5',fontSize:12,width:280,fontFamily:'inherit'}}/>
-            <button className="btn btn-sm" style={{background:'#1C2C4A',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} disabled={!infoNote.trim()} onClick={doRequestInfo}>Send to submitter</button>
-            <button className="btn btn-secondary btn-sm" onClick={()=>setShowInfoReq(false)}>Cancel</button>
-          </>}
-          {showAwaitRec&&<>
-            <input value={recNote} onChange={e=>setRecNote(e.target.value)} placeholder="Which receipts are missing? (optional)" style={{padding:'7px 12px',borderRadius:6,border:'1px solid #ECEAE5',fontSize:12,width:280,fontFamily:'inherit'}}/>
-            <button className="btn btn-sm" style={{background:'#92600A',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} onClick={doAwaitingReceipt}>Flag &amp; notify</button>
-            <button className="btn btn-secondary btn-sm" onClick={()=>setShowAwaitRec(false)}>Cancel</button>
-          </>}
+          {showInfoReq&&<div style={{flexBasis:'100%',width:'100%'}}>
+            <div style={{fontSize:11,fontWeight:700,color:'#1C2C4A',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Request more info</div>
+            <textarea value={infoNote} onChange={e=>setInfoNote(e.target.value)} rows={3} placeholder="What information do you need from the submitter?" style={{width:'100%',padding:10,border:'1px solid #D9D7CE',borderRadius:8,fontFamily:'inherit',fontSize:13,boxSizing:'border-box'}}/>
+            <div style={{display:'flex',gap:8,alignItems:'center',marginTop:8,flexWrap:'wrap'}}>
+              <button className="btn btn-sm" style={{background:'#1C2C4A',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} disabled={!infoNote.trim()} onClick={doRequestInfo}>Send to submitter</button>
+              <OllyBtn text={infoNote} kind="info" setter={setInfoNote}/>
+              <button className="btn btn-secondary btn-sm" onClick={()=>{setShowInfoReq(false);setOllyMsg('');}}>Cancel</button>
+              {ollyMsg&&<span style={{fontSize:12,color:'#7A7A8E'}}>{ollyMsg}</span>}
+            </div>
+          </div>}
+          {showAwaitRec&&<div style={{flexBasis:'100%',width:'100%'}}>
+            <div style={{fontSize:11,fontWeight:700,color:'#1C2C4A',textTransform:'uppercase',letterSpacing:'.04em',marginBottom:6}}>Flag missing receipt</div>
+            <textarea value={recNote} onChange={e=>setRecNote(e.target.value)} rows={3} placeholder="Which receipt(s) are missing? (optional)" style={{width:'100%',padding:10,border:'1px solid #D9D7CE',borderRadius:8,fontFamily:'inherit',fontSize:13,boxSizing:'border-box'}}/>
+            <div style={{display:'flex',gap:8,alignItems:'center',marginTop:8,flexWrap:'wrap'}}>
+              <button className="btn btn-sm" style={{background:'#92600A',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} onClick={doAwaitingReceipt}>Flag &amp; notify</button>
+              <OllyBtn text={recNote} kind="receipt" setter={setRecNote}/>
+              <button className="btn btn-secondary btn-sm" onClick={()=>{setShowAwaitRec(false);setOllyMsg('');}}>Cancel</button>
+              {ollyMsg&&<span style={{fontSize:12,color:'#7A7A8E'}}>{ollyMsg}</span>}
+            </div>
+          </div>}
           {isAdmin&&isApproved&&<button className="btn btn-sm" style={{background:'#273B56',color:'#fff',border:'none',padding:'8px 16px',fontWeight:600}} onClick={()=>{onMarkPaid(isRpt?'rpt':'exp',item.id,item.pk);onClose();}}>Mark Paid</button>}
         </div>
       </div>
@@ -1237,8 +1365,10 @@ const AddressInput=({value,onChange,placeholder,className,onPropertyMatch})=>{
   },[]);
   const searchGoogle=(query)=>{
     if(!acRef.current||!query||query.length<3){setGoogleResults([]);return;}
-    acRef.current.getPlacePredictions({input:query,types:['geocode'],componentRestrictions:{country:'us'}},(results,status)=>{
-      if(status==='OK'&&results)setGoogleResults(results.map(r=>({desc:r.description,placeId:r.place_id})));
+    // No type restriction → returns named places (hotels, restaurants) AND
+    // street addresses, each with the full address in the description.
+    acRef.current.getPlacePredictions({input:query,componentRestrictions:{country:'us'}},(results,status)=>{
+      if(status==='OK'&&results)setGoogleResults(results.map(r=>({desc:r.description,placeId:r.place_id,main:r.structured_formatting?.main_text||r.description,sec:r.structured_formatting?.secondary_text||''})));
       else setGoogleResults([]);
     });
   };
@@ -1256,11 +1386,11 @@ const AddressInput=({value,onChange,placeholder,className,onPropertyMatch})=>{
         <div style={{position:'absolute',top:'100%',left:0,right:0,background:'#fff',border:'1px solid #E5E7EB',borderRadius:8,boxShadow:'0 8px 24px rgba(0,0,0,0.12)',zIndex:400,maxHeight:260,overflowY:'auto',marginTop:2}}>
           {propMatches.length>0&&<>
             <div style={{padding:'4px 12px',fontSize:10,color:'#6D28D9',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Properties</div>
-            {propMatches.map((p,i)=><div key={'p'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();onChange(p.address);setOpen(false);setGoogleResults([]);if(onPropertyMatch)onPropertyMatch(p.label);}}><div style={{fontWeight:600,color:'#1C2C4A',fontSize:12}}>{p.label}</div><div style={{color:'#6D6A63',fontSize:10}}>{p.address}</div></div>)}
+            {propMatches.map((p,i)=>{const _nm=p.label.indexOf(' - ')>=0?p.label.slice(p.label.indexOf(' - ')+3):p.label;return <div key={'p'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12}} onMouseDown={e=>{e.preventDefault();onChange(_nm+' - '+p.address);setOpen(false);setGoogleResults([]);if(onPropertyMatch)onPropertyMatch(p.label);}}><div style={{fontWeight:600,color:'#1C2C4A',fontSize:12}}>{p.label}</div><div style={{color:'#6D6A63',fontSize:10}}>{p.address}</div></div>;})}
           </>}
           {googleSlice.length>0&&<>
             <div style={{padding:'4px 12px',fontSize:10,color:'#2E86C1',fontWeight:600,textTransform:'uppercase',letterSpacing:'.05em',borderBottom:'1px solid #F3F4F6',background:'#FAFAFE'}}>Addresses</div>
-            {googleSlice.map((g,i)=><div key={'g'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12,color:'#374151'}} onMouseDown={e=>{e.preventDefault();onChange(g.desc);setOpen(false);setGoogleResults([]);}}>{g.desc}</div>)}
+            {googleSlice.map((g,i)=><div key={'g'+i} style={{padding:'7px 12px',cursor:'pointer',borderBottom:'1px solid #F3F4F6',fontSize:12,color:'#374151'}} onMouseDown={e=>{e.preventDefault();onChange(g.desc);setOpen(false);setGoogleResults([]);}}><div style={{fontWeight:600,color:'#1C2C4A'}}>{g.main}</div>{g.sec&&<div style={{color:'#6D6A63',fontSize:10.5}}>{g.sec}</div>}</div>)}
           </>}
         </div>
       )}
@@ -1824,11 +1954,23 @@ const HomeAddressStrip=({homeAddr,checked,onSaveAddress,onToggleFromHome})=>{
 };
 
 // -- Line item for report builder --
-const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,setTemplates,showToast,allExpenses,expenseProfile,saveExpenseProfile})=>{
+const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,setTemplates,showToast,allExpenses,expenseProfile,saveExpenseProfile,unassignedReceipts})=>{
   const upd=(f,v)=>onUpdate(item.key,f,v);
   const setAlloc=fn=>{const next=typeof fn==='function'?fn(item.allocations):fn;onUpdate(item.key,'allocations',next)};
   const fileRef=useRef();
   const[scanning,setScanning]=useState(false);
+  const[recMenu,setRecMenu]=useState(false);            // receipt source dropdown (Upload / Browse imports)
+  const[showLineRecPicker,setShowLineRecPicker]=useState(false);
+  // Pull a server-side unassigned receipt onto THIS line via the normal upload
+  // path (fetch its bytes -> File), so no per-line claim API is needed.
+  const attachFromInbox=async(r)=>{
+    if(!r)return;
+    try{
+      const resp=await fetch(r.file_url);const blob=await resp.blob();
+      const file=new File([blob],r.filename||'receipt',{type:r.content_type||blob.type||'application/octet-stream'});
+      upd('receiptName',file.name);upd('receiptFile',file);scanLineReceipt(file);
+    }catch(err){showToast&&showToast('Could not load that receipt','error');}
+  };
   const[pdLoading,setPdLoading]=useState(false);
   const[pdError,setPdError]=useState('');
   const[pdCitySuggestions,setPdCitySuggestions]=useState([]);
@@ -1914,7 +2056,63 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
     const q=(item.pdCity||'').toLowerCase().trim();if(!q)return pdCitySuggestions.slice(0,12);
     return pdCitySuggestions.filter(c=>c.toLowerCase().includes(q)).slice(0,12);
   },[item.pdCity,pdCitySuggestions]);
+  // When the typed city isn't a listed GSA locality, find the closest one by
+  // edit distance (so e.g. "Jupiter" → "Boca Raton / Delray Beach / Jupiter").
+  const _lev=(a,b)=>{const m=a.length,n=b.length;if(!m)return n;if(!n)return m;let prev=Array.from({length:n+1},(_,i)=>i),cur=new Array(n+1);for(let i=1;i<=m;i++){cur[0]=i;for(let j=1;j<=n;j++){const c=a[i-1]===b[j-1]?0:1;cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+c);}[prev,cur]=[cur,prev];}return prev[n];};
+  const closestCity=React.useMemo(()=>{
+    const q=(item.pdCity||'').trim().toLowerCase();
+    if(!q||!pdCitySuggestions.length)return null;
+    // Predict the city being typed: prefer a locality whose name (or any of the
+    // towns/words in a "A / B / C" label) STARTS WITH what's typed, then a
+    // substring hit, then a close fuzzy match — but only when it's genuinely close.
+    let best=null,bs=Infinity;
+    for(const c of pdCitySuggestions){
+      const toks=c.toLowerCase().split(/[\/,]/).flatMap(s=>{const t=s.trim();return t?[t,...t.split(/\s+/)]:[];});
+      let s=Infinity;
+      for(const t of toks){
+        if(t===q){s=0;break;}
+        else if(t.startsWith(q))s=Math.min(s,0.1);
+        else if(t.includes(q))s=Math.min(s,1);
+        else s=Math.min(s,3+_lev(q,t)/Math.max(q.length,t.length)+(t[0]===q[0]?0:0.6));  // prefer same first letter
+      }
+      if(s<bs){bs=s;best=c;}
+    }
+    return best;   // ALWAYS resolve to a real GSA locality — never leave the typed text
+  },[item.pdCity,pdCitySuggestions]);
+  // Close the picker, never leaving a half-typed/invalid city: if what's typed
+  // isn't an exact GSA locality, snap it to the closest real city and use that.
+  const closePdPicker=()=>{
+    const typed=(item.pdCity||'').trim();
+    const exact=pdCitySuggestions.some(c=>c.toLowerCase()===typed.toLowerCase());
+    if(typed&&!exact&&closestCity){upd('pdCity',closestCity);fetchGsaRates(closestCity,item.pdState||'TX');}
+    setPdPickerOpen(false);
+  };
   const selectCity=(city)=>{upd('pdCity',city);setPdCityOpen(false);setPdCityHl(-1);};
+  // -- Live city autocomplete (any state): geocode typed text -> real cities +
+  //    their county, then map county -> GSA rate area from the loaded GSA data. --
+  const[pdGeoCities,setPdGeoCities]=useState([]);
+  const[pdGeoLoading,setPdGeoLoading]=useState(false);
+  const pdGeoTimer=useRef(null);
+  const countyToGsa=React.useMemo(()=>{
+    const m={};const data=pdCityCache.current[item.pdState]?.data;
+    for(const r of (data?.rates?.[0]?.rate||[])){
+      const city=(r.city||'').trim();if(!city||city==='Standard Rate')continue;
+      for(const co of String(r.county||'').split('/')){const k=co.trim().toLowerCase();if(k&&!m[k])m[k]=city;}
+    }
+    return m;
+  },[item.pdState,pdCitySuggestions]);
+  const gsaAreaFor=county=>countyToGsa[String(county||'').toLowerCase()]||'';
+  const searchGeoCities=(q)=>{
+    if(pdGeoTimer.current)clearTimeout(pdGeoTimer.current);
+    if((q||'').trim().length<2){setPdGeoCities([]);setPdGeoLoading(false);return;}
+    setPdGeoLoading(true);
+    pdGeoTimer.current=setTimeout(async()=>{
+      try{const r=await fetch('/api/gsa-city-search/?q='+encodeURIComponent(q)+'&state='+encodeURIComponent(item.pdState||''));const d=await r.json();setPdGeoCities(Array.isArray(d.cities)?d.cities:[]);}
+      catch(e){setPdGeoCities([]);}
+      setPdGeoLoading(false);
+    },350);
+  };
+  const pickGeoCity=g=>{const area=gsaAreaFor(g.county);upd('pdCity',g.name);setPdCityOpen(false);setPdGeoCities([]);setPdPickerOpen(false);fetchGsaRates(area||g.name,item.pdState||'TX');};
   const fetchGsaRates=async(cityOverride,stateOverride)=>{
     const city=(cityOverride||item.pdCity||'').trim();
     const stateCode=stateOverride||item.pdState||'TX';
@@ -1948,6 +2146,29 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
     }catch{setPdError('Could not reach GSA API.');}
     finally{setPdLoading(false);}
   };
+  // Olly guided build pre-fills _ollyDestCity/_ollyDestState + dates on a per-diem
+  // line; resolve that city's GSA rate area and fetch the rate + meal grid here.
+  useEffect(()=>{
+    if((item.expenseType||'standard')!=='perdiem'||!item._ollyGsa)return;
+    if(!item._ollyDestCity||!item._ollyDestState||!item.pdStartDate||!item.pdEndDate)return;
+    (async()=>{
+      upd('_ollyGsa',false);
+      const st=item._ollyDestState;upd('pdState',st);
+      await fetchGsaCities(st);
+      let area=item._ollyDestCity;
+      try{
+        const r=await fetch('/api/gsa-city-search/?q='+encodeURIComponent(item._ollyDestCity)+'&state='+encodeURIComponent(st));
+        const d=await r.json();const first=(d.cities||[])[0];
+        if(first){
+          const data=pdCityCache.current[st]?.data;const c2a={};
+          for(const rr of (data?.rates?.[0]?.rate||[])){const cc=(rr.city||'').trim();if(!cc||cc==='Standard Rate')continue;for(const co of String(rr.county||'').split('/'))c2a[co.trim().toLowerCase()]=cc;}
+          const a=c2a[String(first.county||'').toLowerCase()];if(a)area=a;
+        }
+      }catch(e){}
+      upd('pdCity',area);
+      fetchGsaRates(area,st);
+    })();
+  },[item._ollyGsa,item._ollyDestCity,item._ollyDestState,item.pdStartDate,item.pdEndDate]);
   const recalcPerDiem=(gsaData,overrides={})=>{
     const it={...item,...overrides};
     const gd=gsaData||it.pdGsaData;if(!gd||!it.pdStartDate||!it.pdEndDate)return;
@@ -1987,37 +2208,43 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
   const mlMilesN=parseFloat(item.mlMiles)||0;
   const mlTotal=Math.round(mlMilesN*mlRate*100)/100;
   const calcMilesDist=async(silent)=>{
-    if(!item.mlOrigin||!item.mlDestination)return;
+    // Strip any "Property Name - " prefix so Google geocodes the address cleanly.
+    const _geo=s=>{const i=(s||'').indexOf(' - ');return i>=0?s.slice(i+3):s;};
+    const _lbl=s=>{let t=(s||'').split(' - ')[0];return (t.split(',')[0]||t).trim();};
+    // Full route: Start → any Stops → End. Sum each leg.
+    const pts=[item.mlOrigin,...(item.mlStops||[]),item.mlDestination].map(s=>(s||'').trim()).filter(Boolean);
+    if(pts.length<2)return;
     setMlCalcLoading(true);
     try{
-      const r=await fetch(`/api/maps/distance/?origin=${encodeURIComponent(item.mlOrigin)}&destination=${encodeURIComponent(item.mlDestination)}`);
-      const d=await r.json();
-      if(d.miles){
-        const miles=item.mlRoundTrip?Math.round(d.miles*2*10)/10:d.miles;
+      let total=0,ok=true;
+      for(let k=0;k<pts.length-1;k++){
+        const r=await fetch(`/api/maps/distance/?origin=${encodeURIComponent(_geo(pts[k]))}&destination=${encodeURIComponent(_geo(pts[k+1]))}`);
+        const d=await r.json();
+        if(d.miles){total+=d.miles;}else{ok=false;break;}
+      }
+      if(ok){
+        const miles=item.mlRoundTrip?Math.round(total*2*10)/10:Math.round(total*10)/10;
         upd('mlMiles',String(miles));const tot=Math.round(miles*mlRate*100)/100;upd('amount',String(tot));
-        const route=item.mlOrigin&&item.mlDestination?item.mlOrigin+' to '+item.mlDestination:'';
-        const rt=item.mlRoundTrip?' (round trip)':'';
-        upd('description','Mileage'+(route?' - '+route:'')+rt+': '+miles.toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi');
-        // Auto-update split allocations if both From/To are properties
+        upd('description','Mileage - '+pts.map(_lbl).join(' → ')+(item.mlRoundTrip?' (round trip)':'')+': '+miles.toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi');
         if(item._mlFromProp&&item._mlToProp&&item._mlFromProp!==item._mlToProp){
           const half=Math.round(tot/2*100)/100;
           onUpdate(item.key,'allocations',[{key:uid(),property:item._mlFromProp,amount:String(half),pct:'50'},{key:uid(),property:item._mlToProp,amount:String(tot-half),pct:'50'}]);
         }
-        if(!silent)showToast('Distance: '+d.text);}
-      else if(!silent)showToast(d.error||'Could not calculate distance');
+        if(!silent)showToast('Distance: '+miles.toFixed(1)+' mi');}
+      else if(!silent)showToast('Could not calculate distance');
     }catch{if(!silent)showToast('Error calculating distance');}
     setMlCalcLoading(false);
   };
-  // Auto-calculate distance when both From and To are filled (debounced)
+  // Auto-calculate when the route (start, stops, end) or round-trip changes (debounced)
   useEffect(()=>{
     if((item.expenseType||'standard')!=='mileage')return;
-    const o=(item.mlOrigin||'').trim(),d=(item.mlDestination||'').trim();
-    if(o.length<5||d.length<5)return;
-    const sig=o+'|'+d+'|'+(item.mlRoundTrip?'rt':'');
+    const pts=[item.mlOrigin,...(item.mlStops||[]),item.mlDestination].map(s=>(s||'').trim()).filter(s=>s.length>=5);
+    if(pts.length<2)return;
+    const sig=pts.join('>')+'|'+(item.mlRoundTrip?'rt':'');
     if(sig===mlLastCalc.current)return;
     const t=setTimeout(()=>{mlLastCalc.current=sig;calcMilesDist(true);},800);
     return()=>clearTimeout(t);
-  },[item.mlOrigin,item.mlDestination,item.mlRoundTrip,item.expenseType]);
+  },[item.mlOrigin,item.mlDestination,item.mlStops,item.mlRoundTrip,item.expenseType]);
   const recalcMileage=()=>{
     const mi=parseFloat(item.mlMiles)||0;if(!mi)return;
     const tot=Math.round(mi*mlRate*100)/100;
@@ -2052,7 +2279,19 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
         <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:10}}>
           <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
           <div className="form-group"><div style={{display:'flex',alignItems:'center',gap:8,marginBottom:4,minHeight:18}}><label className="form-label" style={{margin:0}}>Amount ($) *</label>{(parseFloat(item.amount)||0)>POLICY.noReceiptMax&&!item.receiptName&&<span title={'Expenses over $'+POLICY.noReceiptMax+' should include a receipt.'} style={{display:'inline-flex',alignItems:'center',gap:4,fontSize:10.5,fontWeight:600,color:'#92600A',background:'#FDF5E8',border:'1px solid #E8C97A',borderRadius:10,padding:'1px 7px',lineHeight:1.3}}><IcoWarn/> Receipt needed</span>}</div><input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.01" placeholder="0.00" value={item.amount} onChange={e=>upd('amount',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">Receipt</label><div className="upload-inline"><input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);scanLineReceipt(f);}}}/><IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}}>{scanning?'Scanning...':item.receiptName||'Attach / Scan'}</span></div></div>
+          <div className="form-group" style={{position:'relative'}}><label className="form-label">Receipt</label>
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={fileRef} style={{display:'none'}} onChange={e=>{const f=e.target.files[0];if(f){upd('receiptName',f.name);upd('receiptFile',f);scanLineReceipt(f);}}}/>
+            <div className="form-input" style={{cursor:'pointer',display:'flex',alignItems:'center',gap:6,minHeight:36}} onClick={()=>setRecMenu(v=>!v)}>
+              <IcoClip/><span style={{fontSize:12,color:item.receiptName?'#1E6B3E':'#9A9AAE',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',flex:1}}>{scanning?'Scanning...':item.receiptName||'Attach / Scan'}</span>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{flexShrink:0}}><path d="M2.5 4.5L6 8L9.5 4.5" stroke="#7A7A8E" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </div>
+            {recMenu&&<><div style={{position:'fixed',inset:0,zIndex:29}} onClick={()=>setRecMenu(false)}/>
+              <div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:30,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 6px 22px rgba(0,0,0,0.10)',padding:6,marginTop:4}}>
+                <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6,fontFamily:'inherit'}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={()=>{setRecMenu(false);if(fileRef.current)fileRef.current.click();}}>Upload from computer</button>
+                <button type="button" style={{display:'block',width:'100%',padding:'8px 12px',textAlign:'left',background:'transparent',border:'none',cursor:'pointer',fontSize:13,borderRadius:6,fontFamily:'inherit'}} onMouseOver={e=>e.currentTarget.style.background='#F4F3EF'} onMouseOut={e=>e.currentTarget.style.background='transparent'} onClick={()=>{setRecMenu(false);setShowLineRecPicker(true);}}>Browse my imports</button>
+              </div></>}
+            {showLineRecPicker&&<UnassignedReceiptPicker receipts={unassignedReceipts||[]} onClose={()=>setShowLineRecPicker(false)} onAdd={(sel)=>{setShowLineRecPicker(false);attachFromInbox(sel&&sel[0]);}}/>}
+          </div>
           <div className="form-group"><label className="form-label">Vendor</label><input className="form-input" type="text" placeholder="e.g. Southwest Airlines" value={item.vendor||''} onChange={e=>upd('vendor',e.target.value)}/></div>
         </div>
         {!item.splitMode&&(
@@ -2113,11 +2352,11 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
           <div className="form-group"><label className="form-label">Departure *</label><input className="form-input" type="date" value={item.pdStartDate||''} onChange={e=>{const v=e.target.value;upd('pdStartDate',v);upd('date',v);if(item.pdGsaData){const g=buildMealGrid(v,item.pdEndDate,item.pdMealGrid||{});upd('pdMealGrid',g);recalcPerDiem(item.pdGsaData,{pdStartDate:v,pdMealGrid:g});}}}/></div>
           <div className="form-group"><label className="form-label">Return *</label><input className="form-input" type="date" value={item.pdEndDate||''} onChange={e=>{const v=e.target.value;upd('pdEndDate',v);if(item.pdGsaData){const g=buildMealGrid(item.pdStartDate,v,item.pdMealGrid||{});upd('pdMealGrid',g);recalcPerDiem(item.pdGsaData,{pdEndDate:v,pdMealGrid:g});}}}/></div>
         </div>
-        {pdPickerOpen&&<div style={{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(0,0,0,0.45)'}} onClick={e=>{if(e.target===e.currentTarget)setPdPickerOpen(false);}}>
+        {pdPickerOpen&&<div style={{position:'fixed',inset:0,zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',background:'rgba(0,0,0,0.45)'}} onClick={e=>{if(e.target===e.currentTarget)closePdPicker();}}>
           <div style={{background:'#fff',borderRadius:14,width:'95%',maxWidth:440,padding:'22px 24px',boxShadow:'0 20px 60px rgba(0,0,0,0.2)'}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:18}}>
               <div style={{fontSize:16,fontWeight:600,color:'#1C2C4A'}}>Look up GSA Rates</div>
-              <button type="button" onClick={()=>setPdPickerOpen(false)} style={{background:'none',border:'none',fontSize:20,cursor:'pointer',color:'#9A9AAE',padding:0,lineHeight:1}}>×</button>
+              <button type="button" onClick={closePdPicker} style={{background:'none',border:'none',fontSize:20,cursor:'pointer',color:'#9A9AAE',padding:0,lineHeight:1}}>×</button>
             </div>
             <div className="form-group" style={{marginBottom:14}}>
               <label className="form-label">State</label>
@@ -2125,21 +2364,28 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
             </div>
             <div className="form-group" style={{position:'relative'}}>
               <label className="form-label">Destination city</label>
-              <input className="form-input" type="text" placeholder="Search city..." value={item.pdCity||''} autoComplete="off"
-                onChange={e=>{upd('pdCity',e.target.value);setPdCityOpen(true);setPdCityHl(-1);}}
+              <input className="form-input" type="text" placeholder="Type any city — e.g. Destin" value={item.pdCity||''} autoComplete="off"
+                onChange={e=>{upd('pdCity',e.target.value);setPdCityOpen(true);setPdCityHl(-1);searchGeoCities(e.target.value);}}
                 onFocus={()=>{fetchGsaCities(item.pdState||'TX');setPdCityOpen(true);}}
                 onKeyDown={e=>{
                   if(e.key==='ArrowDown'){e.preventDefault();setPdCityHl(h=>Math.min(h+1,filteredCities.length-1));}
                   else if(e.key==='ArrowUp'){e.preventDefault();setPdCityHl(h=>Math.max(h-1,0));}
-                  else if(e.key==='Enter'){e.preventDefault();const typed=(item.pdCity||'').trim();const pick=pdCityHl>=0?filteredCities[pdCityHl]:(filteredCities[0]||typed);if(pick){upd('pdCity',pick);setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(pick,item.pdState||'TX');}}
-                  else if(e.key==='Escape')setPdPickerOpen(false);
+                  else if(e.key==='Enter'){e.preventDefault();const pick=pdCityHl>=0?filteredCities[pdCityHl]:(filteredCities[0]||closestCity);if(pick){upd('pdCity',pick);setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(pick,item.pdState||'TX');}}
+                  else if(e.key==='Escape')closePdPicker();
                 }}/>
-              {(filteredCities.length>0||(item.pdCity||'').trim())&&<div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:20,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 4px 12px rgba(0,0,0,.1)',maxHeight:220,overflowY:'auto',marginTop:2}}>
-                {filteredCities.map((c,i)=><div key={c} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',background:i===pdCityHl?'#F0FDF4':'transparent',color:'#1A1A2E',fontWeight:i===pdCityHl?600:400}}
+              {(filteredCities.length>0||(item.pdCity||'').trim()||pdGeoLoading||pdGeoCities.length>0)&&<div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:20,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 4px 12px rgba(0,0,0,.1)',maxHeight:260,overflowY:'auto',marginTop:2}}>
+                {/* Live geocoded cities (any state) with their GSA rate area */}
+                {(()=>{const qq=(item.pdCity||'').trim().toLowerCase();const pref=pdGeoCities.filter(g=>g.name.toLowerCase().startsWith(qq));const lst=(pref.length?pref:pdGeoCities).slice().sort((a,b)=>a.name.localeCompare(b.name));return lst;})().map((g,i)=>{const area=gsaAreaFor(g.county);return <div key={g.name+i} onMouseDown={()=>pickGeoCity(g)} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,color:'#1A1A2E',borderBottom:'1px solid #F4F3EF'}}>
+                  <span>{g.name}{g.county?<span style={{color:'#9A9AAE',fontSize:11,marginLeft:6}}>· {g.county} Co.</span>:''}</span>
+                  <span style={{fontSize:11.5,color:'#1E6B3E',fontWeight:600,whiteSpace:'nowrap'}}>GSA: {area||'Standard rate'}</span>
+                </div>;})}
+                {pdGeoLoading&&pdGeoCities.length===0&&<div style={{padding:'9px 12px',fontSize:12.5,color:'#9A9AAE'}}>Searching cities…</div>}
+                {/* Fallback to exact GSA localities / closest when no geocoded results */}
+                {!pdGeoLoading&&pdGeoCities.length===0&&filteredCities.map((c,i)=><div key={c} style={{padding:'8px 12px',fontSize:13,cursor:'pointer',background:i===pdCityHl?'#F0FDF4':'transparent',color:'#1A1A2E',fontWeight:i===pdCityHl?600:400}}
                   onMouseDown={()=>{upd('pdCity',c);setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(c,item.pdState||'TX');}} onMouseEnter={()=>setPdCityHl(i)}>{c}</div>)}
-                {filteredCities.length===0&&(item.pdCity||'').trim()&&<div style={{padding:'8px 12px',fontSize:13,cursor:'pointer',background:'#FDF5E8',color:'#1A1A2E',borderTop:filteredCities.length?'1px solid #E5E3DA':'none'}}
-                  onMouseDown={()=>{const typed=(item.pdCity||'').trim();setPdCityOpen(false);setPdPickerOpen(false);fetchGsaRates(typed,item.pdState||'TX');}}>
-                  Use "<strong>{(item.pdCity||'').trim()}</strong>" <span style={{fontSize:11,color:'#5A5A6E',marginLeft:6}}>(state standard rate applies)</span>
+                {!pdGeoLoading&&pdGeoCities.length===0&&filteredCities.length===0&&(item.pdCity||'').trim()&&closestCity&&<div style={{padding:'8px 12px',fontSize:13,cursor:'pointer',background:'#F0FDF4',color:'#1A1A2E'}}
+                  onMouseDown={()=>{setPdCityOpen(false);setPdPickerOpen(false);upd('pdCity',closestCity);fetchGsaRates(closestCity,item.pdState||'TX');}}>
+                  Closest GSA city to "<strong>{(item.pdCity||'').trim()}</strong>" is: <strong>{closestCity}</strong> <span style={{fontSize:11,color:'#5A5A6E',marginLeft:6}}>— we'll use this</span>
                 </div>}
               </div>}
             </div>
@@ -2158,7 +2404,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
           const shortDate=ds=>{const d=new Date(ds+'T00:00:00');return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});};
           return <>
           <div style={{marginTop:10}}>
-            <div style={{fontSize:12,fontWeight:600,color:'#4A4A5E',marginBottom:6}}>Meals included <span style={{fontWeight:400,color:'#9A9AAE'}}>(deselect meals provided by company)</span></div>
+            <div style={{fontSize:12,fontWeight:600,color:'#4A4A5E',marginBottom:6}}>Meals included <span style={{fontWeight:600,color:'#CC3D3D'}}>(deselect meals provided by company)</span></div>
             <div style={{border:'1px solid #E5E3DA',borderRadius:8,overflow:'hidden',maxHeight:gridDays.length>10?280:'none',overflowY:gridDays.length>10?'auto':'visible'}}>
             <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
               <thead><tr style={{background:'#F8F7F3',borderBottom:'1px solid #E5E3DA'}}>
@@ -2168,7 +2414,6 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
                     <input type="checkbox" checked={colAll(meal)} onChange={()=>toggleCol(meal)} style={{accentColor:'#22915A',width:14,height:14}}/>{label}
                   </label></th>
                 ))}
-                <th style={{textAlign:'center',padding:'7px 8px',fontWeight:600,color:'#4A4A5E',width:'14%'}} title="If checked, this day is excluded from per diem (you went home, not eligible).">Went home</th>
                 <th style={{textAlign:'right',padding:'7px 10px',fontWeight:500,color:'#7A7A8E',width:'12%'}}>Rate</th>
               </tr></thead>
               <tbody>{gridDays.map((ds,idx)=>{const dm=grid[ds]||{breakfast:true,lunch:true,dinner:true,wentHome:false};const isFL=idx===0||idx===gridDays.length-1;const home=!!dm.wentHome;return(
@@ -2177,7 +2422,6 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
                   {['breakfast','lunch','dinner'].map(meal=>(
                     <td key={meal} style={{textAlign:'center',padding:'5px 6px'}}><input type="checkbox" checked={dm[meal]!==false&&!home} disabled={home} onChange={()=>toggleCell(ds,meal)} style={{accentColor:'#22915A',width:14,height:14,cursor:home?'not-allowed':'pointer'}}/></td>
                   ))}
-                  <td style={{textAlign:'center',padding:'5px 6px'}}><input type="checkbox" checked={home} onChange={()=>toggleHome(ds)} style={{accentColor:'#92600A',width:14,height:14,cursor:'pointer'}} title="Check if you went home this night"/></td>
                   <td style={{textAlign:'right',padding:'5px 10px',fontSize:11,color:home?'#9A9AAE':(isFL?'#92600A':'#5A5A6E'),fontWeight:isFL&&!home?600:400,textDecoration:home?'line-through':'none'}}>{fmt(dayRate(ds,idx))}</td>
                 </tr>
               );})}</tbody>
@@ -2221,7 +2465,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
         />
         <div style={{display:'grid',gridTemplateColumns:'1fr 1.4fr 1.4fr 0.8fr',gap:10,marginTop:6}}>
           <div className="form-group"><label className="form-label">Date *</label><input className={'form-input'+(item._err?.date?' err':'')} type="date" value={item.date} onChange={e=>upd('date',e.target.value)}/></div>
-          <div className="form-group"><label className="form-label">From *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>{upd('mlOrigin',v);upd('description',buildMileageDesc(v,item.mlDestination,item.mlMiles));}} onPropertyMatch={label=>{
+          <div className="form-group"><label className="form-label">Start *</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlOrigin||''} onChange={v=>{upd('mlOrigin',v);upd('description',buildMileageDesc(v,item.mlDestination,item.mlMiles));}} onPropertyMatch={label=>{
             upd('_mlFromProp',label);
             const toProp=item._mlToProp||'';
             if(toProp&&toProp!==label){
@@ -2230,7 +2474,7 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
               onUpdate(item.key,'allocations',[{key:uid(),property:label,amount:String(half),pct:'50'},{key:uid(),property:toProp,amount:String(amt-half),pct:'50'}]);
             }else if(!item.splitMode){upd('property',label);}
           }}/></div>
-          <div className="form-group"><label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><span>To *</span>{mlCalcLoading&&<span style={{fontSize:10,fontWeight:500,color:'#5A5A6E',textTransform:'none',letterSpacing:0}}>Calculating distance...</span>}</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlDestination||''} onChange={v=>{upd('mlDestination',v);upd('description',buildMileageDesc(item.mlOrigin,v,item.mlMiles));}} onPropertyMatch={label=>{
+          <div className="form-group"><label className="form-label" style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><span>End *</span>{mlCalcLoading&&<span style={{fontSize:10,fontWeight:500,color:'#5A5A6E',textTransform:'none',letterSpacing:0}}>Calculating distance...</span>}</label><AddressInput className="form-input" placeholder="Address or property..." value={item.mlDestination||''} onChange={v=>{upd('mlDestination',v);upd('description',buildMileageDesc(item.mlOrigin,v,item.mlMiles));}} onPropertyMatch={label=>{
             upd('_mlToProp',label);
             const fromProp=item._mlFromProp||'';
             if(fromProp&&fromProp!==label){
@@ -2265,6 +2509,17 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
             <input className={'form-input'+(item._err?.amount?' err':'')} type="number" min="0" step="0.1" placeholder="0.0" value={item.mlMiles||''} onChange={e=>{upd('mlMiles',e.target.value);const mi=parseFloat(e.target.value)||0;upd('amount',String(Math.round(mi*mlRate*100)/100));upd('description',buildMileageDesc(item.mlOrigin,item.mlDestination,e.target.value));}}/>
           </div>
         </div>
+        <div style={{marginTop:10}}>
+          <label className="form-label">Stops along the way <span style={{fontWeight:400,color:'#9A9AAE',textTransform:'none',letterSpacing:0,fontSize:11}}>— optional, add as many as you need (Start → stops → End)</span></label>
+          {(item.mlStops||[]).map((s,si)=>(
+            <div key={si} style={{display:'flex',gap:8,alignItems:'center',marginBottom:6}}>
+              <span style={{fontSize:11,color:'#9A9AAE',width:52,flexShrink:0,fontWeight:600}}>Stop {si+1}</span>
+              <div style={{flex:1}}><AddressInput className="form-input" placeholder="Address or place…" value={s} onChange={v=>{const ns=[...(item.mlStops||[])];ns[si]=v;upd('mlStops',ns);}}/></div>
+              <button type="button" onClick={()=>upd('mlStops',(item.mlStops||[]).filter((_,k)=>k!==si))} style={{background:'none',border:'none',color:'#A32020',cursor:'pointer',fontSize:18,lineHeight:1,padding:'0 4px'}} title="Remove stop">×</button>
+            </div>
+          ))}
+          <button type="button" className="add-alloc-btn" onClick={()=>upd('mlStops',[...(item.mlStops||[]),''])}><IcoPlus/> Add a stop</button>
+        </div>
         <div style={{marginTop:10,padding:'10px 14px',background:'#F8F7F3',borderRadius:8,border:'1px solid #E5E3DA',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
           <span style={{fontSize:13,color:'#5A5A6E'}}>{mlMilesN>0?mlMilesN.toFixed(1)+' mi @ $'+mlRate.toFixed(2)+'/mi':'IRS rate: $'+mlRate.toFixed(2)+'/mile ('+CUR_YEAR+')'}</span>
           <span style={{fontSize:16,fontWeight:600,color:'#1A1A2E'}}>{fmt(parseFloat(item.amount)||0)}</span>
@@ -2293,6 +2548,13 @@ const LineItemRow=({item,idx,onUpdate,onRemove,onCollapse,canRemove,templates,se
         </>)}
         {item.splitMode&&<div>{item._err?.split&&<div className="err-msg" style={{marginBottom:4}}>All properties required; total must match line amount.</div>}<AllocEditor total={item.amount} rows={item.allocations} setRows={setAlloc} templates={templates} setTemplates={setTemplates} showToast={showToast} onExitSplit={(keepProp)=>{upd('property',keepProp||item.property||'');upd('splitMode',false);}}/></div>}
       </div>}
+
+      {/* Participants — who was there. Standard expenses only (meals / team events),
+          not per-diem or mileage. */}
+      {type==='standard'&&<div className="form-group" style={{marginTop:10}}>
+        <label className="form-label">Participants <span style={{fontWeight:400,color:'#9A9AAE',textTransform:'none',letterSpacing:0,fontSize:11}}>— who attended (for meals &amp; team events)</span></label>
+        <ParticipantInput value={item.participants||''} onChange={v=>upd('participants',v)}/>
+      </div>}
     </div>
   );
 };
@@ -2305,8 +2567,9 @@ const App=()=>{
   const[role,setRole]=useState(serverRole);
   const isActualAdmin=serverRole==='admin';
   const[view,setView]=useState(serverRole==='admin'?'submit':'my-expenses');
+  const[submitKey,setSubmitKey]=useState(0);  // bump to remount SubmitView (forces the two-card start)
   // Deep link from the approval email: /expenses/?view=approvals opens Approvals.
-  useEffect(()=>{try{var v=new URLSearchParams(window.location.search).get('view');var valid=['submit','my-expenses','approvals','submit-drafts','profile','dashboard','audit'];if(v&&valid.indexOf(v)>=0)setView(v);}catch(e){}},[]);
+  useEffect(()=>{try{var v=new URLSearchParams(window.location.search).get('view');var valid=['submit','my-expenses','approvals','submit-drafts','profile','dashboard','audit','accounting-review'];if(v&&valid.indexOf(v)>=0)setView(v);}catch(e){}},[]);
   // Honor ?role= from a deep link (e.g. the 'fix your expense' email lands you in
   // employee/submitter role). Only an actual admin may switch via URL — a regular
   // employee can't elevate themselves.
@@ -2474,6 +2737,22 @@ const App=()=>{
     setReports((rd.reports||[]).map(adaptRpt));setRptHasMore(!!rd.has_more);setRptPage(1);
   };
 
+  // Auto-refresh when you return to this tab — e.g. after approving / requesting
+  // info / resubmitting from an email link in another window. Email one-click
+  // actions happen OUTSIDE this SPA, so without this the open page shows a stale
+  // snapshot; re-fetching on focus moves items into the right status bucket.
+  useEffect(()=>{
+    let busy=false;
+    const refresh=()=>{
+      if(document.visibilityState!=='visible'||busy)return;
+      busy=true;
+      Promise.resolve(reloadAll()).finally(()=>{busy=false;});
+    };
+    window.addEventListener('focus',refresh);
+    document.addEventListener('visibilitychange',refresh);
+    return()=>{window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
+  },[]);
+
   // Refresh the unassigned-receipts inbox (banner count + grid + picker).
   const reloadUnassigned=async()=>{
     try{
@@ -2499,7 +2778,12 @@ const App=()=>{
   const addAuditEntry=(isReport,id,action,note='')=>{/* audit trail is server-side */};
 
   const doSubmitReport=async(forceSubmit=false)=>{
-    if(!rItems.length){showToast('Add at least one line item before saving.','error');return;}
+    // Drop blank line items (opened then closed with nothing entered) so they
+    // never get saved or block validation.
+    const _emptyLine=(i)=>!i||(!i.amount&&!(i.vendor||'').trim()&&!(i.description||'').trim()&&!(i.property||'').trim()&&!(i.glCode||'').trim()&&!i.receiptName&&!i._from_draft_pk&&!i._prestaged_receipt_pk&&!i.mlMiles&&!i.pdCity&&!i.pdStartDate);
+    const rItemsClean=rItems.filter(i=>!_emptyLine(i));
+    if(rItemsClean.length!==rItems.length)setRItems(rItemsClean);
+    if(!rItemsClean.length){showToast('Add at least one line item before saving.','error');return;}
     // Required-custom-field gate (P2.D): block save if any required report-
     // level custom field is empty.
     const missingReq=(customFields||[]).filter(f=>f.applies_to==='report'&&f.is_active&&f.is_required&&!String((rCustomValues||{})[f.key]||'').trim());
@@ -2507,8 +2791,8 @@ const App=()=>{
     const errs={};
     if(!rTitle.trim())errs.title=1;
     if(!rPurpose.trim())errs.purpose=1;
-    console.log('Report items before validation:',JSON.stringify(rItems.map(i=>({glCode:i.glCode,category:i.category,amount:i.amount,desc:i.description,keys:Object.keys(i)}))));
-    const validatedItems=rItems.map(item=>{
+    console.log('Report items before validation:',JSON.stringify(rItemsClean.map(i=>({glCode:i.glCode,category:i.category,amount:i.amount,desc:i.description,keys:Object.keys(i)}))));
+    const validatedItems=rItemsClean.map(item=>{
       const ie={};const type=item.expenseType||'standard';
       if(type==='standard'){if(!item.date)ie.date=1;if(!item.description.trim())ie.description=1;}
       if(type==='perdiem'){if(!item.pdCity)ie.pdCity=1;if(!item.pdStartDate||!item.pdEndDate)ie.date=1;if(!item.pdGsaData)ie.pdGsa=1;}
@@ -2554,12 +2838,13 @@ const App=()=>{
         }catch(e){console.error('Claim error',e);showToast('Receipt claim failed (network)','error');}
       };
       const expIds=[];
-      for(const item of rItems){
+      for(const item of rItemsClean){
         // Build base payload with type-specific fields
         const type=item.expenseType||'standard';
         const basePayload={
           category:item.category,expense_date:item.date,
           description:item.description,gl_code:item.glCode||'',vendor:item.vendor||'',
+          participants:item.participants||'',
         };
         if(type==='perdiem'){
           Object.assign(basePayload,{expense_type:'perdiem',perdiem_city:item.pdCity||'',perdiem_state:item.pdState||'',perdiem_days:item.pdStartDate&&item.pdEndDate?Math.round((new Date(item.pdEndDate+'T00:00:00')-new Date(item.pdStartDate+'T00:00:00'))/864e5)+1:0,perdiem_daily_rate:parseFloat(item.amount)||0});
@@ -2608,7 +2893,7 @@ const App=()=>{
       // Reload data
       await reloadAll();
       clearReport();
-      showToast(rd.report.report_number+' saved as draft — '+rItems.length+' line items');
+      showToast(rd.report.report_number+' saved as draft — '+rItemsClean.length+' line items');
       setDraftReportId(rd.report.id);
       setTimeout(()=>setView('submit-drafts'),600);
     }catch(err){console.error('Report save error:',err);showToast('Error saving report: '+err.message);}
@@ -2734,7 +3019,7 @@ const App=()=>{
             <div className="sb-chev"><IcoChevDown/></div>
           </div>
           {navDropdownOpen&&<div className="sb-nav-dropdown">
-            <div className="nav-item" onClick={()=>{setView('submit');setNavDropdownOpen(false);}} style={{color:'#1C2C4A',fontWeight:600}}><IcoPlus/>New Report</div>
+            <div className="nav-item" onClick={()=>{setRTitle('');setRPurpose('');setRItems([]);if(typeof setRCustomValues==='function')setRCustomValues({});setDraftReportId(null);setPrestageReceipt(null);setPrestageBatch([]);setSubmitKey(k=>k+1);setView('submit');setNavDropdownOpen(false);}} style={{color:'#1C2C4A',fontWeight:600}}><IcoPlus/>New Report</div>
             <div style={{height:1,background:'#E8E5DD',margin:'6px 6px'}}/>
             {mainNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>{setView(i.id);setNavDropdownOpen(false);}}>{i.icon}{i.label}{(i.id==='approvals'&&totalPending>0)?<span className="nav-badge">{totalPending}</span>:(i.badge>0?<span className="nav-badge">{i.badge}</span>:null)}</div>)}
             {adminNavs.length>0&&<><div className="sb-section-label" style={{marginTop:6}}>Admin</div>{adminNavs.map(i=><div key={i.id} className={'nav-item'+(view===i.id?' active':'')} onClick={()=>{setView(i.id);setNavDropdownOpen(false);}}>{i.icon}{i.label}{i.badge>0&&<span className="nav-badge">{i.badge}</span>}</div>)}</>}
@@ -2744,7 +3029,7 @@ const App=()=>{
               <div style={{height:1,background:'#E8E5DD',margin:'8px 6px 6px'}}/>
               <div style={{padding:'4px 10px 2px'}}>
                 <div className="sb-role-label">View as</div>
-                <select className="role-select" value={role} onChange={e=>{setRole(e.target.value);setView(e.target.value==='admin'?'submit':'my-expenses');}}>
+                <select className="role-select" value={role} onChange={e=>{const r=e.target.value;setRole(r);setView(r==='employee'?'submit':'approvals');setSubmitKey(k=>k+1);setNavDropdownOpen(false);}}>
                   <option value="admin">Finance Admin</option>
                   <option value="manager">Manager</option>
                   <option value="employee">Employee</option>
@@ -2770,15 +3055,15 @@ const App=()=>{
             </div>
           </div>
         )}
-        {!dataLoading&&view==='submit'&&<SubmitView rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onBrowseInbox={()=>{setPickReceiptsMode(true);setFilterStatus('draft');setView('my-expenses');}} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} customFields={customFields} rCustomValues={rCustomValues} setRCustomValues={setRCustomValues} onBack={()=>setView('my-expenses')}/>}
+        {!dataLoading&&view==='submit'&&<SubmitView key={submitKey} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} setRItems={setRItems} rErrors={rErrors} rDraftInfo={rDraftInfo} onLoadReportDraft={loadReportDraft} templates={templates} setTemplates={setTemplates} onSubmitReport={doSubmitReport} onClearReport={clearReport} showToast={showToast} rejectedCount={myExps.filter(e=>e.status==='rejected').length+myRpts.filter(r=>r.status==='rejected').length} onGoToRejected={()=>{setView('my-expenses');setFilterStatus('rejected')}} draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} policy={policy} prestageReceipt={prestageReceipt} setPrestageReceipt={setPrestageReceipt} prestageBatch={prestageBatch} setPrestageBatch={setPrestageBatch} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onBrowseInbox={()=>{setPickReceiptsMode(true);setFilterStatus('draft');setView('my-expenses');}} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} customFields={customFields} rCustomValues={rCustomValues} setRCustomValues={setRCustomValues} onBack={()=>setView('my-expenses')}/>}
         {!dataLoading&&view==='my-expenses'&&<MyExpView exps={myExps} rpts={myRpts} filter={filterStatus} setFilter={setFilterStatus} searchQ={searchQ} setSearchQ={setSearchQ} dateFrom={dateFrom} setDateFrom={setDateFrom} dateTo={dateTo} setDateTo={setDateTo} onResubmit={openResubmit} onWithdraw={withdrawExp} onWithdrawRpt={withdrawRpt} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} isAdmin={role==='admin'} onExport={exportCSV} role={role} onMarkPaid={openMarkPaid} onOpenDetail={(item,isRpt)=>{if(isRpt&&item.status==='draft'){setDraftReportId(item.pk);setView('submit-drafts');return;}setDetailItem(item);setDetailIsReport(isRpt);}} showToast={showToast} setExpenses={setExpenses} onReportCreated={(rptPk)=>{setDraftReportId(rptPk);setView('submit-drafts');}} setReports={setReports} reloadAll={reloadAll} hasMore={expHasMore||rptHasMore} loadingMore={loadingMore} onLoadMore={loadMore} unassignedReceipts={unassignedReceipts} reloadUnassigned={reloadUnassigned} onUseReceipt={(r)=>{setPrestageReceipt(r);setView('submit');}} pickReceiptsMode={pickReceiptsMode} onConfirmPicks={(receipts)=>{setPrestageBatch(receipts);setPickReceiptsMode(false);setView('submit');}} onCancelPicks={()=>{setPickReceiptsMode(false);setView('submit');}}/>}
         {!dataLoading&&view==='approvals'&&!(role==='employee'&&isActualAdmin)&&<ApprovalsView pendingExps={pendingExps} pendingRpts={pendingRpts} notes={appNotes} setNotes={setAppNotes} onApproveExp={approveExp} onRejectExp={rejectExp} onApproveRpt={approveRpt} onRejectRpt={rejectRpt} selected={selected} setSelected={setSelected} onBulkApprove={bulkApprove} onBulkReject={bulkReject} user={user} onAddComment={(isR,id,c)=>addComment(isR,id,c)} onPrintReport={printReport} rejectNoteErrs={rejectNoteErrs} onSendReminders={role==='admin'?sendReminders:null} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}} allExpenses={expenses} allReports={reports} role={role}/>}
         {!dataLoading&&view==='delegation'&&<DelegationView showToast={showToast} user={user}/>}
         {!dataLoading&&view==='dashboard'&&<DashboardView expenses={expenses} reports={reports}/>}
         {!dataLoading&&view==='audit'&&<AuditView log={globalAudit}/>}
-        {!dataLoading&&view==='submit-drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast} expenseTrips={expenseTrips} reloadTrips={reloadTrips} onGoToDrafts={()=>{setView('my-expenses');setFilterStatus('draft');}}/>}
+        {!dataLoading&&view==='submit-drafts'&&<DraftReportView draftReportId={draftReportId} setDraftReportId={setDraftReportId} reports={reports} setReports={setReports} expenses={expenses} setExpenses={setExpenses} showToast={showToast} expenseTrips={expenseTrips} reloadTrips={reloadTrips} reloadAll={reloadAll} onGoToDrafts={()=>{setView('my-expenses');setFilterStatus('draft');}}/>}
         {!dataLoading&&view==='roles'&&<RoleManageView showToast={showToast}/>}
-        {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast}/>}
+        {!dataLoading&&view==='accounting-review'&&<AccountingReviewView expenses={expenses} reports={reports} setExpenses={setExpenses} setReports={setReports} showToast={showToast} onOpenDetail={(item,isRpt)=>{setDetailItem(item);setDetailIsReport(isRpt);}}/>}
         {!dataLoading&&view==='admin-config'&&<AccountingConfigView showToast={showToast}/>}
         {!dataLoading&&view==='admin-workflow'&&<ApprovalSettingsView showToast={showToast}/>}
         {!dataLoading&&view==='admin-custom-fields'&&<CustomFieldsAdminView showToast={showToast}/>}
@@ -2869,10 +3154,244 @@ const UnassignedReceiptPicker=({receipts,onClose,onAdd})=>{
   );
 };
 
+// -- Ask Olly: conversational helper (GL picks, report name, business purpose, Q&A) --
+const AskOllyPanel=({onClose,rTitle,setRTitle,rPurpose,setRPurpose,rItems,activeItem,onApplyToLine,showToast})=>{
+  const lineHint=activeItem?('Line item '+(activeItem._idx!=null?activeItem._idx+1:'')+(activeItem.description?(' — '+activeItem.description):'')):'';
+  const[msgs,setMsgs]=useState([{who:'olly',text:"Hi, I'm Olly 👋  Tap a button below or ask me anything. I can name this report, write a business purpose, improve a line's description, or pick the right GL code — and apply it for you."}]);
+  const[input,setInput]=useState('');
+  const[busy,setBusy]=useState(false);
+  const[pendingIntent,setPendingIntent]=useState(null);  // a chip asked a question; next typed reply fulfills it
+  const scrollRef=useRef();
+  useEffect(()=>{if(scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;},[msgs,busy]);
+  const buildCtx=()=>({title:rTitle,purpose:rPurpose,line_items:(rItems||[]).map(i=>({description:i.description,category:i.category,amount:i.amount,property:i.property,gl_code:i.glCode}))});
+  const send=async(opts)=>{
+    const intent0=(opts&&opts.intent)||'answer';
+    let q=(opts&&opts.q!=null?opts.q:input).trim();
+    // A free-typed reply fulfills a pending chip question (e.g. "what's the expense?").
+    let intent=intent0;
+    if(intent0==='answer'&&pendingIntent){intent=pendingIntent;setPendingIntent(null);}
+    // Per-line intents (GL / description) need a line item AND some text. If the
+    // line has no description yet, ask the user to describe it, then continue.
+    if(intent==='gl'||intent==='description'){
+      if(!activeItem){setMsgs(m=>[...m,{who:'olly',text:'Add or open the line item you want help with first (click it so it expands), then ask me again.'}]);return;}
+      if(!q)q=(activeItem.description||'').trim();
+      if(!q){
+        setMsgs(m=>[...m,{who:'olly',text:intent==='gl'?"Sure — what did you spend on? Tell me the expense and I'll pick the right GL code.":"Happy to! What was this expense for? Tell me the details and I'll write a clean description for this line."}]);
+        setPendingIntent(intent);
+        return;
+      }
+    }
+    if(intent==='answer'&&!q)return;
+    const label=intent0==='title'?'Suggest a report name':intent0==='purpose'?'Write a business purpose':intent0==='gl'?'Which GL code should I use?':intent0==='description'?'Improve this description':q;
+    setMsgs(m=>[...m,{who:'user',text:label}]);setInput('');setBusy(true);
+    try{
+      const r=await fetch('/api/expense-ask-olly/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({question:q,intent,context:buildCtx()})});
+      const d=await r.json();
+      setMsgs(m=>[...m,{who:'olly',text:d.answer||d.error||'Sorry, I had trouble with that.',intent:d.answer?d.intent:null,sv:d.suggested_value||''}]);
+    }catch(e){setMsgs(m=>[...m,{who:'olly',text:'Network error — please try again.'}]);}
+    setBusy(false);
+  };
+  const apply=(m)=>{
+    if(m.intent==='title'){setRTitle(m.sv||m.text);showToast&&showToast('Report name applied');}
+    else if(m.intent==='purpose'){setRPurpose(m.sv||m.text);showToast&&showToast('Business purpose applied');}
+    else if(m.intent==='gl'){if(!m.sv){showToast&&showToast('No GL code detected to apply','error');return;}if(onApplyToLine&&onApplyToLine('glCode',m.sv))showToast&&showToast('GL '+m.sv+' applied');}
+    else if(m.intent==='description'){if(onApplyToLine&&onApplyToLine('description',m.sv||m.text))showToast&&showToast('Description updated');}
+  };
+  const applyLabel=(m)=>m.intent==='title'?'Use as report name':m.intent==='purpose'?'Use as business purpose':m.intent==='gl'?('Use GL '+(m.sv||'')):'Use this description';
+  const canApply=(m)=>m.intent&&(m.intent!=='gl'||m.sv);
+  // Floating, draggable (by the header) and resizable (drag any corner — native
+  // CSS resize — or the ⤢ expand toggle) window.
+  const winRef=useRef(null);
+  const[pos,setPos]=useState(()=>({x:Math.max(16,(typeof window!=='undefined'?window.innerWidth:900)/2-280),y:60}));
+  useEffect(()=>{const el=winRef.current;if(el&&!el.style.width){el.style.width='560px';el.style.height='560px';}},[]);
+  const startDrag=(e)=>{
+    if(e.target.closest('button'))return;  // let header buttons click normally
+    const el=winRef.current;const r=el.getBoundingClientRect();
+    const ox=e.clientX-r.left,oy=e.clientY-r.top;
+    const move=ev=>setPos({x:Math.max(0,Math.min(ev.clientX-ox,window.innerWidth-90)),y:Math.max(0,Math.min(ev.clientY-oy,window.innerHeight-40))});
+    const up=()=>{document.removeEventListener('mousemove',move);document.removeEventListener('mouseup',up);};
+    document.addEventListener('mousemove',move);document.addEventListener('mouseup',up);e.preventDefault();
+  };
+  const toggleMax=()=>{const el=winRef.current;if(!el)return;if(el.dataset.big==='1'){el.style.width='560px';el.style.height='560px';el.dataset.big='0';}else{el.style.width=Math.min(980,window.innerWidth-32)+'px';el.style.height=Math.min(850,window.innerHeight-72)+'px';el.dataset.big='1';}};
+  return(
+    <div ref={winRef} style={{position:'fixed',left:pos.x,top:pos.y,zIndex:3000,background:'#fff',borderRadius:14,overflow:'hidden',boxShadow:'0 24px 70px rgba(0,0,0,0.32)',display:'flex',flexDirection:'column',resize:'both',minWidth:340,minHeight:360,maxWidth:'96vw',maxHeight:'92vh',border:'1px solid #D9D7CE'}}>
+        <div onMouseDown={startDrag} style={{display:'flex',alignItems:'center',gap:10,padding:'14px 18px',background:'#1C2C4A',color:'#fff',cursor:'move',userSelect:'none'}}>
+          <span style={{width:34,height:34,borderRadius:'50%',background:'#fff',color:'#1C2C4A',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700}}>O</span>
+          <div style={{flex:1}}><div style={{fontWeight:700}}>Ask Olly</div><div style={{fontSize:11,color:'#9FB4D4'}}>Drag to move · drag a corner to resize</div></div>
+          <button onClick={toggleMax} title="Expand / shrink" style={{background:'rgba(255,255,255,0.15)',color:'#fff',border:'none',borderRadius:6,fontWeight:700,padding:'6px 10px',cursor:'pointer',fontSize:14}}>⤢</button>
+          <button onClick={onClose} className="btn btn-sm" style={{background:'#59E6F6',color:'#1C2C4A',border:'none',fontWeight:700}}>Done</button>
+        </div>
+        <div ref={scrollRef} style={{flex:1,overflowY:'auto',padding:'14px 16px',background:'#FAFAF8'}}>
+          {msgs.map((m,i)=>(
+            <div key={i} style={{display:'flex',justifyContent:m.who==='user'?'flex-end':'flex-start',marginBottom:10}}>
+              <div style={{maxWidth:'85%',padding:'9px 13px',borderRadius:12,fontSize:13.5,lineHeight:1.5,whiteSpace:'pre-wrap',background:m.who==='user'?'#1C2C4A':'#fff',color:m.who==='user'?'#fff':'#1A1A2E',border:m.who==='user'?'none':'1px solid #E5E3DA'}}>
+                {m.text}
+                {m.who==='olly'&&canApply(m)&&<div style={{marginTop:8}}><button onClick={()=>apply(m)} className="btn btn-primary btn-xs">{applyLabel(m)}</button></div>}
+              </div>
+            </div>
+          ))}
+          {busy&&<div style={{fontSize:12,color:'#9A9AAE',padding:'2px 4px'}}>Olly is thinking…</div>}
+        </div>
+        <div style={{padding:'10px 14px',borderTop:'1px solid #ECEAE5',background:'#fff'}}>
+          {lineHint&&<div style={{fontSize:11,color:'#7A7A8E',marginBottom:6,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>Working on: <strong style={{color:'#1C2C4A'}}>{lineHint}</strong></div>}
+          <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:8}}>
+            <button className="btn btn-secondary btn-xs" disabled={busy} onClick={()=>send({intent:'title'})}>Name this report</button>
+            <button className="btn btn-secondary btn-xs" disabled={busy} onClick={()=>send({intent:'purpose'})}>Business purpose</button>
+            <button className="btn btn-secondary btn-xs" disabled={busy} onClick={()=>send({intent:'gl'})}>Pick a GL code</button>
+            <button className="btn btn-secondary btn-xs" disabled={busy} onClick={()=>send({intent:'description'})}>Improve description</button>
+          </div>
+          <div style={{display:'flex',gap:8}}>
+            <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();send({});}}} placeholder="Ask Olly a question…" style={{flex:1,padding:'9px 12px',border:'1px solid #D9D7CE',borderRadius:8,fontFamily:'inherit',fontSize:13.5}}/>
+            <button className="btn btn-primary btn-sm" disabled={busy||!input.trim()} onClick={()=>send({})}>Send</button>
+          </div>
+        </div>
+    </div>
+  );
+};
+
+// -- Build with Olly: guided, per-type line-item builder. Pick a type, Olly asks
+//    the right questions for that type and fills the fields. --
+const OllyBuild=({type,onClose,onApply,onFinishReport,builtCount,unassignedReceipts})=>{
+  const stepsFor={standard:['receipt','what','amount','date','participants','property'],mileage:['from','to','stops','roundtrip','date','reason','property'],perdiem:['state','city','dates','reason','property']};
+  const TYPE_LABEL={standard:'Standard expense',perdiem:'Per Diem (travel)',mileage:'Mileage'};
+  const QTEXT={receipt:"Do you have a receipt? Upload it and I'll read it.",what:'Tell me a little about this expense.',amount:'How much was it?',date:'What date?',participants:'Who was with you? (for meals & team events)',from:'Where did you start from?',to:'Where did you end up?',stops:'Any stops along the way?',roundtrip:'Was this a round trip — there and back?',state:'Which state did you travel to?',city:'Which destination city?',dates:'Departure and return dates?',reason:'What was the purpose of the trip — why did you go?',property:'Which property should this be billed to?'};
+  const[t,setT]=useState(['standard','perdiem','mileage'].includes(type)?type:null);  // null → ask the user to pick a type first
+  const steps=t?stepsFor[t]:[];
+  const[i,setI]=useState(0);
+  const[f,setF]=useState({state:'FL'});
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const[cityRes,setCityRes]=useState([]);const[cityBusy,setCityBusy]=useState(false);const tmr=useRef(null);
+  const searchCity=(q)=>{set('city',q);if(tmr.current)clearTimeout(tmr.current);if((q||'').trim().length<2){setCityRes([]);return;}setCityBusy(true);tmr.current=setTimeout(async()=>{try{const r=await fetch('/api/gsa-city-search/?q='+encodeURIComponent(q)+'&state='+encodeURIComponent(f.state||''));const d=await r.json();setCityRes(d.cities||[]);}catch(e){setCityRes([]);}setCityBusy(false);},300);};
+  const cur=steps[i];
+  const[done,setDone]=useState(false);const[finishing,setFinishing]=useState(false);
+  const[scanning,setScanning]=useState(false);const[showRecPicker,setShowRecPicker]=useState(false);const recFileRef=useRef();
+  const startAnother=()=>{setDone(false);setT(null);setI(0);setF({state:f.state||'FL'});setCityRes([]);};
+  const allDone=async()=>{setFinishing(true);try{if(onFinishReport)await onFinishReport();}catch(e){}setFinishing(false);onClose();};
+  const scanFile=async(fl)=>{
+    if(!fl)return;setF(p=>({...p,receiptFile:fl,receiptName:fl.name}));setScanning(true);
+    try{const fd=new FormData();fd.append('file',fl);const r=await fetch('/api/expense-receipt-scan/',{method:'POST',headers:{'X-CSRFToken':CSRF},body:fd});const d=await r.json();const ex=(r.ok?d.extracted:{})||{};
+      setF(p=>({...p,receiptFile:fl,receiptName:fl.name,what:p.what||ex.vendor||'',amount:p.amount||(ex.amount&&!isNaN(parseFloat(ex.amount))?parseFloat(ex.amount).toFixed(2):''),date:p.date||ex.date||''}));
+    }catch(e){}
+    setScanning(false);
+  };
+  const pickInbox=async(r)=>{if(!r)return;try{const resp=await fetch(r.file_url);const blob=await resp.blob();const file=new File([blob],r.filename||'receipt',{type:r.content_type||blob.type||'application/octet-stream'});setF(p=>({...p,receiptFile:file,receiptName:file.name,what:p.what||r.vendor||r.description||'',amount:p.amount||(r.amount?Number(r.amount).toFixed(2):''),date:p.date||r.expense_date||''}));}catch(e){}};
+  const canNext=()=>{const v={receipt:true,what:(f.what||'').trim(),amount:parseFloat(f.amount)>0,date:!!f.date,participants:true,from:(f.from||'').trim(),to:(f.to||'').trim(),stops:true,roundtrip:true,state:!!f.state,city:(f.city||'').trim(),dates:!!(f.depart&&f.ret),reason:(f.reason||'').trim(),property:true}[cur];return !!v;};
+  const finish=()=>{
+    const it=newLineItem(t);
+    if(t==='standard'){it.date=f.date;it.amount=String(parseFloat(f.amount)||'');it.vendor=f.what||'';it.description=f.what||'';it.participants=f.participants||'';it.property=f.property||'';if(f.receiptFile){it.receiptFile=f.receiptFile;it.receiptName=f.receiptName||'';}}
+    else if(t==='mileage'){it.date=f.date;it.mlOrigin=f.from||'';it.mlDestination=f.to||'';it.mlStops=(f.stops||[]).map(s=>(s||'').trim()).filter(Boolean);it.mlRoundTrip=!!f.roundtrip;it.property=f.property||'';}
+    else{it.pdStartDate=f.depart;it.pdEndDate=f.ret;it.date=f.depart;it.property=f.property||'';it._ollyDestCity=f.city;it._ollyDestState=f.state;it._ollyGsa=true;}
+    onApply(t,it,f);
+    setDone(true);
+  };
+  const inp={width:'100%',padding:'10px 12px',border:'1px solid #D9D7CE',borderRadius:9,fontFamily:'inherit',fontSize:14,boxSizing:'border-box'};
+  return(
+    <div onClick={onClose} style={{position:'fixed',inset:0,zIndex:3300,background:'rgba(20,28,46,0.45)',backdropFilter:'blur(2px)',display:'flex',alignItems:'flex-start',justifyContent:'center',padding:'70px 16px 24px',overflowY:'auto'}}>
+      <div onClick={e=>e.stopPropagation()} style={{width:660,minWidth:480,maxWidth:'94vw',minHeight:420,maxHeight:'90vh',background:'#fff',borderRadius:14,overflow:'auto',resize:'both',boxShadow:'0 24px 70px rgba(0,0,0,0.3)'}}>
+        <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 18px',background:'#1C2C4A',color:'#fff',position:'sticky',top:0,zIndex:5,borderTopLeftRadius:14,borderTopRightRadius:14}}>
+          <span style={{position:'relative',flexShrink:0}}><span style={{width:30,height:30,borderRadius:'50%',background:'#fff',color:'#1C2C4A',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700}}>O</span><span style={{position:'absolute',top:-3,right:-4,fontSize:12}}>✨</span></span>
+          <div style={{flex:1}}><div style={{fontWeight:700}}>Build with Olly</div><div style={{fontSize:11,color:'#9FB4D4'}}>{done?'Line added':(t?TYPE_LABEL[t]+' · step '+(i+1)+' of '+steps.length:'Pick a type to start')}</div></div>
+          <button onClick={onClose} style={{background:'transparent',border:'none',color:'#fff',fontSize:22,cursor:'pointer',lineHeight:1}}>×</button>
+        </div>
+        {done?<div style={{padding:'24px 20px'}}>
+          <div style={{textAlign:'center',marginBottom:18}}>
+            <div style={{width:44,height:44,borderRadius:'50%',background:'#E8F6EE',color:'#1E9E5A',display:'flex',alignItems:'center',justifyContent:'center',fontSize:24,margin:'0 auto 10px'}}>✓</div>
+            <div style={{fontSize:16,fontWeight:700,color:'#1A1A2E'}}>Added to your report</div>
+            <div style={{fontSize:12.5,color:'#7A7A8E',marginTop:4}}>{(builtCount||1)===1?'1 expense so far.':(builtCount+' expenses so far.')} Want to add another for the same trip or report?</div>
+          </div>
+          <div style={{display:'flex',flexDirection:'column',gap:10}}>
+            <button type="button" onClick={startAnother} disabled={finishing} style={{textAlign:'left',border:'1px solid #C2D5EA',borderRadius:10,padding:'13px 14px',background:'#F7FAFE',cursor:'pointer'}}>
+              <div style={{fontWeight:700,color:'#1C2C4A'}}>＋ Add another expense</div>
+              <div style={{fontSize:11.5,color:'#7A7A8E',marginTop:2}}>Another mileage, per diem, or standard line</div>
+            </button>
+            <button type="button" onClick={allDone} disabled={finishing} style={{textAlign:'left',border:'1px solid #E5E3DA',borderRadius:10,padding:'13px 14px',background:'#fff',cursor:'pointer'}}>
+              <div style={{fontWeight:700,color:'#1C2C4A'}}>{finishing?'Finishing up…':"✓ I'm done — name my report"}</div>
+              <div style={{fontSize:11.5,color:'#7A7A8E',marginTop:2}}>Olly writes the report name & business purpose from everything you added</div>
+            </button>
+          </div>
+        </div>:(!t?<div style={{padding:'20px'}}>
+          <div style={{fontSize:15,fontWeight:600,color:'#1A1A2E',marginBottom:4}}>First — what kind of expense is this?</div>
+          <div style={{fontSize:12.5,color:'#7A7A8E',marginBottom:14}}>Pick one and I'll ask the right questions to fill it in.</div>
+          <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+            {[['standard','Standard','A purchase — meal, supplies, etc.'],['perdiem','Per Diem','Travel meals & incidentals (GSA rate)'],['mileage','Mileage','Driving between locations']].map(([k,lbl,desc])=>(
+              <button key={k} type="button" onClick={()=>{setT(k);setI(0);}} style={{flex:'1 1 150px',textAlign:'left',border:'1px solid #E5E3DA',borderRadius:10,padding:'13px 14px',background:'#fff',cursor:'pointer'}} onMouseOver={e=>{e.currentTarget.style.borderColor='#C2D5EA';e.currentTarget.style.background='#F7FAFE';}} onMouseOut={e=>{e.currentTarget.style.borderColor='#E5E3DA';e.currentTarget.style.background='#fff';}}>
+                <div style={{fontWeight:700,color:'#1C2C4A',marginBottom:3}}>{lbl}</div>
+                <div style={{fontSize:11.5,color:'#7A7A8E',lineHeight:1.4}}>{desc}</div>
+              </button>
+            ))}
+          </div>
+          <div style={{display:'flex',justifyContent:'flex-end',marginTop:16}}><button className="btn btn-secondary btn-sm" onClick={onClose}>Cancel</button></div>
+        </div>:<div style={{padding:'20px'}}>
+          <div style={{fontSize:15,fontWeight:600,color:'#1A1A2E',marginBottom:12}}>{QTEXT[cur]}</div>
+          {cur==='receipt'&&<div>
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png" ref={recFileRef} style={{display:'none'}} onChange={e=>{const fl=e.target.files[0];if(fl)scanFile(fl);}}/>
+            {f.receiptName?<div style={{border:'1px solid #C5D9F5',background:'#EEF3FB',borderRadius:9,padding:'10px 12px',fontSize:13,color:'#1C2C4A'}}>
+              📎 <strong>{f.receiptName}</strong>{scanning?' — reading…':((f.what||f.amount||f.date)?(' — got: '+[f.what,f.amount&&('$'+f.amount),f.date].filter(Boolean).join(' · ')):'')}
+              <button type="button" onClick={()=>setF(p=>({...p,receiptFile:null,receiptName:''}))} style={{marginLeft:10,background:'none',border:'none',color:'#2D5A9E',cursor:'pointer',fontSize:12}}>Change</button>
+            </div>:<>
+              <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={()=>recFileRef.current&&recFileRef.current.click()}>📎 Upload from computer</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setShowRecPicker(true)}>Browse my imports</button>
+              </div>
+              <div style={{fontSize:11,color:'#9A9AAE',marginTop:8}}>No receipt? Just click Next — I'll ask you instead.</div>
+            </>}
+            {showRecPicker&&<UnassignedReceiptPicker receipts={unassignedReceipts||[]} onClose={()=>setShowRecPicker(false)} onAdd={(sel)=>{setShowRecPicker(false);pickInbox(sel&&sel[0]);}}/>}
+          </div>}
+          {cur==='what'&&<input autoFocus style={inp} value={f.what||''} onChange={e=>set('what',e.target.value)} placeholder="e.g. Lunch with the team at Chuy's"/>}
+          {cur==='amount'&&<input autoFocus type="number" min="0" step="0.01" style={inp} value={f.amount||''} onChange={e=>set('amount',e.target.value)} onBlur={()=>{const n=parseFloat(f.amount);if(!isNaN(n))set('amount',n.toFixed(2));}} placeholder="0.00"/>}
+          {cur==='date'&&<input autoFocus type="date" style={inp} value={f.date||''} onChange={e=>set('date',e.target.value)}/>}
+          {(cur==='from'||cur==='to')&&<AddressInput value={f[cur]||''} onChange={v=>set(cur,v)} placeholder="Address or property…"/>}
+          {cur==='stops'&&<div>
+            {(f.stops||[]).map((s,si)=>(
+              <div key={si} style={{display:'flex',gap:8,alignItems:'center',marginBottom:6}}>
+                <span style={{fontSize:11,color:'#9A9AAE',width:50,flexShrink:0,fontWeight:600}}>Stop {si+1}</span>
+                <div style={{flex:1}}><AddressInput value={s} onChange={v=>{const ns=[...(f.stops||[])];ns[si]=v;set('stops',ns);}} placeholder="Address or place…"/></div>
+                <button type="button" onClick={()=>set('stops',(f.stops||[]).filter((_,k)=>k!==si))} style={{background:'none',border:'none',color:'#A32020',cursor:'pointer',fontSize:18,lineHeight:1,padding:'0 4px'}} title="Remove stop">×</button>
+              </div>
+            ))}
+            <button type="button" className="add-alloc-btn" onClick={()=>set('stops',[...(f.stops||[]),''])}><IcoPlus/> Add a stop</button>
+            <div style={{fontSize:11,color:'#9A9AAE',marginTop:6}}>No stops? Just click Next.</div>
+          </div>}
+          {cur==='state'&&<select autoFocus style={inp} value={f.state||'FL'} onChange={e=>{set('state',e.target.value);setCityRes([]);set('city','');}}>{US_STATES.map(([a,n])=><option key={a} value={a}>{a} — {n}</option>)}</select>}
+          {cur==='city'&&<div style={{position:'relative'}}>
+            <input autoFocus style={inp} value={f.city||''} onChange={e=>searchCity(e.target.value)} placeholder="Type any city — e.g. Destin"/>
+            {(cityRes.length>0||cityBusy)&&<div style={{position:'absolute',top:'100%',left:0,right:0,zIndex:5,background:'#fff',border:'1px solid #E5E3DA',borderRadius:8,boxShadow:'0 8px 24px rgba(0,0,0,.1)',marginTop:4,maxHeight:200,overflowY:'auto'}}>
+              {cityBusy&&cityRes.length===0&&<div style={{padding:'8px 12px',fontSize:12.5,color:'#9A9AAE'}}>Searching…</div>}
+              {[...cityRes].sort((a,b)=>a.name.localeCompare(b.name)).map((c,ci)=><div key={c.name+ci} onMouseDown={()=>{set('city',c.name);setCityRes([]);}} style={{padding:'8px 12px',fontSize:13,cursor:'pointer'}}>{c.name}{c.county?<span style={{color:'#9A9AAE',fontSize:11,marginLeft:6}}>· {c.county} Co.</span>:''}</div>)}
+            </div>}
+          </div>}
+          {cur==='participants'&&<div><ParticipantInput value={f.participants||''} onChange={v=>set('participants',v)}/><div style={{fontSize:11,color:'#9A9AAE',marginTop:8}}>Just you? Click Next.</div></div>}
+          {cur==='roundtrip'&&<div style={{display:'flex',gap:10}}>
+            {[['no','No — one way'],['yes','Yes — round trip']].map(([v,lbl])=>{const sel=(!!f.roundtrip)===(v==='yes');return <button key={v} type="button" onClick={()=>set('roundtrip',v==='yes')} style={{flex:1,padding:'13px',borderRadius:9,border:'1px solid '+(sel?'#1C2C4A':'#E5E3DA'),background:sel?'#F7FAFE':'#fff',fontWeight:600,color:'#1C2C4A',cursor:'pointer'}}>{lbl}</button>;})}
+          </div>}
+          {cur==='dates'&&<div style={{display:'flex',gap:10}}>
+            <div style={{flex:1}}><div style={{fontSize:11,color:'#9A9AAE',marginBottom:3}}>Departure</div><input type="date" style={inp} value={f.depart||''} onChange={e=>set('depart',e.target.value)}/></div>
+            <div style={{flex:1}}><div style={{fontSize:11,color:'#9A9AAE',marginBottom:3}}>Return</div><input type="date" style={inp} value={f.ret||''} onChange={e=>set('ret',e.target.value)}/></div>
+          </div>}
+          {cur==='reason'&&<textarea autoFocus rows={3} style={inp} value={f.reason||''} onChange={e=>set('reason',e.target.value)} placeholder="e.g. Went to help the on-site maintenance team at Capital Crest"/>}
+          {cur==='property'&&<PropertyInput value={f.property||''} onChange={v=>set('property',v)}/>}
+          <div style={{display:'flex',justifyContent:'space-between',marginTop:18}}>
+            <button className="btn btn-secondary btn-sm" onClick={()=>i>0?setI(i-1):onClose()}>{i>0?'Back':'Cancel'}</button>
+            <button className="btn btn-primary btn-sm" disabled={!canNext()} onClick={()=>i<steps.length-1?setI(i+1):finish()}>{i<steps.length-1?'Next':'Build it'}</button>
+          </div>
+          {cur==='property'&&<div style={{fontSize:11,color:'#9A9AAE',marginTop:8}}>No property? Leave blank and assign it later.</div>}
+        </div>)}
+      </div>
+    </div>
+  );
+};
+
 // -- Submit View (Report-only) --
 const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rErrors,rDraftInfo,onLoadReportDraft,templates,setTemplates,onSubmitReport,onClearReport,showToast,rejectedCount,onGoToRejected,draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,policy,prestageReceipt,setPrestageReceipt,prestageBatch,setPrestageBatch,unassignedReceipts,reloadUnassigned,onBrowseInbox,expenseProfile,saveExpenseProfile,customFields,rCustomValues,setRCustomValues,onBack})=>{
   const updItem=(key,f,v)=>setRItems(items=>items.map(i=>i.key===key?{...i,[f]:v,_err:i._err?{...i._err,[f]:undefined}:undefined}:i));
-  const removeItem=key=>{setRItems(items=>items.filter(i=>i.key!==key));setActiveKey(prev=>prev===key?null:prev);};
+  const removeItem=key=>{
+    const next=rItems.filter(i=>i.key!==key);
+    setRItems(next);
+    setActiveKey(prev=>prev===key?null:prev);
+    // Emptying the report clears the (now-orphaned) title + business purpose too,
+    // so deleting all line items gives a clean slate.
+    if(next.length===0){setRTitle('');setRPurpose('');}
+  };
   // A line item is "empty" if the user hasn't entered anything meaningful.
   // Used to auto-discard a freshly-added line that the user closes without
   // touching. Drafts picked from imports + OCR-dropped receipts always have
@@ -2988,7 +3507,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
 
   const CollapsedRow=({item,idx})=>{
     const type=item.expenseType||'standard';
-    const label=type==='perdiem'?'Per Diem':type==='mileage'?'Mileage':(item.category||'Untitled');
+    const label=type==='perdiem'?'Per Diem':type==='mileage'?'Mileage':(item.category||item.vendor||'Standard');
     const desc=item.description||'';
     const amt=parseFloat(item.amount)||0;
     const hasErr=item._err&&Object.keys(item._err).length>0;
@@ -3002,7 +3521,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
     const dShort=item.date?(()=>{try{return new Date(item.date+'T00:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});}catch{return item.date;}})():'';
     const hasReceipt=!!(item.receiptName||item._prestaged_receipt_name||item._from_draft_id);
     return(
-      <div className={'line-item-collapsed'+(hasErr?' has-err':'')} onClick={()=>setActiveKey(k=>k===item.key?null:item.key)} style={{gap:8}}>
+      <div className={'line-item-collapsed'+(hasErr?' has-err':'')} onClick={()=>{const cur=activeKey;if(cur&&cur!==item.key)setRItems(prev=>prev.filter(x=>!(x.key===cur&&isEmptyLineItem(x))));setActiveKey(k=>k===item.key?null:item.key);}} style={{gap:8}}>
         <span className="li-col-num">{idx+1}</span>
         <span className="li-col-type" style={{minWidth:88}}>
           <span style={{display:'inline-flex',alignItems:'center',gap:6}}>
@@ -3040,13 +3559,154 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
   // and opens the build-with-Olly chat in a pop-up modal. Mounting the wizard
   // only while open means it greets fresh every time it's launched.
   const[ollyOpen,setOllyOpen]=useState(false);
+  const[askOlly,setAskOlly]=useState(false);  // conversational Ask-Olly panel
+  // Inline "let Olly name it" for the title / business purpose. Uses receipts,
+  // line items & their type for context; if there's nothing to go by, it asks
+  // the user a quick question first.
+  const[ollyField,setOllyField]=useState(null);  // 'title' | 'purpose' while generating
+  const[ollyAsk,setOllyAsk]=useState(null);       // {kind,value} -> branded "ask a question" modal
+  const ollyGenerate=async(kind,hint)=>{
+    setOllyField(kind);
+    try{
+      const ctx={title:rTitle,purpose:rPurpose,line_items:(rItems||[]).map(i=>({description:i.description,category:i.category,amount:i.amount,property:i.property,gl_code:i.glCode}))};
+      const r=await fetch('/api/expense-ask-olly/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({intent:kind,question:hint||'',context:ctx})});
+      const d=await r.json();
+      const val=d.suggested_value||d.answer;
+      if(val){if(kind==='title')setRTitle(val);else setRPurpose(val);showToast&&showToast(kind==='title'?'Olly named your report':'Olly wrote your business purpose');}
+      else showToast&&showToast(d.error||'Olly could not help with that','error');
+    }catch(e){showToast&&showToast('Network error — try again','error');}
+    setOllyField(null);
+  };
+  const ollyFillField=(kind)=>{
+    const itemsHave=(rItems||[]).some(i=>i.description||i.amount||i.category||i.glCode||i.receiptName);
+    const other=kind==='title'?rPurpose:rTitle;
+    // Nothing to infer from → ask the user a quick question (branded modal).
+    if(!itemsHave&&!String(other||'').trim()){setOllyAsk({kind,value:''});return;}
+    ollyGenerate(kind,'');
+  };
+  // Guided "Build with Olly" (per-type). Each pass adds one line; Olly loops
+  // ("add another?") so a whole trip is built up. Only AFTER the user says
+  // they're done does Olly write the report name + business purpose — from the
+  // FULL set of lines, not per-line. GL is still inferred per standard line.
+  const[ollyBuildType,setOllyBuildType]=useState(null);
+  const[ollyBuiltCount,setOllyBuiltCount]=useState(0);
+  const ollyHintsRef=useRef([]);
+  const openOllyBuild=()=>{ollyHintsRef.current=[];setOllyBuiltCount(0);setOllyBuildType('pick');};
+  const ollyLineHint=(type,f)=>type==='perdiem'?('Per diem travel to '+(f.city||'')+', '+(f.state||'')+' from '+(f.depart||'')+' to '+(f.ret||'')+(f.reason?(' — purpose: '+f.reason):'')):type==='mileage'?('Mileage from '+(f.from||'')+' to '+(f.to||'')+(f.reason?(' — purpose: '+f.reason):'')):((f.what||'')+(f.participants?(' — with '+f.participants):''));
+  const applyOllyBuild=async(type,it,f)=>{
+    // Add the line and keep the builder open (it shows the "add another?" screen).
+    setRItems(prev=>{const trimmed=activeKey?prev.filter(x=>!(x.key===activeKey&&isEmptyLineItem(x))):prev;return [...trimmed,it];});
+    setActiveKey(it.key);
+    setOllyBuiltCount(c=>c+1);
+    ollyHintsRef.current=[...ollyHintsRef.current,ollyLineHint(type,f)];
+    showToast&&showToast('Olly added your '+(type==='perdiem'?'per diem':type)+' line');
+    if(type==='standard'){
+      // Pre-fill the (required) Category from the description so the line isn't
+      // flagged "missing required fields". User can still change it in the editor.
+      const txt=((f.what||'')+' '+(it.description||'')).toLowerCase();
+      const cat=/restaurant|chuy|pho|lunch|dinner|breakfast|brunch|meal|coffee|cafe|\bfood\b|grill|bbq|cater|pizza|taco|bar\b|drinks?/.test(txt)?'Meals & Entertainment'
+        :/hotel|motel|flight|airline|airfare|uber|lyft|taxi|\bcab\b|\bgas\b|fuel|mileage|rental car|parking|toll/.test(txt)?'Travel & Transportation'
+        :/flower|gift|\bcard\b|decor|balloon|supplies|depot|staples|office|amazon|walmart|target|\bheb\b|h-e-b/.test(txt)?'Office Supplies'
+        :'Other';
+      if(CATEGORIES.includes(cat)||cat==='Other')updItem(it.key,'category',cat);
+      const li=[{description:it.description,category:cat,amount:it.amount,property:it.property,gl_code:it.glCode}];
+      try{const r=await fetch('/api/expense-ask-olly/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({intent:'gl',question:f.what||'',context:{line_items:li}})});const d=await r.json();if(d.suggested_value)updItem(it.key,'glCode',d.suggested_value);}catch(e){}
+    }
+  };
+  // Called when the user clicks "I'm done" — name the report + write the business
+  // purpose from EVERYTHING that was just built.
+  const finishOllyReport=async()=>{
+    const li=(rItems||[]).map(i=>({description:i.description,category:i.category,amount:i.amount,property:i.property,gl_code:i.glCode}));
+    const hint=ollyHintsRef.current.filter(Boolean).join('  •  ')||'A set of related expenses on one report.';
+    for(const intent of ['title','purpose']){
+      try{const r=await fetch('/api/expense-ask-olly/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({intent,question:hint,context:{line_items:li}})});const d=await r.json();const v=d.suggested_value||d.answer;if(v){if(intent==='title')setRTitle(v);else setRPurpose(v);}}catch(e){}
+    }
+    showToast&&showToast('Olly named your report');
+  };
+
+  // Entry chooser (Nehal's idea): land on two cards — Olly vs. build-your-own —
+  // instead of dropping straight into the form. Skip it when there's already
+  // work in progress (a draft, staged receipts, or existing line items).
+  const[mode,setMode]=useState(()=> (
+    (rItems&&rItems.length>0)||rTitle||rPurpose||draftReportId||
+    prestageReceipt||(prestageBatch&&prestageBatch.length) ? 'manual' : null
+  ));
+
+  if(mode===null){
+    const cardBase={flex:1,minWidth:240,textAlign:'left',background:'#fff',border:'1px solid #E5E3DA',borderRadius:14,padding:'22px 22px 24px',cursor:'pointer',boxShadow:'0 2px 10px rgba(28,44,74,0.05)',transition:'box-shadow .15s,transform .05s,border-color .15s'};
+    const hov=(e,on)=>{e.currentTarget.style.boxShadow=on?'0 8px 22px rgba(28,44,74,0.13)':'0 2px 10px rgba(28,44,74,0.05)';e.currentTarget.style.borderColor=on?'#C2D5EA':'#E5E3DA';e.currentTarget.style.transform=on?'translateY(-1px)':'none';};
+    return(
+      <div style={{maxWidth:'100%'}}>
+        <div style={{marginBottom:6,fontSize:20,fontWeight:700,color:'#1C2C4A'}}>New expense report</div>
+        <div style={{marginBottom:20,fontSize:13.5,color:'#5A6B86'}}>How would you like to start?</div>
+        <div style={{display:'flex',gap:16,flexWrap:'wrap',maxWidth:760}}>
+          <div role="button" style={cardBase} onMouseOver={e=>hov(e,true)} onMouseOut={e=>hov(e,false)} onClick={()=>{setMode('manual');openOllyBuild();}}>
+            <span style={{position:'relative',display:'inline-block',marginBottom:14}}>
+              <span style={{width:46,height:46,borderRadius:'50%',background:'#1C2C4A',color:'#59E6F6',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:22}}>O</span>
+              <span style={{position:'absolute',top:-3,right:-4,fontSize:15}}>✨</span>
+            </span>
+            <div style={{fontSize:16,fontWeight:700,color:'#1C2C4A',marginBottom:5}}>Help me build with Olly</div>
+            <div style={{fontSize:13,color:'#5A6B86',lineHeight:1.5}}>Answer a few quick questions — drop a receipt or just describe it — and Olly fills in the line items, GL codes, and properties for you.</div>
+            <span className="btn btn-primary btn-sm" style={{marginTop:16,pointerEvents:'none',display:'inline-block'}}>Start with Olly</span>
+          </div>
+          <div role="button" style={cardBase} onMouseOver={e=>hov(e,true)} onMouseOut={e=>hov(e,false)} onClick={()=>setMode('manual')}>
+            <span style={{display:'inline-flex',width:46,height:46,borderRadius:'50%',background:'#F4F3EF',color:'#C9A96E',alignItems:'center',justifyContent:'center',marginBottom:14}}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+            </span>
+            <div style={{fontSize:16,fontWeight:700,color:'#1C2C4A',marginBottom:5}}>Build my own</div>
+            <div style={{fontSize:13,color:'#5A6B86',lineHeight:1.5}}>Enter the report yourself — add line items, attach receipts, set properties and GL codes by hand. Olly is still one click away if you want help later.</div>
+            <span className="btn btn-secondary btn-sm" style={{marginTop:16,pointerEvents:'none',display:'inline-block'}}>Build it myself</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return(
     <div style={{maxWidth:'100%'}}>
-      {onBack&&<button className="btn btn-secondary btn-sm" onClick={onBack} style={{marginBottom:16}}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-        Back
-      </button>}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:16,gap:10}}>
+        <button className="btn btn-secondary btn-sm" onClick={()=>setMode(null)}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          Back
+        </button>
+        <button type="button" onClick={()=>setAskOlly(true)} style={{display:'inline-flex',alignItems:'center',gap:7,background:'#1C2C4A',color:'#fff',border:'none',borderRadius:9,padding:'8px 16px',fontWeight:600,fontSize:13,cursor:'pointer'}}>
+          <span style={{width:20,height:20,borderRadius:'50%',background:'#fff',color:'#1C2C4A',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:12}}>O</span>
+          Ask Olly
+        </button>
+      </div>
+      {askOlly&&(()=>{
+        // The line item Olly should act on: the open one, else the only one.
+        let _ai=null,_aidx=-1;
+        if(activeKey){_aidx=rItems.findIndex(i=>i.key===activeKey);}
+        else if(rItems.length===1){_aidx=0;}
+        if(_aidx>=0)_ai={...rItems[_aidx],_idx:_aidx};
+        const applyToLine=(field,val)=>{
+          const key=activeKey||(rItems.length===1?rItems[0].key:null);
+          if(!key){showToast&&showToast('Open the line item you want to update first','error');return false;}
+          updItem(key,field,val);return true;
+        };
+        return <AskOllyPanel onClose={()=>setAskOlly(false)} rTitle={rTitle} setRTitle={setRTitle} rPurpose={rPurpose} setRPurpose={setRPurpose} rItems={rItems} activeItem={_ai} onApplyToLine={applyToLine} showToast={showToast}/>;
+      })()}
+      {/* Olly "quick question" pop-up — branded; replaces the native prompt. */}
+      {ollyAsk&&<div onClick={()=>setOllyAsk(null)} style={{position:'fixed',inset:0,zIndex:3200,background:'rgba(20,28,46,0.45)',backdropFilter:'blur(2px)',display:'flex',alignItems:'flex-start',justifyContent:'center',padding:'90px 16px 24px'}}>
+        <div onClick={e=>e.stopPropagation()} style={{width:480,maxWidth:'94vw',background:'#fff',borderRadius:14,overflow:'hidden',boxShadow:'0 24px 70px rgba(0,0,0,0.3)'}}>
+          <div style={{display:'flex',alignItems:'center',gap:10,padding:'14px 18px',background:'#1C2C4A',color:'#fff'}}>
+            <span style={{position:'relative',flexShrink:0}}><span style={{width:30,height:30,borderRadius:'50%',background:'#fff',color:'#1C2C4A',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700}}>O</span><span style={{position:'absolute',top:-3,right:-4,fontSize:12}}>✨</span></span>
+            <div style={{fontWeight:700,fontSize:15}}>Ask Olly</div>
+          </div>
+          <div style={{padding:'20px 20px 18px'}}>
+            <div style={{fontSize:14,color:'#1A1A2E',marginBottom:12,lineHeight:1.5}}>{ollyAsk.kind==='title'?'Tell me a little about this report and I’ll name it.':'Tell me a little about this trip/expense and I’ll write the business purpose.'}</div>
+            <input autoFocus value={ollyAsk.value} onChange={e=>setOllyAsk(a=>({...a,value:e.target.value}))}
+              onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const h=(ollyAsk.value||'').trim();if(h){ollyGenerate(ollyAsk.kind,h);setOllyAsk(null);}}else if(e.key==='Escape')setOllyAsk(null);}}
+              placeholder={ollyAsk.kind==='title'?'e.g. Dallas site visits in March':'e.g. Toured 5 properties to inspect renovations'}
+              style={{width:'100%',padding:'11px 13px',border:'1px solid #D9D7CE',borderRadius:9,fontFamily:'inherit',fontSize:14,boxSizing:'border-box'}}/>
+            <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:16}}>
+              <button className="btn btn-secondary btn-sm" onClick={()=>setOllyAsk(null)}>Cancel</button>
+              <button className="btn btn-primary btn-sm" disabled={!(ollyAsk.value||'').trim()} onClick={()=>{const h=(ollyAsk.value||'').trim();if(h){ollyGenerate(ollyAsk.kind,h);setOllyAsk(null);}}}>Ask Olly</button>
+            </div>
+          </div>
+        </div>
+      </div>}
       {/* Employment-status soft warning. Banner only — doesn't block the
           submit API. Terminated users shouldn't be submitting, but rather
           than break a real edge case (mid-day status change, payroll lag),
@@ -3059,19 +3719,6 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         <span><IcoWarn/> You have <strong>{rejectedCount}</strong> rejected item{rejectedCount!==1?'s':''} that need{rejectedCount===1?'s':''} attention.</span>
         <button className="btn btn-xs btn-reject" onClick={onGoToRejected}>View rejected</button>
       </div>}
-      {/* Little Olly launcher — opens the build-with-Olly chat in a modal. */}
-      <button type="button" onClick={()=>setOllyOpen(true)} style={{display:'flex',alignItems:'center',gap:12,width:'100%',textAlign:'left',background:'linear-gradient(90deg,#F4F9FE,#EAF6FB)',border:'1px solid #C2D5EA',borderRadius:12,padding:'12px 16px',marginBottom:14,cursor:'pointer',boxShadow:'0 2px 8px rgba(28,44,74,0.06)',transition:'box-shadow .15s,transform .05s'}} onMouseOver={e=>{e.currentTarget.style.boxShadow='0 4px 14px rgba(28,44,74,0.12)';}} onMouseOut={e=>{e.currentTarget.style.boxShadow='0 2px 8px rgba(28,44,74,0.06)';}}>
-        <span style={{position:'relative',flexShrink:0}}>
-          <span style={{width:38,height:38,borderRadius:'50%',background:'#1C2C4A',color:'#59E6F6',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:18}}>O</span>
-          <span style={{position:'absolute',top:-2,right:-2,fontSize:13}}>✨</span>
-        </span>
-        <span style={{flex:1,minWidth:0}}>
-          <span style={{display:'block',fontSize:14,fontWeight:700,color:'#1C2C4A'}}>Help me build with Olly</span>
-          <span style={{display:'block',fontSize:12,color:'#5A6B86'}}>Answer a few quick questions and I'll build this report for you.</span>
-        </span>
-        <span className="btn btn-primary btn-sm" style={{flexShrink:0,pointerEvents:'none'}}>Start</span>
-      </button>
-
       {ollyOpen&&<div onClick={()=>setOllyOpen(false)} style={{position:'fixed',inset:0,background:'rgba(20,28,46,0.45)',backdropFilter:'blur(2px)',zIndex:3000,display:'flex',alignItems:'flex-start',justifyContent:'center',padding:'70px 16px 24px',overflowY:'auto'}}>
         <div onClick={e=>e.stopPropagation()} style={{width:560,maxWidth:'94vw'}}>
           <OllyWizard
@@ -3097,6 +3744,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
               </div>
               <span className="required-mark" title="Required" aria-label="Required">*</span>
               <svg className="title-edit-hint" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <button type="button" title={ollyField==='title'?'Olly is naming the report…':'Let Olly title the report'} onClick={()=>ollyFillField('title')} disabled={ollyField==='title'} style={{flexShrink:0,width:24,height:24,borderRadius:'50%',background:'#1C2C4A',color:'#fff',border:'none',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:12,cursor:'pointer',opacity:ollyField==='title'?0.55:1}}>O</button>
               {!rTitle&&!rPurpose&&<span className="title-hint">Start here</span>}
             </div>
             <div className="inline-subtitle-wrap">
@@ -3105,6 +3753,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
                 <input ref={purposeInputRef} className={'inline-subtitle-input'+(rErrors.purpose?' err':'')} type="text" placeholder="Add a business purpose..." value={rPurpose} onChange={e=>setRPurpose(e.target.value)} maxLength={500}/>
               </div>
               <span className="required-mark subtitle-required-mark" title="Required" aria-label="Required">*</span>
+              <button type="button" title={ollyField==='purpose'?'Olly is writing the purpose…':'Let Olly set the business purpose'} onClick={()=>ollyFillField('purpose')} disabled={ollyField==='purpose'} style={{flexShrink:0,width:24,height:24,borderRadius:'50%',background:'#1C2C4A',color:'#fff',border:'none',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:12,cursor:'pointer',opacity:ollyField==='purpose'?0.55:1}}>O</button>
               {rTitle&&!rPurpose&&<span className="title-hint subtitle-hint">Next</span>}
             </div>
           </div>
@@ -3143,6 +3792,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
             <div style={{flex:1,minWidth:0}}>
               <div className="receipt-drop-title">Drop receipts to auto-create line items</div>
               <div className="receipt-drop-sub">Images or PDFs &mdash; vendor, amount, and date auto-filled</div>
+              <div style={{fontSize:11.5,color:'#2D5A9E',marginTop:3}}>📱 On the go? Text a photo of your receipt to <strong>(817)&nbsp;546-5043</strong> and it lands right in your receipts inbox. <strong>First time texting from your phone?</strong> Reply with your <strong>@olympusproperty.com</strong> email once to link it — after that, every receipt files itself automatically.</div>
             </div>
             <div ref={browseMenuRef} style={{position:'relative'}} onClick={e=>e.stopPropagation()}>
               <button type="button" className="receipt-drop-cta" style={{cursor:'pointer',background:'transparent',border:'none',font:'inherit',color:'inherit'}} onClick={()=>setBrowseMenu(v=>!v)}>Browse &#9662;</button>
@@ -3163,7 +3813,7 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
         <div className="report-items-header"><div className="report-items-title"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C9A96E" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>Line items <span style={{fontWeight:400,color:'#9A9AAE',fontSize:12}}>({rItems.length})</span></div></div>
         {rItems.map((item,idx)=>
           item.key===activeKey
-            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile}/>
+            ?<LineItemRow key={item.key} item={item} idx={idx} onUpdate={updItem} onRemove={removeItem} canRemove={true} onCollapse={()=>{if(isEmptyLineItem(item))removeItem(item.key);else setActiveKey(null);}} templates={templates} setTemplates={setTemplates} showToast={showToast} allExpenses={expenses} expenseProfile={expenseProfile} saveExpenseProfile={saveExpenseProfile} unassignedReceipts={unassignedReceipts}/>
             :<CollapsedRow key={item.key} item={item} idx={idx}/>
         )}
         <div style={{padding:'14px 20px',borderTop:'1px solid #F0EEE6',display:'flex',alignItems:'center',gap:14,flexWrap:'wrap'}}>
@@ -3183,8 +3833,12 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
               return [...trimmed,nl];
             });
           }}><IcoPlus/> Add line item</button>
+          <button type="button" onClick={openOllyBuild} style={{display:'inline-flex',alignItems:'center',gap:7,background:'#1C2C4A',color:'#fff',border:'none',borderRadius:9,padding:'8px 14px',fontWeight:600,fontSize:13,cursor:'pointer'}} title="Olly asks a few questions and fills this line for you">
+            <span style={{width:18,height:18,borderRadius:'50%',background:'#fff',color:'#1C2C4A',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:11}}>O</span>Build with Olly
+          </button>
         </div>
       </div>
+      {ollyBuildType&&<OllyBuild type={ollyBuildType} onClose={()=>setOllyBuildType(null)} onApply={applyOllyBuild} onFinishReport={finishOllyReport} builtCount={ollyBuiltCount} unassignedReceipts={unassignedReceipts}/>}
       {(()=>{
         const byProp=reportByProperty(rItems);
         const showSplit=byProp.length>1;
@@ -3625,10 +4279,16 @@ const ProfileView=({expenseProfile,saveExpenseProfile,templates,setTemplates,sho
   );
 };
 
-const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,showToast,expenseTrips,reloadTrips,onGoToDrafts})=>{
+const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expenses,setExpenses,showToast,expenseTrips,reloadTrips,reloadAll,onGoToDrafts})=>{
   const[editItem,setEditItem]=useState(null);
   const[editForm,setEditForm]=useState({});
   const[submitting,setSubmitting]=useState(false);
+  // True while we re-fetch the report from the server after a save, so the table
+  // can show an "Updating…" indicator instead of looking frozen.
+  const[refreshing,setRefreshing]=useState(false);
+  // Line-item table sort. Defaults to Date oldest→newest; every column header is
+  // clickable to sort, click again to reverse.
+  const[reportSort,setReportSort]=useState({col:'date',dir:'asc'});
   const[selectedReports,setSelectedReports]=useState(new Set());
   const[confirmSubmit,setConfirmSubmit]=useState(false);
 
@@ -3693,12 +4353,17 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
       if(pm){payload.property_number=parseInt(pm[1]);payload.property_name=pm[2].trim();}
       else if(editForm.property){payload.property_name=editForm.property;}
       const r=await fetch(`/api/expenses/${editItem.pk}/`,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(payload)});
-      const d=await r.json();
+      let d={};try{d=await r.json();}catch(e){}
       if(!r.ok){showToast(d.error||'Save failed','error');setSubmitting(false);return;}
-      setExpenses(p=>p.map(e=>e.pk===editItem.pk?adaptExp(d.expense):e));
-      // Reload reports to get updated items
-      await reloadAll();
+      // PUT succeeded — the record IS saved. Treat everything below as best-effort
+      // UI refresh; a hiccup here must NOT flip the message to "Save failed".
+      try{if(d.expense)setExpenses(p=>p.map(e=>e.pk===editItem.pk?adaptExp(d.expense):e));}catch(e){}
       showToast('Expense updated','success');setEditItem(null);
+      // Re-fetch the report so the table + totals reflect the edit. Show an
+      // "Updating…" indicator while it runs.
+      setRefreshing(true);
+      try{if(typeof reloadAll==='function')await reloadAll();}catch(e){}
+      setRefreshing(false);
     }catch(err){showToast('Save failed','error');}
     setSubmitting(false);
   };
@@ -3866,6 +4531,18 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
         const total=items.reduce((s,i)=>s+i.amount,0);
         const canSubmitAll=items.length>0&&items.every(i=>i.category&&i.amount>0&&(i.property||i.propertyNumber));
         const missingItems=items.filter(i=>!i.category||!i.amount||(!i.property&&!i.propertyNumber));
+        // Sort for display only (does not reorder the stored report).
+        const sortBy=(col)=>setReportSort(s=>s.col===col?{col,dir:s.dir==='asc'?'desc':'asc'}:{col,dir:'asc'});
+        const sortArrow=(col)=>reportSort.col===col?(reportSort.dir==='asc'?' ▲':' ▼'):'';
+        const sortedItems=items.map((it,i)=>({it,i})).sort((a,b)=>{
+          const dir=reportSort.dir==='asc'?1:-1;const c=reportSort.col;
+          if(c==='num')return (a.i-b.i)*dir;
+          if(c==='amount')return ((parseFloat(a.it.amount)||0)-(parseFloat(b.it.amount)||0))*dir;
+          if(c==='date'){const av=a.it.date||'',bv=b.it.date||'';return (av<bv?-1:av>bv?1:a.i-b.i)*dir;}
+          const get=x=>String((c==='category'?x.category:c==='property'?x.property:c==='description'?x.description:c==='gl'?x.glCode:'')||'').toLowerCase();
+          const r=get(a.it).localeCompare(get(b.it));return (r!==0?r:a.i-b.i)*dir;
+        }).map(o=>o.it);
+        const thSort={cursor:'pointer',userSelect:'none',whiteSpace:'nowrap'};
 
         const assignTrip=async(tripId)=>{
           try{
@@ -3882,7 +4559,13 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
           <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
             <div>
               <div style={{fontSize:16,fontWeight:700,color:'#1C2C4A'}}>{activeReport.title}</div>
-              <div style={{fontSize:12,color:'#7A7A8E'}}>{activeReport.id} · {items.length} expense{items.length!==1?'s':''} · {fmt(total)}</div>
+              <div style={{fontSize:12,color:'#7A7A8E',display:'flex',alignItems:'center',gap:8}}>
+                <span>{activeReport.id} · {items.length} expense{items.length!==1?'s':''} · {fmt(total)}</span>
+                {refreshing&&<span style={{display:'inline-flex',alignItems:'center',gap:5,color:'#2D5A9E',fontWeight:600}}>
+                  <span style={{width:11,height:11,border:'2px solid #C2D5EA',borderTopColor:'#2D5A9E',borderRadius:'50%',display:'inline-block',animation:'spin 0.7s linear infinite'}}/>
+                  Updating…
+                </span>}
+              </div>
             </div>
             <div style={{display:'flex',gap:8,alignItems:'center'}}>
               <button className="btn btn-secondary btn-sm" onClick={()=>setDraftReportId(null)}>Back</button>
@@ -3902,9 +4585,18 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
 
           <div className="card" style={{padding:0}}>
             <table className="exp-table">
-              <thead><tr><th>#</th><th>Date</th><th>Category</th><th>Property</th><th>Description</th><th>GL Code</th><th style={{textAlign:'right'}}>Amount</th><th></th></tr></thead>
+              <thead><tr>
+                <th style={thSort} onClick={()=>sortBy('num')} title="Sort">#{sortArrow('num')}</th>
+                <th style={thSort} onClick={()=>sortBy('date')} title="Sort by date">Date{sortArrow('date')}</th>
+                <th style={thSort} onClick={()=>sortBy('category')} title="Sort by category">Category{sortArrow('category')}</th>
+                <th style={thSort} onClick={()=>sortBy('property')} title="Sort by property">Property{sortArrow('property')}</th>
+                <th style={thSort} onClick={()=>sortBy('description')} title="Sort by description">Description{sortArrow('description')}</th>
+                <th style={thSort} onClick={()=>sortBy('gl')} title="Sort by GL code">GL Code{sortArrow('gl')}</th>
+                <th style={{...thSort,textAlign:'right'}} onClick={()=>sortBy('amount')} title="Sort by amount">Amount{sortArrow('amount')}</th>
+                <th></th>
+              </tr></thead>
               <tbody>
-                {items.map((item,idx)=>{
+                {sortedItems.map((item,idx)=>{
                   const missing=[];
                   if(!item.category)missing.push('category');
                   if(!item.amount)missing.push('amount');
@@ -3915,7 +4607,7 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
                     <td>{item.category||<span style={{color:'#CC3D3D',fontStyle:'italic'}}>—</span>}</td>
                     <td className="muted">{item.property||<span style={{color:'#CC3D3D',fontStyle:'italic'}}>—</span>}</td>
                     <td className="desc-cell">{item.description||'—'}</td>
-                    <td className="muted" style={{fontSize:11,fontFamily:'monospace'}}>{item.glCode||'—'}</td>
+                    <td className="muted" style={{fontSize:11.5}}>{item.glCode?glCodeLabel(item.glCode):'—'}</td>
                     <td className="amount-cell">{fmt(item.amount)}</td>
                     <td><button className="btn btn-xs btn-secondary" onClick={()=>openEdit(item)}><IcoEdit/> Edit</button></td>
                   </tr>;
@@ -3955,6 +4647,12 @@ const DraftReportView=({draftReportId,setDraftReportId,reports,setReports,expens
           </div>
           <div className="form-group"><label className="form-label">Date *</label>
             <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
+          </div>
+          <div className="form-group"><label className="form-label">Category *</label>
+            <select className="form-input" value={editForm.category||''} onChange={e=>upd('category',e.target.value)}>
+              <option value="">Select category…</option>
+              {(CATEGORIES.includes(editForm.category)||!editForm.category?CATEGORIES:[editForm.category,...CATEGORIES]).map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
           </div>
           <div className="form-group"><label className="form-label">Property *</label>
             <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
@@ -4111,6 +4809,19 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
   const clearSelection=()=>setSelected(new Set());
   const selectedDrafts=exps.filter(e=>selected.has(e.pk));
   const selectedTotal=selectedDrafts.reduce((s,e)=>s+e.amount,0);
+  // "Ask Olly to name" — generate a report title from the bundled expenses.
+  const[nameBusy,setNameBusy]=useState(false);
+  const ollyNameReport=async()=>{
+    setNameBusy(true);
+    try{
+      const li=selectedDrafts.map(e=>({description:e.description,category:e.category,amount:e.amount,property:e.property,gl_code:e.glCode}));
+      const r=await fetch('/api/expense-ask-olly/',{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({intent:'title',context:{line_items:li}})});
+      const d=await r.json();
+      if(d.suggested_value||d.answer)setReportTitle(d.suggested_value||d.answer);
+      else showToast(d.error||'Olly could not name it','error');
+    }catch(e){showToast('Network error — try again','error');}
+    setNameBusy(false);
+  };
 
   // Field gates.
   // - canSubmit: single-expense quick-submit-for-approval gate. Property + GL
@@ -4359,6 +5070,12 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
           <div className="form-group"><label className="form-label">Date *</label>
             <input className="form-input" type="date" value={editForm.date} onChange={e=>upd('date',e.target.value)}/>
           </div>
+          <div className="form-group"><label className="form-label">Category *</label>
+            <select className="form-input" value={editForm.category||''} onChange={e=>upd('category',e.target.value)}>
+              <option value="">Select category…</option>
+              {(CATEGORIES.includes(editForm.category)||!editForm.category?CATEGORIES:[editForm.category,...CATEGORIES]).map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
           <div className="form-group"><label className="form-label">Property *</label>
             <PropertyInput value={editForm.property} onChange={v=>upd('property',v)} className="form-input"/>
           </div>
@@ -4386,7 +5103,13 @@ const MyExpView=({exps,rpts,filter,setFilter,searchQ,setSearchQ,dateFrom,setDate
             Bundling <strong style={{color:'#1A1A2E'}}>{selected.size} expense{selected.size>1?'s':''}</strong> totaling <strong style={{color:'#1A1A2E'}}>{fmt(selectedTotal)}</strong>
           </div>
           <div className="form-group" style={{marginBottom:14}}>
-            <label className="form-label">Report Title *</label>
+            <label className="form-label" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}>
+              <span>Report Title *</span>
+              <button type="button" onClick={ollyNameReport} disabled={nameBusy||selectedDrafts.length===0} style={{display:'inline-flex',alignItems:'center',gap:6,background:'#1C2C4A',color:'#fff',border:'none',borderRadius:7,padding:'5px 11px',fontSize:11.5,fontWeight:600,cursor:'pointer'}}>
+                <span style={{width:16,height:16,borderRadius:'50%',background:'#fff',color:'#1C2C4A',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:10}}>O</span>
+                {nameBusy?'Olly is naming…':'Ask Olly to name'}
+              </button>
+            </label>
             <input className="form-input" value={reportTitle} onChange={e=>setReportTitle(e.target.value)} placeholder="e.g. March 2026 Travel Expenses"/>
           </div>
           <div style={{fontSize:11,color:'#9A9AAE',marginBottom:6}}>Assign a property and GL code to each line (you can also set these later on the report).</div>
@@ -4492,6 +5215,29 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
     return reviewed.sort((a,b)=>(b._reviewDate||'').localeCompare(a._reviewDate||'')).slice(0,20);
   },[allExpenses,allReports]);
 
+  // -- Status buckets (approver's reviewable universe; exclude own items unless admin) --
+  const bucketRows=React.useCallback((statuses)=>{
+    const mine=(it)=>it.submittedBy===user.name;
+    const keep=(it)=>role==='admin'||!mine(it);
+    const out=[];
+    (allExpenses||[]).forEach(e=>{if(keep(e)&&statuses.includes(e.status))out.push({...e,_type:'exp',_amt:e.amount,_reviewDate:e.reviewedAt||''});});
+    (allReports||[]).forEach(r=>{if(keep(r)&&statuses.includes(r.status))out.push({...r,_type:'report',_amt:(r.items||[]).reduce((s,i)=>s+i.amount,0),_reviewDate:r.reviewedAt||''});});
+    return out.sort((a,b)=>(b._reviewDate||b.submittedAt||'').localeCompare(a._reviewDate||a.submittedAt||''));
+  },[allExpenses,allReports,role,user.name]);
+  const infoItems=React.useMemo(()=>bucketRows(['info_requested','awaiting_receipt']),[bucketRows]);
+  const approvedItems=React.useMemo(()=>bucketRows(['approved']),[bucketRows]);
+  const paidItems=React.useMemo(()=>bucketRows(['paid']),[bucketRows]);
+  const rejectedItems=React.useMemo(()=>bucketRows(['rejected']),[bucketRows]);
+  const bucketTabs=[
+    {key:'pending',label:'Pending',count:allPending.length},
+    {key:'info',label:'Requested More Info',count:infoItems.length},
+    {key:'approved',label:'Approved',count:approvedItems.length},
+    {key:'paid',label:'Paid',count:paidItems.length},
+    {key:'rejected',label:'Rejected',count:rejectedItems.length},
+  ];
+  const activeBucket=tab==='info'?infoItems:tab==='approved'?approvedItems:tab==='paid'?paidItems:tab==='rejected'?rejectedItems:null;
+  const activeBucketLabel=(bucketTabs.find(t=>t.key===tab)||{}).label||'';
+
   return(
     <>
       <div className="page-header">
@@ -4502,8 +5248,8 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
       </div>
 
       {/* Tabs */}
-      <div style={{display:'flex',gap:6,marginBottom:14}}>
-        {[{key:'pending',label:'Pending',count:allPending.length},{key:'history',label:'Recently Reviewed',count:recentlyReviewed.length}].map(t=>
+      <div style={{display:'flex',gap:6,marginBottom:14,flexWrap:'wrap'}}>
+        {bucketTabs.map(t=>
           <button key={t.key} onClick={()=>setTab(t.key)} style={{
             padding:'8px 20px',fontSize:13,fontWeight:600,fontFamily:'inherit',cursor:'pointer',borderRadius:8,border:'none',
             background:tab===t.key?'#1C2C4A':'#fff',color:tab===t.key?'#fff':'#4A4A5E',
@@ -4676,13 +5422,13 @@ const ApprovalsView=({pendingExps,pendingRpts,notes,setNotes,onApproveExp,onReje
         })}
       </>}
 
-      {/* ===== HISTORY TAB ===== */}
-      {tab==='history'&&<>
-        {recentlyReviewed.length===0?<div className="card"><div className="empty"><div className="empty-msg">No reviewed items yet</div></div></div>:
+      {/* ===== STATUS BUCKET TABS (Requested More Info / Approved / Paid / Rejected) ===== */}
+      {activeBucket&&<>
+        {activeBucket.length===0?<div className="card"><div className="empty"><div className="empty-msg">No {activeBucketLabel.toLowerCase()} items</div></div></div>:
         <div className="card" style={{padding:0}}>
           <div className="table-wrap"><table className="exp-table">
-            <thead><tr><th>ID</th><th>Submitted by</th><th>Date</th><th>Description</th><th style={{textAlign:'right'}}>Amount</th><th>Decision</th><th>Reviewed by</th><th>Reviewed on</th></tr></thead>
-            <tbody>{recentlyReviewed.map(item=>{
+            <thead><tr><th>ID</th><th>Submitted by</th><th>Date</th><th>Description</th><th style={{textAlign:'right'}}>Amount</th><th>Status</th><th>Reviewed by</th><th>Reviewed on</th></tr></thead>
+            <tbody>{activeBucket.map(item=>{
               const isRpt=item._type==='report';
               return <tr key={item.id} style={{cursor:'pointer'}} onClick={()=>onOpenDetail&&onOpenDetail(item,isRpt)}>
                 <td><span className="id-cell">{item.id}</span></td>
@@ -5194,7 +5940,7 @@ const RoleManageView=({showToast})=>{
 };
 
 // ── Accounting Review View ─────────────────────────────────────────────
-const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast})=>{
+const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast,onOpenDetail})=>{
   const[selected,setSelected]=React.useState({exps:new Set(),rpts:new Set()});
   const[paidModal,setPaidModal]=React.useState(false);
   const[paidDate,setPaidDate]=React.useState(todayStr());
@@ -5366,8 +6112,8 @@ const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast})
                 {/* Expense rows */}
                 <div>
                   {emp.exps.map(e=>(
-                    <div key={e.pk} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,background:selected.exps.has(e.pk)?'#F5F8FF':'#fff'}}>
-                      <input type="checkbox" checked={selected.exps.has(e.pk)} onChange={()=>toggleExp(e.pk)}/>
+                    <div key={e.pk} onClick={()=>onOpenDetail&&onOpenDetail(e,false)} title="Click to view detail" style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,cursor:'pointer',background:selected.exps.has(e.pk)?'#F5F8FF':'#fff'}} onMouseOver={ev=>{if(!selected.exps.has(e.pk))ev.currentTarget.style.background='#FAFAF8';}} onMouseOut={ev=>{if(!selected.exps.has(e.pk))ev.currentTarget.style.background='#fff';}}>
+                      <input type="checkbox" checked={selected.exps.has(e.pk)} onChange={()=>toggleExp(e.pk)} onClick={ev=>ev.stopPropagation()}/>
                       <span style={{fontFamily:'monospace',fontSize:11,color:'#7A7A8E',width:80}}>{e.id}</span>
                       <span style={{width:90,color:'#7A7A8E'}}>{fmtDate(e.date)}</span>
                       <span style={{flex:1}}>{e.category}</span>
@@ -5378,8 +6124,8 @@ const AccountingReviewView=({expenses,reports,setExpenses,setReports,showToast})
                   {emp.rpts.map(r=>{
                     const rptTotal=r.items?r.items.reduce((s,i)=>s+i.amount,0):0;
                     return(
-                      <div key={r.id} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,background:selected.rpts.has(r.pk)?'#F5F8FF':'#fff'}}>
-                        <input type="checkbox" checked={selected.rpts.has(r.pk)} onChange={()=>toggleRpt(r.pk)}/>
+                      <div key={r.id} onClick={()=>onOpenDetail&&onOpenDetail(r,true)} title="Click to view detail" style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px 8px 48px',borderBottom:'1px solid #F0EEE6',fontSize:13,cursor:'pointer',background:selected.rpts.has(r.pk)?'#F5F8FF':'#fff'}} onMouseOver={ev=>{if(!selected.rpts.has(r.pk))ev.currentTarget.style.background='#FAFAF8';}} onMouseOut={ev=>{if(!selected.rpts.has(r.pk))ev.currentTarget.style.background='#fff';}}>
+                        <input type="checkbox" checked={selected.rpts.has(r.pk)} onChange={()=>toggleRpt(r.pk)} onClick={ev=>ev.stopPropagation()}/>
                         <span style={{fontFamily:'monospace',fontSize:11,color:'#7A7A8E',width:80}}>{r.id}</span>
                         <span style={{width:90,color:'#7A7A8E'}}>{fmtDate(r.submittedAt)}</span>
                         <span style={{flex:1}}>{r.title}</span>

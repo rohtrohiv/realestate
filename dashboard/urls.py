@@ -201,6 +201,7 @@ urlpatterns = [
     path('api/expense-stats/', views.expense_stats_api, name='expense_stats_api'),
     path('api/expense-export/', views.expense_export_csv_api, name='expense_export_csv_api'),
     path('api/maps/distance/', views.maps_distance_api, name='maps_distance_api'),
+    path('api/gsa-city-search/', views.gsa_city_search, name='gsa_city_search'),
     path('api/expenses/<int:pk>/paid/', views.expense_mark_paid_api, name='expense_mark_paid_api'),
     path('api/expense-reports/<int:pk>/paid/', views.report_mark_paid_api, name='report_mark_paid_api'),
     path('api/expense-mileage-export/', views.expense_mileage_export_api, name='expense_mileage_export_api'),
@@ -208,6 +209,9 @@ urlpatterns = [
     path('api/expense-templates/<int:pk>/', views.expense_template_detail_api, name='expense_template_detail_api'),
     path('api/expense-send-reminders/', views.expense_send_reminders_api, name='expense_send_reminders_api'),
     path('api/expense-policy/', views.expense_policy_api, name='expense_policy_api'),
+    path('api/expense-rewrite-note/', views.expense_rewrite_note_api, name='expense_rewrite_note_api'),
+    path('api/expense-ask-olly/', views.expense_ask_olly_api, name='expense_ask_olly_api'),
+    path('api/expense-action/<str:token>/rewrite/', views.expense_action_rewrite_api, name='expense_action_rewrite_api'),
     path('api/expense-action/<str:token>/', views.expense_action_token_api, name='expense_action_token_api'),
     # Daily Focus Meeting
     path('daily-focus/',                                      views.daily_focus_my_intake_view, name='daily_focus_my_intake'),

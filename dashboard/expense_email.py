@@ -61,17 +61,33 @@ def _send_html(subject, html, recipients, text=None, attachments=None):
     """
     if not recipients:
         return
+    real_to = list({r for r in recipients if r})
+    if not real_to:
+        return
+    # DEV catch-all: in DEBUG, redirect every expense email to the tester so the
+    # whole loop is visible in one inbox and no real employee gets a test mail.
+    override = (getattr(settings, 'DEV_EXPENSE_NOTIFY_OVERRIDE', '') or '').strip()
+    if getattr(settings, 'DEBUG', False) and override:
+        html = (
+            '<p style="background:#FDF5E8;border:1px solid #E8C97A;border-radius:6px;'
+            'padding:6px 10px;font-size:12px;color:#92600A;margin:0 0 12px;">'
+            f'\U0001F527 DEV redirect — in production this goes to: {", ".join(real_to)}</p>'
+        ) + html
+        subject = '[DEV] ' + subject
+        send_to = [override]
+    else:
+        send_to = real_to
     try:
         from . import graph_api
         graph_api.send_mail(
             from_email=_from_addr(),
-            to_emails=list({r for r in recipients if r}),
+            to_emails=send_to,
             subject=subject,
             body_html=html,
             attachments=attachments or None,
         )
     except Exception as exc:
-        logger.warning('Expense email failed: %s | to=%s', exc, recipients)
+        logger.warning('Expense email failed: %s | to=%s', exc, send_to)
 
 
 def _line_items_html(obj):
@@ -137,6 +153,45 @@ def _collect_receipt_attachments(obj, is_report):
             except Exception as exc:
                 logger.warning('attach receipt failed (%s): %s', key, exc)
     return out
+
+
+def _email_approver_buttons(approve_token, reject_token, info_token, receipt_token):
+    """Standard Approve / Reject / Request info / Flag-receipt button block for
+    an approver, all token-authed (no login).
+
+    Laid out with spacer table cells (NOT inline-link margins) because Outlook's
+    Word rendering engine drops margins on inline <a> elements — which made the
+    buttons run together. <td> padding survives every client.
+    """
+    def _btn(tok, label, bg, fg, border):
+        style = (
+            'display:inline-block;text-decoration:none;font-weight:600;font-size:14px;'
+            f'padding:11px 22px;border-radius:9px;background:{bg};color:{fg};white-space:nowrap;'
+            + (f'border:1px solid {border};' if border else 'border:1px solid ' + bg + ';')
+        )
+        return f'<a href="{SITE_URL}/api/expense-action/{tok}/" style="{style}">{label}</a>'
+    return (
+        '<p style="font-size:13px;color:#4A4A5E;margin:18px 0 8px;font-weight:600;">Approve or reject right from this email — no login needed:</p>'
+        '<table cellpadding="0" cellspacing="0" border="0" role="presentation" style="margin:0 0 8px;"><tr>'
+        f'<td style="padding:0 10px 0 0;">{_btn(approve_token, "✓ Approve", "#1E6B3E", "#fff", None)}</td>'
+        f'<td>{_btn(reject_token, "✗ Reject", "#A32020", "#fff", None)}</td>'
+        '</tr></table>'
+        '<table cellpadding="0" cellspacing="0" border="0" role="presentation"><tr>'
+        f'<td style="padding:0 10px 0 0;">{_btn(info_token, "Request info", "#fff", "#1C2C4A", "#C2D5EA")}</td>'
+        f'<td>{_btn(receipt_token, "Flag missing receipt", "#fff", "#1C2C4A", "#C2D5EA")}</td>'
+        '</tr></table>'
+    )
+
+
+def _email_submitter_reply_button(reply_token):
+    """Primary 'Update & resubmit' button for the submitter, token-authed (no
+    login). Opens the full expense editor, then sends the report back to the
+    approver."""
+    return (
+        f'<a href="{SITE_URL}/api/expense-action/{reply_token}/" style="display:inline-block;background:#1C2C4A;'
+        'color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:9px;">'
+        'Update &amp; resubmit</a>'
+    )
 
 
 def _branded_email(inner_html):
@@ -366,15 +421,10 @@ def notify_submission(expense_or_report, test_recipient_email=None):
                 f'<tr><td style="color:#9A9AAE;padding:3px 16px 3px 0;">Property</td><td>{prop}</td></tr>'
                 '</table>'
                 f'{items_html}{receipt_note}'
-                f'<a href="{approvals_link}" style="display:inline-block;background:#1C2C4A;'
+                f'<p style="margin:18px 0 0;"><a href="{approvals_link}" style="display:inline-block;background:#1C2C4A;'
                 'color:#fff;text-decoration:none;font-weight:600;font-size:14px;'
-                'padding:12px 24px;border-radius:9px;margin-top:18px;">Review approvals</a>'
-                '<p style="font-size:13px;color:#4A4A5E;margin:14px 0 0;">Approve or reject right from this email (no login needed):<br>'
-                f'<a href="{SITE_URL}/api/expense-action/{approve_token}/" style="display:inline-block;background:#1E6B3E;color:#fff;text-decoration:none;font-weight:600;padding:9px 20px;border-radius:8px;margin:8px 8px 0 0;">\u2713 Approve</a>'
-                f'<a href="{SITE_URL}/api/expense-action/{reject_token}/" style="display:inline-block;background:#A32020;color:#fff;text-decoration:none;font-weight:600;padding:9px 20px;border-radius:8px;margin:8px 0 0;">\u2717 Reject</a></p>'
-                '<p style="margin:6px 0 0;">'
-                f'<a href="{SITE_URL}/api/expense-action/{info_token}/" style="display:inline-block;border:1px solid #C2D5EA;color:#1C2C4A;text-decoration:none;font-weight:600;font-size:13px;padding:9px 18px;border-radius:8px;margin:0 8px 0 0;">Request info</a>'
-                f'<a href="{SITE_URL}/api/expense-action/{receipt_token}/" style="display:inline-block;border:1px solid #C2D5EA;color:#1C2C4A;text-decoration:none;font-weight:600;font-size:13px;padding:9px 18px;border-radius:8px;">Flag missing receipt</a></p>'
+                'padding:12px 24px;border-radius:9px;">Review approvals</a></p>'
+                + _email_approver_buttons(approve_token, reject_token, info_token, receipt_token)
             )
             text = (f'(TEST) {submitter} submitted an {label} ({ref}, ${float(amount or 0):,.2f}). '
                     f'Routes to {real_name} in production. Review at {approvals_link}')
@@ -402,14 +452,8 @@ def notify_submission(expense_or_report, test_recipient_email=None):
                 f'<tr><td style="color:#9A9AAE;padding:3px 16px 3px 0;">Property</td><td>{prop}</td></tr>'
                 '</table>'
                 f'{items_html}{receipt_note}'
-                '<p style="font-size:13px;color:#4A4A5E;margin:18px 0 8px;font-weight:600;">Approve or reject right from this email — no login needed:</p>'
-                f'<a href="{SITE_URL}/api/expense-action/{approve_token}/" style="display:inline-block;background:#1E6B3E;color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 24px;border-radius:9px;margin:0 8px 0 0;">✓ Approve</a>'
-                f'<a href="{SITE_URL}/api/expense-action/{reject_token}/" style="display:inline-block;background:#A32020;color:#fff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 24px;border-radius:9px;">✗ Reject</a>'
-                '<div style="margin-top:10px;">'
-                f'<a href="{SITE_URL}/api/expense-action/{info_token}/" style="display:inline-block;border:1px solid #C2D5EA;color:#1C2C4A;text-decoration:none;font-weight:600;font-size:13px;padding:9px 18px;border-radius:8px;margin:0 8px 0 0;">Request info</a>'
-                f'<a href="{SITE_URL}/api/expense-action/{receipt_token}/" style="display:inline-block;border:1px solid #C2D5EA;color:#1C2C4A;text-decoration:none;font-weight:600;font-size:13px;padding:9px 18px;border-radius:8px;">Flag missing receipt</a>'
-                '</div>'
-                f'<p style="font-size:12px;color:#9A9AAE;margin:16px 0 0;">Prefer the portal? <a href="{approvals_link}" style="color:#2D5A9E;">Open your Approvals page</a>.</p>'
+                + _email_approver_buttons(approve_token, reject_token, info_token, receipt_token)
+                + f'<p style="font-size:12px;color:#9A9AAE;margin:16px 0 0;">Prefer the portal? <a href="{approvals_link}" style="color:#2D5A9E;">Open your Approvals page</a>.</p>'
             )
             text = (f'{submitter} submitted an {label} ({ref}, ${float(amount or 0):,.2f}, {prop}) '
                     f'that needs your approval. Approve/reject from the email or review at {approvals_link}')
@@ -431,8 +475,11 @@ def notify_approved(expense_or_report):
         f'Reference: {ref}\n'
         f'Amount:    ${float(amount):,.2f}\n'
         f'Approved by: {approver}\n'
-        f'Note: {obj.approver_note or "None"}\n'
     )
+    # Only include a note line if the approver left one ON the approval \u2014 not a
+    # leftover info-request question (that's cleared on resubmit).
+    if (obj.approver_note or '').strip():
+        body += f'Note: {obj.approver_note.strip()}\n'
     _send(subject, body, [obj.submitted_by.email])
 
 
@@ -455,34 +502,93 @@ def notify_rejected(expense_or_report):
 
 def notify_comment(expense_or_report, comment):
     """Notify all parties on an expense/report when a comment is added (incl.
-    info-requested / awaiting-receipt bounce-backs). Includes the expense
-    description and a deep link that opens the item in My Expenses to fix/resubmit."""
+    info-requested / awaiting-receipt bounce-backs).
+
+    The email carries the FULL context so it can be handled without opening the
+    portal: the line-items table + the receipt(s) attached, plus the right
+    action buttons for each recipient —
+      • the submitter gets a token-authed **Reply & resubmit** form, and
+      • an approver (e.g. when the submitter replies) gets Approve / Reject /
+        Request info buttons.
+    Sent per-recipient so each person gets buttons minted for them."""
+    from django.contrib.auth import get_user_model
+    U = get_user_model()
+
     obj = expense_or_report
     is_report = hasattr(obj, 'report_number')
     ref = obj.report_number if is_report else obj.expense_number
     desc = (obj.title if is_report else obj.description) or '(no description)'
     author = comment.author.get_full_name() or comment.author.email
+    entity_type = 'report' if is_report else 'expense'
+    amount = obj.total_amount if is_report else obj.amount
+    prop = 'Multiple' if is_report else (obj.property_name or f'Property {obj.property_number}')
+    submitter_email = (obj.submitted_by.email or '').lower()
 
     prev_authors = obj.db_comments.exclude(pk=comment.pk).values_list('author__email', flat=True)
     recipients = {obj.submitted_by.email} | set(prev_authors)
     recipients.discard(comment.author.email)  # don't email the person who just commented
+    recipients = {r for r in recipients if r}
     if not recipients:
         return
 
-    # Deep link straight to the item in My Expenses so the submitter can fix/resubmit.
-    # Land the submitter in My Expenses, in their employee/submitter role, with the
-    # item open so they can fix/resubmit (role= is honored only for actual admins).
-    param = 'openrpt' if is_report else 'open'
-    link = f'{SITE_URL}/expenses/?view=my-expenses&role=employee&{param}={obj.pk}'
+    # Full detail so the item can be handled from the email alone.
+    items_html = _line_items_html(obj) if is_report else ''
+    receipts = _collect_receipt_attachments(obj, is_report)
+    receipt_note = (
+        f'<p style="font-size:12px;color:#3A4A66;background:#F2FBFD;border:1px solid #BFECF4;'
+        f'border-radius:8px;padding:8px 11px;margin:16px 0 0;">\U0001F4CE '
+        f'{len(receipts)} receipt{"s" if len(receipts) != 1 else ""} attached to this email.</p>'
+    ) if receipts else ''
 
-    subject = f'[Olympus Expenses] {ref} — {desc[:70]}'
-    inner = (
-        f'<p style="font-size:15px;margin:0 0 6px;"><strong>{author}</strong> commented on this expense:</p>'
-        f'<p style="font-size:13px;color:#6D6A63;margin:0 0 14px;"><strong>{ref}</strong> — {desc}</p>'
-        f'<div style="background:#F9F8F5;border:1px solid #ECEAE5;border-radius:8px;padding:12px 14px;'
-        f'font-size:13.5px;color:#1A1A2E;margin:0 0 18px;">{comment.text}</div>'
-        f'<a href="{link}" style="display:inline-block;background:#1C2C4A;color:#fff;text-decoration:none;'
-        'font-weight:600;font-size:14px;padding:12px 24px;border-radius:9px;">View &amp; fix in My Expenses</a>'
+    portal_link = (
+        f'{SITE_URL}/expenses/?view=my-expenses&role=employee&'
+        f'{"openrpt" if is_report else "open"}={obj.pk}'
     )
-    text = f'{author} commented on {ref} ({desc}): "{comment.text}". View at {link}'
-    _send_html(subject, _branded_email(inner), list(recipients), text=text)
+    subject = f'[Olympus Expenses] {ref} — {desc[:70]}'
+
+    detail_block = (
+        f'<p style="font-size:15px;margin:0 0 6px;"><strong>{author}</strong> commented on this {("report" if is_report else "expense")}:</p>'
+        f'<p style="font-size:13px;color:#6D6A63;margin:0 0 14px;"><strong>{ref}</strong> — {desc}</p>'
+        '<table style="font-size:13.5px;border-collapse:collapse;margin:0 0 6px;">'
+        f'<tr><td style="color:#9A9AAE;padding:3px 16px 3px 0;">Amount</td><td><strong>${float(amount or 0):,.2f}</strong></td></tr>'
+        f'<tr><td style="color:#9A9AAE;padding:3px 16px 3px 0;">Property</td><td>{prop}</td></tr>'
+        '</table>'
+        f'<div style="background:#F9F8F5;border:1px solid #ECEAE5;border-radius:8px;padding:12px 14px;'
+        f'font-size:13.5px;color:#1A1A2E;margin:14px 0 4px;">{comment.text}</div>'
+        f'{items_html}{receipt_note}'
+    )
+
+    for email in recipients:
+        try:
+            is_submitter = (email or '').lower() == submitter_email
+            if is_submitter:
+                # Submitter side: reply + resubmit straight from the email.
+                reply_token = _create_action_token(obj.submitted_by, 'reply', entity_type, obj.pk)
+                actions = (
+                    '<p style="font-size:13px;color:#4A4A5E;margin:20px 0 8px;font-weight:600;">'
+                    'Update the expense with what was asked and send it back — no login needed:</p>'
+                    + _email_submitter_reply_button(reply_token)
+                    + f'<p style="font-size:12px;color:#9A9AAE;margin:14px 0 0;">Prefer the portal? '
+                      f'<a href="{portal_link}" style="color:#2D5A9E;">Open it in My Expenses</a>.</p>'
+                )
+            else:
+                # Approver side (e.g. the submitter just replied): let them close
+                # the loop from the email if the item is still pending.
+                ruser = U.objects.filter(email__iexact=email).first()
+                if ruser and obj.status == 'pending':
+                    approve_token = _create_action_token(ruser, 'approve', entity_type, obj.pk)
+                    reject_token = _create_action_token(ruser, 'reject', entity_type, obj.pk)
+                    info_token = _create_action_token(ruser, 'info', entity_type, obj.pk)
+                    receipt_token = _create_action_token(ruser, 'receipt', entity_type, obj.pk)
+                    actions = _email_approver_buttons(approve_token, reject_token, info_token, receipt_token)
+                else:
+                    actions = (
+                        f'<a href="{portal_link}" style="display:inline-block;background:#1C2C4A;color:#fff;'
+                        'text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:9px;'
+                        'margin-top:18px;">Open in the Expense Portal</a>'
+                    )
+            inner = detail_block + actions
+            text = f'{author} commented on {ref} ({desc}): "{comment.text}". Open at {portal_link}'
+            _send_html(subject, _branded_email(inner), [email], text=text, attachments=receipts)
+        except Exception as exc:
+            logger.warning('notify_comment failed for %s: %s', email, exc)

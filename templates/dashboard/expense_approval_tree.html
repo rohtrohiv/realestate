@@ -87,11 +87,53 @@
   .ap-foot{display:flex;align-items:center;gap:10px;padding:12px 18px 16px;border-top:1px solid #F0EFEA}
   .ap-savebtn{background:#1C2C4A;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
   .ap-savebtn:disabled{background:#C8CCD4;cursor:default}
+
+  /* ── Spend Smart portal sidebar (matches the expense portal nav) ── */
+  .ss-portal{position:fixed;top:62px;left:18px;z-index:400;width:190px}
+  .ss-card{background:#fff;border:1px solid #E5E3DA;border-radius:12px;padding:11px 14px;box-shadow:0 2px 10px rgba(28,44,74,.06);cursor:pointer;display:flex;align-items:center;justify-content:space-between;user-select:none}
+  .ss-card:hover{border-color:#C2D5EA}
+  .ss-card .m{font-size:17px;font-weight:800;color:#1C2C4A;line-height:1}
+  .ss-card .s{font-size:9px;font-weight:700;color:#C9A96E;letter-spacing:.12em;text-transform:uppercase;margin-top:4px}
+  .ss-chev{color:#9A9AAE;font-size:12px;transition:transform .15s}
+  .ss-portal.open .ss-chev{transform:rotate(180deg)}
+  .ss-menu{margin-top:6px;background:#fff;border:1px solid #E5E3DA;border-radius:12px;box-shadow:0 10px 30px rgba(28,44,74,.15);padding:6px;display:none}
+  .ss-portal.open .ss-menu{display:block}
+  .ss-link{display:block;padding:8px 11px;border-radius:8px;font-size:13px;color:#1C2C4A;text-decoration:none;font-weight:500}
+  .ss-link:hover{background:#F4F3EF}
+  .ss-link.active{background:#EAF7FA;color:#11657A;font-weight:700}
+  .ss-sep{height:1px;background:#E8E5DD;margin:6px 6px}
+  @media(max-width:1240px){.ss-portal{position:static;width:auto;max-width:240px;margin:0 auto 14px}}
 </style>
 {% endblock %}
 
 {% block content %}
 {{ approval_tree_json|json_script:"approval-tree-data" }}
+
+<!-- Spend Smart portal sidebar — keeps the expense portal nav available here too -->
+<div class="ss-portal" id="ss-portal">
+  <div class="ss-card" onclick="document.getElementById('ss-portal').classList.toggle('open')">
+    <div><div class="m">Spend Smart</div><div class="s">Expense Portal</div></div>
+    <div class="ss-chev">▾</div>
+  </div>
+  <div class="ss-menu">
+    <a class="ss-link" href="/expenses/?view=submit">＋ New Report</a>
+    <div class="ss-sep"></div>
+    <a class="ss-link" href="/expenses/?view=my-expenses">My Expenses</a>
+    <a class="ss-link" href="/expenses/?view=approvals">Approvals</a>
+    <a class="ss-link" href="/expenses/?view=accounting-review">Accounting Review</a>
+    <a class="ss-link active" href="/expense-approval-tree/">Approval Tree</a>
+    <div class="ss-sep"></div>
+    <a class="ss-link" href="/expenses/">← Back to Spend Smart</a>
+  </div>
+</div>
+<script>
+  // Close the portal menu when clicking outside it.
+  document.addEventListener('mousedown',function(e){
+    var p=document.getElementById('ss-portal');
+    if(p&&!p.contains(e.target))p.classList.remove('open');
+  });
+</script>
+
 <div class="at-wrap">
   <div class="at-head">
     <div class="at-title">Expense Approval Tree</div>

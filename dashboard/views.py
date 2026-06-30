@@ -41233,7 +41233,14 @@ def expense_properties_api(request):
         from .models import PropertyMaster
         props = PropertyMaster.objects.all().order_by('property_number')
         result = [{'code': p.property_number, 'name': p.property_name or '', 'address': ''} for p in props]
+    result = [{'code': c, 'name': n, 'address': ''} for c, n in EXPENSE_HOME_OFFICE_PROPERTIES] + result
     return JsonResponse({'properties': result})
+
+# Corporate "Home Office" allocations — the two non-property entities (001 and
+# OMM 100). They aren't in the property source-of-truth but are valid expense
+# destinations, so they're added to every property picker as "<code> - Home Office".
+EXPENSE_HOME_OFFICE_PROPERTIES = [('001', 'Home Office'), ('100', 'Home Office')]
+
 
 # Sourced from "Expense - GL Code List.xlsx" (Linh Luu, Accounting, 2026-06-01).
 # Replace these tuples when Accounting publishes an updated sheet.
@@ -41365,11 +41372,73 @@ def expense_portal(request):
         cache.set('expense_portal_properties', raw_props, 300)
     # Sort by code (matches the JS sort the template used to do client-side)
     raw_props.sort(key=lambda p: p['code'] if p['code'] is not None else 0)
-    context['expense_properties'] = [f"{p['code']} - {p['name']}" for p in raw_props]
+    context['expense_properties'] = (
+        [f"{c} - {n}" for c, n in EXPENSE_HOME_OFFICE_PROPERTIES]
+        + [f"{p['code']} - {p['name']}" for p in raw_props]
+    )
     context['expense_property_locations'] = [
         {'label': f"{p['code']} - {p['name']}", 'address': p['address']}
         for p in raw_props if p['address']
     ]
+
+    # Recently-used properties for this user (most-recent first), so the picker
+    # floats them to the top (then the rest alphabetically, done on the frontend).
+    context['expense_recent_properties'] = []
+    try:
+        from .models import Expense as _Exp
+        _code_to_label = {}
+        for s in context['expense_properties']:
+            _c = s.split(' - ', 1)[0].strip() if ' - ' in s else s.strip()
+            _code_to_label[_c] = s
+        _seen, _recent = set(), []
+        for pn in (_Exp.objects.filter(submitted_by=request.user)
+                   .exclude(property_number__isnull=True)
+                   .order_by('-created_at')
+                   .values_list('property_number', flat=True)[:300]):
+            lbl = _code_to_label.get(str(pn))
+            if lbl and lbl not in _seen:
+                _seen.add(lbl); _recent.append(lbl)
+            if len(_recent) >= 8:
+                break
+        context['expense_recent_properties'] = _recent
+    except Exception:
+        context['expense_recent_properties'] = []
+
+    # Active employees for the Participants picker (meals / team events). Each:
+    # {f: first/preferred, l: last, n: display name}. ~900 active names.
+    context['expense_employees'] = []
+    try:
+        from .models import OllyEmployee as _Emp
+        for e in (_Emp.objects.filter(employment_status__iexact='Active')
+                  .order_by('last_name', 'first_name')
+                  .values('first_name', 'last_name', 'preferred_name')):
+            first = (e['preferred_name'] or e['first_name'] or '').strip()
+            last = (e['last_name'] or '').strip()
+            disp = (first + ' ' + last).strip()
+            if disp:
+                context['expense_employees'].append({'f': first, 'l': last, 'n': disp})
+    except Exception:
+        context['expense_employees'] = []
+
+    # Recently-used participants for this user (from prior expense participants).
+    context['expense_recent_participants'] = []
+    try:
+        from .models import Expense as _Exp2
+        _ps_seen, _ps = set(), []
+        for raw in (_Exp2.objects.filter(submitted_by=request.user)
+                    .exclude(participants='').order_by('-created_at')
+                    .values_list('participants', flat=True)[:60]):
+            for nm in str(raw).replace(';', ',').split(','):
+                nm = nm.strip()
+                if nm and nm.lower() not in _ps_seen:
+                    _ps_seen.add(nm.lower()); _ps.append(nm)
+                if len(_ps) >= 10:
+                    break
+            if len(_ps) >= 10:
+                break
+        context['expense_recent_participants'] = _ps
+    except Exception:
+        context['expense_recent_participants'] = []
 
     # Categories
     try:
@@ -41921,6 +41990,108 @@ def _fix_markdown_tables(md):
     return chr(10).join(out)
 
 _geocode_cache = {}  # in-memory server-side geocode cache
+_gsa_city_cache = {}  # in-memory cache for GSA per-diem city autocomplete
+_US_STATE_NAMES = {
+	'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California',
+	'CO': 'Colorado', 'CT': 'Connecticut', 'DE': 'Delaware', 'DC': 'District of Columbia',
+	'FL': 'Florida', 'GA': 'Georgia', 'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois',
+	'IN': 'Indiana', 'IA': 'Iowa', 'KS': 'Kansas', 'KY': 'Kentucky', 'LA': 'Louisiana',
+	'ME': 'Maine', 'MD': 'Maryland', 'MA': 'Massachusetts', 'MI': 'Michigan', 'MN': 'Minnesota',
+	'MS': 'Mississippi', 'MO': 'Missouri', 'MT': 'Montana', 'NE': 'Nebraska', 'NV': 'Nevada',
+	'NH': 'New Hampshire', 'NJ': 'New Jersey', 'NM': 'New Mexico', 'NY': 'New York',
+	'NC': 'North Carolina', 'ND': 'North Dakota', 'OH': 'Ohio', 'OK': 'Oklahoma', 'OR': 'Oregon',
+	'PA': 'Pennsylvania', 'RI': 'Rhode Island', 'SC': 'South Carolina', 'SD': 'South Dakota',
+	'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont', 'VA': 'Virginia',
+	'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming',
+}
+# Approx geographic center of each state — used to bias city autocomplete.
+_US_STATE_CENTERS = {
+	'AL': (32.8, -86.8), 'AK': (64.2, -149.5), 'AZ': (34.3, -111.7), 'AR': (34.9, -92.4),
+	'CA': (37.2, -119.3), 'CO': (39.0, -105.5), 'CT': (41.6, -72.7), 'DE': (39.0, -75.5),
+	'DC': (38.9, -77.0), 'FL': (28.6, -82.5), 'GA': (32.6, -83.4), 'HI': (20.3, -156.4),
+	'ID': (44.4, -114.6), 'IL': (40.0, -89.2), 'IN': (39.9, -86.3), 'IA': (42.0, -93.5),
+	'KS': (38.5, -98.4), 'KY': (37.5, -85.3), 'LA': (31.0, -92.0), 'ME': (45.4, -69.0),
+	'MD': (39.0, -76.7), 'MA': (42.3, -71.8), 'MI': (44.3, -85.4), 'MN': (46.3, -94.3),
+	'MS': (32.7, -89.7), 'MO': (38.4, -92.5), 'MT': (47.0, -109.6), 'NE': (41.5, -99.8),
+	'NV': (39.3, -116.6), 'NH': (43.7, -71.6), 'NJ': (40.1, -74.7), 'NM': (34.4, -106.1),
+	'NY': (42.9, -75.5), 'NC': (35.6, -79.4), 'ND': (47.5, -100.3), 'OH': (40.3, -82.8),
+	'OK': (35.6, -97.5), 'OR': (43.9, -120.6), 'PA': (40.9, -77.8), 'RI': (41.7, -71.6),
+	'SC': (33.9, -80.9), 'SD': (44.4, -100.2), 'TN': (35.9, -86.4), 'TX': (31.5, -99.3),
+	'UT': (39.3, -111.7), 'VT': (44.1, -72.7), 'VA': (37.5, -78.9), 'WA': (47.4, -120.5),
+	'WV': (38.6, -80.6), 'WI': (44.6, -89.9), 'WY': (43.0, -107.6),
+}
+_gsa_county_cache = {}  # place_id -> county (avoid re-geocoding)
+
+
+def gsa_city_search(request):
+	"""Autocomplete real US cities (any state) for the per-diem GSA picker.
+
+	Geocodes the typed text via Nominatim (OpenStreetMap) and returns matching
+	cities with their county, so the frontend can map county -> GSA rate area.
+	GET ?q=<partial>&state=<ST> -> {cities:[{name, county, state}]}.
+	"""
+	import urllib.request, urllib.parse, json as _j
+	if request.method != 'GET':
+		return JsonResponse({'error': 'GET required'}, status=405)
+	q = (request.GET.get('q') or '').strip()
+	state = (request.GET.get('state') or '').strip().upper()
+	if len(q) < 2:
+		return JsonResponse({'cities': []})
+	ck = (state + '|' + q).lower()
+	if ck in _gsa_city_cache:
+		return JsonResponse({'cities': _gsa_city_cache[ck]})
+	key = getattr(settings, 'GOOGLE_MAPS_API_KEY', '')
+	if not key:
+		return JsonResponse({'cities': []})
+
+	def _get(url):
+		req = urllib.request.Request(url)
+		with urllib.request.urlopen(req, timeout=9) as resp:
+			return _j.loads(resp.read())
+
+	def _county_for(place_id):
+		if place_id in _gsa_county_cache:
+			return _gsa_county_cache[place_id]
+		county = ''
+		try:
+			g = _get('https://maps.googleapis.com/maps/api/geocode/json?' + urllib.parse.urlencode(
+				{'place_id': place_id, 'key': key}))
+			comps = (g.get('results') or [{}])[0].get('address_components', [])
+			for c in comps:
+				if 'administrative_area_level_2' in c.get('types', []):
+					county = (c.get('long_name') or '').replace(' County', '').strip()
+					break
+		except Exception:
+			county = ''
+		_gsa_county_cache[place_id] = county
+		return county
+
+	# Google Places Autocomplete (true prefix), biased to the selected state.
+	ac_params = {'input': q, 'types': '(cities)', 'components': 'country:us', 'key': key}
+	ctr = _US_STATE_CENTERS.get(state)
+	if ctr:
+		ac_params.update({'location': f'{ctr[0]},{ctr[1]}', 'radius': '600000', 'strictbounds': 'true'})
+	out = []
+	try:
+		ac = _get('https://maps.googleapis.com/maps/api/place/autocomplete/json?' + urllib.parse.urlencode(ac_params))
+		for p in ac.get('predictions', [])[:10]:
+			terms = p.get('terms', [])
+			st = terms[-2]['value'].strip().upper() if len(terms) >= 2 else ''
+			if state and st and st != state:
+				continue  # keep only the selected state
+			name = (terms[0]['value'].strip() if terms else
+					(p.get('structured_formatting', {}).get('main_text') or '').strip())
+			if not name:
+				continue
+			county = _county_for(p.get('place_id', ''))
+			out.append({'name': name, 'county': county, 'state': st or state})
+			if len(out) >= 8:
+				break
+	except Exception:
+		out = []
+	_gsa_city_cache[ck] = out
+	return JsonResponse({'cities': out})
+
 
 def market_rent_geocode(request):
 	"""Proxy geocode requests to Nominatim to avoid CORS issues from localhost."""
@@ -46051,7 +46222,9 @@ def expense_list_api(request):
     if request.method == 'GET':
         _preview = _preview_scope_user(request)
         qs = (_approver_queue_expense_qs(_preview) if _preview
-              else _scoped_expense_qs(request.user, role_obj)).select_related(
+              else _scoped_expense_qs(request.user, role_obj)).filter(
+            report__isnull=True  # report line items are shown via their report, never standalone
+        ).select_related(
             'submitted_by', 'reviewed_by'
         ).prefetch_related('attachments', 'db_comments__author', 'audit_entries__actor').order_by('-created_at')
 
@@ -49282,6 +49455,100 @@ def expense_action_token_api(request, token):
             obj = ExpenseReport.objects.select_related('submitted_by').get(pk=tok.entity_pk)
             ref = obj.report_number
 
+        # Submitter REPLY & RESUBMIT (responding to an info / missing-receipt
+        # request) — valid while the item is bounced back, NOT while pending.
+        if tok.action == 'reply':
+            from .models import ExpenseComment
+            from .expense_email import notify_comment
+            if obj.status not in ('info_requested', 'awaiting_receipt'):
+                return HttpResponse(
+                    f'<html><body style="font-family:DM Sans,Arial,sans-serif;padding:40px;text-align:center">'
+                    f'<h2 style="color:#1C2C4A;">Nothing to reply to</h2>'
+                    f'<p>{ref} is now <strong>{obj.status.replace("_"," ")}</strong> — no reply is needed.</p>'
+                    f'<p><a href="/expenses/" style="color:#1C2C4A;font-weight:bold">Go to Expense Portal</a></p>'
+                    f'</body></html>', content_type='text/html')
+            # The approver's most recent question, for context on the form.
+            last_q = obj.db_comments.order_by('-created_at').first()
+            last_q_text = (last_q.text if last_q else '').replace('[Info requested] ', '').replace('[Missing receipt] ', '')
+            submitter_name = obj.submitted_by.get_full_name() or obj.submitted_by.email
+            is_rpt = (tok.entity_type == 'report')
+            lines = list(obj.expenses.all()) if is_rpt else [obj]
+            if request.method != 'POST':
+                import html as _html
+                rewrite_url = request.path.rstrip('/') + '/rewrite/'
+                prop_rows = _active_property_rows()
+                ctx_q = (
+                    f'<div style="background:#FDF5E8;border:1px solid #E8C97A;border-radius:8px;padding:12px 14px;'
+                    f'font-size:13.5px;color:#1A1A2E;margin:0 0 18px;"><span style="color:#92600A;font-size:11px;'
+                    f'text-transform:uppercase;letter-spacing:.04em;font-weight:700;display:block;margin-bottom:4px;">Approver asked</span>'
+                    f'{_html.escape(last_q_text)}</div>'
+                ) if last_q_text else ''
+                lines_html = ''.join(_editor_line_html(e, prop_rows) for e in lines)
+                title = _html.escape(obj.title) if is_rpt else _html.escape(obj.description or '')
+                return HttpResponse(
+                    '<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+                    '<body style="font-family:DM Sans,Arial,sans-serif;background:#FDFCFA;padding:32px 16px;">'
+                    '<div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #E5E3DA;border-radius:14px;padding:28px;">'
+                    f'<h2 style="color:#1C2C4A;margin:0 0 4px;">Update &amp; resubmit</h2>'
+                    f'<p style="color:#7A7A8E;margin:0 0 18px;">{ref} &middot; {submitter_name} &middot; {title}</p>'
+                    f'{ctx_q}'
+                    '<form method="post" enctype="multipart/form-data">'
+                    '<div style="font-size:11px;font-weight:700;color:#6D6A63;text-transform:uppercase;letter-spacing:.04em;margin:0 0 8px;">Edit the expense, then resubmit</div>'
+                    f'{lines_html}'
+                    '<div style="margin-top:6px;"><label style="font-size:10px;color:#9A9AAE;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin:0 0 3px;display:block;">Note to approver (optional)</label>'
+                    '<textarea id="note" name="note" rows="3" placeholder="Add a note for the approver…" style="width:100%;padding:10px;border:1px solid #D9D7CE;border-radius:8px;font-family:inherit;font-size:14px;box-sizing:border-box;"></textarea></div>'
+                    '<div style="display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">'
+                    '<button type="submit" style="background:#1C2C4A;color:#fff;border:none;font-weight:600;font-size:14px;padding:11px 24px;border-radius:9px;cursor:pointer;">Update &amp; resubmit</button>'
+                    '<button type="button" id="ollyBtn" style="background:#fff;color:#1C2C4A;border:1px solid #59E6F6;font-weight:600;font-size:14px;padding:11px 20px;border-radius:9px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;">'
+                    '<span style="width:9px;height:9px;border-radius:50%;background:#59E6F6;display:inline-block;"></span>Rewrite note with Olly</button>'
+                    '<span id="ollyStatus" style="color:#7A7A8E;font-size:13px;"></span>'
+                    '</div>'
+                    '<p style="font-size:12px;color:#9A9AAE;margin:14px 0 0;">Your changes save to the report and it goes back to the approver to approve, deny, or ask for more.</p>'
+                    '</form></div>'
+                    '<script>'
+                    '(function(){'
+                    'var btn=document.getElementById("ollyBtn"),ta=document.getElementById("note"),st=document.getElementById("ollyStatus");'
+                    'btn.addEventListener("click",function(){'
+                    'var txt=(ta.value||"").trim();'
+                    'if(!txt){st.textContent="Type a note first, then Olly will polish it.";return;}'
+                    'btn.disabled=true;var orig=btn.innerHTML;btn.innerHTML="Olly is rewriting…";st.textContent="";'
+                    f'fetch("{rewrite_url}",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{note:txt,kind:"reply"}})}})'
+                    '.then(function(r){return r.json();})'
+                    '.then(function(d){if(d.rewritten){ta.value=d.rewritten;st.textContent="Polished by Olly \\u2013 edit freely before sending.";}'
+                    'else{st.textContent=d.error||"Olly could not rewrite that.";}})'
+                    '.catch(function(){st.textContent="Network error \\u2013 try again.";})'
+                    '.finally(function(){btn.disabled=false;btn.innerHTML=orig;});'
+                    '});'
+                    '})();'
+                    '</script>'
+                    '</body></html>',
+                    content_type='text/html; charset=utf-8',
+                )
+            # POST — apply the submitter's edits, then send it back to the approver.
+            _apply_submitter_edits(obj, is_rpt, request, actor)
+            note = (request.POST.get('note') or '').strip()
+            obj.status = 'pending'  # back into the approver's queue
+            # The info-request question has now been answered — clear it so it
+            # doesn't linger on the eventual approval/decision email.
+            obj.approver_note = ''
+            obj.save()
+            if is_rpt:
+                obj.expenses.update(approver_note='')
+            ctext = f'[Updated & resubmitted] {note}' if note else '[Updated & resubmitted] The submitter updated the expense and sent it back for approval.'
+            comment = ExpenseComment.objects.create(**({tok.entity_type: obj}), author=actor, text=ctext)
+            ExpenseAuditLog.objects.create(
+                **({tok.entity_type: obj}), actor=actor, action='resubmitted', note=note[:200],
+            )
+            notify_comment(obj, comment)
+            tok.used = True
+            tok.save()
+            return HttpResponse(
+                f'<html><body style="font-family:DM Sans,Arial,sans-serif;padding:40px;text-align:center">'
+                f'<div style="display:inline-block;padding:18px 36px;border-radius:12px;background:#1E6B3E;color:#fff;font-size:22px;font-weight:bold;margin-bottom:18px">Updated &amp; resubmitted</div>'
+                f'<h2>{ref}</h2><p>Your changes were saved and the report is back with the approver.</p>'
+                f'<p style="margin-top:18px"><a href="/expenses/" style="color:#1C2C4A;font-weight:bold">Go to Expense Portal</a></p>'
+                f'</body></html>', content_type='text/html; charset=utf-8')
+
         if obj.status != 'pending':
             return HttpResponse(
                 f'<html><body style="font-family:sans-serif;padding:40px;text-align:center">'
@@ -49303,16 +49570,40 @@ def expense_action_token_api(request, token):
                            else 'Which receipt(s) are missing? (optional)')
             submitter_name = obj.submitted_by.get_full_name() or obj.submitted_by.email
             if request.method != 'POST':
+                rewrite_url = request.path.rstrip('/') + '/rewrite/'
+                kind = 'info' if is_info else 'receipt'
                 return HttpResponse(
                     '<html><body style="font-family:DM Sans,Arial,sans-serif;background:#FDFCFA;padding:40px;">'
                     '<div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #E5E3DA;border-radius:12px;padding:28px;">'
                     f'<h2 style="color:#1C2C4A;margin:0 0 4px;">{title}</h2>'
                     f'<p style="color:#7A7A8E;margin:0 0 18px;">{ref} from {submitter_name}</p>'
                     '<form method="post">'
-                    f'<textarea name="note" rows="4" placeholder="{placeholder}" style="width:100%;padding:10px;border:1px solid #D9D7CE;border-radius:8px;font-family:inherit;font-size:14px;box-sizing:border-box;"></textarea>'
-                    '<button type="submit" style="margin-top:14px;background:#1C2C4A;color:#fff;border:none;font-weight:600;font-size:14px;padding:11px 24px;border-radius:9px;cursor:pointer;">Send to submitter</button>'
-                    '</form></div></body></html>',
-                    content_type='text/html',
+                    f'<textarea id="note" name="note" rows="4" placeholder="{placeholder}" style="width:100%;padding:10px;border:1px solid #D9D7CE;border-radius:8px;font-family:inherit;font-size:14px;box-sizing:border-box;"></textarea>'
+                    '<div style="display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">'
+                    '<button type="submit" style="background:#1C2C4A;color:#fff;border:none;font-weight:600;font-size:14px;padding:11px 24px;border-radius:9px;cursor:pointer;">Send to submitter</button>'
+                    '<button type="button" id="ollyBtn" style="background:#fff;color:#1C2C4A;border:1px solid #59E6F6;font-weight:600;font-size:14px;padding:11px 20px;border-radius:9px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;">'
+                    '<span style="width:9px;height:9px;border-radius:50%;background:#59E6F6;display:inline-block;"></span>Rewrite with Olly</button>'
+                    '<span id="ollyStatus" style="color:#7A7A8E;font-size:13px;"></span>'
+                    '</div>'
+                    '</form></div>'
+                    '<script>'
+                    '(function(){'
+                    'var btn=document.getElementById("ollyBtn"),ta=document.getElementById("note"),st=document.getElementById("ollyStatus");'
+                    'btn.addEventListener("click",function(){'
+                    'var txt=(ta.value||"").trim();'
+                    'if(!txt){st.textContent="Type a note first, then Olly will polish it.";return;}'
+                    'btn.disabled=true;var orig=btn.innerHTML;btn.innerHTML="Olly is rewriting…";st.textContent="";'
+                    f'fetch("{rewrite_url}",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify({{note:txt,kind:"{kind}"}})}})'
+                    '.then(function(r){return r.json();})'
+                    '.then(function(d){if(d.rewritten){ta.value=d.rewritten;st.textContent="Polished by Olly \\u2013 edit freely before sending.";}'
+                    'else{st.textContent=d.error||"Olly could not rewrite that.";}})'
+                    '.catch(function(){st.textContent="Network error \\u2013 try again.";})'
+                    '.finally(function(){btn.disabled=false;btn.innerHTML=orig;});'
+                    '});'
+                    '})();'
+                    '</script>'
+                    '</body></html>',
+                    content_type='text/html; charset=utf-8',
                 )
             note = (request.POST.get('note') or '').strip()
             if is_info and not note:
@@ -49396,6 +49687,337 @@ def expense_action_token_api(request, token):
             '</body></html>',
             content_type='text/html',
         )
+
+
+# ── Olly: polish an approver's note (token-authed, no login) ───────────
+@csrf_exempt
+def expense_action_rewrite_api(request, token):
+    """Rewrite the approver's draft note to be professional + grammatically
+    correct. Authorized by the same email action token (does NOT consume it).
+    POST {note, kind} -> {rewritten}."""
+    from .models import ExpenseActionToken
+    import json as _json
+
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+    try:
+        tok = ExpenseActionToken.objects.get(token=token)
+    except ExpenseActionToken.DoesNotExist:
+        return JsonResponse({'error': 'Invalid link'}, status=404)
+    if tok.used or timezone.now() > tok.expires_at:
+        return JsonResponse({'error': 'This link is no longer valid'}, status=400)
+
+    try:
+        body = _json.loads(request.body or '{}')
+    except ValueError:
+        body = {}
+    note = (body.get('note') or '').strip()
+    if not note:
+        return JsonResponse({'error': 'Nothing to rewrite'}, status=400)
+    kind = body.get('kind') or 'info'
+
+    api_key = getattr(settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'AI not configured'}, status=500)
+
+    if kind == 'reply':
+        intent = ('an employee replying to their approver to answer a question or '
+                  'provide more detail about their expense report')
+    elif kind == 'receipt':
+        intent = 'asking an employee to attach a missing receipt to their expense report'
+    else:
+        intent = 'requesting additional information from an employee about their expense report'
+    system_prompt = (
+        "You are Olly, Olympus Property's helpful expense assistant. An approver is "
+        f"{intent}. Rewrite their draft message so it is clear, professional, polite, "
+        "and grammatically correct. Keep it concise (1-3 sentences). Keep the original "
+        "intent and any specific questions. Do not add a greeting or signature. "
+        "Return ONLY the rewritten message text, nothing else."
+    )
+    try:
+        import anthropic as _anthropic
+        client = _anthropic.Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=settings.ANTHROPIC_MODEL,
+            max_tokens=400,
+            system=system_prompt,
+            messages=[{'role': 'user', 'content': note}],
+        )
+        rewritten = (response.content[0].text or '').strip()
+    except Exception as e:
+        return JsonResponse({'error': f'Olly could not rewrite that: {e}'}, status=502)
+
+    return JsonResponse({'rewritten': rewritten})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_rewrite_note_api(request):
+    """In-app (logged-in) twin of expense_action_rewrite_api so the portal's
+    Request-info / Flag-receipt forms get the SAME 'Rewrite with Olly' polish as
+    the email links. POST {note, kind} -> {rewritten}."""
+    import json as _json
+    try:
+        body = _json.loads(request.body or '{}')
+    except ValueError:
+        body = {}
+    note = (body.get('note') or '').strip()
+    if not note:
+        return JsonResponse({'error': 'Nothing to rewrite'}, status=400)
+    kind = body.get('kind') or 'info'
+    api_key = getattr(settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'AI not configured'}, status=500)
+    if kind == 'reply':
+        intent = ('an employee replying to their approver to answer a question or '
+                  'provide more detail about their expense report')
+    elif kind == 'receipt':
+        intent = 'asking an employee to attach a missing receipt to their expense report'
+    else:
+        intent = 'requesting additional information from an employee about their expense report'
+    system_prompt = (
+        "You are Olly, Olympus Property's helpful expense assistant. An approver is "
+        f"{intent}. Rewrite their draft message so it is clear, professional, polite, "
+        "and grammatically correct. Keep it concise (1-3 sentences). Keep the original "
+        "intent and any specific questions. Do not add a greeting or signature. "
+        "Return ONLY the rewritten message text, nothing else."
+    )
+    try:
+        import anthropic as _anthropic
+        client = _anthropic.Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=settings.ANTHROPIC_MODEL,
+            max_tokens=400,
+            system=system_prompt,
+            messages=[{'role': 'user', 'content': note}],
+        )
+        rewritten = (response.content[0].text or '').strip()
+    except Exception as e:
+        return JsonResponse({'error': f'Olly could not rewrite that: {e}'}, status=502)
+    return JsonResponse({'rewritten': rewritten})
+
+
+@login_required
+@require_http_methods(['POST'])
+def expense_ask_olly_api(request):
+    """Conversational 'Ask Olly' helper for the report builder. Answers expense
+    questions, recommends a GL code from the official list, and drafts a report
+    title or business purpose on request.
+
+    POST {question, intent: 'answer'|'title'|'purpose'|'gl', context:{title,
+    purpose, line_items:[{description,category,amount,property,gl_code}]}}
+    -> {answer, intent}
+    """
+    from .models import Expense
+    import json as _json
+    try:
+        body = _json.loads(request.body or '{}')
+    except ValueError:
+        body = {}
+    question = (body.get('question') or '').strip()
+    intent = (body.get('intent') or 'answer')
+    ctx = body.get('context') or {}
+    api_key = getattr(settings, 'ANTHROPIC_API_KEY', '')
+    if not api_key:
+        return JsonResponse({'error': 'AI not configured'}, status=500)
+    if intent == 'answer' and not question:
+        return JsonResponse({'error': 'Ask me something first.'}, status=400)
+
+    gl_lines = '\n'.join(f'{c} — {n}' for c, n in EXPENSE_GL_CODES)
+    cats = ', '.join(lbl for _k, lbl in Expense.CATEGORY_CHOICES)
+    items = ctx.get('line_items') or []
+    items_txt = '\n'.join(
+        f"- {(i.get('description') or '(no description)')} | {i.get('category') or '?'} | "
+        f"${i.get('amount') or '0'} | {i.get('property') or 'no property'} | GL {i.get('gl_code') or '—'}"
+        for i in items
+    ) or '(no line items yet)'
+
+    system_prompt = (
+        "You are Olly, Olympus Property's in-house expense assistant inside the Spend Smart portal. "
+        "You help employees complete expense reports: recommend the correct GL code, draft a concise "
+        "professional report title, write a business purpose, and answer expense/policy questions. "
+        "Be brief, concrete, and friendly — no fluff.\n\n"
+        "CRITICAL — do not invent facts. Base titles and business purposes ONLY on what the user actually "
+        "tells you and the line items provided. Never invent the employee's role, job function, department, "
+        "or the business reason. For example, if the user only says they 'went to help at a property,' say "
+        "exactly that — do NOT upgrade it to 'management support,' 'oversight,' or any role they didn't state.\n"
+        "EXPAND Olympus role abbreviations when they appear: BM = Business Manager, ABM = Assistant Business "
+        "Manager, RM or RPM = Regional (Portfolio) Manager, PM = Property Manager, AM = Assistant Manager, "
+        "LC = Leasing Consultant, MT or MX = Maintenance Tech, SVC = Service. E.g. 'onboarding BM' → "
+        "'Business Manager onboarding'. Do not invent a role the user didn't reference.\n"
+        "When recommending a GL code, choose ONLY from this official list and give the code and its name. "
+        "Never invent a GL code; if nothing fits well, say so and suggest the closest option (or 5635, "
+        "'Account number not listed', noting the user should specify in the description).\n"
+        f"GL CODES:\n{gl_lines}\n\n"
+        f"Expense categories: {cats}."
+    )
+    if intent == 'title':
+        user_msg = ("Suggest ONE short, professional expense report title (max ~8 words). "
+                    "Return ONLY the title text — no quotes, no preamble.\n\n"
+                    + (f"What this report is about: {question}\n" if question else "")
+                    + f"Business purpose: {ctx.get('purpose') or '(none)'}\nLine items:\n{items_txt}")
+    elif intent == 'purpose':
+        user_msg = ("Write ONE concise business purpose (1-2 sentences) for this expense report. "
+                    "Return ONLY the sentence(s) — no preamble.\n\n"
+                    + (f"What this report is about: {question}\n" if question else "")
+                    + f"Report title: {ctx.get('title') or '(none)'}\nLine items:\n{items_txt}")
+    elif intent == 'description':
+        user_msg = ("Rewrite this expense line-item description to be clear, professional, and concise "
+                    "(one sentence). Keep all factual details (dates, places, purpose). Return ONLY the "
+                    "rewritten description — no preamble, no quotes.\n\n"
+                    f"Current description: {question or '(empty)'}")
+    elif intent == 'gl':
+        user_msg = ("Recommend the single best GL code for this expense. Reply with the code and name on "
+                    "the FIRST line (e.g. '5645 — Travel Reimbursements'), then one short sentence explaining why.\n\n"
+                    f"Expense: {question or '(see line items)'}\nLine items:\n{items_txt}")
+    else:
+        user_msg = (f"{question}\n\n--- Current report context ---\n"
+                    f"Title: {ctx.get('title') or '(none)'}\nPurpose: {ctx.get('purpose') or '(none)'}\n"
+                    f"Line items:\n{items_txt}")
+
+    try:
+        import anthropic as _anthropic
+        client = _anthropic.Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=settings.ANTHROPIC_MODEL,
+            max_tokens=700,
+            system=system_prompt,
+            messages=[{'role': 'user', 'content': user_msg}],
+        )
+        answer = (response.content[0].text or '').strip()
+    except Exception as e:
+        return JsonResponse({'error': f'Olly had trouble: {e}'}, status=502)
+
+    # A directly-applyable value for one-click "use this" in the UI.
+    suggested_value = ''
+    if intent in ('title', 'purpose', 'description'):
+        suggested_value = answer
+    elif intent == 'gl':
+        import re as _re
+        for c in sorted((code for code, _ in EXPENSE_GL_CODES), key=len, reverse=True):
+            if _re.search(r'(?<!\d)' + _re.escape(c) + r'(?!\d)', answer):
+                suggested_value = c
+                break
+    return JsonResponse({'answer': answer, 'intent': intent, 'suggested_value': suggested_value})
+
+
+# ── Submitter full editor (from the 'more info' email — token-authed) ──
+def _active_property_rows():
+    """[(code, name)] of active (unsold) properties for the editor dropdown."""
+    from django.db import connection
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT property_code, community_name
+                FROM web_ai.vw_property_source_of_truth
+                WHERE original_sold_date IS NULL
+                ORDER BY community_name
+            """)
+            rows = [(str(c), n or '') for c, n in cur.fetchall()]
+            return list(EXPENSE_HOME_OFFICE_PROPERTIES) + rows
+    except Exception:
+        return list(EXPENSE_HOME_OFFICE_PROPERTIES)
+
+
+def _editor_line_html(e, prop_rows):
+    """Editable card for one expense line: Date, Property, Category, GL,
+    Description, Amount, plus current receipt(s) + an attach/replace input."""
+    import html as _html
+    from .models import Expense
+    pk = e.pk
+    dval = e.expense_date.strftime('%Y-%m-%d') if e.expense_date else ''
+    sel_prop = str(e.property_number or '')
+    prop_opts = ['<option value="">— Select property —</option>']
+    for code, name in prop_rows:
+        s = ' selected' if code == sel_prop else ''
+        lbl = _html.escape(f'{name} ({code})' if name else code)
+        prop_opts.append(f'<option value="{_html.escape(code)}"{s}>{lbl}</option>')
+    cat_opts = []
+    for key, lbl in Expense.CATEGORY_CHOICES:
+        s = ' selected' if key == (e.category or '') else ''
+        cat_opts.append(f'<option value="{key}"{s}>{_html.escape(lbl)}</option>')
+    # GL options from the Accounting list; prepend the current code if it's not listed.
+    gl_cur = (e.gl_code or '').strip()
+    gl_codes = list(EXPENSE_GL_CODES)
+    if gl_cur and gl_cur not in {c for c, _ in gl_codes}:
+        gl_codes = [(gl_cur, 'Current')] + gl_codes
+    gl_opts = ['<option value="">— Select GL —</option>']
+    for code, lbl in gl_codes:
+        s = ' selected' if code == gl_cur else ''
+        gl_opts.append(f'<option value="{_html.escape(code)}"{s}>{_html.escape(code + " — " + lbl)}</option>')
+    receipts = list(e.attachments.all())
+    if receipts:
+        rcur = ('<div style="font-size:12px;color:#3A4A66;margin:0 0 4px;">Current: '
+                + ', '.join(_html.escape(a.original_filename or 'receipt') for a in receipts) + '</div>')
+    else:
+        rcur = '<div style="font-size:12px;color:#A33;margin:0 0 4px;">No receipt attached</div>'
+    fld = 'font-size:13px;padding:8px 9px;border:1px solid #D9D7CE;border-radius:7px;font-family:inherit;box-sizing:border-box;width:100%;background:#fff;'
+    lbl_s = 'font-size:10px;color:#9A9AAE;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin:0 0 3px;display:block;'
+    return (
+        f'<div style="border:1px solid #E5E3DA;border-radius:10px;padding:14px;margin:0 0 12px;background:#FAFAF8;">'
+        f'<div style="font-size:11px;font-weight:700;color:#1C2C4A;margin:0 0 10px;">{_html.escape(e.expense_number)}</div>'
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">'
+        f'<div><label style="{lbl_s}">Date</label><input type="date" name="date_{pk}" value="{dval}" style="{fld}"></div>'
+        f'<div><label style="{lbl_s}">Amount</label><input type="number" step="0.01" name="amt_{pk}" value="{float(e.amount or 0):.2f}" style="{fld}"></div>'
+        f'<div><label style="{lbl_s}">Property</label><select name="prop_{pk}" style="{fld}">{"".join(prop_opts)}</select></div>'
+        f'<div><label style="{lbl_s}">Category</label><select name="cat_{pk}" style="{fld}">{"".join(cat_opts)}</select></div>'
+        f'<div><label style="{lbl_s}">GL code</label><select name="gl_{pk}" style="{fld}">{"".join(gl_opts)}</select></div>'
+        f'<div><label style="{lbl_s}">Receipt</label>{rcur}<input type="file" name="receipt_{pk}" accept="image/*,application/pdf" style="font-size:12px;"></div>'
+        '</div>'
+        f'<div style="margin-top:10px;"><label style="{lbl_s}">Description</label>'
+        f'<textarea name="desc_{pk}" rows="2" style="{fld}">{_html.escape(e.description or "")}</textarea></div>'
+        '</div>'
+    )
+
+
+def _apply_submitter_edits(obj, is_report, request, actor):
+    """Apply the submitter's edits from the editor form back onto the expense
+    line(s): Date, Property, Category, GL, Description, Amount, + new receipt."""
+    from decimal import Decimal, InvalidOperation
+    from datetime import datetime as _dt
+    from .models import Expense, ExpenseAttachment
+    exps = list(obj.expenses.all()) if is_report else [obj]
+    prop_name = {c: n for c, n in _active_property_rows()}
+    valid_cats = {k for k, _ in Expense.CATEGORY_CHOICES}
+    for e in exps:
+        pk = e.pk
+        d = (request.POST.get(f'date_{pk}') or '').strip()
+        if d:
+            try:
+                e.expense_date = _dt.strptime(d, '%Y-%m-%d').date()
+            except ValueError:
+                pass
+        prop = (request.POST.get(f'prop_{pk}') or '').strip()
+        if prop:
+            try:
+                e.property_number = int(prop)
+                e.property_name = prop_name.get(prop, e.property_name)
+            except ValueError:
+                pass
+        cat = (request.POST.get(f'cat_{pk}') or '').strip()
+        if cat in valid_cats:
+            e.category = cat
+        gl = request.POST.get(f'gl_{pk}')
+        if gl is not None:
+            e.gl_code = gl.strip()
+        desc = request.POST.get(f'desc_{pk}')
+        if desc is not None:
+            e.description = desc.strip()
+        amt = (request.POST.get(f'amt_{pk}') or '').strip()
+        if amt:
+            try:
+                e.amount = Decimal(amt)
+            except (InvalidOperation, ValueError):
+                pass
+        e.save()
+        f = request.FILES.get(f'receipt_{pk}')
+        if f:
+            ExpenseAttachment.objects.create(
+                expense=e, file=f, original_filename=f.name,
+                file_size=getattr(f, 'size', 0) or 0,
+                content_type=getattr(f, 'content_type', '') or '',
+                uploaded_by=actor,
+            )
 
 
 # ── Expense Delegation (Out of Office) ─────────────────────────────────
