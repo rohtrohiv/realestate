@@ -3276,11 +3276,32 @@ const OllyBuild=({type,onClose,onApply,onFinishReport,builtCount,unassignedRecei
   };
   const pickInbox=async(r)=>{if(!r)return;try{const resp=await fetch(r.file_url);const blob=await resp.blob();const file=new File([blob],r.filename||'receipt',{type:r.content_type||blob.type||'application/octet-stream'});setF(p=>({...p,receiptFile:file,receiptName:file.name,what:p.what||r.vendor||r.description||'',amount:p.amount||(r.amount?Number(r.amount).toFixed(2):''),date:p.date||r.expense_date||''}));}catch(e){}};
   const canNext=()=>{const v={receipt:true,what:(f.what||'').trim(),amount:parseFloat(f.amount)>0,date:!!f.date,participants:true,from:(f.from||'').trim(),to:(f.to||'').trim(),stops:true,roundtrip:true,state:!!f.state,city:(f.city||'').trim(),dates:!!(f.depart&&f.ret),reason:(f.reason||'').trim(),property:true}[cur];return !!v;};
+  // Apply the chosen property(ies) to the line. One property → plain assignment;
+  // several → turn the line into a split with an even allocation across them
+  // (the user can fine-tune amounts in the line editor afterward).
+  const applyProp=(it)=>{
+    const ps=f.properties;
+    if(ps&&ps.length>1){
+      const n=ps.length;
+      const total=parseFloat(it.amount)||0;
+      const basePct=Math.floor(10000/n)/100;
+      const each=total>0?Math.floor((total/n)*100)/100:0;
+      it.splitMode=true;
+      it.property='';
+      it.allocations=ps.map((p,i)=>({
+        key:uid(), property:p,
+        pct:(i===n-1)?Number((100-basePct*(n-1)).toFixed(2)):basePct,
+        amount:total>0?(i===n-1?(total-each*(n-1)):each).toFixed(2):'',
+      }));
+    }else{
+      it.property=f.property||'';
+    }
+  };
   const finish=()=>{
     const it=newLineItem(t);
-    if(t==='standard'){it.date=f.date;it.amount=String(parseFloat(f.amount)||'');it.vendor=f.what||'';it.description=f.what||'';it.participants=f.participants||'';it.property=f.property||'';if(f.receiptFile){it.receiptFile=f.receiptFile;it.receiptName=f.receiptName||'';}}
-    else if(t==='mileage'){it.date=f.date;it.mlOrigin=f.from||'';it.mlDestination=f.to||'';it.mlStops=(f.stops||[]).map(s=>(s||'').trim()).filter(Boolean);it.mlRoundTrip=!!f.roundtrip;it.property=f.property||'';}
-    else{it.pdStartDate=f.depart;it.pdEndDate=f.ret;it.date=f.depart;it.property=f.property||'';it._ollyDestCity=f.city;it._ollyDestState=f.state;it._ollyGsa=true;}
+    if(t==='standard'){it.date=f.date;it.amount=String(parseFloat(f.amount)||'');it.vendor=f.what||'';it.description=f.what||'';it.participants=f.participants||'';applyProp(it);if(f.receiptFile){it.receiptFile=f.receiptFile;it.receiptName=f.receiptName||'';}}
+    else if(t==='mileage'){it.date=f.date;it.mlOrigin=f.from||'';it.mlDestination=f.to||'';it.mlStops=(f.stops||[]).map(s=>(s||'').trim()).filter(Boolean);it.mlRoundTrip=!!f.roundtrip;applyProp(it);}
+    else{it.pdStartDate=f.depart;it.pdEndDate=f.ret;it.date=f.depart;applyProp(it);it._ollyDestCity=f.city;it._ollyDestState=f.state;it._ollyGsa=true;}
     onApply(t,it,f);
     setDone(true);
   };
@@ -3369,7 +3390,8 @@ const OllyBuild=({type,onClose,onApply,onFinishReport,builtCount,unassignedRecei
             <div style={{flex:1}}><div style={{fontSize:11,color:'#9A9AAE',marginBottom:3}}>Return</div><input type="date" style={inp} value={f.ret||''} onChange={e=>set('ret',e.target.value)}/></div>
           </div>}
           {cur==='reason'&&<textarea autoFocus rows={3} style={inp} value={f.reason||''} onChange={e=>set('reason',e.target.value)} placeholder="e.g. Went to help the on-site maintenance team at Capital Crest"/>}
-          {cur==='property'&&<PropertyInput value={f.property||''} onChange={v=>set('property',v)}/>}
+          {cur==='property'&&<PropertyInput value={f.property||''} onChange={v=>{set('property',v);set('properties',null);}} onSelectMultiple={arr=>{set('properties',arr);set('property','');}}/>}
+          {cur==='property'&&f.properties&&f.properties.length>1&&<div style={{fontSize:11.5,color:'#1C2C4A',marginTop:8,background:'#EEF3FB',border:'1px solid #C5D9F5',borderRadius:8,padding:'8px 11px'}}>Splitting across <strong>{f.properties.length}</strong> properties: {f.properties.map(p=>p.split(' - ').slice(-1)[0]).join(', ')}. I'll divide it evenly — you can fine-tune the amounts on the line afterward.</div>}
           <div style={{display:'flex',justifyContent:'space-between',marginTop:18}}>
             <button className="btn btn-secondary btn-sm" onClick={()=>i>0?setI(i-1):onClose()}>{i>0?'Back':'Cancel'}</button>
             <button className="btn btn-primary btn-sm" disabled={!canNext()} onClick={()=>i<steps.length-1?setI(i+1):finish()}>{i<steps.length-1?'Next':'Build it'}</button>
