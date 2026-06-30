@@ -293,6 +293,159 @@ def _read_receipt_with_vision(image_data: bytes, content_type: str) -> dict:
         return {'vendor': '', 'amount': 0, 'expense_date': '', 'description': '', 'category': 'other'}
 
 
+def _all_properties():
+    """[(code, name)] of active properties + the two Home Office entities, matching
+    the expense portal's picker source (vw_property_source_of_truth)."""
+    from django.db import connection
+    props = [('001', 'Home Office'), ('100', 'Home Office')]
+    try:
+        with connection.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT property_code, community_name
+                FROM web_ai.vw_property_source_of_truth
+                WHERE original_sold_date IS NULL
+                ORDER BY community_name
+            """)
+            for code, name in cur.fetchall():
+                if name:
+                    props.append((str(code), name))
+    except Exception as e:
+        print(f'[SMS] property list error: {e}')
+    return props
+
+
+def _match_property(text, props):
+    """Best-effort match of free text to a (code, name). Returns the tuple or None."""
+    q = (text or '').strip().lower()
+    if not q:
+        return None
+    for code, name in props:
+        if name.lower() == q or code.lower() == q:
+            return (code, name)
+    cands = [(c, n) for c, n in props if n.lower().startswith(q)]
+    if not cands:
+        cands = [(c, n) for c, n in props if q in n.lower()]
+    if not cands:
+        # token overlap: any word of the query starts a word in the name
+        words = [w for w in re_split_words(q) if len(w) >= 3]
+        cands = [(c, n) for c, n in props
+                 if any(nw.startswith(w) for w in words for nw in n.lower().split())]
+    if not cands:
+        return None
+    # Prefer the shortest (closest) name when multiple match.
+    return sorted(cands, key=lambda x: len(x[1]))[0]
+
+
+def re_split_words(s):
+    import re
+    return [w for w in re.split(r'[^a-z0-9]+', s.lower()) if w]
+
+
+_SKIP_WORDS = {'skip', 'no', 'later', 'none', 'n', 'nope', 'nah'}
+_CONVO_TTL = 6 * 3600
+
+
+def _match_gl(text):
+    """Map free text to a (code, name) GL tuple. Accepts a code ('5645'), an
+    account-name fragment ('travel'), or a 'what it was for' phrase (heuristic)."""
+    from dashboard.views import EXPENSE_GL_CODES as CODES
+    from dashboard.expense_gl_vendor_map import suggest_gl_for_vendor, suggest_gl_code
+    q = (text or '').strip().lower()
+    if not q:
+        return None
+    for code, name in CODES:
+        if code.lower() == q:
+            return (code, name)
+    code_pref = [(c, n) for c, n in CODES if c.lower().startswith(q)]
+    if len(code_pref) == 1:
+        return code_pref[0]
+    name_hits = [(c, n) for c, n in CODES if q in n.lower()]
+    if name_hits:
+        return sorted(name_hits, key=lambda x: len(x[1]))[0]
+    if code_pref:
+        return sorted(code_pref, key=lambda x: len(x[0]))[0]
+    # Heuristic: treat the text as a description of the spend.
+    g = suggest_gl_for_vendor(text)
+    if g:
+        return g
+    sc = suggest_gl_code(text)
+    if sc:
+        return (sc, dict(CODES).get(sc, ''))
+    return None
+
+
+def _handle_convo_reply(sender, body, convo, digits):
+    """Drive the post-receipt conversation: stage 'property' then stage 'gl'."""
+    import re
+    from django.core.cache import cache
+    from dashboard.models import Expense
+    key = f'sms_convo_{digits}'
+    pk = convo.get('pk')
+    stage = convo.get('stage')
+    low = body.strip().lower()
+    try:
+        exp = Expense.objects.get(pk=pk)
+    except Expense.DoesNotExist:
+        cache.delete(key)
+        return _twiml_reply("That draft isn't available anymore — "
+                            "set it at olympusproperty.ai/expenses/")
+
+    if stage == 'property':
+        if low in _SKIP_WORDS:
+            cache.set(key, {'pk': pk, 'stage': 'gl'}, _CONVO_TTL)
+            return _twiml_reply(
+                "No problem — left the property blank. Want to set a GL code? "
+                "Reply with a code (e.g. \"5645\"), tell me what it was for, or \"skip\".")
+        props = _all_properties()
+        parts = [p.strip() for p in re.split(r',|\band\b|/|\+', body) if p.strip()]
+        matches, seen = [], set()
+        for part in parts:
+            m = _match_property(part, props)
+            if m and m[0] not in seen:
+                seen.add(m[0])
+                matches.append(m)
+        if not matches:
+            return _twiml_reply(
+                f'I couldn\'t find a property matching "{body}". '
+                f"Try the community name (e.g. \"Chevy Chase\") — or reply \"skip\".")
+        code, name = matches[0]
+        try:
+            exp.property_number = int(code)
+        except (ValueError, TypeError):
+            exp.property_number = None
+        exp.property_name = name
+        exp.save(update_fields=['property_number', 'property_name'])
+        cache.set(key, {'pk': pk, 'stage': 'gl'}, _CONVO_TTL)
+        extra = ''
+        if len(matches) > 1:
+            others = ', '.join(f'{c} - {n}' for c, n in matches[1:])
+            extra = f" (To also split across {others}, use Split on the web.)"
+        return _twiml_reply(
+            f"Billed to {code} - {name}.{extra} Now, want to set a GL code? "
+            f"Reply with a code (e.g. \"5645\"), tell me what it was for, or \"skip\".")
+
+    if stage == 'gl':
+        cache.delete(key)
+        if low in _SKIP_WORDS:
+            return _twiml_reply(
+                f"All set — draft {exp.expense_number} saved. "
+                f"Review at olympusproperty.ai/expenses/")
+        gl = _match_gl(body)
+        if not gl:
+            return _twiml_reply(
+                f"I couldn't match \"{body}\" to a GL code — you can pick one at "
+                f"olympusproperty.ai/expenses/. Draft {exp.expense_number} saved.")
+        code, name = gl
+        exp.gl_code = code
+        exp.save(update_fields=['gl_code'])
+        return _twiml_reply(
+            f"Done ✅ — set GL {code} - {name} on {exp.expense_number}. "
+            f"Review at olympusproperty.ai/expenses/")
+
+    cache.delete(key)
+    return _twiml_reply("Thanks! Review your draft at olympusproperty.ai/expenses/")
+
+
 @csrf_exempt
 @require_POST
 def sms_receipt_webhook(request):
@@ -327,6 +480,16 @@ def sms_receipt_webhook(request):
             f"You're all set, {reg_user.get_full_name() or email}! "
             f"From now on, just text a photo of your receipt and I'll create an expense draft for you."
         )
+
+    # Conversational reply: if we recently asked this sender about a texted
+    # receipt (which property? which GL code?), treat a plain text (no photo)
+    # as their answer to the current step.
+    if num_media == 0 and body:
+        from django.core.cache import cache
+        digits = _normalize_phone(sender)[-10:]
+        convo = cache.get(f'sms_convo_{digits}')
+        if convo:
+            return _handle_convo_reply(sender, body, convo, digits)
 
     # Validate the request is from Twilio (optional but recommended)
     # TODO: Add Twilio request signature validation for production
@@ -468,6 +631,7 @@ def _process_receipt_async(snap: dict):
                     note=f'Receipt texted from {sender}',
                 )
                 created.append({
+                    'pk': exp.pk,
                     'number': exp.expense_number,
                     'vendor': ocr.get('vendor', ''),
                     'amount': ocr.get('amount', 0),
@@ -480,30 +644,29 @@ def _process_receipt_async(snap: dict):
 
         if created:
             exp_info = created[0]
-            from dashboard.expense_gl_vendor_map import suggest_gl_for_vendor
-            gl_hint = ''
-            gl = suggest_gl_for_vendor(exp_info.get('vendor', ''))
-            if gl:
-                code, name = gl
-                gl_hint = f" Suggested GL: {code} - {name}."
+            # Summarize what I read.
             if exp_info.get('amount') and exp_info.get('vendor'):
-                reply = (
-                    f"Got it, {display_name or user.get_full_name()}! "
-                    f"I read your receipt: {exp_info['vendor']} — ${exp_info['amount']:.2f} on {exp_info['date']}. "
-                    f"Created draft {exp_info['number']}.{gl_hint} Review at olympusproperty.ai/expenses/"
-                )
+                summary = (f"Got it, {display_name or user.get_full_name()}! I read your receipt: "
+                           f"{exp_info['vendor']} — ${exp_info['amount']:.2f} on {exp_info['date']}. "
+                           f"Created draft {exp_info['number']}.")
             elif exp_info.get('vendor'):
-                reply = (
-                    f"Got it, {display_name or user.get_full_name()}! "
-                    f"I see a receipt from {exp_info['vendor']} but couldn't read the amount. "
-                    f"Created draft {exp_info['number']}.{gl_hint} Please add the amount at olympusproperty.ai/expenses/"
-                )
+                summary = (f"Got it, {display_name or user.get_full_name()}! I see a receipt from "
+                           f"{exp_info['vendor']} (couldn't read the amount). Created draft {exp_info['number']}.")
             else:
-                reply = (
-                    f"Got it, {display_name or user.get_full_name()}! "
-                    f"Receipt saved as draft {exp_info['number']}. "
-                    f"I couldn't read the details — please fill them in at olympusproperty.ai/expenses/"
-                )
+                summary = (f"Got it, {display_name or user.get_full_name()}! "
+                           f"Receipt saved as draft {exp_info['number']}.")
+
+            if len(created) == 1:
+                # Start the conversation: ask which property to bill it to. The
+                # next plain text from this number answers it (then GL code).
+                from django.core.cache import cache
+                digits = _normalize_phone(sender)[-10:]
+                cache.set(f'sms_convo_{digits}', {'pk': exp_info['pk'], 'stage': 'property'}, _CONVO_TTL)
+                reply = (summary + " Which property should I bill this to? Reply with the "
+                         "community name (e.g. \"Chevy Chase\"), or \"skip\".")
+            else:
+                reply = (summary + f" (+{len(created) - 1} more.) "
+                         "Assign properties & GL codes at olympusproperty.ai/expenses/")
             _send_sms(account_sid, sender, reply)
         else:
             _send_sms(account_sid, sender,

@@ -3744,8 +3744,6 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
               </div>
               <span className="required-mark" title="Required" aria-label="Required">*</span>
               <svg className="title-edit-hint" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              <button type="button" title={ollyField==='title'?'Olly is naming the report…':'Let Olly title the report'} onClick={()=>ollyFillField('title')} disabled={ollyField==='title'} style={{flexShrink:0,width:24,height:24,borderRadius:'50%',background:'#1C2C4A',color:'#fff',border:'none',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:12,cursor:'pointer',opacity:ollyField==='title'?0.55:1}}>O</button>
-              {!rTitle&&!rPurpose&&<span className="title-hint">Start here</span>}
             </div>
             <div className="inline-subtitle-wrap">
               <div className="subtitle-input-mirror">
@@ -3753,8 +3751,6 @@ const SubmitView=({rTitle,setRTitle,rPurpose,setRPurpose,rItems,setRItems,rError
                 <input ref={purposeInputRef} className={'inline-subtitle-input'+(rErrors.purpose?' err':'')} type="text" placeholder="Add a business purpose..." value={rPurpose} onChange={e=>setRPurpose(e.target.value)} maxLength={500}/>
               </div>
               <span className="required-mark subtitle-required-mark" title="Required" aria-label="Required">*</span>
-              <button type="button" title={ollyField==='purpose'?'Olly is writing the purpose…':'Let Olly set the business purpose'} onClick={()=>ollyFillField('purpose')} disabled={ollyField==='purpose'} style={{flexShrink:0,width:24,height:24,borderRadius:'50%',background:'#1C2C4A',color:'#fff',border:'none',display:'inline-flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:12,cursor:'pointer',opacity:ollyField==='purpose'?0.55:1}}>O</button>
-              {rTitle&&!rPurpose&&<span className="title-hint subtitle-hint">Next</span>}
             </div>
           </div>
           {rDraftInfo&&<div className="draft-pill" style={{marginTop:6,flexShrink:0}}>
