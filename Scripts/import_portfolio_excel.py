@@ -30,11 +30,16 @@ from django.db import connection
 # The portfolio Excel lives on the azure-report-storage share, mapped to Z: in
 # interactive sessions. Scheduled tasks run in a session without that mapping,
 # so we fall back to the UNC path (and honor an env override for the server).
+# On the prod Linux app server the same share is mounted via cifs at
+# /media/azure-report-storage, so that POSIX path is included for the
+# server-side scheduled reconcile (see PROD_CRON_JOBS.md).
 _REL = r'Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+_REL_POSIX = _REL.replace('\\', '/')
 _SOURCE_CANDIDATES = [
     os.environ.get('PORTFOLIO_EXCEL_PATH'),
     'Z:\\' + _REL,
     r'\\10.200.155.8\azure-report-storage' + '\\' + _REL,
+    '/media/azure-report-storage/' + _REL_POSIX,
 ]
 
 
@@ -85,16 +90,22 @@ COLUMN_MAP = {
     30: 'irr',
     # 31: skip (Column3)
     32: 'js_name',
-    # NOTE: management_end_date is intentionally NOT mapped here. It is a
-    # DB-maintained column (set via the set_management_end_date management
-    # command), not sourced from the portfolio Excel. Keeping it out of
-    # COLUMN_MAP / DB_COLS means this loader never reads, sets, or clears it,
-    # so values survive every re-import. Do NOT add it here.
+    # 33: skip (Region — present in the sheet but not imported)
+    # management_end_date: HYBRID field (added 2026-07-01). Column 34
+    # ("Management End Date"), first column after Region — the date Olympus
+    # stopped managing the property (distinct from Disposition Date / the sale).
+    #   * A FILLED Excel cell OVERRIDES the DB (human wins) — see the blank-cell
+    #     skip in the CHANGED loop below.
+    #   * A BLANK cell leaves the DB value alone; the monthly
+    #     detect_management_end_dates job auto-fills off-boards there.
+    # So the workbook is the override/control layer, not the sole source — you
+    # only fill a cell to correct or pre-empt the auto-detected value.
+    34: 'management_end_date',
 }
 
 DB_COLS = [c for c in COLUMN_MAP.values()] + ['is_current_flag']
 
-DATE_COLS = {'acquisition_date', 'management_date', 'disposition_date'}
+DATE_COLS = {'acquisition_date', 'management_date', 'disposition_date', 'management_end_date'}
 INT_COLS = {'property_id', 'year_built', 'unit_count'}
 NUM_COLS = {
     'purchase_price', 'price_per_unit', 'going_in_cap_rate', 'ltv',
@@ -353,6 +364,14 @@ def main():
         for col in DB_COLS:
             if col in ('property_id', 'acquisition_date', 'management_date'):
                 continue  # part of the key
+            # management_end_date is a HYBRID field (Excel override wins, else
+            # auto-detection fills). A FILLED Excel cell overwrites the DB; a
+            # BLANK cell means "no human opinion" — leave the DB value, which
+            # the monthly detect_management_end_dates job maintains. So never
+            # treat a blank cell as a change for this column (prevents the
+            # import from clearing auto-detected or previously-set dates).
+            if col == 'management_end_date' and excel_r.get(col) is None:
+                continue
             if not values_equal(db_r.get(col), excel_r.get(col), col):
                 diffs.append((col, db_r.get(col), excel_r.get(col)))
         if diffs:
