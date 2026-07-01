@@ -33,6 +33,11 @@ from django.db import connection, transaction
 STAGE = "analytics.dim_real_estate_owned_managed_property_stage"
 FEED = "analytics.olympus_lease_kpis_trend_monthly"
 
+# A month counts as a valid "frontier" only if its property coverage is at least
+# this fraction of the recent peak — guards against partially-loaded recent
+# months being mistaken for the current state (which would false-flag off-boards).
+COVERAGE_FRAC = 0.85
+
 # When the detection auto-adds dates to the DB, email this person so they can
 # mirror them into the portfolio workbook's Management End Date column.
 NOTIFY_EMAIL = "morgan.smith@olympusproperty.com"
@@ -57,12 +62,35 @@ class Command(BaseCommand):
         grace = opts["grace_months"]
         cur = connection.cursor()
 
-        cur.execute(f'SELECT max("EndDateOfMonth") FROM {FEED}')
-        frontier = cur.fetchone()[0]
-        if frontier is None:
+        # ── Determine the COMPLETE frontier ──────────────────────────────
+        # The newest month(s) are often only partially loaded — a property's
+        # feed lags by weeks, so a recent month can show ~80 of ~124 properties.
+        # Using the latest month with ANY data as the frontier would falsely
+        # flag every not-yet-loaded property as off-boarded. So the frontier is
+        # the most recent month whose coverage is within COVERAGE_FRAC of the
+        # recent peak (i.e. a month that has essentially fully loaded).
+        cur.execute(f'''
+            SELECT "EndDateOfMonth", count(DISTINCT property_number) AS n
+            FROM {FEED} GROUP BY "EndDateOfMonth"
+            ORDER BY "EndDateOfMonth" DESC LIMIT 12
+        ''')
+        counts = cur.fetchall()  # newest first
+        if not counts:
             self.stderr.write("Feed is empty — nothing to do.")
             return
-        self.stdout.write(f"Feed frontier (latest month present): {frontier}")
+        peak = max(n for _, n in counts)
+        latest_any = counts[0][0]
+        frontier = next((m for m, n in counts if n >= COVERAGE_FRAC * peak), None)
+        if frontier is None:
+            self.stdout.write(self.style.WARNING(
+                "No recent month meets the coverage threshold — feed may be mid-load. "
+                "Nothing flagged this run."))
+            return
+        if frontier != latest_any:
+            self.stdout.write(
+                f"Latest month with data is {latest_any} but it's only partially "
+                f"loaded; using last fully-loaded month as frontier.")
+        self.stdout.write(f"Complete frontier: {frontier} (recent peak coverage {peak}/mo)")
         self.stdout.write(f"Off-board cutoff: last feed month <= {frontier} minus {grace} month(s)\n")
 
         # ── New off-boards to fill (blank management_end_date, in stage, not Development) ──
