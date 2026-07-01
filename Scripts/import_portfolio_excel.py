@@ -291,20 +291,40 @@ def read_excel():
 
 
 def dedup_table(table_name):
-    """Remove true duplicate rows (identical composite key) from a table."""
-    with connection.cursor() as cur:
-        cur.execute(f"""
-            DELETE FROM {table_name}
-            WHERE ctid NOT IN (
-                SELECT DISTINCT ON (property_id, acquisition_date, management_date) ctid
-                FROM {table_name}
-                WHERE property_id IS NOT NULL
-                ORDER BY property_id, acquisition_date, management_date, insert_at DESC NULLS LAST
-            )
-            AND property_id IS NOT NULL
-        """)
-        if cur.rowcount > 0:
-            print(f'  Cleaned up {cur.rowcount} true duplicate rows in {table_name}')
+    """Remove true duplicate rows (identical composite key) from a table.
+
+    Requires DELETE privilege. On a least-privilege connection (e.g. the prod
+    web-app user, which has INSERT/UPDATE but not DELETE) this step is skipped
+    gracefully: the import's insert/update work still proceeds, and a
+    DELETE-capable run (the workstation watcher) handles dedup instead. The
+    scheduled server reconcile never creates duplicates on its own — it only
+    inserts genuinely-new composite keys — so skipping this here is safe.
+    """
+    from django.db.utils import ProgrammingError
+    try:
+        with connection.cursor() as cur:
+            cur.execute(f"""
+                DELETE FROM {table_name}
+                WHERE ctid NOT IN (
+                    SELECT DISTINCT ON (property_id, acquisition_date, management_date) ctid
+                    FROM {table_name}
+                    WHERE property_id IS NOT NULL
+                    ORDER BY property_id, acquisition_date, management_date, insert_at DESC NULLS LAST
+                )
+                AND property_id IS NOT NULL
+            """)
+            if cur.rowcount > 0:
+                print(f'  Cleaned up {cur.rowcount} true duplicate rows in {table_name}')
+    except ProgrammingError as e:
+        if 'permission denied' in str(e).lower():
+            print(f'  Note: skipping dedup of {table_name} (connection lacks DELETE '
+                  f'privilege — dedup is handled by the DELETE-capable watcher run)')
+            try:
+                connection.rollback()
+            except Exception:
+                pass
+        else:
+            raise
 
 
 def read_db(auto_dedup=True):
