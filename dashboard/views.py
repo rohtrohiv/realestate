@@ -61930,7 +61930,18 @@ def synthetic_monitor_personas(request):
 	# Discover all override pages so the monitor can verify each override.
 	# Each distinct page_slug → its URL prefix (resolved via spdeveloper row)
 	from .models import GroupAccessPolicy
-	override_slugs = list(UserAccessOverride.objects.values_list('page_slug', flat=True).distinct())
+	# NOTE: .order_by('page_slug') is required. UserAccessOverride.Meta.ordering
+	# is ['email', 'page_slug'], and Django injects ordering columns into a
+	# SELECT DISTINCT — so a bare .distinct() dedupes over (page_slug, email)
+	# and returns the same slug once per user. Re-ordering by page_slug alone
+	# makes DISTINCT operate on page_slug only. (Without this, /site-visit/ etc.
+	# get crawled once per override user.)
+	override_slugs = list(
+		UserAccessOverride.objects
+		.order_by('page_slug')
+		.values_list('page_slug', flat=True)
+		.distinct()
+	)
 	override_meta = {
 		row['page_slug']: row
 		for row in GroupAccessPolicy.objects.filter(
@@ -61986,11 +61997,19 @@ def synthetic_monitor_personas(request):
 
 	# Helper: compute expected access for a user using the same logic as
 	# AccessControlMiddleware._is_path_allowed (group policy + user overrides).
+	# IMPORTANT: pass the user's FULL resolved group set — the same union the
+	# middleware evaluates under impersonation (_get_user_group_slugs stops at
+	# Layer 1 = the target's mirrored groups). Collapsing a multi-group user to
+	# a single group produced intermittent false failures: e.g. a user in both
+	# spregionalmanager (allowed) and spbusinessmanagers (denied) would be
+	# scored as denied whenever the arbitrary pick landed on the restrictive
+	# group, while real access (the union) correctly allowed the page → 200.
 	from .middleware import _is_path_allowed
-	def _expected_access(group_slug, email):
+	from .impersonation import _user_group_slugs
+	def _expected_access(group_slugs_set, email):
 		if not paths:
 			return None
-		group_slugs_set = {group_slug}
+		group_slugs_set = set(group_slugs_set)
 		return {p: _is_path_allowed(p.split('?')[0], group_slugs_set, email) for p in paths}
 
 	for slug in target_slugs:
@@ -62004,26 +62023,31 @@ def synthetic_monitor_personas(request):
 			.exclude(email='')
 			.exclude(username__iexact='agent-monitor@olympusproperty.com')
 			.order_by('-last_login')
-			.values('id', 'username', 'email', 'last_login')
 			.distinct())
 		for u in qs:
-			email = (u['email'] or u['username'] or '').strip().lower()
+			email = (u.email or u.username or '').strip().lower()
 			if not email or email in seen_emails:
 				continue
+			# Score against the persona's full resolved group set (they may be
+			# in more groups than the one they were selected by).
+			user_slugs = _user_group_slugs(u) or {slug}
 			entry = {
 				'email': email,
 				'group': slug,
-				'last_login': u['last_login'].isoformat() if u['last_login'] else None,
+				'last_login': u.last_login.isoformat() if u.last_login else None,
 			}
-			access = _expected_access(slug, email)
+			access = _expected_access(user_slugs, email)
 			if access is not None:
 				entry['expected_access'] = access
 			personas.append(entry)
 			seen_emails.add(email)
 			break  # one persona per group is enough
 
-	# User overrides — anyone with at least one UserAccessOverride record
+	# User overrides — anyone with at least one UserAccessOverride record.
+	# .order_by('email') overrides Meta.ordering so DISTINCT dedupes on email
+	# alone (same injected-ordering-column trap as override_slugs above).
 	override_emails = (UserAccessOverride.objects
+		.order_by('email')
 		.values_list('email', flat=True)
 		.distinct())
 	for email in override_emails:
@@ -62035,17 +62059,18 @@ def synthetic_monitor_personas(request):
 		).first()
 		if not u or u.id in impersonator_user_ids:
 			continue
-		# Determine the user's primary group slug for policy resolution
-		user_groups = {g.lower() for g in u.groups.values_list('name', flat=True)}
-		resolved = {uuid_map.get(g, g) for g in user_groups}
-		primary = next(iter(resolved & {'spcorporate', 'spregionalmanager', 'spbusinessmanagers'}), '')
+		# Full resolved group set (matches what impersonation evaluates). Score
+		# expected access against the union, not one arbitrarily-picked group.
+		resolved = _user_group_slugs(u)
+		# underlying_group is display-only; pick deterministically for stability.
+		primary = next(iter(sorted(resolved & {'spcorporate', 'spregionalmanager', 'spbusinessmanagers'})), '')
 		entry = {
 			'email': em,
 			'group': 'user_override',
 			'underlying_group': primary,
 			'last_login': u.last_login.isoformat() if u.last_login else None,
 		}
-		access = _expected_access(primary, em)
+		access = _expected_access(resolved or {primary}, em)
 		if access is not None:
 			entry['expected_access'] = access
 		personas.append(entry)
