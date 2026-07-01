@@ -33,6 +33,12 @@ from django.db import connection, transaction
 STAGE = "analytics.dim_real_estate_owned_managed_property_stage"
 FEED = "analytics.olympus_lease_kpis_trend_monthly"
 
+# When the detection auto-adds dates to the DB, email this person so they can
+# mirror them into the portfolio workbook's Management End Date column.
+NOTIFY_EMAIL = "morgan.smith@olympusproperty.com"
+WORKBOOK_PATH = r"Z:\Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx"
+_DM_SANS = "font-family:'DM Sans','Segoe UI',Arial,sans-serif;color:#1C2C4A;line-height:1.5;"
+
 
 class Command(BaseCommand):
     help = "Detect off-boarded properties from the operational feed and backfill management_end_date."
@@ -43,6 +49,8 @@ class Command(BaseCommand):
         parser.add_argument("--grace-months", type=int, default=2,
                             help="Months behind the feed frontier before a property counts as "
                                  "off-boarded (default 2 — skips the still-loading current month).")
+        parser.add_argument("--no-email", action="store_true",
+                            help="Do not send the notification email even when new dates are applied.")
 
     def handle(self, *args, **opts):
         apply = opts["apply"]
@@ -130,3 +138,50 @@ class Command(BaseCommand):
                         WHERE property_id = %s ORDER BY property_id, insert_at DESC NULLS LAST)
                 """, [last_month, pn])
         self.stdout.write(self.style.SUCCESS(f"\nDone. Tagged {len(to_fill)} property(ies)."))
+
+        # Dates are already committed above; email is best-effort and must never
+        # undo or block the write, so it runs after and swallows its own errors.
+        if not opts["no_email"]:
+            self._notify(to_fill)
+
+    def _notify(self, to_fill):
+        """Email NOTIFY_EMAIL the newly auto-tagged properties so they can be
+        entered into the portfolio workbook's Management End Date column."""
+        n = len(to_fill)
+        subject = (f"[Claude] {n} new management end date{'' if n == 1 else 's'} "
+                   f"auto-detected — add to the portfolio Excel")
+        rows_html = "".join(
+            f'<tr>'
+            f'<td style="padding:6px 12px;border-bottom:1px solid #E5E7EB;">{pn}</td>'
+            f'<td style="padding:6px 12px;border-bottom:1px solid #E5E7EB;">{name}</td>'
+            f'<td style="padding:6px 12px;border-bottom:1px solid #E5E7EB;">{last_month}</td>'
+            f'</tr>'
+            for pn, name, typ, last_month in to_fill
+        )
+        body = (
+            f'<div style="{_DM_SANS}">'
+            f'<p>The scheduled detection added the following management end '
+            f'date{" " if n == 1 else "s "}to the database (each property stopped '
+            f'appearing in the operational feed). Please add {"it" if n == 1 else "them"} '
+            f'to the <strong>Management End Date</strong> column in the portfolio '
+            f'workbook so the spreadsheet stays in sync:</p>'
+            f'<p style="font-size:13px;color:#475569;"><code>{WORKBOOK_PATH}</code></p>'
+            f'<table style="border-collapse:collapse;font-size:14px;margin:12px 0;">'
+            f'<thead><tr style="background:#1C2C4A;color:#FFFFFF;">'
+            f'<th style="padding:6px 12px;text-align:left;">Property #</th>'
+            f'<th style="padding:6px 12px;text-align:left;">Property</th>'
+            f'<th style="padding:6px 12px;text-align:left;">Management End Date</th>'
+            f'</tr></thead><tbody>{rows_html}</tbody></table>'
+            f'<p style="color:#94A3B8;font-size:12px;">Automated · detect_management_end_dates</p></div>'
+        )
+        try:
+            from dashboard import graph_api
+            ok = graph_api.send_mail(NOTIFY_EMAIL, [NOTIFY_EMAIL], subject, body)
+        except Exception as e:
+            ok = False
+            self.stderr.write(self.style.WARNING(f"Notification email raised (dates still applied): {e}"))
+        if ok:
+            self.stdout.write(self.style.SUCCESS(f"Notification emailed to {NOTIFY_EMAIL}."))
+        elif ok is False:
+            self.stderr.write(self.style.WARNING(
+                f"Could not email {NOTIFY_EMAIL} — dates were still applied; check the log."))
