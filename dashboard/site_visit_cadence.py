@@ -24,6 +24,35 @@ from typing import Optional
 from django.db import connection
 
 
+# ── IP-first visit precedence ─────────────────────────────────────────────────
+# Per Theresa 2026-07-01: "prior visits" should come from IP-detected visits
+# (source='ip_match', from Entra sign-ins × the property IP report). Only when a
+# person has NO IP visit to a property do we fall back to their Outlook/manual
+# calendar visits. Future (calendar) rows are ALWAYS kept so "next scheduled"
+# still works (IP visits are never in the future).
+#
+# This fragment is appended to a query's WHERE (the query must alias
+# site_visit_day AS d and site_visit AS v). It adds TWO %s params, both the
+# pivot date ("today"/on_date). Decision is per (property_code, person email):
+#   - if that pair has any past IP visit  -> only source='ip_match' past rows
+#   - else                                -> all sources (calendar + manual)
+#   - future rows (visit_date_only > pivot) are kept regardless (next-scheduled)
+_IP_FIRST_PAST_AND = (
+    "\n              AND (\n"
+    "                d.visit_date_only > %s\n"
+    "                OR CASE WHEN EXISTS (\n"
+    "                     SELECT 1 FROM web_ai.site_visit_day di\n"
+    "                       JOIN web_ai.site_visit vi ON vi.id = di.visit_id\n"
+    "                      WHERE di.property_code = d.property_code\n"
+    "                        AND lower(di.regional_manager_email) = lower(d.regional_manager_email)\n"
+    "                        AND vi.source = 'ip_match'\n"
+    "                        AND COALESCE(vi.deleted_in_outlook, FALSE) = FALSE\n"
+    "                        AND di.visit_date_only <= %s\n"
+    "                   ) THEN v.source = 'ip_match' ELSE TRUE END\n"
+    "              )\n"
+)
+
+
 # ── President identity ────────────────────────────────────────────────────────
 
 def get_president_email() -> Optional[str]:
@@ -352,8 +381,8 @@ def _compute_dot(property_code: int, email: str, on_date: date, rule: dict) -> t
                AND d.visit_date_only >= %s
                AND d.visit_date_only <= %s
                AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
-            """,
-            [property_code, email.lower(), window_start, on_date],
+            """ + _IP_FIRST_PAST_AND,
+            [property_code, email.lower(), window_start, on_date, on_date, on_date],
         )
         actual, last_visit = c.fetchone()
 
@@ -408,8 +437,8 @@ def compute_president_portfolio_coverage(on_date: Optional[date] = None) -> dict
                AND d.visit_date_only >= %s
                AND d.visit_date_only <= %s
                AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
-            """,
-            [pres_email, window_start, on_date],
+            """ + _IP_FIRST_PAST_AND,
+            [pres_email, window_start, on_date, on_date, on_date],
         )
         visited = int(c.fetchone()[0] or 0)
         c.execute(
@@ -472,8 +501,8 @@ def _count_visits_in_window(property_code: int, email: str,
               AND d.visit_date_only >= %s
               AND d.visit_date_only <= %s
               AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
-            """,
-            [today, today, property_code, email.lower(), win_start, win_end],
+            """ + _IP_FIRST_PAST_AND,
+            [today, today, property_code, email.lower(), win_start, win_end, today, today],
         )
         actual, scheduled, last_visit = c.fetchone()
     return int(actual or 0), int(scheduled or 0), last_visit
@@ -787,8 +816,8 @@ def _count_any_visits_in_window(property_code: int,
                AND d.visit_date_only >= %s
                AND d.visit_date_only <= %s
                AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
-            """,
-            [today, today, property_code, win_start, win_end],
+            """ + _IP_FIRST_PAST_AND,
+            [today, today, property_code, win_start, win_end, today, today],
         )
         actual, scheduled = c.fetchone()
     return int(actual or 0), int(scheduled or 0)
@@ -861,8 +890,8 @@ def _last_and_next_visit_by_person_to_property(
              WHERE d.property_code = %s
                AND lower(d.regional_manager_email) = %s
                AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
-            """,
-            [on_date, on_date, property_code, email.lower()],
+            """ + _IP_FIRST_PAST_AND,
+            [on_date, on_date, property_code, email.lower(), on_date, on_date],
         )
         row = c.fetchone()
     if not row:
@@ -1037,9 +1066,10 @@ def compute_property_gaps(property_code: int, role: str,
                    AND d.visit_date_only >= %s
                    AND d.visit_date_only <= %s
                    AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
+                """ + _IP_FIRST_PAST_AND + """
                  ORDER BY d.visit_date_only
                 """,
-                [property_code, person_email.lower(), eff_win_start, eff_win_end],
+                [property_code, person_email.lower(), eff_win_start, eff_win_end, today, today],
             )
             visit_dates = [r[0].isoformat() for r in c.fetchall()]
 
