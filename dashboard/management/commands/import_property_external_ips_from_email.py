@@ -82,26 +82,29 @@ class Command(BaseCommand):
         force = opts['force']
         dry = opts['dry_run']
 
-        # Newest-first candidates matching the subject. The CSV lives on the
-        # original "System Information Report" mail, not the "Re:" replies, so we
-        # pick the most recent message that actually carries a .csv attachment.
+        # Identify the report by SENDER + the CSV ATTACHMENT, not the subject.
+        # RealPage sometimes varies the subject line (e.g. this arrived as
+        # "Olympus - Site Detail Report" on 2026-06-29 instead of "System
+        # Information Report"), which used to make us miss the email entirely and
+        # falsely chase Jess. The attachment is reliably named
+        # "System Information Report*.csv", so we match on that instead.
         # NOTE: this runs on a frequent poll, so it must stay cheap — we inspect
         # attachment METADATA only ($select, no contentBytes) and dedup BEFORE
         # downloading the ~445 KB payload. Bytes are pulled only for a new email.
         quoted = urllib.parse.quote(mailbox)
         candidates = graph_api.search_user_emails(mailbox, 'System Information Report', count=25)
-        candidates = [
-            m for m in candidates
-            if m.get('from', '').lower() == sender
-            and SUBJECT_MATCH in (m.get('subject') or '').lower()
-        ]
+        # From Jess (the sender), newest first. "Re:" replies carry the report as
+        # a forwarded .eml, not a .csv, so the .csv check below skips them.
+        candidates = [m for m in candidates if m.get('from', '').lower() == sender]
         candidates.sort(key=lambda m: m.get('received', ''), reverse=True)
         if not candidates:
             raise CommandError(
-                f"No email from {opts['sender']} matching 'System Information Report' "
-                f"found in {mailbox}."
+                f"No email from {opts['sender']} found in {mailbox} "
+                f"(searched for 'System Information Report')."
             )
 
+        # Pick the most recent message from the sender that carries the report
+        # CSV. Prefer a .csv named like the report; fall back to any .csv.
         msg = None
         att_id = att_name = None
         att_size = '?'
@@ -110,11 +113,12 @@ class Command(BaseCommand):
                 f"/users/{quoted}/messages/{m['id']}/attachments",
                 {'$select': 'id,name,size,contentType'},
             ).get('value', [])
-            for a in atts:
-                if (a.get('name') or '').lower().endswith('.csv'):
-                    msg, att_id, att_name, att_size = m, a['id'], a['name'], a.get('size', '?')
-                    break
-            if msg:
+            csvs = [a for a in atts if (a.get('name') or '').lower().endswith('.csv')]
+            named = [a for a in csvs if SUBJECT_MATCH in (a.get('name') or '').lower()]
+            pick = (named or csvs)
+            if pick:
+                a = pick[0]
+                msg, att_id, att_name, att_size = m, a['id'], a['name'], a.get('size', '?')
                 break
 
         if msg is None:
