@@ -53898,7 +53898,8 @@ def site_visit_property_synopsis_api(request):
 			"""SELECT d.visit_date_only AS day,
 			          lower(d.regional_manager_email) AS mailbox,
 			          v.visit_date AS start_dt,
-			          v.is_all_day AS all_day
+			          v.is_all_day AS all_day,
+			          v.source AS source
 			     FROM web_ai.site_visit_day d
 			     JOIN web_ai.site_visit v ON v.id = d.visit_id
 			    WHERE d.property_code = %s
@@ -53917,9 +53918,14 @@ def site_visit_property_synopsis_api(request):
 	# one label using the earliest time.
 	from collections import defaultdict
 	visits_by_mb: dict = defaultdict(dict)  # email → {date: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'}
-	for day, mb, start_dt, all_day in all_visits:
+	src_by_mb: dict = defaultdict(dict)  # email -> {date: 'ip'|'calendar'}
+	for day, mb, start_dt, all_day, source in all_visits:
 		if not day or not mb:
 			continue
+		if source == 'ip_match' or src_by_mb[mb].get(day) == 'ip':
+			src_by_mb[mb][day] = 'ip'
+		else:
+			src_by_mb[mb].setdefault(day, 'calendar')
 		bucket = visits_by_mb[mb]
 		# Prefer date-only when any source row is all-day OR start_dt missing.
 		new_label: str
@@ -54008,6 +54014,9 @@ def site_visit_property_synopsis_api(request):
 
 		# {date: 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM'} for this mailbox.
 		mailbox_visits: dict = visits_by_mb.get((email or '').lower(), {}) if email else {}
+		mailbox_src: dict = src_by_mb.get((email or '').lower(), {}) if email else {}
+		def _dlabels(days_list):
+			return [{'label': mailbox_visits.get(d, d.isoformat()), 'src': mailbox_src.get(d, 'calendar')} for d in days_list]
 
 		out: list[dict] = []
 		total_expected = 0
@@ -54041,8 +54050,8 @@ def site_visit_property_synopsis_api(request):
 					'expected': expected,
 					'actual_count': len(done),
 					'scheduled_count': len(sched),
-					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
-					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
+					'actual_dates': _dlabels(done),
+					'scheduled_dates': _dlabels(sched),
 					'status': _bucket_status(len(done), len(sched), expected, b_end),
 					'is_past': b_end < today,
 					'is_current': b_start <= today <= b_end,
@@ -54075,8 +54084,8 @@ def site_visit_property_synopsis_api(request):
 					'expected': expected,
 					'actual_count': len(done),
 					'scheduled_count': len(sched),
-					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
-					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
+					'actual_dates': _dlabels(done),
+					'scheduled_dates': _dlabels(sched),
 					'status': _bucket_status(len(done), len(sched), expected, q_end),
 					'is_past': q_end < today,
 					'is_current': b_start <= today <= q_end,
@@ -54099,8 +54108,8 @@ def site_visit_property_synopsis_api(request):
 					'expected': ec,
 					'actual_count': len(done),
 					'scheduled_count': len(sched),
-					'actual_dates': [mailbox_visits.get(d, d.isoformat()) for d in done],
-					'scheduled_dates': [mailbox_visits.get(d, d.isoformat()) for d in sched],
+					'actual_dates': _dlabels(done),
+					'scheduled_dates': _dlabels(sched),
 					'status': _bucket_status(len(done), len(sched), ec, y_end),
 					'is_past': y_end < today,
 					'is_current': y_start <= today <= y_end,

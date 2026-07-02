@@ -1727,8 +1727,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
             const dot = STATUS_DOT[b.status]  || STATUS_DOT.grey;
             const bg  = STATUS_BG[b.status]   || STATUS_BG.grey;
             const sLab = STATUS_LABEL[b.status] || '';
-            const aDates = (b.actual_dates || []).map(fmt).join(', ') || '—';
-            const sDates = (b.scheduled_dates || []).map(fmt).join(', ') || '—';
+            // Each date carries its source: 📶 = IP-confirmed sign-in, 📅 = Outlook calendar only.
+            const dLabel = x => (x && typeof x === 'object')
+              ? (fmt(x.label) + (x.src === 'ip'
+                  ? ' <span title="IP-confirmed — detected from an on-site sign-in" style="cursor:help;">📶</span>'
+                  : ' <span title="From the Outlook calendar (not IP-confirmed)" style="cursor:help;opacity:0.7;">📅</span>'))
+              : fmt(x);
+            const aDates = (b.actual_dates || []).map(dLabel).join(', ') || '—';
+            const sDates = (b.scheduled_dates || []).map(dLabel).join(', ') || '—';
             const total = (b.actual_count||0) + (b.scheduled_count||0);
             const cur = b.is_current ? ' <span style="background:var(--accent-gold);color:#fff;font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;vertical-align:middle;">CURRENT</span>' : '';
             // Sentence per bucket — mirrors Theresa's example phrasing.
