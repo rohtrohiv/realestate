@@ -62,7 +62,6 @@ table.sv-tbl tr:last-child td{border-bottom:none}
   <div class="sv-header">
     <div>
       <h1>Site Visits</h1>
-      <div class="sv-sync-info" id="svSyncInfo">Synced from Outlook calendars · Events matching "Site Visit - &lt;property&gt;"</div>
       <div id="svLastSyncBar" style="margin-top:6px;display:flex;align-items:center;gap:10px;font-size:11px;color:var(--t3);">
         <span id="svLastSyncLabel">Loading sync status…</span>
         {% if is_site_visit_admin %}
@@ -1682,7 +1681,9 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           let out = `${mm}/${dd}/${yyyy}`;
           if (hasTime) {
             const t = iso.split('T')[1].slice(0, 5); // 'HH:MM'
-            if (/^\d{2}:\d{2}$/.test(t)) out += ` ${t}`;
+            // Show a time only when it's meaningful — midnight (00:00) means
+            // date-only / all-day, so drop it (no "06/25/2026 00:00").
+            if (/^\d{2}:\d{2}$/.test(t) && t !== '00:00') out += ` ${t}`;
           }
           return out;
         }
@@ -2528,10 +2529,17 @@ table.sv-tbl tr:last-child td{border-bottom:none}
             }, 4000);
           }
         }
-        const rel = fmtRelativeTimeSince(data.last_sync_at);
+        const relEmail = data.last_sync_at ? fmtRelativeTimeSince(data.last_sync_at) : 'never';
+        const relIp = data.last_ip_sync_at ? fmtRelativeTimeSince(data.last_ip_sync_at) : 'never';
         const stale = data.last_sync_at && ((Date.now() - new Date(data.last_sync_at).getTime()) / 60000) > SYNC_STALE_MINUTES;
         const color = !data.last_sync_at || stale ? '#C16464' : 'var(--t3)';
-        lbl.innerHTML = `<span style="color:${color};">Last synced ${rel}</span>`;
+        // Two independent feeds: 📶 IP sign-in detection (3x/day) and 📅 Outlook
+        // calendar/email pull (once each morning).
+        lbl.innerHTML = `<span style="color:${color};">`
+          + `<span title="IP sign-in detection — runs 3x/day">📶 IP synced ${relIp}</span>`
+          + ` &nbsp;·&nbsp; `
+          + `<span title="Outlook calendar (email) pull — runs each morning">📅 Email synced ${relEmail}</span>`
+          + `</span>`;
         // Auto-trigger if stale + admin + we haven't tried this page-view yet
         if (IS_ADMIN && stale && !window._svAutoSyncFired) {
           window._svAutoSyncFired = true;

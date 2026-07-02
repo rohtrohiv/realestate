@@ -54833,7 +54833,8 @@ _sv_sync_running = {'value': False}
 
 
 def _site_visit_last_sync_iso():
-	"""Newest last_sync_at across all RM mailboxes, as ISO string (or None)."""
+	"""Newest last_sync_at across all RM mailboxes (the Outlook/email calendar
+	pull), as ISO string (or None)."""
 	from .models import SiteVisitSyncState
 	row = SiteVisitSyncState.objects.order_by('-last_sync_at').first()
 	if not row or not row.last_sync_at:
@@ -54841,12 +54842,25 @@ def _site_visit_last_sync_iso():
 	return row.last_sync_at.isoformat()
 
 
+def _site_visit_last_ip_sync_iso():
+	"""Last successful IP-detection sync (Entra sign-ins → visit matcher), from
+	the process_run tracker, as ISO string (or None)."""
+	from .models import ProcessRun
+	row = (ProcessRun.objects
+	       .filter(process_name='sync_site_visits_from_ip', status='success')
+	       .order_by('-finished_at').first())
+	if not row or not row.finished_at:
+		return None
+	return row.finished_at.isoformat()
+
+
 @login_required
 def site_visit_last_sync_api(request):
-	"""GET: most recent sync timestamp + whether a sync is currently in flight.
-	No PII/error detail — safe for all logged-in users."""
+	"""GET: most recent sync timestamps (IP + email/calendar) + whether a sync is
+	currently in flight. No PII/error detail — safe for all logged-in users."""
 	return JsonResponse({
-		'last_sync_at': _site_visit_last_sync_iso(),
+		'last_sync_at': _site_visit_last_sync_iso(),        # Outlook/email calendar pull
+		'last_ip_sync_at': _site_visit_last_ip_sync_iso(),  # IP sign-in detection
 		'in_progress': bool(_sv_sync_running['value']),
 		'now': timezone.now().isoformat(),
 	})
