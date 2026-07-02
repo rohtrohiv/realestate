@@ -114,14 +114,15 @@
 #exp-prop-modal {
   display:none; position:fixed; inset:0; z-index:2000;
   background:rgba(0,0,0,.45); align-items:center; justify-content:center;
+  padding:32px; box-sizing:border-box;
 }
 #exp-prop-modal .exp-content {
-  background:#fff; border-radius:14px; width:92%; max-width:720px;
-  max-height:85vh; display:flex; flex-direction:column;
+  background:#fff; border-radius:14px; width:100%; max-width:1080px;
+  max-height:calc(100vh - 64px); display:flex; flex-direction:column;
   box-shadow:0 12px 48px rgba(0,0,0,.25); font-family:'DM Sans',system-ui,sans-serif;
 }
 #exp-prop-modal .exp-header {
-  padding:18px 24px 14px; border-bottom:1px solid #E5E9F0;
+  padding:20px 28px 16px; border-bottom:1px solid #E5E9F0;
   display:flex; align-items:center; justify-content:space-between; flex-shrink:0;
 }
 #exp-prop-modal .exp-header h2 { font-size:18px; font-weight:700; color:#1D1B18; margin:0; }
@@ -131,10 +132,10 @@
 }
 #exp-prop-modal .exp-close:hover { background:#F1F5F9; }
 #exp-prop-modal .exp-search {
-  margin:12px 24px 0; padding:8px 12px; border:1px solid #E5E9F0; border-radius:8px;
-  font-size:13px; width:calc(100% - 48px); font-family:'DM Sans',system-ui,sans-serif;
+  margin:14px 28px 0; padding:9px 14px; border:1px solid #E5E9F0; border-radius:8px;
+  font-size:13px; width:calc(100% - 56px); font-family:'DM Sans',system-ui,sans-serif;
 }
-#exp-prop-modal .exp-body { overflow-y:auto; padding:0 24px 18px; flex:1; }
+#exp-prop-modal .exp-body { overflow-y:auto; padding:0 28px 22px; flex:1; }
 .exp-month-section { margin-top:18px; }
 .exp-month-title {
   font-size:15px; font-weight:700; color:#1D1B18; padding-bottom:6px;
@@ -158,10 +159,42 @@
   background:#F1F5F9; color:#64748B;
 }
 .exp-prop-rank.top3 { background:#273B56; color:#fff; }
+.exp-prop-num { display:inline-block; font-size:12px; font-weight:700; color:#64748B; }
+.exp-prop-num.top3 { color:#273B56; }
 
 /* ── Row clickable hint for renewal tracker ── */
 .table-scroll tbody tr[data-site-unit] { cursor:pointer; }
 .table-scroll tbody tr[data-site-unit]:hover td { background:#EFF6FF; }
+
+/* ── Expirations-by-Property: engagement + per-lease drill-in ── */
+.exp-prop-row { cursor:pointer; }
+.exp-caret { display:inline-block; color:#94A3B8; font-size:10px; transition:transform .12s; }
+.eng-wrap { display:flex; align-items:center; justify-content:flex-end; gap:6px; }
+.eng-bar { width:46px; height:6px; border-radius:3px; background:#EEF1F5; overflow:hidden; flex:0 0 auto; }
+.eng-fill { height:100%; background:#59E6F6; border-radius:3px; }
+.eng-num { font-size:11px; color:#475569; font-weight:600; min-width:40px; text-align:right; }
+.eng-num.eng-pending { color:#CBD5E1; font-weight:400; }
+.lease-detail-row > td { padding:0 !important; background:#F8FAFC !important; text-align:left !important; border-bottom:1px solid #E5E9F0; }
+.lease-detail-inner { padding:6px 10px 12px 38px; }
+.lease-loading, .lease-empty { padding:10px; color:#6D6A63; font-size:12px; }
+.lease-sub-table { width:100%; border-collapse:collapse; font-size:12px; background:#fff; border:1px solid #E5E9F0; border-radius:8px; overflow:hidden; }
+.lease-sub-table th { text-align:left !important; padding:6px 10px; font-size:10px; font-weight:700; color:#6D6A63; text-transform:uppercase; letter-spacing:.04em; background:#F1F5F9; border-bottom:1px solid #E5E9F0; position:static; }
+.lease-sub-table td { text-align:left !important; padding:6px 10px !important; font-weight:400 !important; border-bottom:1px solid #F3F4F6 !important; vertical-align:top; }
+.lease-sub-table tr:hover td { background:transparent !important; }
+.lease-row:hover > td { background:#FBFCFE !important; }
+.lease-sub { color:#94A3B8; font-size:11px; }
+.status-pill { display:inline-block; padding:2px 8px; border-radius:20px; font-size:10px; font-weight:600; border:1px solid; white-space:nowrap; }
+.contact-badge { display:inline-block; padding:2px 8px; border-radius:12px; background:#EFF6FF; color:#1E40AF; font-size:11px; font-weight:600; }
+.lease-view-toggle { color:#2E86C1; font-weight:600; cursor:pointer; font-size:11px; user-select:none; white-space:nowrap; }
+.lease-view-toggle:hover { text-decoration:underline; }
+.lease-detail2 > td { padding:0 !important; background:#F8FAFC !important; text-align:left !important; }
+.lease-detail2-inner { padding:8px 12px 12px; border-left:3px solid #59E6F6; margin:2px 0 6px 8px; background:#fff; border-radius:0 6px 6px 0; }
+.ld-section { margin-bottom:8px; }
+.ld-label { font-size:10px; font-weight:700; color:#6D6A63; text-transform:uppercase; letter-spacing:.04em; margin-bottom:3px; }
+.ld-timeline { display:flex; flex-wrap:wrap; gap:6px; }
+.ld-contact { background:#F1F5F9; border-radius:6px; padding:3px 8px; font-size:11px; color:#334155; }
+.ld-notes { font-size:12px; color:#1D1B18; white-space:pre-line; line-height:1.55; max-height:150px; overflow-y:auto; padding:8px 10px; background:#F8FAFC; border:1px solid #EEF1F5; border-radius:6px; }
+.ld-meta { font-size:11px; color:#475569; margin-top:6px; padding-top:6px; border-top:1px dashed #E5E9F0; }
 
 /* ── Notes cell: constrain width + clamp height, click to expand ──
    Server-side renders the .ren-notes-body wrapper, so styling applies even
@@ -387,18 +420,28 @@ td.ren-notes-cell.has-overflow .ren-notes-toggle { display:inline-block; }
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Renewal Rate</div>
     <div style="font-size:28px;font-weight:700;color:{% if metrics.renewal_rate >= 50 %}#22915A{% elif metrics.renewal_rate >= 35 %}#D47820{% else %}#D44040{% endif %};">{{ metrics.renewal_rate|floatformat:1|default:"0" }}%</div>
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.conversion >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.conversion > 0 %}▲ +{{ kpi_yoy.conversion }}pp{% elif kpi_yoy.conversion < 0 %}▼ {{ kpi_yoy.conversion }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
-    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.renewed_count|default:"0"|intcomma }} of {{ metrics.total_expirations|default:"0"|intcomma }} renewed</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{{ metrics.renewed_count|default:"0"|intcomma }} renewed of {{ metrics.renewal_denominator|default:metrics.total_expirations|default:"0"|intcomma }} decided</div>
   </div>
-  <div id="ren-kpi-avg-increase" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">
+  <div id="ren-kpi-avg-increase" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if not metrics.has_offer_data %}#CBD5E1{% elif metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Avg Renewal Increase</div>
+    {% if not metrics.has_offer_data %}
+    <div style="font-size:28px;font-weight:700;color:#94a3b8;">N/A</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">No renewal offers generated yet</div>
+    {% else %}
     <div style="font-size:28px;font-weight:700;color:{% if metrics.avg_increase_pct > 0 %}#22915A{% else %}#D44040{% endif %};">{% if metrics.avg_increase_pct > 0 %}+{% endif %}{{ metrics.avg_increase_pct|floatformat:1|default:"0" }}%</div>
     {% if kpi_yoy %}<div style="font-size:11px;font-weight:600;color:{% if kpi_yoy.rent_pct >= 0 %}#22915A{% else %}#D44040{% endif %};margin-top:4px;">{% if kpi_yoy.rent_pct > 0 %}▲ +{{ kpi_yoy.rent_pct }}pp{% elif kpi_yoy.rent_pct < 0 %}▼ {{ kpi_yoy.rent_pct }}pp{% else %}— 0pp{% endif %} YoY</div>{% endif %}
     <div style="font-size:10px;color:#94a3b8;margin-top:4px;">{% if metrics.avg_increase_dollar > 0 %}+{% endif %}${{ metrics.avg_increase_dollar|floatformat:0|default:"0" }}/unit avg</div>
+    {% endif %}
   </div>
-  <div id="ren-kpi-avg-rent" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #2E86C1;">
+  <div id="ren-kpi-avg-rent" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid {% if not metrics.has_offer_data %}#CBD5E1{% else %}#2E86C1{% endif %};">
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Avg Effective Rent</div>
+    {% if not metrics.has_offer_data %}
+    <div style="font-size:28px;font-weight:700;color:#94a3b8;">N/A</div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:14px;">No renewal offers generated yet</div>
+    {% else %}
     <div style="font-size:28px;font-weight:700;color:#1D1B18;">${{ metrics.avg_current_eff_rent|floatformat:0|intcomma|default:"0" }}</div>
     <div style="font-size:10px;color:#94a3b8;margin-top:14px;">12-mo offer avg: ${{ metrics.avg_12_month_offer|floatformat:0|intcomma|default:"0" }}</div>
+    {% endif %}
   </div>
   <div id="ren-kpi-notice" class="ren-kpi-card" style="position:relative;background:#fff;border:1px solid #ECEAE5;border-radius:14px;padding:16px 20px;border-top:3px solid #7640BF;">
     <div class="ren-kpi-label" style="font-size:11px;font-weight:600;color:#6D6A63;text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">Notice Given</div>
@@ -775,19 +818,23 @@ switchChartMode('trend');
 var _renPropData = [];
 try { _renPropData = JSON.parse('{{ prop_detail_json|escapejs }}'); } catch(e){}
 
-var _renRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A'};
-var _renRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track'};
+var _renRiskColors = {high:'#D44040', watch:'#D47820', ok:'#22915A', new:'#1C2C4A'};
+var _renRiskLabels = {high:'High Risk', watch:'Watch', ok:'On Track', new:'New Acquisition'};
 var _renSortCol = 'expirations', _renSortAsc = false, _renExpanded = false, _renRiskFilter = null;
 var _renLIMIT = 10;
 
 if (_renPropData && _renPropData.length) {
   _renPropData.forEach(function(p){
-    p.risk = (p.conversion_pct < 20 || p.avg_increase_pct < -2) ? 'high'
+    // Properties acquired < 90 days ago carry the prior owner's renewal numbers,
+    // so they are tagged "New Acquisition" rather than risk-flagged.
+    p.risk = p.is_new_acquisition ? 'new'
+           : (p.conversion_pct < 20 || p.avg_increase_pct < -2) ? 'high'
            : (p.conversion_pct < 40 || p.avg_increase_pct < 0) ? 'watch' : 'ok';
   });
 
+  // Pills count only the three risk tiers; new acquisitions are excluded.
   var _renRiskCounts = {high:0, watch:0, ok:0};
-  _renPropData.forEach(function(p){ _renRiskCounts[p.risk]++; });
+  _renPropData.forEach(function(p){ if (_renRiskCounts.hasOwnProperty(p.risk)) _renRiskCounts[p.risk]++; });
 
   var _renPillsEl = document.getElementById('renPropRiskPills');
   if (_renPillsEl) {
@@ -819,7 +866,7 @@ function _renRender(){
       + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+incClr+';">'+(p.avg_increase_pct > 0 ? '+' : '')+p.avg_increase_pct.toFixed(1)+'%</td>'
       + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+dolClr+';">'+(p.avg_increase_dollar > 0 ? '+' : '')+'$'+Math.round(Math.abs(p.avg_increase_dollar)).toLocaleString()+'</td>'
       + '<td style="text-align:center;padding:10px 12px;font-weight:600;color:'+(p.notice_count > 0 ? '#D44040' : '#6D6A63')+';">'+p.notice_count+'</td>'
-      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid '+dot+';color:'+dot+';">'+_renRiskLabels[p.risk]+'</span></td>'
+      + '<td style="text-align:center;padding:10px 12px;"><span style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid '+dot+';color:'+dot+';">'+_renRiskLabels[p.risk]+'</span></td>'
       + '</tr>';
   });
   document.getElementById('renPropTableBody').innerHTML = html;
@@ -1764,6 +1811,7 @@ document.addEventListener('DOMContentLoaded', function(){
 <script>
 var _expPropData = null;
 var _expPropSearchQ = '';
+var _engagementMap = null;  // {'code|year|month': contacted} — loaded async
 
 function openExpPropertyModal(){
   document.getElementById('exp-prop-modal').style.display = 'flex';
@@ -1771,6 +1819,7 @@ function openExpPropertyModal(){
   _expPropSearchQ = '';
   if(_expPropData){
     renderExpProps(_expPropData);
+    if(!_engagementMap) loadEngagement();
   } else {
     document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#6D6A63;">Loading property data...</div>';
     var qs = window.location.search;
@@ -1779,11 +1828,29 @@ function openExpPropertyModal(){
       .then(function(data){
         _expPropData = data.months || [];
         renderExpProps(_expPropData);
+        loadEngagement();
       })
       .catch(function(){
         document.getElementById('expPropBody').innerHTML = '<div style="text-align:center;padding:32px;color:#DC2626;">Failed to load data.</div>';
       });
   }
+}
+
+// Engagement ("X/Y contacted" Tracking column) loads separately so the modal
+// opens immediately; the accurate contact match is slow across all properties.
+function loadEngagement(){
+  if(_engagementMap){ renderExpProps(_expPropData); return; }
+  var qs = window.location.search;
+  fetch('/drillthrough/renewal-tracking/engagement/' + qs, {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      _engagementMap = d.engagement || {};
+      renderExpProps(_expPropData);
+    })
+    .catch(function(){
+      _engagementMap = {};
+      renderExpProps(_expPropData);
+    });
 }
 
 function closeExpPropertyModal(){
@@ -1794,6 +1861,12 @@ function filterExpProps(){
   _expPropSearchQ = document.getElementById('expPropSearch').value.toLowerCase();
   if(_expPropData) renderExpProps(_expPropData);
 }
+
+var _renStatusColors = {
+  'Renewed':'#22915A','Notice Given':'#D44040','MTM':'#2E86C1','Transferring':'#7640BF',
+  'Early Termination':'#D97706','Skip':'#DC2626','Eviction':'#DC2626','Unknown':'#94A3B8'
+};
+function _renEsc(s){ var d=document.createElement('div'); d.textContent = (s==null?'':String(s)); return d.innerHTML; }
 
 function renderExpProps(months){
   var body = document.getElementById('expPropBody');
@@ -1814,34 +1887,127 @@ function renderExpProps(months){
     html += '<div class="exp-month-section">';
     html += '<div class="exp-month-title">' + mo.label + ' <span>' + moTotal.toLocaleString() + ' expirations</span></div>';
     html += '<table class="exp-prop-table"><thead><tr>';
-    html += '<th style="width:32px;">#</th><th>Property</th><th>Expirations</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Early Term</th><th>Skip</th><th>Eviction</th><th>Unknown</th><th>Other</th>';
+    html += '<th style="width:54px;">Prop #</th><th>Property</th><th>Expirations</th><th title="Expiring leases that have renewal contact activity logged">Tracking</th><th>Renewed</th><th>Notice Given</th><th>MTM</th><th>Transferring</th><th>Early Term</th><th>Skip</th><th>Eviction</th><th>Unknown</th><th>Other</th>';
     html += '</tr></thead><tbody>';
     // Sort by expirations desc
     props = props.slice().sort(function(a,b){ return b.expirations - a.expirations; });
     function _pct(v, total){ return (v && total) ? (v / total * 100).toFixed(1) + '%' : ''; }
+    var sub = function(v,t){ return ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(v, t) + '</span>'; };
     for(var i = 0; i < props.length; i++){
       var p = props[i];
       var exp = p.expirations || 0;
-      var rankCls = i < 3 ? 'exp-prop-rank top3' : 'exp-prop-rank';
-      html += '<tr>';
-      html += '<td><span class="' + rankCls + '">' + (i+1) + '</span></td>';
-      html += '<td>' + p.name + '</td>';
+      var rankCls = i < 3 ? 'exp-prop-num top3' : 'exp-prop-num';
+      var rowId = 'lease_' + m + '_' + i;
+      var engKey = p.property_number + '|' + mo.year + '|' + mo.month;
+      var engCell;
+      if(_engagementMap){
+        var contacted = _engagementMap[engKey] || 0;
+        var engPct = exp ? Math.round(contacted / exp * 100) : 0;
+        engCell = '<div class="eng-wrap" title="' + contacted + ' of ' + exp + ' expiring leases have renewal contact activity logged"><div class="eng-bar"><div class="eng-fill" style="width:' + engPct + '%;"></div></div><span class="eng-num">' + contacted + '/' + exp + '</span></div>';
+      } else {
+        engCell = '<div class="eng-wrap" title="Loading contact activity…"><span class="eng-num eng-pending">…</span></div>';
+      }
+      html += '<tr class="exp-prop-row" data-row="' + rowId + '" data-prop="' + p.property_number + '" data-year="' + mo.year + '" data-month="' + mo.month + '" onclick="toggleLeaseRow(this)">';
+      html += '<td><span class="' + rankCls + '">' + (p.property_number != null ? p.property_number : '') + '</span></td>';
+      html += '<td><span class="exp-caret">&#9656;</span> ' + p.name + '</td>';
       html += '<td>' + exp.toLocaleString() + '</td>';
-      html += '<td>' + (p.renewed || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.renewed || 0, exp) + '</span></td>';
-      html += '<td>' + (p.notice_given || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.notice_given || 0, exp) + '</span></td>';
-      html += '<td>' + (p.mtm || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.mtm || 0, exp) + '</span></td>';
-      html += '<td>' + (p.transferring || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.transferring || 0, exp) + '</span></td>';
-      html += '<td>' + (p.early_termination || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.early_termination || 0, exp) + '</span></td>';
-      html += '<td>' + (p.skip || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.skip || 0, exp) + '</span></td>';
-      html += '<td>' + (p.eviction || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.eviction || 0, exp) + '</span></td>';
-      html += '<td>' + (p.unknown || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.unknown || 0, exp) + '</span></td>';
-      html += '<td>' + (p.other || 0) + ' <span style="color:#6D6A63;font-weight:400;font-size:11px;">' + _pct(p.other || 0, exp) + '</span></td>';
+      html += '<td>' + engCell + '</td>';
+      html += '<td>' + (p.renewed || 0) + sub(p.renewed || 0, exp) + '</td>';
+      html += '<td>' + (p.notice_given || 0) + sub(p.notice_given || 0, exp) + '</td>';
+      html += '<td>' + (p.mtm || 0) + sub(p.mtm || 0, exp) + '</td>';
+      html += '<td>' + (p.transferring || 0) + sub(p.transferring || 0, exp) + '</td>';
+      html += '<td>' + (p.early_termination || 0) + sub(p.early_termination || 0, exp) + '</td>';
+      html += '<td>' + (p.skip || 0) + sub(p.skip || 0, exp) + '</td>';
+      html += '<td>' + (p.eviction || 0) + sub(p.eviction || 0, exp) + '</td>';
+      html += '<td>' + (p.unknown || 0) + sub(p.unknown || 0, exp) + '</td>';
+      html += '<td>' + (p.other || 0) + sub(p.other || 0, exp) + '</td>';
       html += '</tr>';
+      html += '<tr class="lease-detail-row" id="' + rowId + '" style="display:none;"><td colspan="13"><div class="lease-detail-inner"></div></td></tr>';
     }
     html += '</tbody></table></div>';
   }
   if(!html) html = '<div style="text-align:center;padding:32px;color:#6D6A63;">No matching properties.</div>';
   body.innerHTML = html;
+}
+
+function toggleLeaseRow(rowEl){
+  var rowId = rowEl.getAttribute('data-row');
+  var detail = document.getElementById(rowId);
+  var caret = rowEl.querySelector('.exp-caret');
+  if(!detail) return;
+  if(detail.style.display === 'none'){
+    detail.style.display = '';
+    if(caret) caret.style.transform = 'rotate(90deg)';
+    if(!detail.getAttribute('data-loaded')){
+      loadLeaseStatus(rowEl.getAttribute('data-prop'), rowEl.getAttribute('data-year'), rowEl.getAttribute('data-month'), detail);
+    }
+  } else {
+    detail.style.display = 'none';
+    if(caret) caret.style.transform = '';
+  }
+}
+
+function loadLeaseStatus(prop, year, month, detail){
+  var inner = detail.querySelector('.lease-detail-inner');
+  inner.innerHTML = '<div class="lease-loading">Loading lease status&hellip;</div>';
+  fetch('/drillthrough/renewal-tracking/lease-status/?property=' + encodeURIComponent(prop) + '&year=' + year + '&month=' + month, {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ detail.setAttribute('data-loaded','1'); renderLeaseList(inner, d.leases || []); })
+    .catch(function(){ inner.innerHTML = '<div style="color:#DC2626;padding:10px;">Failed to load lease status.</div>'; });
+}
+
+function renderLeaseList(inner, leases){
+  if(!leases.length){ inner.innerHTML = '<div class="lease-empty">No expiring leases.</div>'; return; }
+  var h = '<table class="lease-sub-table"><thead><tr><th>Resident</th><th>Unit</th><th>Status</th><th>Contacts</th><th>Notes / Detail</th></tr></thead><tbody>';
+  for(var i = 0; i < leases.length; i++){
+    var L = leases[i];
+    var clr = _renStatusColors[L.status] || '#94A3B8';
+    var hasDetail = (L.contacts && L.contacts.length) || (L.notes && L.notes.length);
+    var contactCell = L.contact_count > 0
+      ? '<span class="contact-badge">' + L.contact_count + ' contact' + (L.contact_count>1?'s':'') + '</span>' + (L.last_contact ? ' <span class="lease-sub">last ' + _renEsc(L.last_contact) + '</span>' : '')
+      : '<span class="lease-sub">none</span>';
+    var notesCell = hasDetail
+      ? '<span class="lease-view-toggle" onclick="toggleLeaseDetail(this)">View &#9656;</span>'
+      : '<span class="lease-sub">&mdash;</span>';
+    h += '<tr class="lease-row">';
+    h += '<td>' + _renEsc(L.resident || '—') + '</td>';
+    h += '<td>' + _renEsc(L.unit) + '</td>';
+    h += '<td><span class="status-pill" style="border-color:' + clr + ';color:' + clr + ';">' + _renEsc(L.status) + '</span></td>';
+    h += '<td>' + contactCell + '</td>';
+    h += '<td>' + notesCell + '</td>';
+    h += '</tr>';
+    if(hasDetail){
+      var dh = '<tr class="lease-detail2" style="display:none;"><td colspan="5"><div class="lease-detail2-inner">';
+      if(L.contacts && L.contacts.length){
+        dh += '<div class="ld-section"><div class="ld-label">Contact timeline (' + L.contacts.length + ')</div><div class="ld-timeline">';
+        for(var j = 0; j < L.contacts.length; j++){
+          var ct = L.contacts[j];
+          dh += '<span class="ld-contact"><b>' + _renEsc(ct.date) + '</b> &middot; ' + _renEsc(ct.type) + (ct.by ? (' &middot; ' + _renEsc(ct.by)) : '') + '</span>';
+        }
+        dh += '</div></div>';
+      }
+      if(L.notes){ dh += '<div class="ld-section"><div class="ld-label">Notes</div><div class="ld-notes">' + _renEsc(L.notes) + '</div></div>'; }
+      var meta = [];
+      if(L.decision) meta.push('Decision: <b>' + _renEsc(L.decision) + '</b>');
+      if(L.agent) meta.push('Agent: ' + _renEsc(L.agent));
+      if(L.new_rent != null && L.increase_pct != null) meta.push('New rent: $' + Math.round(L.new_rent).toLocaleString() + ' (' + (L.increase_pct>0?'+':'') + L.increase_pct + '%)');
+      if(meta.length) dh += '<div class="ld-meta">' + meta.join(' &nbsp;&middot;&nbsp; ') + '</div>';
+      dh += '</div></td></tr>';
+      h += dh;
+    }
+  }
+  h += '</tbody></table>';
+  inner.innerHTML = h;
+}
+
+function toggleLeaseDetail(el){
+  var tr = el.closest('tr');
+  var detail = tr ? tr.nextElementSibling : null;
+  if(detail && detail.classList.contains('lease-detail2')){
+    var open = detail.style.display !== 'none';
+    detail.style.display = open ? 'none' : '';
+    el.innerHTML = open ? 'View &#9656;' : 'Hide &#9662;';
+  }
 }
 
 /* ── Email Functions ── */
@@ -2023,6 +2189,7 @@ document.addEventListener('click', function(e){
         <div id="renWbCreateTooltip" role="tooltip" style="display:none;position:absolute;bottom:calc(100% + 8px);right:-8px;width:280px;padding:10px 12px;background:#1C2C4A;color:#fff;border-radius:8px;font-size:12px;line-height:1.45;box-shadow:0 6px 20px rgba(0,0,0,0.25);z-index:10;font-weight:400;text-align:left;"></div>
         <button type="button" id="renWbCreateBtn" onclick="renWbCreate()" style="padding:8px 16px;border:1px solid #22915A;background:#fff;color:#22915A;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Create new</button>
       </div>
+      <button type="button" id="renWbRefreshBtn" onclick="renWbRefresh()" title="Re-pull the latest unit/lease/offer data into an existing workbook. Your contact and notes columns are kept." style="padding:8px 16px;border:1px solid #2563EB;background:#fff;color:#2563EB;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Refresh data</button>
       <button type="button" id="renWbOpenBtn" onclick="renWbOpen()" style="padding:8px 16px;border:none;background:linear-gradient(135deg,#0E555A,#22915A);color:#fff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Open existing</button>
     </div>
   </div>
@@ -2031,6 +2198,12 @@ document.addEventListener('click', function(e){
 <script>
 (function(){
   'use strict';
+  // CSRF token for the Create POST. Declared locally because this IIFE is a
+  // separate scope from the renewal-edit-modal IIFE where the page's other
+  // csrfToken lives — referencing that one here throws ReferenceError under
+  // 'use strict' and silently aborts renWbCreate before the fetch is sent
+  // (spinner hangs forever with no message).
+  var csrfToken = '{{ csrf_token }}';
   var cfg;
   try {
     cfg = JSON.parse('{{ renewal_workbook_config_json|escapejs }}');
@@ -2102,29 +2275,23 @@ document.addEventListener('click', function(e){
     document.getElementById('renWorkbookModal').style.display = 'none';
   };
 
-  /* Create New only generates Enclave-format workbooks. Disable the button
-     when the selected property isn't on the allowlist; the explanation
-     lives in a small "i" icon next to the button that shows a tooltip on
-     hover. Open existing stays enabled for all properties. */
+  /* Create New is available for ALL properties — the workbook template is
+     property-agnostic (filled from the selected property's unit data). The
+     button always stays enabled; if a property has no SharePoint subsite
+     configured yet, the backend returns a clear "no site configured" message
+     that surfaces in the status area. The old "i"-icon allowlist tooltip is
+     no longer used. */
   function refreshCreateButtonState(){
-    var prop = document.getElementById('renWbProperty').value || '';
     var btn = document.getElementById('renWbCreateBtn');
     var info = document.getElementById('renWbCreateInfo');
     var tooltip = document.getElementById('renWbCreateTooltip');
-    var supported = createAllowed.indexOf(prop) !== -1;
     if (btn) {
-      btn.disabled = !supported;
-      btn.style.opacity = supported ? '1' : '0.45';
-      btn.style.cursor = supported ? 'pointer' : 'not-allowed';
+      btn.disabled = false;
+      btn.style.opacity = '1';
+      btn.style.cursor = 'pointer';
     }
-    if (info) info.style.display = supported ? 'none' : 'inline-block';
-    if (tooltip) {
-      tooltip.textContent = supported ? '' :
-        ('Create New only works for ' + createAllowed.join(' and ') +
-         ' right now. Other properties use different workbook layouts.');
-      /* Always hide initially; hover/focus binds reveal it. */
-      tooltip.style.display = 'none';
-    }
+    if (info) info.style.display = 'none';
+    if (tooltip) tooltip.style.display = 'none';
   }
 
   /* Hover/focus on the "i" icon shows the tooltip. Bind once. */
@@ -2150,6 +2317,62 @@ document.addEventListener('click', function(e){
   function setBusy(busy){
     document.getElementById('renWbOpenBtn').disabled = busy;
     document.getElementById('renWbCreateBtn').disabled = busy;
+    var rb = document.getElementById('renWbRefreshBtn');
+    if (rb) rb.disabled = busy;
+  }
+  /* Contextual callout driven by the server's `reason` so it's accurate — NOT
+     a blanket "too far out". `rd` is the readiness/stats object
+     {units, has_resident, has_offer, has_decision, reason}. Returns '' when
+     data is fully available (reason 'ok'). */
+  function dataNote(rd){
+    if (!rd) return '';
+    var reason = rd.reason || (rd.units > 0 ? 'ok' : 'too_far_out');
+    var msg = '', amber = true;
+    if (reason === 'ok') {
+      return '';
+    } else if (reason === 'lease_only') {
+      msg = 'Only the unit/lease list flowed in — this property isn\'t on the ' +
+            'renewal data feed yet, so resident, rent, and offer data aren\'t ' +
+            'available. The sheet is still created (and its folders set up); click ' +
+            '<b>Refresh data</b> later if it joins the feed.';
+    } else if (reason === 'no_offers') {
+      msg = 'Resident &amp; rent data is loaded, but renewal offers aren\'t ' +
+            'generated yet (typically ~90 days before expiration). Create now and ' +
+            'click <b>Refresh data</b> later to pull the offers in.';
+    } else if (reason === 'too_far_out') {
+      msg = 'This month is beyond the data window — leases aren\'t in the system ' +
+            'this far out yet. The sheet will be created empty; click ' +
+            '<b>Refresh data</b> later once the leases come within range.';
+    } else if (reason === 'none_this_month') {
+      amber = false;
+      msg = 'No leases expire this month for this property, so there\'s nothing to ' +
+            'pre-fill. You can still create the sheet, or pick a different month.';
+    } else if (reason === 'no_property_data') {
+      msg = 'No renewal data was found for this property in the system yet — it may ' +
+            'not be on the same data feed as the other communities. You can still ' +
+            '<b>Create new</b> to set up the SharePoint folder and a blank tracking ' +
+            'sheet, then <b>Refresh data</b> if/when its data becomes available.';
+    } else {
+      return '';
+    }
+    var bg = amber ? '#FEF3C7' : '#F1F5F9', fg = amber ? '#92400E' : '#475569',
+        bd = amber ? '#FCD34D' : '#CBD5E1', icon = amber ? '⚠ ' : 'ℹ ';
+    return '<div style="margin-top:8px;padding:9px 11px;background:' + bg + ';color:' + fg +
+           ';border:1px solid ' + bd + ';border-radius:6px;font-size:11px;line-height:1.45;">' +
+           icon + msg + '</div>';
+  }
+  // Back-compat alias (older call sites).
+  function tooFarOutNote(rd){ return dataNote(rd); }
+
+  // Render a one-line "data readiness" summary (units / resident / offers)
+  // followed by the too-far-out callout when applicable.
+  function readinessLine(rd){
+    if (!rd) return '';
+    return '<div style="font-size:11px;color:#1C2C4A;margin-top:6px;padding-top:6px;border-top:1px solid #E5E9F0;">' +
+           '<b>Data available:</b> ' + rd.units + ' units · ' + rd.has_resident +
+           ' with resident/rent · ' + rd.has_offer + ' with renewal offers · ' +
+           rd.has_decision + ' decided</div>' +
+           tooFarOutNote(rd);
   }
   function getParams(){
     return {
@@ -2186,9 +2409,11 @@ document.addEventListener('click', function(e){
             escapeHtml(res.data.full_path) +
           '</div>' +
           '<div style="font-size:11px;color:#6D6A63;margin-top:6px;">' +
-            '<b>Open existing</b> looks for any matching file (handles different naming conventions). ' +
-            '<b>Create new</b> writes a blank workbook at exactly this path.' +
-          '</div>',
+            '<b>Open existing</b> looks for any matching file. ' +
+            '<b>Create new</b> builds the sheet pre-filled with unit data. ' +
+            '<b>Refresh data</b> re-pulls data into an existing sheet (keeps your contacts/notes).' +
+          '</div>' +
+          readinessLine(res.data.readiness),
           ''
         );
       })
@@ -2204,9 +2429,31 @@ document.addEventListener('click', function(e){
     }
   });
 
+  /* Reliable new-tab open that survives popup blockers. The fetch callbacks
+     below run OUTSIDE the click gesture, so window.open() there is silently
+     blocked by Chrome/Edge (the symptom: "nothing happened, the popup just
+     closed"). We pre-open a blank tab synchronously in the click handler
+     (preopenTab) and navigate it on success (navTab); if even that was blocked
+     we always render an inline "Open workbook ↗" link so nothing is lost. */
+  function preopenTab(){
+    try { return window.open('about:blank', '_blank'); } catch (e) { return null; }
+  }
+  function navTab(winRef, url){
+    if (!url) { closeTabIfOpen(winRef); return false; }
+    if (winRef && !winRef.closed) { try { winRef.location.href = url; return true; } catch (e) {} }
+    var w = null; try { w = window.open(url, '_blank', 'noopener'); } catch (e) {}
+    return !!w;
+  }
+  function closeTabIfOpen(winRef){ if (winRef) { try { winRef.close(); } catch (e) {} } }
+  function openLinkHtml(url){
+    return url ? ' <a href="' + url + '" target="_blank" rel="noopener" ' +
+      'style="color:#0E555A;font-weight:700;text-decoration:underline;">Open workbook ↗</a>' : '';
+  }
+
   window.renWbOpen = function(){
     var p = getParams();
     if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    var winRef = preopenTab();
     setBusy(true);
     setStatus('Looking up workbook on SharePoint…');
     var qs = 'property=' + encodeURIComponent(p.property)
@@ -2216,28 +2463,30 @@ document.addEventListener('click', function(e){
       .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, data: j}; }); })
       .then(function(res){
         setBusy(false);
-        if (!res.ok) { setStatus(res.data.error || 'Lookup failed.', 'error'); return; }
+        if (!res.ok) { closeTabIfOpen(winRef); setStatus(res.data.error || 'Lookup failed.', 'error'); return; }
         if (res.data.exists && res.data.webUrl) {
-          if (res.data.matched_by === 'smart_search') {
-            setStatus('Found via fuzzy match: ' + (res.data.matched_filename || res.data.path) +
-                      ' (score ' + (res.data.match_score || '?') + '). Opening…', 'ok');
-          } else {
-            setStatus('Opening in Excel Online…', 'ok');
-          }
-          window.open(res.data.webUrl, '_blank', 'noopener');
-          setTimeout(closeRenWorkbookModal, 900);
+          var opened = navTab(winRef, res.data.webUrl);
+          var pre = (res.data.matched_by === 'smart_search')
+            ? ('Found via fuzzy match: ' + (res.data.matched_filename || res.data.path) +
+               ' (score ' + (res.data.match_score || '?') + '). ')
+            : '';
+          setStatus(pre + (opened ? 'Opening in Excel Online…' : 'Ready.') +
+                    openLinkHtml(res.data.webUrl), 'ok');
+          if (opened) setTimeout(closeRenWorkbookModal, 1500);
         } else {
+          closeTabIfOpen(winRef);
           var where = res.data.full_path || res.data.path || 'that path';
           setStatus('No workbook found at ' + where +
                     '. Click "Create new" to make a blank one, or check that the property name matches the SharePoint subsite.', 'error');
         }
       })
-      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+      .catch(function(err){ closeTabIfOpen(winRef); setBusy(false); setStatus('Network error: ' + err, 'error'); });
   };
 
   window.renWbCreate = function(){
     var p = getParams();
     if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    var winRef = preopenTab();
     setBusy(true);
     setStatus('Building renewal workbook from template (pre-filling unit data)…');
     fetch('/api/renewal-workbook/', {
@@ -2254,21 +2503,77 @@ document.addEventListener('click', function(e){
            fallback. User must pick a different month/property OR explicitly
            use the Open button to view the existing file. */
         if (res.status === 409) {
+          closeTabIfOpen(winRef);
           showCreateConflictPopup(res.data, p);
           return;
         }
-        if (!res.ok) { setStatus(res.data.error || 'Create failed.', 'error'); return; }
+        if (!res.ok) { closeTabIfOpen(winRef); setStatus(res.data.error || 'Create failed.', 'error'); return; }
         if (res.data.created) {
-          setStatus('Created at ' + (res.data.full_path || res.data.path) + '. Opening in Excel Online…', 'ok');
-          if (res.data.webUrl) window.open(res.data.webUrl, '_blank', 'noopener');
-          setTimeout(closeRenWorkbookModal, 800);
+          var s = res.data.stats || {};
+          var note = (typeof s.written === 'number')
+            ? (' — ' + s.written + ' units pre-filled' +
+               (s.truncated ? ', ' + s.truncated + ' beyond grid (extend manually)' : ''))
+            : '';
+          var warn = tooFarOutNote(s);  // amber note when this month is too far out
+          var opened = navTab(winRef, res.data.webUrl);
+          setStatus('Created' + note + (opened ? '. Opening in Excel Online…' : '.') +
+                    openLinkHtml(res.data.webUrl) + warn, 'ok');
+          /* Auto-close only when the file actually opened AND there's no note to
+             read. If the tab was blocked, or data was thin (note shown), keep the
+             modal open so the Open link / "refresh later" note stay visible. */
+          if (opened && !warn) setTimeout(closeRenWorkbookModal, 1500);
         } else {
           /* Defensive: a non-409 non-created response shouldn't happen with
              the new backend, but if it does, surface the message. */
+          closeTabIfOpen(winRef);
           setStatus(res.data.message || 'Workbook already exists at this path.', 'error');
         }
       })
-      .catch(function(err){ setBusy(false); setStatus('Network error: ' + err, 'error'); });
+      .catch(function(err){ closeTabIfOpen(winRef); setBusy(false); setStatus('Network error: ' + err, 'error'); });
+  };
+
+  /* Refresh data — re-pull the latest unit/lease/offer data into an EXISTING
+     workbook. The backend overwrites only the source-data columns and fills
+     negotiated columns when empty, so the team's contact and notes columns are
+     preserved. This is how a sheet created early (before offers/decisions
+     existed) gets filled in later, and how it stays current over time. */
+  window.renWbRefresh = function(){
+    var p = getParams();
+    if (!p.property) { setStatus('Pick a property first.', 'error'); return; }
+    var winRef = preopenTab();
+    setBusy(true);
+    setStatus('Refreshing data into the existing workbook (keeping your contacts & notes)…');
+    fetch('/api/renewal-workbook/', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken},
+      body: JSON.stringify({property: p.property, year: p.year, month: p.month, action: 'refresh'}),
+    })
+      .then(function(r){ return r.json().then(function(j){ return {status: r.status, ok: r.ok, data: j}; }); })
+      .then(function(res){
+        setBusy(false);
+        if (res.status === 404) {
+          closeTabIfOpen(winRef);
+          setStatus(res.data.error || 'No existing workbook found to refresh — use Create new first.', 'error');
+          return;
+        }
+        if (!res.ok) { closeTabIfOpen(winRef); setStatus(res.data.error || 'Refresh failed.', 'error'); return; }
+        if (res.data.refreshed) {
+          var s = res.data.stats || {};
+          var note = (typeof s.written === 'number')
+            ? (s.matched + ' updated' + (s.appended ? ', ' + s.appended + ' added' : '') +
+               (s.truncated ? ', ' + s.truncated + ' beyond grid' : ''))
+            : 'done';
+          var opened = navTab(winRef, res.data.webUrl);
+          setStatus('Refreshed — ' + note + (opened ? '. Opening in Excel Online…' : '.') +
+                    openLinkHtml(res.data.webUrl), 'ok');
+          if (opened) setTimeout(closeRenWorkbookModal, 1500);
+        } else {
+          closeTabIfOpen(winRef);
+          setStatus('Refresh completed.', 'ok');
+        }
+      })
+      .catch(function(err){ closeTabIfOpen(winRef); setBusy(false); setStatus('Network error: ' + err, 'error'); });
   };
 
   /* Popup overlay shown when the server returns 409. Mirrors the styling

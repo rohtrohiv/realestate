@@ -115,7 +115,10 @@
               Rankings
             </div>
             <div style="font-size:11px; color:#6D6A63; margin-top:4px;">
-              Top 5 best and worst performers across nine KPIs
+              The 5 highest and lowest performers across nine KPIs
+            </div>
+            <div style="font-size:10px; color:#9A9690; margin-top:8px; font-style:italic; line-height:1.5;">
+              Note: properties owned or managed for fewer than {{ min_tenure_days|default:90 }} days are excluded from these rankings for data integrity — newly acquired communities are still onboarding and their renewal, delinquency, and turn metrics don't yet reflect a full cycle.{% if excluded_count %} {{ excluded_count }} recently acquired propert{{ excluded_count|pluralize:"y,ies" }} excluded today.{% endif %}
             </div>
           </td>
         </tr>
@@ -129,10 +132,10 @@
 
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
               <tr>
-                <!-- Best 5 -->
+                <!-- Top 5 -->
                 <td valign="top" width="50%" style="padding-right:8px;">
                   <div style="font-size:10px; font-weight:700; color:#22915A; letter-spacing:1px; text-transform:uppercase; margin-bottom:6px;">
-                    ▲ Best 5
+                    ▲ Top 5
                   </div>
                   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
                     {% for row in rank.top %}
@@ -149,10 +152,10 @@
                   </table>
                 </td>
 
-                <!-- Worst 5 -->
+                <!-- Bottom 5 -->
                 <td valign="top" width="50%" style="padding-left:8px;">
                   <div style="font-size:10px; font-weight:700; color:#D44040; letter-spacing:1px; text-transform:uppercase; margin-bottom:6px;">
-                    ▼ Worst 5
+                    ▼ Bottom 5
                   </div>
                   <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="font-size:12px;">
                     {% for row in rank.bottom %}

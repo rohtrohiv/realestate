@@ -206,10 +206,42 @@ def download_drive_item(drive_id: str, item_id: str) -> bytes:
 
 
 # ── SharePoint subsite resolution per property ───────────────────────────
+# Mirrors dashboard/views.py:_resolve_renewal_slug + settings overrides so the
+# importer reads from the SAME /MyProperties/<slug>/Reports/Renewals/ location
+# the "Create New" feature writes to. Resolution order: verified override map →
+# exact normalized-name match against the live subsite list → legacy strip rule.
 
-# Per-property slug overrides (mirrors RENEWAL_WORKBOOK_SLUG_OVERRIDES in
-# olympus-django settings). Update as IT documents non-default subsites.
-_SLUG_OVERRIDES: dict = {}
+# Verified shorthand slugs (kept in sync with RENEWAL_WORKBOOK_SLUG_OVERRIDES
+# in olympus-django settings). Each was confirmed against the subsite's files.
+_SLUG_OVERRIDES: dict = {
+    "1818 Church": "1818",
+    "Canopy at Citrus Park": "citruspark",
+    "Capital Crest at Godley Station": "capitalcrest",
+    "Mirador": "MiradorRiverCity",
+    "Nova North Valley": "novanorth",
+    "Olympus at Arroyo Verde": "arroyo",
+    "Olympus Chandler at the Park": "chandleratthepark",
+    "Olympus de Santa Fe": "olympussantafe",
+    "Olympus Encantada - San Pedro": "olympusencantada",
+    "Olympus Encantada - Santa Monica": "olympusencantada",
+    "Primrose at Santa Rosa Beach": "primrose",
+    "Stovall": "StovallRiverCity",
+    "Tacara at Westover Hills": "Tacara",
+    "The Guild North Hollywood": "northhollywood",
+    "The Legends at White Oak": "legendsatwhiteoak",
+    "The Lock at Flatirons": "flatirons",
+    "The Tessera": "encoretessera",
+    "Olympus Alameda - Phase l": "zolympusalameda",
+    "Olympus Alameda - Phase ll": "zolympusalameda",
+    "Tradewinds Apartments": "tradewindsmid",
+    "Oceanside Lantana": "townlantana",
+}
+
+_RENEWAL_CONNECTIVES = {"the", "at", "on", "of", "a", "an", "and", "in"}
+_RENEWAL_SLUG_STOPWORDS = _RENEWAL_CONNECTIVES | {
+    "olympus", "apartments", "apartment", "homes", "luxury", "phase",
+    "station", "residences",
+}
 
 
 def _sanitize_segment(s: str) -> str:
@@ -217,11 +249,86 @@ def _sanitize_segment(s: str) -> str:
     return re.sub(r"\s+", " ", clean).strip()
 
 
+def _slug_norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _name_variants(property_name: str) -> set:
+    toks = [t for t in re.split(r"[^a-z0-9]+", (property_name or "").lower()) if t]
+    full = "".join(toks)
+    connective = "".join(t for t in toks if t not in _RENEWAL_CONNECTIVES)
+    stripped = "".join(t for t in toks if t not in _RENEWAL_SLUG_STOPWORDS)
+    return {v for v in (full, connective, stripped) if v}
+
+
+_subsite_cache: dict = {}
+
+
+def list_property_subsites(parent_path: str = "/MyProperties") -> list:
+    """All subsites under <host><parent_path> as [{'slug','webUrl'}], paginated,
+    cached 30 min. Used to resolve a property name to its real subsite slug."""
+    key = f"{SHAREPOINT_SITE_HOST}|{parent_path}"
+    now = time.time()
+    cached = _subsite_cache.get(key)
+    if cached and cached["expires_at"] > now:
+        return cached["subsites"]
+    marker = parent_path.rstrip("/") + "/"
+    subs: list = []
+
+    def _fetch() -> list:
+        out: list = []
+        parent = _graph(f"/sites/{SHAREPOINT_SITE_HOST}:{parent_path}", {"$select": "id"})
+        pid = parent.get("id")
+        if not pid:
+            return out
+        path = f"/sites/{pid}/sites"
+        params = {"$select": "id,name,webUrl", "$top": 200}
+        guard = 0
+        while path and guard < 25:
+            guard += 1
+            resp = _graph(path, params)
+            for s in resp.get("value", []):
+                url = s.get("webUrl", "") or ""
+                slug = url.rsplit(marker, 1)[-1] if marker in url else ""
+                if slug:
+                    out.append({"slug": slug, "webUrl": url})
+            nxt = resp.get("@odata.nextLink")
+            if not nxt:
+                break
+            after = urllib.parse.urlparse(nxt)
+            path = after.path.split("/v1.0", 1)[-1]
+            params = dict(urllib.parse.parse_qsl(after.query))
+        return out
+
+    for attempt in (1, 2):  # retry once — cold-start timeouts are common
+        try:
+            subs = _fetch()
+            if subs:
+                _subsite_cache[key] = {"subsites": subs, "expires_at": now + 1800}
+            return subs
+        except Exception as e:
+            log(f"list_property_subsites attempt {attempt} error: {e}")
+    return []
+
+
+def resolve_slug(property_name: str) -> str:
+    """Resolve a property name to its subsite slug: override → exact
+    normalized-name match vs live subsite list → legacy strip rule."""
+    name = (property_name or "").strip()
+    if name in _SLUG_OVERRIDES:
+        return _SLUG_OVERRIDES[name]
+    try:
+        want = _name_variants(name)
+        for sub in list_property_subsites():
+            if _slug_norm(sub.get("slug", "")) in want:
+                return sub["slug"]
+    except Exception as e:
+        log(f"resolve_slug live-match failed for {name!r}: {e}")
+    return _sanitize_segment(name).replace(" ", "") or "Unknown"
+
+
 def site_path_for(property_name: str) -> str:
-    slug = _SLUG_OVERRIDES.get((property_name or "").strip())
-    if not slug:
-        slug = _sanitize_segment(property_name).replace(" ", "") or "Unknown"
-    return SHAREPOINT_SITE_PATH_TEMPLATE.format(slug=slug)
+    return SHAREPOINT_SITE_PATH_TEMPLATE.format(slug=resolve_slug(property_name))
 
 
 # ── Value normalizers ─────────────────────────────────────────────────────
@@ -635,6 +742,21 @@ class TheEnclaveParser(OdysseyLakeParser):
     local_root = r"P:\The Enclave\Reports\Renewals"
 
 
+# ── Generic parser (standardized "Create New" workbooks) ───────────────────
+
+class GenericMonthlyParser(OdysseyLakeParser):
+    """Parser for ANY property that uses the standardized "Create New" workbook
+    (the Odyssey "Renewal Worksheet" layout — same sheet/header/columns/filename
+    pattern). One class serves every non-bespoke property; the property name is
+    set per instance. Used by the generic phase in main() so every property that
+    adopts the standard workbook syncs without a hand-written parser."""
+
+    properties: list = []  # set per instance
+
+    def __init__(self, property_name: str = ""):
+        self.properties = [property_name] if property_name else []
+
+
 # ── Registry ──────────────────────────────────────────────────────────────
 
 PROPERTY_PARSER_REGISTRY: dict = {
@@ -644,6 +766,33 @@ PROPERTY_PARSER_REGISTRY: dict = {
     "Cedar Park":    CedarCanyonParser,
     "Canyon Falls":  CedarCanyonParser,
 }
+
+
+def fetch_active_properties() -> list:
+    """Property universe for the generic phase: currently-managed, non-Livcor,
+    non-development communities (matches the dashboard's active set closely
+    enough — extra/missing entries just mean a property is scanned or skipped).
+    Read with its own short-lived connection so it works in --dry-run too."""
+    names: list = []
+    try:
+        c = psycopg2.connect(**DB_CONFIG)
+        try:
+            cur = c.cursor()
+            cur.execute(
+                "SELECT DISTINCT community_name FROM web_ai.vw_property_source_of_truth "
+                "WHERE is_current_flag = 'Y' "
+                "  AND COALESCE(equity_partner, '') NOT ILIKE '%%livcor%%' "
+                "  AND COALESCE(type, '') <> 'Development' "
+                "  AND community_name IS NOT NULL AND community_name <> '' "
+                "ORDER BY community_name"
+            )
+            names = [r[0].strip() for r in cur.fetchall() if r[0] and r[0].strip()]
+            cur.close()
+        finally:
+            c.close()
+    except Exception as e:
+        log(f"fetch_active_properties error: {e}")
+    return names
 
 
 # ── DB writes ─────────────────────────────────────────────────────────────
@@ -710,8 +859,22 @@ def process_file_local(conn, file_item: dict, parser, parser_cls, *, dry: bool):
     """Read .xlsx bytes from a local filesystem path, parse, upsert.
     source_file is the absolute path."""
     source_file = file_item.get("path") or ""
-    with open(source_file, "rb") as fh:
-        raw = fh.read()
+    # Read the bytes with a few retries. These workbooks live on a synced share, so
+    # a file that is briefly locked (open in Excel) or mid-OneDrive-sync when the job
+    # hits it raises OSError [Errno 22] on read — a transient condition that clears
+    # within seconds. Retrying avoids failing the whole run over a momentary blip.
+    raw = None
+    for attempt in range(3):
+        try:
+            with open(source_file, "rb") as fh:
+                raw = fh.read()
+            break
+        except OSError as exc:
+            if attempt == 2:
+                raise
+            log(f"  read retry {attempt + 1}/2 for {file_item.get('name')} "
+                f"after {type(exc).__name__}: {exc}")
+            time.sleep(3)
     wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=False)
 
     rows_read = 0
@@ -747,7 +910,8 @@ def process_file_local(conn, file_item: dict, parser, parser_cls, *, dry: bool):
         )
         after = int(cur.fetchone()[0] or 0)
         inserted = max(0, after - before)
-        primary_name = parser_cls.properties[0] if parser_cls.properties else ""
+        _props = getattr(parser, "properties", None) or parser_cls.properties
+        primary_name = _props[0] if _props else ""
         cur.execute(UPSERT_STATE_SQL, [source_file, primary_name, rows_read, inserted, None])
         conn.commit()
     except Exception:
@@ -759,12 +923,18 @@ def process_file_local(conn, file_item: dict, parser, parser_cls, *, dry: bool):
     return rows_read, inserted
 
 
-def find_candidate_files(drive_id: str, parser_cls, cutoff: dt.datetime) -> list:
+def find_candidate_files(drive_id: str, parser_cls, cutoff: dt.datetime,
+                         whole_library_fallback: bool = True) -> list:
     root_items = list_library(drive_id, "")
     renewal_roots = [
         it.get("name", "") for it in root_items
         if "folder" in it and "renewal" in (it.get("name") or "").lower()
-    ] or [""]
+    ]
+    if not renewal_roots:
+        # No "Renewals" folder. Bespoke parsers may still want a full-library
+        # walk (legacy layouts); the generic phase passes False to avoid an
+        # expensive walk of every property that has no standardized workbook.
+        renewal_roots = [""] if whole_library_fallback else []
 
     out: list = []
     for root in renewal_roots:
@@ -834,7 +1004,8 @@ def process_file(conn, drive_id: str, file_item: dict, parser, parser_cls, *, dr
         )
         after = int(cur.fetchone()[0] or 0)
         inserted = max(0, after - before)
-        primary_name = parser_cls.properties[0] if parser_cls.properties else ""
+        _props = getattr(parser, "properties", None) or parser_cls.properties
+        primary_name = _props[0] if _props else ""
         cur.execute(UPSERT_STATE_SQL, [source_file, primary_name, rows_read, inserted, None])
         conn.commit()
     except Exception:
@@ -871,6 +1042,9 @@ def main() -> int:
                     help="How many months back to consider (default 12).")
     ap.add_argument("--dry-run", action="store_true",
                     help="Parse files but do not write to DB.")
+    ap.add_argument("--skip-generic", action="store_true",
+                    help="Only run the 5 bespoke parsers; skip the all-property "
+                         "generic phase (operational safety switch).")
     args = ap.parse_args()
 
     seen_parsers: set = set()
@@ -885,10 +1059,11 @@ def main() -> int:
         plan.append((primary, parser_cls))
 
     if not plan:
-        log("No registered properties matched the filter.")
-        return 0
+        # No bespoke parser matched — that's fine, the generic phase below still
+        # runs (unless --skip-generic). Don't early-return or we'd skip it.
+        log("No bespoke parser matched the filter; running generic phase only.")
 
-    log(f"Plan: {len(plan)} parser run(s). dry_run={args.dry_run} backfill_months={args.backfill_months}")
+    log(f"Plan: {len(plan)} bespoke run(s). dry_run={args.dry_run} backfill_months={args.backfill_months}")
 
     cutoff = dt.datetime.utcnow() - dt.timedelta(days=30 * args.backfill_months)
     totals = {"files_ok": 0, "files_failed": 0, "rows_read": 0, "rows_inserted": 0}
@@ -953,6 +1128,48 @@ def main() -> int:
                     traceback.print_exc()
                     if not args.dry_run and conn is not None:
                         record_failure(conn, source_file, primary_name, err_msg)
+
+        # ── Generic phase: every OTHER active property using the standardized
+        # "Create New" workbook. Reads /MyProperties/<slug>/Reports/Renewals/.
+        # Bespoke (5) properties are skipped here — handled above. ──
+        if not args.skip_generic:
+            bespoke = {p.lower() for p in PROPERTY_PARSER_REGISTRY}
+            if args.property:
+                targets = ([] if args.property.lower() in bespoke else [args.property])
+            else:
+                targets = [p for p in fetch_active_properties() if p.lower() not in bespoke]
+            log(f"== Generic phase: {len(targets)} property(ies) ==")
+            for prop in targets:
+                site_path = site_path_for(prop)
+                drive_id = resolve_drive_id(site_path)
+                if not drive_id:
+                    continue  # no subsite for this property — skip quietly
+                # whole_library_fallback=False: only look inside a Renewals
+                # folder, so properties with no standardized workbook are cheap.
+                files = find_candidate_files(
+                    drive_id, GenericMonthlyParser, cutoff, whole_library_fallback=False,
+                )
+                if not files:
+                    continue
+                log(f"-- {prop} (Generic) -- candidate files: {len(files)}")
+                parser = GenericMonthlyParser(prop)
+                for f in files:
+                    source_file = f.get("path") or f.get("name") or ""
+                    try:
+                        r_read, r_ins = process_file(
+                            conn, drive_id, f, parser, GenericMonthlyParser, dry=args.dry_run,
+                        )
+                        totals["files_ok"] += 1
+                        totals["rows_read"] += r_read
+                        totals["rows_inserted"] += r_ins
+                        log(f"  OK  {f.get('name')}: read={r_read} inserted={r_ins}")
+                    except Exception as exc:
+                        totals["files_failed"] += 1
+                        err_msg = f"{type(exc).__name__}: {exc}"
+                        log(f"  FAIL {f.get('name')}: {err_msg}")
+                        traceback.print_exc()
+                        if not args.dry_run and conn is not None:
+                            record_failure(conn, source_file, prop, err_msg)
     finally:
         if conn is not None:
             conn.close()
@@ -962,8 +1179,32 @@ def main() -> int:
         f"files_failed={totals['files_failed']} "
         f"rows_read={totals['rows_read']} rows_inserted={totals['rows_inserted']}"
     )
-    return 0 if totals["files_failed"] == 0 else 1
+    # Exit code reflects partial success so a single skipped file doesn't flag the
+    # whole run as failed:
+    #   0 — every file imported
+    #   2 — some files imported, some failed (process_tracker records 'partial'/amber)
+    #   1 — nothing imported at all (a real, total failure -> 'failed'/red)
+    if totals["files_failed"] == 0:
+        return 0
+    if totals["files_ok"] > 0:
+        return 2
+    return 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Real runs are wrapped so the ETL monitor's "Daily Processes" section sees
+    # this job's outcome. Tracking is best-effort: it never alters the import
+    # logic or its exit code, and if the helper is missing the job runs exactly
+    # as before. Dry-runs aren't tracked (no DB writes, exploratory only).
+    if "--dry-run" in sys.argv:
+        sys.exit(main())
+    else:
+        try:
+            from process_tracker import track_process
+        except ImportError:
+            track_process = None
+        if track_process is None:
+            sys.exit(main())
+        else:
+            with track_process("import_renewal_workbooks", group="Renewals"):
+                sys.exit(main())

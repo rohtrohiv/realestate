@@ -12,9 +12,16 @@ Usage:
     # Send to a single recipient for testing:
     python manage.py send_portfolio_digest --to nehal.patel@olympusproperty.com
 
-    # Production (recipients resolved from PortfolioDigestSubscriber table; scheduled via
-    # Z:/app/scheduler/tasks.json — "Daily Portfolio Overview email (Nehal)" task, daily 09:30 CT):
+    # Production (recipients resolved from PortfolioDigestSubscriber table):
     python manage.py send_portfolio_digest
+    #
+    # Scheduled via LINUX CRON on the prod app server 10.200.155.11 (user olympus-dev),
+    # "30 14 * * *" UTC = 09:30 CT, logging to /home/olympus-dev/logs/portfolio_digest.log.
+    # It is a Django command, so it CANNOT run on the Z:/app/scheduler (CCPOLYRM01) box —
+    # that scheduler only runs standalone non-Django scripts. Source of truth for prod
+    # Django cron: Z:/app/scheduler/PROD_CRON_JOBS.md. Deploy code changes with
+    # `python Z:/app/deploy.py` (prod); the cron picks up the pulled code on its next run.
+    # (The Scripts/send_portfolio_digest.bat in this repo is a dead legacy artifact.)
 
 Data path:
   - overview_page()           — populates the 10 headline KPIs into a context dict.
@@ -32,7 +39,7 @@ from __future__ import annotations
 import os
 import tempfile
 import webbrowser
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
@@ -75,6 +82,50 @@ RANKING_METRICS = [
 # Bootstrap fallback if the PortfolioDigestSubscriber table is empty (or unreachable
 # during a Phase-2 rollback). Theresa gets the email so the empty-list signal is loud.
 DIGEST_FALLBACK_RECIPIENT = 'theresa.morgan@olympusproperty.com'
+
+
+# Minimum ownership/management tenure (days) before a property is eligible for the
+# per-property Best 5 / Worst 5 rankings. Properties acquired more recently than this
+# lack a full cycle of lease, renewal, and ledger history, so their numbers are
+# transition-period artifacts rather than real performance: renewal conversion shows
+# 0% (Olympus hasn't taken over renewals yet) and delinquency is inflated by
+# prior-owner balances carried in during ledger migration. Without this gate those
+# properties wrongly land at the top of the "Worst 5" lists (and could just as wrongly
+# land in "Best 5" on an empty ledger). 90 days = one full quarter, enough for every
+# metric to season. See investigation 2026-06-24: Olympus Creekside Park and Olympus
+# at The Woodlands (both acquired 2026-06-05) showed 0.0% renewal conversion.
+MIN_TENURE_DAYS = 90
+
+
+def _recent_acquisition_names(as_of: date, min_days: int = MIN_TENURE_DAYS) -> set:
+    """Community names whose ownership/management tenure as of `as_of` is < min_days.
+
+    Tenure start is COALESCE(acquisition_date, management_date) on the current SOT row
+    — the same dates get_active_properties_for_period uses to decide "active". Names
+    are returned stripped so they match the 'name' field on the snapshot ranking rows.
+    Returns an empty set on any DB error so a lookup failure degrades to "exclude
+    nobody" (the pre-fix behavior) rather than dropping the whole email.
+    """
+    from django.db import connection
+
+    cutoff = as_of - timedelta(days=min_days)
+    sql = """
+        SELECT community_name
+        FROM web_ai.vw_property_timeline
+        WHERE is_current_flag = 'Y'
+          AND COALESCE(acquisition_date, management_date) IS NOT NULL
+          AND COALESCE(acquisition_date, management_date) > %s
+    """
+    names = set()
+    try:
+        with connection.cursor() as cur:
+            cur.execute(sql, [cutoff])
+            for (cname,) in cur.fetchall():
+                if cname and cname.strip():
+                    names.add(cname.strip())
+    except Exception as exc:
+        print(f'[PORTFOLIO_DIGEST] recent-acquisition tenure lookup failed: {exc}')
+    return names
 
 
 def _first_name_from_email(email: str) -> str:
@@ -244,12 +295,26 @@ class Command(BaseCommand):
         self.stdout.write('Fetching property-level rankings …')
         snapshot = _fetch_ranking_rows()
 
+        # Exclude brand-new acquisitions (< MIN_TENURE_DAYS tenure) from the rankings
+        # so their transition-period artifacts (0% renewal conversion, inflated
+        # delinquency) don't skew the Best 5 / Worst 5 lists. See MIN_TENURE_DAYS.
+        excluded_recent = _recent_acquisition_names(date.today())
+        if excluded_recent:
+            self.stdout.write(
+                f'Excluding {len(excluded_recent)} property(ies) with < {MIN_TENURE_DAYS}d tenure '
+                f'from rankings: {", ".join(sorted(excluded_recent))}'
+            )
+
         # Build top/bottom 5 per ranking metric
         rankings = []
         for spec in RANKING_METRICS:
             section = snapshot.get(spec['key']) or {}
             vf = spec.get('value_field', 'value')
-            top, bottom = _pick_top_bottom(section.get('rows') or [], spec['higher_is_better'], value_field=vf)
+            _rows = [
+                r for r in (section.get('rows') or [])
+                if (r.get('name') or '').strip() not in excluded_recent
+            ]
+            top, bottom = _pick_top_bottom(_rows, spec['higher_is_better'], value_field=vf)
             if not top and not bottom:
                 continue
             rankings.append({
@@ -291,6 +356,10 @@ class Command(BaseCommand):
             'total_properties': overview_ctx.get('total_properties'),
             'site_url': site_url,
             'overview_url': f'{site_url}/overview/',
+            # Ranking eligibility note — driven from MIN_TENURE_DAYS so the
+            # email text can never drift from the actual exclusion threshold.
+            'min_tenure_days': MIN_TENURE_DAYS,
+            'excluded_count': len(excluded_recent),
             # manage_url is generated per-recipient in the send loop below so
             # the token is bound to that recipient's email.
         }
@@ -320,6 +389,7 @@ class Command(BaseCommand):
             self.stdout.write(f'  Recipients: {", ".join(recipients)}')
             self.stdout.write(f'  KPI cards:  {len(kpis)}')
             self.stdout.write(f'  Rankings:   {len(rankings)} metrics × (5 best + 5 worst)')
+            self.stdout.write(f'  Excluded:   {len(excluded_recent)} new acquisition(s) (< {MIN_TENURE_DAYS}d tenure)')
             return
 
         # Real send via Microsoft Graph — one email per recipient so the greeting

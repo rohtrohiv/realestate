@@ -30,11 +30,16 @@ from django.db import connection
 # The portfolio Excel lives on the azure-report-storage share, mapped to Z: in
 # interactive sessions. Scheduled tasks run in a session without that mapping,
 # so we fall back to the UNC path (and honor an env override for the server).
+# On the prod Linux app server the same share is mounted via cifs at
+# /media/azure-report-storage, so that POSIX path is included for the
+# server-side scheduled reconcile (see PROD_CRON_JOBS.md).
 _REL = r'Olympus Real Estate Data\Olympus Portfolio of Real Estate Owned and Managed.xlsx'
+_REL_POSIX = _REL.replace('\\', '/')
 _SOURCE_CANDIDATES = [
     os.environ.get('PORTFOLIO_EXCEL_PATH'),
     'Z:\\' + _REL,
     r'\\10.200.155.8\azure-report-storage' + '\\' + _REL,
+    '/media/azure-report-storage/' + _REL_POSIX,
 ]
 
 
@@ -85,11 +90,22 @@ COLUMN_MAP = {
     30: 'irr',
     # 31: skip (Column3)
     32: 'js_name',
+    # 33: skip (Region — present in the sheet but not imported)
+    # management_end_date: HYBRID field (added 2026-07-01). Column 34
+    # ("Management End Date"), first column after Region — the date Olympus
+    # stopped managing the property (distinct from Disposition Date / the sale).
+    #   * A FILLED Excel cell OVERRIDES the DB (human wins) — see the blank-cell
+    #     skip in the CHANGED loop below.
+    #   * A BLANK cell leaves the DB value alone; the monthly
+    #     detect_management_end_dates job auto-fills off-boards there.
+    # So the workbook is the override/control layer, not the sole source — you
+    # only fill a cell to correct or pre-empt the auto-detected value.
+    34: 'management_end_date',
 }
 
 DB_COLS = [c for c in COLUMN_MAP.values()] + ['is_current_flag']
 
-DATE_COLS = {'acquisition_date', 'management_date', 'disposition_date'}
+DATE_COLS = {'acquisition_date', 'management_date', 'disposition_date', 'management_end_date'}
 INT_COLS = {'property_id', 'year_built', 'unit_count'}
 NUM_COLS = {
     'purchase_price', 'price_per_unit', 'going_in_cap_rate', 'ltv',
@@ -275,20 +291,40 @@ def read_excel():
 
 
 def dedup_table(table_name):
-    """Remove true duplicate rows (identical composite key) from a table."""
-    with connection.cursor() as cur:
-        cur.execute(f"""
-            DELETE FROM {table_name}
-            WHERE ctid NOT IN (
-                SELECT DISTINCT ON (property_id, acquisition_date, management_date) ctid
-                FROM {table_name}
-                WHERE property_id IS NOT NULL
-                ORDER BY property_id, acquisition_date, management_date, insert_at DESC NULLS LAST
-            )
-            AND property_id IS NOT NULL
-        """)
-        if cur.rowcount > 0:
-            print(f'  Cleaned up {cur.rowcount} true duplicate rows in {table_name}')
+    """Remove true duplicate rows (identical composite key) from a table.
+
+    Requires DELETE privilege. On a least-privilege connection (e.g. the prod
+    web-app user, which has INSERT/UPDATE but not DELETE) this step is skipped
+    gracefully: the import's insert/update work still proceeds, and a
+    DELETE-capable run (the workstation watcher) handles dedup instead. The
+    scheduled server reconcile never creates duplicates on its own — it only
+    inserts genuinely-new composite keys — so skipping this here is safe.
+    """
+    from django.db.utils import ProgrammingError
+    try:
+        with connection.cursor() as cur:
+            cur.execute(f"""
+                DELETE FROM {table_name}
+                WHERE ctid NOT IN (
+                    SELECT DISTINCT ON (property_id, acquisition_date, management_date) ctid
+                    FROM {table_name}
+                    WHERE property_id IS NOT NULL
+                    ORDER BY property_id, acquisition_date, management_date, insert_at DESC NULLS LAST
+                )
+                AND property_id IS NOT NULL
+            """)
+            if cur.rowcount > 0:
+                print(f'  Cleaned up {cur.rowcount} true duplicate rows in {table_name}')
+    except ProgrammingError as e:
+        if 'permission denied' in str(e).lower():
+            print(f'  Note: skipping dedup of {table_name} (connection lacks DELETE '
+                  f'privilege — dedup is handled by the DELETE-capable watcher run)')
+            try:
+                connection.rollback()
+            except Exception:
+                pass
+        else:
+            raise
 
 
 def read_db(auto_dedup=True):
@@ -348,6 +384,14 @@ def main():
         for col in DB_COLS:
             if col in ('property_id', 'acquisition_date', 'management_date'):
                 continue  # part of the key
+            # management_end_date is a HYBRID field (Excel override wins, else
+            # auto-detection fills). A FILLED Excel cell overwrites the DB; a
+            # BLANK cell means "no human opinion" — leave the DB value, which
+            # the monthly detect_management_end_dates job maintains. So never
+            # treat a blank cell as a change for this column (prevents the
+            # import from clearing auto-detected or previously-set dates).
+            if col == 'management_end_date' and excel_r.get(col) is None:
+                continue
             if not values_equal(db_r.get(col), excel_r.get(col), col):
                 diffs.append((col, db_r.get(col), excel_r.get(col)))
         if diffs:

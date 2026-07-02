@@ -19,10 +19,17 @@ next to the standalone scripts and wrap each script's real work in a ``with`` bl
 
 Behaviour:
   • On enter it writes a ``running`` row (best-effort) and remembers its id.
+  • While the block runs it tees stdout+stderr into a bounded tail buffer, so a
+    job that fails by *returning a non-zero exit code* (rather than raising) still
+    has its real diagnostic output captured — not just "exited with code N".
   • On exit it updates the row to success / partial / failed with timing + error:
         - clean exit / SystemExit(0/None) -> success
         - SystemExit(2)                   -> partial (e.g. dud/incomplete file skip)
-        - any other SystemExit / exception -> failed (with traceback captured)
+        - any other SystemExit            -> failed (exit code + captured output tail)
+        - any other exception             -> failed (traceback + captured output)
+    On failure/partial the captured output tail is stored in ``log_tail`` (unless
+    the caller already set one via ``set_log``), so the ETL monitor's detail popup
+    shows why the run failed and when.
   • Tracking uses its OWN autocommit connection, so a rollback inside the process
     never loses the run record, and a process failure is still recorded.
   • Tracking is ALWAYS best-effort: if anything about the tracking write fails, it
@@ -94,6 +101,53 @@ def _warn(msg):
     sys.stderr.write(f"[process_tracker] {msg}\n")
 
 
+# ── stdout/stderr tail capture ────────────────────────────────────────────────
+class _TailCapture:
+    """A tee stream: writes straight through to the real stream (so the
+    scheduler's own log file still gets everything) AND keeps the last ``cap``
+    characters in a shared buffer, so a failed run can surface what it printed.
+
+    stdout and stderr share one ``store`` dict, so the captured tail interleaves
+    both in roughly the order they were written. Never raises into the wrapped
+    process — capture is strictly best-effort.
+    """
+
+    def __init__(self, real, store):
+        self._real = real
+        self._store = store          # shared {'buf': str, 'cap': int}
+
+    def write(self, s):
+        try:
+            self._real.write(s)
+        except Exception:
+            pass
+        try:
+            if s:
+                cap = self._store['cap']
+                buf = self._store['buf'] + s
+                if len(buf) > cap * 2:   # collapse periodically; keep the tail
+                    buf = buf[-cap:]
+                self._store['buf'] = buf
+        except Exception:
+            pass
+        return len(s) if s else 0
+
+    def flush(self):
+        try:
+            self._real.flush()
+        except Exception:
+            pass
+
+    def isatty(self):
+        try:
+            return self._real.isatty()
+        except Exception:
+            return False
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
 # ── tracker ─────────────────────────────────────────────────────────────────────
 class ProcessTracker:
     """Context manager that records a single process run. Use via track_process()."""
@@ -111,6 +165,11 @@ class ProcessTracker:
         self.rows_affected = None
         self.exit_code = None
         self._log_tail = None
+        # stdout/stderr tail capture (best-effort)
+        self._cap_chars = 16000
+        self._capture = None         # shared {'buf': str, 'cap': int}
+        self._saved_stdout = None
+        self._saved_stderr = None
 
     # caller hooks ------------------------------------------------------------
     def set_rows(self, n):
@@ -127,11 +186,28 @@ class ProcessTracker:
             self._log_tail = str(text)[-max_chars:]
         return self
 
+    @staticmethod
+    def _exit_error_message(code, captured, max_chars=2500):
+        """Build the error_message for an exit-code failure: the code plus a tail
+        of whatever the job printed (the actual reason). Falls back to a bare code
+        line when the job produced no output."""
+        if captured:
+            return f"Exited with code {code}. Recent output:\n\n{captured[-max_chars:]}"
+        return f"Exited with code {code} (no output captured)."
+
     # context manager ---------------------------------------------------------
     def __enter__(self):
         # tz-aware UTC stores the correct instant in a timestamptz column no matter
         # what the connection's session timezone is.
         self._started = datetime.now(timezone.utc)
+        # Start teeing stdout/stderr so an exit-code failure still has its output.
+        try:
+            self._capture = {'buf': '', 'cap': self._cap_chars}
+            self._saved_stdout, self._saved_stderr = sys.stdout, sys.stderr
+            sys.stdout = _TailCapture(sys.stdout, self._capture)
+            sys.stderr = _TailCapture(sys.stderr, self._capture)
+        except Exception:
+            self._capture = None   # capture is best-effort; never break the job
         try:
             self._conn = _connect(self._env)
             with self._conn.cursor() as cur:
@@ -153,6 +229,18 @@ class ProcessTracker:
         finished = datetime.now(timezone.utc)
         duration = (finished - self._started).total_seconds() if self._started else None
 
+        # Restore the real streams before doing anything else, then read back the
+        # captured tail (what the job printed). Both steps are best-effort.
+        try:
+            if self._saved_stdout is not None:
+                sys.stdout = self._saved_stdout
+            if self._saved_stderr is not None:
+                sys.stderr = self._saved_stderr
+        except Exception:
+            pass
+        captured = ((self._capture or {}).get('buf') or '').strip()
+        captured = captured[-self._cap_chars:] if captured else ''
+
         # Decide final status from how the block exited.
         status = 'success'
         err = None
@@ -164,6 +252,9 @@ class ProcessTracker:
                 status = 'partial'
             else:
                 status = 'failed'
+                # Job signalled failure via a non-zero return/exit code without
+                # raising — surface what it printed so it isn't just a bare code.
+                err = self._exit_error_message(code, captured)
         elif exc_type is SystemExit:
             code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
             self.exit_code = code
@@ -173,10 +264,15 @@ class ProcessTracker:
                 status = 'partial'
             else:
                 status = 'failed'
-                err = f"exited with code {code}"
+                err = self._exit_error_message(code, captured)
         else:
             status = 'failed'
             err = ''.join(traceback.format_exception(exc_type, exc, tb))[-6000:]
+
+        # On failure/partial, keep the captured output as the log tail unless the
+        # caller already attached one via set_log().
+        if self._log_tail is None and captured and status in ('failed', 'partial'):
+            self._log_tail = captured
 
         if self._row_id is not None:
             try:

@@ -392,6 +392,68 @@ def get_file_download_url(drive_id: str, item_id: str) -> str:
 # ── Drive item lookup / upload by path (Renewal Tracker workbook UI) ─────────
 
 _drive_id_cache: dict = {}
+_subsite_cache: dict = {}
+
+
+def list_property_subsites(site_host: str, parent_path: str = '/MyProperties') -> list[dict]:
+    """List every subsite under <site_host><parent_path>.
+
+    Returns [{'slug', 'name', 'webUrl'}], where slug is the trailing path
+    segment (e.g. 'enclave' for /MyProperties/enclave). Follows pagination and
+    caches the full list for 30 minutes. Returns [] on any error.
+
+    Used by the Renewal Tracker workbook resolver to match a dashboard property
+    name to its actual SharePoint subsite, whose slug is often a shorthand
+    marketing name that can't be derived by rule (e.g. 'The Enclave' -> enclave).
+    """
+    if not site_host or not parent_path:
+        return []
+    key = f'{site_host}|{parent_path}'
+    now = time.time()
+    cached = _subsite_cache.get(key)
+    if cached and cached['expires_at'] > now:
+        return cached['subsites']
+    marker = parent_path.rstrip('/') + '/'
+
+    def _fetch() -> list:
+        subs: list[dict] = []
+        parent = _graph(f'/sites/{site_host}:{parent_path}', {'$select': 'id'})
+        pid = parent.get('id')
+        if not pid:
+            return subs
+        path = f'/sites/{pid}/sites'
+        params = {'$select': 'id,name,webUrl', '$top': 200}
+        guard = 0
+        while path and guard < 25:
+            guard += 1
+            resp = _graph(path, params)
+            for s in resp.get('value', []):
+                url = s.get('webUrl', '') or ''
+                slug = url.rsplit(marker, 1)[-1] if marker in url else ''
+                if slug:
+                    subs.append({'slug': slug, 'name': s.get('name', ''), 'webUrl': url})
+            nxt = resp.get('@odata.nextLink')
+            if not nxt:
+                break
+            after = urllib.parse.urlparse(nxt)
+            path = after.path.split('/v1.0', 1)[-1]
+            params = dict(urllib.parse.parse_qsl(after.query))
+        return subs
+
+    # Retry once — cold-start SSL handshake timeouts are common on the first
+    # Graph call and would otherwise make a real subsite look "not configured".
+    last_err = None
+    for attempt in (1, 2):
+        try:
+            subs = _fetch()
+            if subs:  # only cache a non-empty result
+                _subsite_cache[key] = {'subsites': subs, 'expires_at': now + 1800}
+            return subs
+        except Exception as e:
+            last_err = e
+            print(f'[Graph] list_property_subsites attempt {attempt} error: {e}')
+    print(f'[Graph] list_property_subsites giving up after retry: {last_err}')
+    return []
 
 
 def resolve_drive_id(site_host: str, site_path: str, library_name: str = '') -> str:
@@ -487,6 +549,32 @@ def list_drive_folder_recursive(drive_id: str, root_path: str = '',
 
 	_walk(root_path, 0)
 	return results
+
+
+def download_drive_item_content(drive_id: str, item_id: str = '', path: str = '') -> bytes | None:
+    """Download the raw bytes of a drive item, by item_id or by /<path>.
+
+    Used by the Renewal Tracker "Refresh data" flow to pull an existing workbook
+    down, update its data columns, and re-upload. Returns None on failure.
+    """
+    if not drive_id or not (item_id or path):
+        return None
+    try:
+        if item_id:
+            url = f'{GRAPH_BASE}/drives/{drive_id}/items/{item_id}/content'
+        else:
+            encoded = urllib.parse.quote(path.lstrip('/'))
+            url = f'{GRAPH_BASE}/drives/{drive_id}/root:/{encoded}:/content'
+        token = get_access_token()
+        req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        print(f'[Graph] download_drive_item_content HTTP {e.code}: {e}')
+        return None
+    except Exception as e:
+        print(f'[Graph] download_drive_item_content error: {e}')
+        return None
 
 
 def upload_drive_item_by_path(drive_id: str, path: str, content: bytes,

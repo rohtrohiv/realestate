@@ -29839,8 +29839,17 @@ def _load_realpage_retention_notes_map(site_units):
 			""",
 			[list(site_units)],
 		)
+		_seen = {}
 		for site_unit, adate, by, txt in c.fetchall():
 			line = f"{adate.strftime('%m/%d/%Y')} - {(by or '').strip()}: {(txt or '').strip()}"
+			# Collapse exact-duplicate retention rows (same date + author + text).
+			# These come from source dupes and from the LIKE unit-match pulling the
+			# same note via multiple unit-format rows (e.g. '101' and '1-101'), which
+			# otherwise renders as the identical note line repeated many times.
+			_bucket_seen = _seen.setdefault(site_unit, set())
+			if line in _bucket_seen:
+				continue
+			_bucket_seen.add(line)
 			notes_map.setdefault(site_unit, []).append(line)
 	return {k: '\n'.join(v) for k, v in notes_map.items()}
 
@@ -29960,6 +29969,87 @@ def _load_realpage_contacts_map(site_units):
 	return by_unit
 
 
+_RENEWAL_CONTACT_TYPES = [
+	'E-mail', 'Email', 'e-mail', 'Phone call', 'phone call',
+	'Text message', 'text message', 'Visit', 'visit', 'Visit -return',
+	'visit -return', 'Resident Retention', 'Follow Up', 'Follow-up',
+]
+
+
+def _renewal_contact_activity(site_units):
+	"""Per-unit RealPage contact-activity timeline for the renewal popup.
+
+	Returns {site_id_property_unit_number: [{'date':'MM/DD/YYYY','type':..,'by':..}, ...]}
+	ascending by date, deduped, scoped to contacts since the current resident's
+	move-in. Uses the SAME LIKE join as the data-details table / retention notes
+	(site_unit LIKE property_id || '-%-' || unit) so it matches every RealPage unit
+	format — including units whose number itself contains a dash (e.g. '1-8102',
+	~1.5M activity rows) that an equality-on-last-segment join silently missed. The
+	LIKE join is slow across the whole portfolio, so the engagement badge loads it
+	asynchronously (renewal_tracking_engagement); the per-lease drill-in calls this
+	for ONE property (small set), where it is fast."""
+	from django.db import connection
+	if not site_units:
+		return {}
+	out = {}
+	with connection.cursor() as c:
+		c.execute(
+			"""
+			WITH um AS (
+				SELECT DISTINCT s FROM unnest(%s::text[]) AS s
+			),
+			cl AS (
+				SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				       fl.site_id_property_unit_number AS s,
+				       COALESCE(ler.move_in_date, fl.lease_start_date) AS movein
+				  FROM analytics.fact_lease fl
+				  LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				    ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				   AND ler.import_type = 'Current'
+				   AND ler.lease_end_date = fl.lease_end_date
+				 WHERE fl.site_id_property_unit_number = ANY(%s)
+				   AND fl.lease_start_date <= CURRENT_DATE
+				 ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC NULLS LAST
+			),
+			typed AS (
+				SELECT um.s AS site_unit,
+				       r.activity_date,
+				       r.created_by,
+				       CASE
+				         WHEN LOWER(r.activity_type) IN ('e-mail','email') THEN 'Email'
+				         WHEN LOWER(r.activity_type) = 'phone call' THEN 'Phone'
+				         WHEN LOWER(r.activity_type) = 'text message' THEN 'Text'
+				         WHEN LOWER(r.activity_type) IN ('visit','visit -return') THEN 'Visit'
+				         WHEN LOWER(r.activity_type) = 'resident retention' THEN 'Retention'
+				         WHEN LOWER(r.activity_type) IN ('follow up','follow-up') THEN 'Follow-up'
+				         ELSE INITCAP(r.activity_type)
+				       END AS ctype,
+				       LEFT(r.notes, 80) AS nh
+				  FROM web_ai.realpage_activity_report r
+				  JOIN um ON um.s LIKE r.property_id::text || '-%%-' || r.unit
+				  LEFT JOIN cl ON cl.s = um.s
+				 WHERE r.activity_type = ANY(%s)
+				   AND (cl.movein IS NULL OR r.activity_date >= cl.movein)
+			),
+			deduped AS (
+				SELECT DISTINCT site_unit, activity_date, ctype, created_by, nh
+				  FROM typed
+			)
+			SELECT site_unit, activity_date, ctype, created_by
+			  FROM deduped
+			 ORDER BY site_unit, activity_date
+			""",
+			[list(site_units), list(site_units), _RENEWAL_CONTACT_TYPES],
+		)
+		for site_unit, adate, ctype, by in c.fetchall():
+			out.setdefault(site_unit, []).append({
+				'date': adate.strftime('%m/%d/%Y'),
+				'type': ctype,
+				'by': (by or '').strip(),
+			})
+	return out
+
+
 def _load_renewal_workbook_map(site_units):
 	"""For each site_id_property_unit_number in `site_units`, return a dict
 	keyed by f"{site_unit}|{lease_exp.isoformat()}" with the parsed workbook
@@ -29976,12 +30066,20 @@ def _load_renewal_workbook_map(site_units):
 	with connection.cursor() as c:
 		c.execute(
 			"""
+			-- Resolve a workbook row's property_name to property code(s) robustly:
+			-- case-insensitively, against BOTH dim_info_property AND the SOT
+			-- community_name (the name the importer writes). This handles case
+			-- diffs ("Del" vs "del") and properties not in dim_info_property, so
+			-- imported workbook notes display for ALL properties, not just ones
+			-- whose name happens to match dim exactly.
 			WITH prop AS (
-				SELECT DISTINCT ON (property_number)
-				       property_number, property_name
+				SELECT DISTINCT property_number AS code, LOWER(property_name) AS lname
 				  FROM analytics.dim_info_property
-				 WHERE property_number IS NOT NULL
-				 ORDER BY property_number, modified_date DESC NULLS LAST
+				 WHERE property_number IS NOT NULL AND property_name IS NOT NULL
+				UNION
+				SELECT DISTINCT property_code AS code, LOWER(community_name) AS lname
+				  FROM web_ai.vw_property_source_of_truth
+				 WHERE property_code IS NOT NULL AND community_name IS NOT NULL
 			)
 			SELECT fl.site_id_property_unit_number,
 			       fl.lease_end_date,
@@ -29991,9 +30089,9 @@ def _load_renewal_workbook_map(site_units):
 			       wbr.renewal_decision, wbr.agent_assigned,
 			       wbr.id
 			  FROM web_ai.renewal_workbook_row wbr
-			  JOIN prop p ON p.property_name = wbr.property_name
+			  JOIN prop p ON p.lname = LOWER(wbr.property_name)
 			  JOIN analytics.fact_lease fl
-			    ON SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = p.property_number
+			    ON SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = p.code
 			   AND fl.site_id_property_unit_number LIKE '%%-' || wbr.apt
 			   AND EXTRACT(YEAR  FROM fl.lease_end_date)::int = wbr.year
 			   AND EXTRACT(MONTH FROM fl.lease_end_date)::int = wbr.month
@@ -30042,6 +30140,164 @@ def _merge_notes_for_display(manual_notes, realpage_blob):
 	return '\n'.join(parts)
 
 
+# ── Unified renewal-decision classification (single source of truth) ─────────
+# How an expiring lease is bucketed, shared by the decision donut, the Property
+# Detail table and the YoY comparison so every Renewal Tracker surface classifies
+# leases identically for any property / as-of date. Expects `fl`
+# (web_ai.vw_fact_lease) and `ler` (vw_fact_lease_expiration_renewal) aliases in
+# scope. Keep the doubled %% — psycopg collapses %% to a literal % at execute time.
+_RENEWAL_DECISION_CASE = """CASE
+				WHEN fl.move_out_reason ILIKE '%%transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
+				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
+				     THEN 'Transferring'
+				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Skip'
+				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
+				WHEN fl.moved_out_date IS NOT NULL
+				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
+				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
+				     THEN 'Early Termination'
+				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
+				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
+				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
+				     THEN 'Notice Given'
+				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
+				WHEN ler.decision = 'Renewed' THEN 'Renewed'
+				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
+				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
+				WHEN ler.decision = 'MTM' THEN 'MTM'
+				WHEN ler.decision IS NOT NULL THEN ler.decision
+				ELSE 'Unknown'
+			END"""
+
+# Outcomes excluded from the renewal-RATE denominator: 'Unknown' (no decision
+# recorded yet — dominates for new acquisitions / early in a period) plus the
+# involuntary move-outs the resident never chose. What remains (Renewed, Notice
+# Given, MTM, Transferring) are genuine renew/leave decisions, so the rate stays
+# meaningful and stable regardless of how many leases are still undecided.
+_RENEWAL_RATE_EXCLUDE = ('Unknown', 'Eviction', 'Skip', 'Early Termination')
+
+
+def _renewal_decided_rate(cat_counts):
+	"""Return (renewed, decided_denominator, rate_pct) from a {category: count} map.
+
+	rate = Renewed / (leases with a recorded renew/leave decision). Excludes the
+	_RENEWAL_RATE_EXCLUDE buckets so a backlog of undecided ('Unknown') leases
+	can't drag the rate down — same definition for every property / as-of date.
+	"""
+	renewed = int(cat_counts.get('Renewed', 0) or 0)
+	decided = sum(int(v or 0) for k, v in cat_counts.items() if k not in _RENEWAL_RATE_EXCLUDE)
+	return renewed, decided, (round(renewed / decided * 100, 1) if decided else 0.0)
+
+
+def _renewal_property_universe(request, period_end=None):
+	"""Single source of truth for the Renewal Tracker's property set.
+
+	Resolves the canonical active portfolio (get_active_properties_for_period +
+	recap mapping + source-of-truth metadata), RLS-scoped, with everything the
+	page needs to filter, populate dropdowns and flag transition-period
+	(newly-acquired) properties. Replaces the page's old reliance on the
+	ETL-populated OlympusLeaseKpisTrendMonthly table, which lagged new
+	acquisitions and carried pre-recap property codes — the root cause of the
+	tracker's "missing property / 0 expirations / whole-portfolio leak" bugs.
+
+	Returns dict:
+	  active_codes  set[int]  current property code per active community
+	  query_codes   set[int]  active_codes + their old recap codes (lease rows can
+	                          still sit under the old code, so IN() filters need it)
+	  recap_map     dict old_code -> new_code     recap_reverse  new_code -> old_code
+	  names/investors/regionals  dict code -> attribute (incl. old recap codes)
+	  new_acq_names set[str]  community names with < MIN_TENURE_DAYS tenure
+	  community_options/investor_options/regional_options  sorted option lists
+	"""
+	from datetime import date as _d
+	import calendar as _cal
+	from .property_utils import get_active_properties_for_period
+
+	if period_end is None:
+		_t = _d.today()
+		period_end = _d(_t.year, _t.month, _cal.monthrange(_t.year, _t.month)[1])
+
+	_apply_sso_context({}, request)
+	allowed_nums, allowed_names = _get_user_property_access(request)
+	try:
+		aps = get_active_properties_for_period(
+			period_end, allowed_property_numbers=allowed_nums,
+			allowed_property_names=allowed_names, exclude_livcor=True)
+	except Exception as _exc:
+		logger.warning('[RenewalTracking] universe resolve failed: %s', _exc)
+		aps = None
+
+	active_codes = set(aps.codes) if aps else set()
+	recap_map = dict(aps.recap_map) if aps else {}
+	recap_reverse = dict(aps.recap_reverse) if aps else {}
+	names = dict(aps.names) if aps else {}
+	investors = dict(aps.investors) if aps else {}
+
+	# Recap fan-out: a recapped property's lease/report rows can still carry its
+	# OLD code, so add it to the query set and carry its metadata across.
+	query_codes = set(active_codes)
+	for _new in list(active_codes):
+		_old = recap_reverse.get(_new)
+		if _old:
+			query_codes.add(_old)
+			names.setdefault(_old, names.get(_new, ''))
+			investors.setdefault(_old, investors.get(_new, ''))
+
+	# regional_area_manager is not carried on ActivePropertySet — pull from SOT.
+	regionals = {}
+	if active_codes:
+		try:
+			from django.db import connection as _conn
+			_ph = ','.join(['%s'] * len(active_codes))
+			with _conn.cursor() as _c:
+				_c.execute(
+					"SELECT property_code, regional_area_manager "
+					"FROM web_ai.vw_property_source_of_truth "
+					f"WHERE is_current_flag = 'Y' AND property_code IN ({_ph})",
+					list(active_codes))
+				for _code, _rm in _c.fetchall():
+					if _code is not None:
+						regionals[int(_code)] = (_rm or '').strip()
+			for _new, _old in recap_reverse.items():
+				if _new in regionals:
+					regionals.setdefault(_old, regionals[_new])
+		except Exception:
+			pass
+
+	# Newly-acquired (< MIN_TENURE_DAYS) communities — shared rule with the digest.
+	try:
+		from dashboard.management.commands.send_portfolio_digest import _recent_acquisition_names
+		new_acq_names = _recent_acquisition_names(_d.today())
+	except Exception:
+		new_acq_names = set()
+
+	community_options = sorted({names[c] for c in active_codes if names.get(c)})
+	investor_options = sorted({investors[c] for c in active_codes if investors.get(c)})
+	regional_options = sorted({regionals[c] for c in active_codes if regionals.get(c)})
+
+	return {
+		'active_codes': active_codes,
+		'query_codes': query_codes,
+		'recap_map': recap_map,
+		'recap_reverse': recap_reverse,
+		'names': names,
+		'investors': investors,
+		'regionals': regionals,
+		'new_acq_names': new_acq_names,
+		'community_options': community_options,
+		'investor_options': investor_options,
+		'regional_options': regional_options,
+	}
+
+
 def _build_renewal_tracking_filters(request):
 	"""Resolve filter parameters and build WHERE clauses for renewal tracking."""
 	from datetime import date
@@ -30061,35 +30317,42 @@ def _build_renewal_tracking_filters(request):
 		expiry_start = today.replace(day=1).isoformat()
 		expiry_end = (today.replace(day=1) + relativedelta(months=3) - relativedelta(days=1)).isoformat()
 
-	# Resolve property filters to property_numbers via KPI table (exclude LivCor)
-	_filter_qs = OlympusLeaseKpisTrendMonthly.objects.exclude(
-		investor__iexact='BLACKSTONE/LIVCOR'
-	).exclude(investor__iexact='Livcor')
-	_apply_sso_context({}, request)
-	allowed_property_numbers, allowed_property_names = _get_user_property_access(request)
-	if allowed_property_numbers is not None:
-		_filter_qs = _filter_qs.filter(property_number__in=(allowed_property_numbers or []))
-	elif allowed_property_names is not None:
-		_filter_qs = _filter_qs.filter(property_name__in=(allowed_property_names or []))
+	# Canonical, RLS-scoped property universe — the single source of truth for
+	# which properties the renewal tracker covers (see _renewal_property_universe).
+	# Community / investor / regional filters resolve against this metadata, NOT
+	# the KPI-trend table, which lagged new acquisitions and carried pre-recap
+	# codes. Resolution is pure set arithmetic over the universe.
+	universe = _renewal_property_universe(request)
+	_all_codes = universe['query_codes']
+	_names = universe['names']
+	_investors = universe['investors']
+	_regionals = universe['regionals']
+
+	_sel = set(_all_codes)
 	if community_list and community_list[0]:
-		_filter_qs = _filter_qs.filter(property_name__in=community_list)
+		_cset = set(community_list)
+		_sel &= {c for c in _all_codes if _names.get(c) in _cset}
 	if investor_list and investor_list[0]:
-		_filter_qs = _filter_qs.filter(investor__in=investor_list)
+		_iset = set(investor_list)
+		_sel &= {c for c in _all_codes if _investors.get(c) in _iset}
 	if regional_list and regional_list[0]:
-		_filter_qs = _filter_qs.filter(regional_area_manager__in=regional_list)
-	_prop_nums = list(_filter_qs.values_list('property_number', flat=True).distinct())
+		_rset = set(regional_list)
+		_sel &= {c for c in _all_codes if _regionals.get(c) in _rset}
+
+	# Sentinel: when nothing matches (RLS-empty user or an impossible filter), use
+	# a code that matches no rows. Every downstream `if prop_nums:` consumer then
+	# produces `IN (-1)` → zero rows, instead of dropping the property predicate
+	# and silently leaking whole-portfolio totals.
+	_prop_nums = sorted(_sel) if _sel else [-1]
 
 	where_clauses = []
 	params = []
 
-	# Property number filter (RLS + user filters combined)
-	if _prop_nums:
-		ph = ','.join(['%s'] * len(_prop_nums))
-		where_clauses.append(f"rp.property_number IN ({ph})")
-		params.extend(_prop_nums)
-	elif allowed_property_numbers is not None or allowed_property_names is not None:
-		# RLS active but no matching properties
-		where_clauses.append('1=0')
+	# Property-number filter (always present — canonical universe, or the -1
+	# sentinel when empty; never a bare 1=1 that would leak all properties).
+	ph = ','.join(['%s'] * len(_prop_nums))
+	where_clauses.append(f"rp.property_number IN ({ph})")
+	params.extend(_prop_nums)
 
 	if floor_plan_list and floor_plan_list[0]:
 		ph = ','.join(['%s'] * len(floor_plan_list))
@@ -30121,6 +30384,7 @@ def _build_renewal_tracking_filters(request):
 			'expiry_end': expiry_end,
 		},
 		'prop_nums': _prop_nums,
+		'universe': universe,
 	}
 
 
@@ -30226,6 +30490,7 @@ def _build_renewal_missing_properties_json(prop_nums):
 		return json.dumps({'total_current': 0, 'total_in_roar': 0, 'showing': 0, 'missing_count': 0, 'not_in_roar_count': 0, 'old_code_count': 0, 'items': []})
 
 
+@register_page('renewal_tracking', 'Renewal Tracker', url_prefix='/drillthrough/renewal-tracking/')
 @login_required
 def renewal_tracking_drillthrough(request):
 	"""Renewal Tracking drillthrough -- unit-level renewal offer analysis from ROAR snapshot."""
@@ -30348,6 +30613,11 @@ def renewal_tracking_drillthrough(request):
 			'avg_12_month_offer': round(float(m[2] or 0), 0),
 			'full_year_expirations': full_year_expirations,
 			'exp_pct_of_year': exp_pct_of_year,
+			# Rent/offer/increase metrics are sourced from the ROAR renewal-offer
+			# snapshot. Newly-acquired properties have no offers generated yet
+			# (0 ROAR rows -> AVG over nothing -> $0), so flag absence and let the
+			# template show "N/A" instead of a misleading $0.
+			'has_offer_data': (total_units or 0) > 0,
 		}
 
 		# ── 2. Decision Distribution Chart ──
@@ -30367,46 +30637,25 @@ def renewal_tracking_drillthrough(request):
 			_fl_params.append(filters['expiry_end'])
 		_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
 
+		# One classified row per UNIT (latest lease in the window), so a unit with
+		# two lease rows ending in the window isn't double-counted across categories.
+		# The category sum then equals distinct units expiring — the count every
+		# surface uses.
 		_unified_decision_sql = f"""
-		SELECT
-			CASE
-				WHEN fl.move_out_reason ILIKE '%%transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%employment transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%military transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%job transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%work transfer%%'
-				     AND fl.move_out_reason NOT ILIKE '%%transfer for work%%'
-				     AND fl.move_out_reason NOT ILIKE '%%transferring for work%%'
-				     THEN 'Transferring'
-				WHEN (fl.move_out_reason ILIKE '%%skip%%' OR fl.move_out_reason ILIKE '%%abandon%%')
-				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
-				     THEN 'Skip'
-				WHEN fl.move_out_reason ILIKE '%%evict%%' THEN 'Eviction'
-				WHEN fl.moved_out_date IS NOT NULL
-				     AND DATE_TRUNC('month', fl.moved_out_date) < DATE_TRUNC('month', fl.lease_end_date)
-				     AND DATE_TRUNC('month', fl.moved_out_date) <= DATE_TRUNC('month', CURRENT_DATE)
-				     THEN 'Early Termination'
-				WHEN fl.notice_given_date IS NOT NULL THEN 'Notice Given'
-				WHEN COALESCE(fl.moved_out_date, fl.scheduled_move_out) IS NOT NULL
-				     AND COALESCE(fl.moved_out_date, fl.scheduled_move_out) < fl.lease_end_date
-				     THEN 'Notice Given'
-				WHEN fl.moved_out_date IS NOT NULL THEN 'Notice Given'
-				WHEN ler.decision = 'Renewed' THEN 'Renewed'
-				WHEN ler.decision = 'Vacating' THEN 'Notice Given'
-				WHEN ler.decision IN ('Transferring', 'Transfer') THEN 'Transferring'
-				WHEN ler.decision = 'MTM' THEN 'MTM'
-				WHEN ler.decision IS NOT NULL THEN ler.decision
-				ELSE 'Unknown'
-			END AS category,
-			COUNT(DISTINCT fl.site_id_property_unit_number) AS cnt
-		FROM web_ai.vw_fact_lease fl
-		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = fl.lease_end_date
-		WHERE {_fl_where_sql}
-		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+		WITH unit_cat AS (
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				{_RENEWAL_DECISION_CASE} AS category
+			FROM web_ai.vw_fact_lease fl
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			WHERE {_fl_where_sql}
+			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+		)
+		SELECT category, COUNT(*) AS cnt
+		FROM unit_cat
 		GROUP BY category
 		ORDER BY cnt DESC
 		"""
@@ -30417,11 +30666,30 @@ def renewal_tracking_drillthrough(request):
 			'labels': [r[0] for r in dec_rows],
 			'values': [r[1] for r in dec_rows],
 		}
-		# Headline totals come from the authoritative LER conversion above
-		# (renewal_metrics), NOT the decision-chart sum, so the KPI cards match
-		# the Portfolio Overview. The donut below stays a vw_fact_lease breakdown
-		# for the richer move-out categories (Early Termination / Skip / Eviction).
 		_decision_chart_total = sum(decision_chart['values'])
+		# Canonical expiration count = the COMPLETE set of leases ending in the
+		# window (this vw_fact_lease decision breakdown). Per Morgan, the tracker
+		# reports EVERY lease ending, not just the subset the LER renewal feed has a
+		# row for — so the headline cards adopt the same complete count the donut,
+		# monthly boxes and Property Detail table use, and they all agree for any
+		# property / date. (Previously the cards used the LER renewal_conversion,
+		# which ran 1-2 lower for properties whose LER feed lags, e.g. new
+		# acquisitions.) Renewed uses the donut's unified 'Renewed' category so the
+		# rate matches the breakdown. NOTE: the tracker's count/rate can now differ
+		# slightly from the Portfolio Overview, which still uses renewal_conversion.
+		# Renewal RATE = Renewed / decided (excludes undecided 'Unknown' + involuntary
+		# move-outs) via the shared _renewal_decided_rate, while the EXPIRATIONS count
+		# stays the complete total. Same definition feeds the per-property table and
+		# the YoY comparison below, so they line up for any property / as-of date.
+		_cat_counts = dict(zip(decision_chart['labels'], decision_chart['values']))
+		_complete_renewed, _decided_den, _decided_rate_pct = _renewal_decided_rate(_cat_counts)
+		if _decision_chart_total:
+			metrics['total_expirations'] = _decision_chart_total
+			metrics['renewed_count'] = _complete_renewed
+			metrics['renewal_denominator'] = _decided_den
+			metrics['renewal_rate'] = _decided_rate_pct
+			if metrics.get('full_year_expirations'):
+				metrics['exp_pct_of_year'] = round(_decision_chart_total / metrics['full_year_expirations'] * 100, 1)
 
 		# Build decision breakdown (YOY now uses KPI data, computed later)
 		_dec_colors = {
@@ -30621,43 +30889,18 @@ def renewal_tracking_drillthrough(request):
 			_rt_logger.warning('[RenewalTracking] data_sql fetchall() done — %s rows returned in %.2fs total', len(data_rows), _time.time() - _t0)
 
 		# ── 5. Filter Options ──
-		# Scope the Property/Community (+ Investor / Regional Manager) dropdowns to
-		# the CURRENT active portfolio (~78), NOT the selected expiry window. Keeping
-		# the options pinned to current means the filter is stable across date
-		# changes, so a community selection made for a historic month doesn't get
-		# stranded (a smaller historic set would leave the extra current properties
-		# unselected on return). Mirrors _scope_community_options on other pages.
-		from dashboard.models import OlympusLeaseKpisTrendMonthly as _RTMonthly
-		from .property_utils import get_active_properties_for_period as _rt_active, _load_recap_map as _rt_recap
-		import calendar as _rt_cal
-		from datetime import date as _rt_date
-		_rt_allowed_nums, _rt_allowed_names = _get_user_property_access(request)
-		_rt_today = _rt_date.today()
-		_rt_pe = _rt_date(_rt_today.year, _rt_today.month, _rt_cal.monthrange(_rt_today.year, _rt_today.month)[1])
-		try:
-			_rt_aps = _rt_active(_rt_pe, allowed_property_numbers=_rt_allowed_nums,
-								 allowed_property_names=_rt_allowed_names, exclude_livcor=True)
-			_rt_codes = set(_rt_aps.codes)
-			# Recap fan-out: monthly rows for recapped properties can sit under the
-			# historical (old) code while active codes only carry the new code.
-			_rt_map, _, _ = _rt_recap()
-			for _rt_o, _rt_n in _rt_map.items():
-				if _rt_n in _rt_codes:
-					_rt_codes.add(_rt_o)
-		except Exception as _rt_exc:
-			logger.warning('[RenewalTracking] active-property scoping failed: %s', _rt_exc)
-			_rt_codes = set()
-
-		if _rt_codes:
-			_rt_scoped = _RTMonthly.objects.filter(property_number__in=list(_rt_codes))
-			# Community list = canonical active set (every active property for the
-			# period), so it matches the other drill-throughs (~78 for current)
-			# rather than only the properties that happen to have monthly KPI rows.
-			community_options = sorted(n for n in _rt_aps.name_set() if n)
-			investor_options = sorted(i for i in _rt_scoped.values_list('investor', flat=True).distinct() if i)
-			regional_options = sorted(r for r in _rt_scoped.values_list('regional_area_manager', flat=True).distinct() if r)
-		else:
-			community_options, investor_options, regional_options = [], [], []
+		# Dropdown options come straight from the canonical universe (active set +
+		# recap fan-out, RLS-scoped) — the SAME source the filters resolve against
+		# (see _renewal_property_universe) — so every option is guaranteed to
+		# resolve, including newly-acquired / recapped properties the KPI-trend
+		# table lacks. Pinned to the CURRENT active portfolio, independent of the
+		# selected expiry window, so a historic-month selection isn't stranded.
+		# NOTE: this block intentionally no longer computes `_rt_codes`; the
+		# headline's filter-narrowed `_rt_codes` (section 1) must survive to the
+		# YoY + Property Detail sections below.
+		community_options = flt['universe']['community_options']
+		investor_options = flt['universe']['investor_options']
+		regional_options = flt['universe']['regional_options']
 
 		fp_opts_sql = ROAR_CTE + """
 		SELECT DISTINCT rp."Floor_Plan" FROM roar_pivoted rp
@@ -31424,14 +31667,41 @@ def renewal_tracking_drillthrough(request):
 		_cur_ren = metrics['renewed_count']
 		_cur_conv = metrics['renewal_rate']
 		_cur_pct = metrics['avg_increase_pct']
-		# Prior year via the shared authoritative calc (same settings as the
-		# current period, so the YoY comparison is apples-to-apples).
+		# Prior year on the SAME basis as the current period (complete count +
+		# decided-rate from the shared decision classification), so the YoY deltas
+		# are apples-to-apples for any property / as-of date.
 		_py_start = _sel_start - relativedelta(years=1)
 		_py_end = _sel_end - relativedelta(years=1)
-		_py_conv_res = _renewal_conversion(_rt_codes, _py_start, _py_end, exclude_early_moveouts=True, vfl_fallback=True, recap_map=_rt_recap_map)
-		_py_exp = _py_conv_res['expirations']
-		_py_ren = _py_conv_res['renewed']
-		_py_conv = _py_conv_res['rate']
+		_py_where = []
+		_py_params2 = []
+		if prop_nums:
+			_pyph = ','.join(['%s'] * len(set(prop_nums)))
+			_py_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_pyph})")
+			_py_params2.extend(list(set(prop_nums)))
+		_py_where.append("fl.lease_end_date >= %s")
+		_py_params2.append(_py_start)
+		_py_where.append("fl.lease_end_date <= %s")
+		_py_params2.append(_py_end)
+		_py_unified_sql = f"""
+		WITH unit_cat AS (
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				{_RENEWAL_DECISION_CASE} AS category
+			FROM web_ai.vw_fact_lease fl
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			WHERE {' AND '.join(_py_where)}
+			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+		)
+		SELECT category, COUNT(*) AS cnt FROM unit_cat GROUP BY category
+		"""
+		with connection.cursor() as _pyc:
+			_pyc.execute(_py_unified_sql, _py_params2)
+			_py_cat = dict(_pyc.fetchall())
+		_py_ren, _py_decided, _py_conv = _renewal_decided_rate(_py_cat)
+		_py_exp = sum(int(v or 0) for v in _py_cat.values())
 		# Prior-year avg rent-increase % (rent metric, not part of conversion calc)
 		_py_pct_sql = """
 			SELECT AVG(CASE WHEN ler.decision = 'Renewed'
@@ -31471,48 +31741,122 @@ def renewal_tracking_drillthrough(request):
 	# ── Property Detail Summary (per-property renewal metrics) ──
 	_prop_detail_json = '[]'
 	try:
+		# Scope to the SAME population as the headline/donut: prop_nums (the filtered
+		# canonical universe) + the universe recap map. Group by eff_code and resolve
+		# the community NAME from the universe (NOT a re-join to
+		# vw_property_source_of_truth, which uses a different view than the active set
+		# and would drop ~70 leases whose codes lack a current SOT row) — so the table
+		# sums to the EXPIRATIONS card exactly for every property / as-of date.
+		_pd_universe = flt.get('universe') or {}
+		_pd_codes = list(dict.fromkeys(int(c) for c in prop_nums))
+		_pd_recap_pairs = [(int(_o), int(_n)) for _o, _n in (_pd_universe.get('recap_map') or {}).items()]
+		_pd_params = []
+		if _pd_recap_pairs:
+			_pd_recap_values = ', '.join(['(%s, %s)'] * len(_pd_recap_pairs))
+			_pd_recap_cte = f"recap(old_code, new_code) AS (VALUES {_pd_recap_values}),\n\t\t"
+			_pd_recap_join = "LEFT JOIN recap rc ON rc.old_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+			_pd_eff_code = "COALESCE(rc.new_code, SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int)"
+			for _o, _n in _pd_recap_pairs:
+				_pd_params.extend([_o, _n])
+		else:
+			_pd_recap_cte = ""
+			_pd_recap_join = ""
+			_pd_eff_code = "SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+		if _pd_codes:
+			_pd_code_pred = f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({','.join(['%s'] * len(_pd_codes))})"
+			_pd_params.extend(_pd_codes)
+		else:
+			_pd_code_pred = "1=0"
+		_pd_date_where = ""
+		if filters.get('expiry_start'):
+			_pd_date_where += " AND fl.lease_end_date >= %s"
+			_pd_params.append(filters['expiry_start'])
+		if filters.get('expiry_end'):
+			_pd_date_where += " AND fl.lease_end_date <= %s"
+			_pd_params.append(filters['expiry_end'])
+		# Per-property breakdown counts the COMPLETE set of leases ending, using the
+		# SAME unified classification (_RENEWAL_DECISION_CASE) the donut + monthly
+		# boxes use, so the table sums to the EXPIRATIONS card. CONVERSION % per
+		# property = renewed / decided (excludes undecided + involuntary move-outs),
+		# the SAME definition as the headline RENEWAL RATE, so they line up for every
+		# property / as-of date.
+		_pd_excl_sql = ', '.join("'" + _c + "'" for _c in _RENEWAL_RATE_EXCLUDE)
 		_pd_sql = f"""
+		WITH {_pd_recap_cte}categorized AS (
+			SELECT DISTINCT ON (fl.site_id_property_unit_number)
+				{_pd_eff_code} AS eff_code,
+				fl.site_id_property_unit_number AS unit,
+				fl.notice_given_date,
+				ler.new_rent, ler.actual_rent,
+				{_RENEWAL_DECISION_CASE} AS category
+			FROM web_ai.vw_fact_lease fl
+			{_pd_recap_join}
+			LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+				ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+				AND ler.import_type = 'Current'
+				AND ler.lease_end_date = fl.lease_end_date
+			WHERE {_pd_code_pred}
+			  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			  {_pd_date_where}
+			ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+		)
 		SELECT
-			d.community_name AS property_name,
-			COUNT(DISTINCT fl.site_id_property_unit_number) AS expirations,
-			COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (WHERE ler.decision = 'Renewed') AS renewed,
-			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL AND ler.actual_rent::numeric > 0
-				THEN (ler.new_rent::numeric - ler.actual_rent::numeric) / ler.actual_rent::numeric * 100
+			c.eff_code,
+			COUNT(DISTINCT c.unit) AS expirations,
+			COUNT(DISTINCT c.unit) FILTER (WHERE c.category = 'Renewed') AS renewed,
+			COUNT(DISTINCT c.unit) FILTER (WHERE c.category NOT IN ({_pd_excl_sql})) AS decided,
+			AVG(CASE WHEN c.category = 'Renewed' AND c.new_rent IS NOT NULL AND c.actual_rent IS NOT NULL AND c.actual_rent::numeric > 0
+				THEN (c.new_rent::numeric - c.actual_rent::numeric) / c.actual_rent::numeric * 100
 				ELSE NULL END) AS avg_increase_pct,
-			AVG(CASE WHEN ler.decision = 'Renewed' AND ler.new_rent IS NOT NULL AND ler.actual_rent IS NOT NULL
-				THEN ler.new_rent::numeric - ler.actual_rent::numeric
+			AVG(CASE WHEN c.category = 'Renewed' AND c.new_rent IS NOT NULL AND c.actual_rent IS NOT NULL
+				THEN c.new_rent::numeric - c.actual_rent::numeric
 				ELSE NULL END) AS avg_increase_dollar,
-			COUNT(DISTINCT fl.site_id_property_unit_number) FILTER (WHERE fl.notice_given_date IS NOT NULL) AS notice_count
-		FROM web_ai.vw_fact_lease fl
-		LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
-			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
-			AND ler.import_type = 'Current'
-			AND ler.lease_end_date = fl.lease_end_date
-		LEFT JOIN web_ai.vw_property_source_of_truth d
-			ON d.property_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
-		WHERE {_fl_where_sql}
-		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
-		  AND d.community_name IS NOT NULL
-		  AND d.is_current_flag = 'Y'
-		GROUP BY d.community_name
-		ORDER BY expirations DESC
+			COUNT(DISTINCT c.unit) FILTER (WHERE c.notice_given_date IS NOT NULL) AS notice_count
+		FROM categorized c
+		GROUP BY c.eff_code
 		"""
+		# Flag <90-day acquisitions: their renewal numbers reflect the PRIOR owner's
+		# leasing (renewals not taken over yet), so the template badges them as a
+		# "New Acquisition" and keeps them out of the risk pills instead of
+		# risk-flagging on transition-period data. Single source of truth for the
+		# 90-day rule is MIN_TENURE_DAYS / _recent_acquisition_names in the portfolio
+		# digest command, so this can never drift from the digest's exclusion.
+		try:
+			from dashboard.management.commands.send_portfolio_digest import _recent_acquisition_names as _rt_recent_acq
+			_pd_new_acq = _rt_recent_acq(date.today())
+		except Exception:
+			_pd_new_acq = set()
+		# Map eff_code -> community name via the universe (same source as the donut),
+		# aggregating in case two codes resolve to one community.
+		_pd_names = _pd_universe.get('names', {})
+		_pd_agg = {}
 		with connection.cursor() as _pd_cur:
-			_pd_cur.execute(_pd_sql, _fl_params)
-			_pd_rows = []
+			_pd_cur.execute(_pd_sql, _pd_params)
 			for r in _pd_cur.fetchall():
-				_exp = r[1] or 0
-				_ren = r[2] or 0
-				_pd_rows.append({
-					'name': r[0],
-					'expirations': _exp,
-					'renewed': _ren,
-					'conversion_pct': round(_ren / _exp * 100, 1) if _exp else 0,
-					'avg_increase_pct': round(float(r[3] or 0), 1),
-					'avg_increase_dollar': round(float(r[4] or 0), 0),
-					'notice_count': r[5] or 0,
-				})
-			_prop_detail_json = json.dumps(_pd_rows, default=str)
+				_nm = _pd_names.get(int(r[0])) or f'Property {r[0]}'
+				_a = _pd_agg.setdefault(_nm, {'exp': 0, 'ren': 0, 'dec': 0, 'pcts': [], 'dols': [], 'notice': 0})
+				_a['exp'] += int(r[1] or 0)
+				_a['ren'] += int(r[2] or 0)
+				_a['dec'] += int(r[3] or 0)
+				if r[4] is not None: _a['pcts'].append(float(r[4]))
+				if r[5] is not None: _a['dols'].append(float(r[5]))
+				_a['notice'] += int(r[6] or 0)
+		_pd_rows = []
+		for _nm, _a in _pd_agg.items():
+			_pd_rows.append({
+				'name': _nm,
+				'expirations': _a['exp'],
+				'renewed': _a['ren'],
+				# Conversion = renewed / decided (matches the headline rate); the
+				# displayed 'expirations' stays the complete count.
+				'conversion_pct': round(_a['ren'] / _a['dec'] * 100, 1) if _a['dec'] else 0,
+				'avg_increase_pct': round(sum(_a['pcts']) / len(_a['pcts']), 1) if _a['pcts'] else 0,
+				'avg_increase_dollar': round(sum(_a['dols']) / len(_a['dols']), 0) if _a['dols'] else 0,
+				'notice_count': _a['notice'],
+				'is_new_acquisition': _nm in _pd_new_acq,
+			})
+		_pd_rows.sort(key=lambda x: x['expirations'], reverse=True)
+		_prop_detail_json = json.dumps(_pd_rows, default=str)
 	except Exception as _pd_ex:
 		print('Renewal property detail failed:', _pd_ex)
 		import traceback; traceback.print_exc()
@@ -31638,11 +31982,25 @@ def renewal_tracking_property_breakdown(request):
 
 	_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
 
+	# Recap mapping (old lease code -> current code) so recapped properties show
+	# their CURRENT name + number instead of "Property <old code>". Integer recap
+	# pairs are inlined (our own codes, safe) to avoid param reordering.
+	_pb_recap = (flt.get('universe') or {}).get('recap_map') or {}
+	if _pb_recap:
+		_pb_vals = ', '.join(f'({int(_o)},{int(_n)})' for _o, _n in _pb_recap.items())
+		_pb_recap_cte = f"recap(old_code, new_code) AS (VALUES {_pb_vals}),\n\t"
+		_pb_join = "LEFT JOIN recap rc ON rc.old_code = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+		_pb_eff = "COALESCE(rc.new_code, SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int)"
+	else:
+		_pb_recap_cte = ""
+		_pb_join = ""
+		_pb_eff = "SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int"
+
 	sql = f"""
-	WITH categorized AS (
+	WITH {_pb_recap_cte}categorized AS (
 		SELECT
 			dip.property_name AS prop_name,
-			SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int AS property_number,
+			{_pb_eff} AS property_number,
 			EXTRACT(YEAR FROM fl.lease_end_date)::int AS r_year,
 			EXTRACT(MONTH FROM fl.lease_end_date)::int AS r_month,
 			fl.site_id_property_unit_number,
@@ -31681,11 +32039,12 @@ def renewal_tracking_property_breakdown(request):
 			ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 			AND ler.import_type = 'Current'
 			AND ler.lease_end_date = fl.lease_end_date
+		{_pb_join}
 		LEFT JOIN (
 			SELECT property_code AS property_number, community_name AS property_name
 			FROM web_ai.vw_property_source_of_truth
 			WHERE property_code IS NOT NULL AND is_current_flag = 'Y'
-		) dip ON dip.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
+		) dip ON dip.property_number = {_pb_eff}
 		WHERE {_fl_where_sql}
 		  AND fl.occupancy_status IN ('Current resident', 'Former resident')
 	)
@@ -31711,6 +32070,7 @@ def renewal_tracking_property_breakdown(request):
 
 	import calendar as _cal
 	months = {}
+	_all_units = []  # (property_number, r_year, r_month, site_unit) for engagement
 	for r in rows:
 		ym = (r[2], r[3])
 		if ym not in months:
@@ -31730,17 +32090,219 @@ def renewal_tracking_property_breakdown(request):
 			'other': r[13],
 		})
 
+	# NOTE: the per-property "contacted" engagement count is NOT computed here — the
+	# accurate (LIKE) contact match is too slow over the whole portfolio to block the
+	# modal. The frontend fills the Tracking column asynchronously via the
+	# renewal_tracking_engagement endpoint after this breakdown renders.
+
 	result = []
 	for (yr, mo) in sorted(months.keys()):
 		props = months[(yr, mo)]
 		total = sum(p['expirations'] for p in props)
 		result.append({
 			'label': f"{_cal.month_name[mo]} {yr}",
+			'year': yr,
+			'month': mo,
 			'total': total,
 			'properties': props,
 		})
 
 	return JsonResponse({'months': result})
+
+
+@login_required
+def renewal_tracking_engagement(request):
+	"""API: per-property/month engagement = # of expiring leases with renewal
+	contact activity (RealPage timeline OR workbook/override logged contacts).
+	Loaded ASYNCHRONOUSLY by the Expirations-by-Property modal to fill the Tracking
+	column without blocking modal open — the accurate LIKE contact match is slow
+	across the whole portfolio. Returns {'engagement': {'code|year|month': count}}."""
+	from django.db import connection
+	flt = _build_renewal_tracking_filters(request)
+	prop_nums = flt.get('prop_nums', [])
+	_fl_where, _fl_params = [], []
+	if prop_nums:
+		_ph = ','.join(['%s'] * len(set(prop_nums)))
+		_fl_where.append(f"SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_ph})")
+		_fl_params.extend(list(set(prop_nums)))
+	_df = flt['filters'].get('expiry_start')
+	_dt2 = flt['filters'].get('expiry_end')
+	if _df:
+		_fl_where.append("fl.lease_end_date >= %s")
+		_fl_params.append(_df)
+	if _dt2:
+		_fl_where.append("fl.lease_end_date <= %s")
+		_fl_params.append(_dt2)
+	_fl_where_sql = ' AND '.join(_fl_where) if _fl_where else '1=1'
+	eng = {}
+	try:
+		with connection.cursor() as cur:
+			cur.execute(f"""
+				SELECT DISTINCT
+					SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int,
+					EXTRACT(YEAR FROM fl.lease_end_date)::int,
+					EXTRACT(MONTH FROM fl.lease_end_date)::int,
+					fl.site_id_property_unit_number
+				FROM web_ai.vw_fact_lease fl
+				WHERE {_fl_where_sql}
+				  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+			""", _fl_params)
+			all_units = cur.fetchall()
+		units_list = [u[3] for u in all_units]
+		contacted = {su for su, lst in _renewal_contact_activity(units_list).items() if lst}
+		try:
+			for wkey, wrow in _load_renewal_workbook_map(units_list).items():
+				if any((wrow.get(f'contact_{n}') or '').strip() for n in (1, 2, 3, 4)):
+					contacted.add(wkey.split('|')[0])
+		except Exception:
+			pass
+		try:
+			from .models import RenewalTrackingOverride
+			for o in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=units_list):
+				if any((getattr(o, f'contact_{n}', '') or '').strip() for n in (1, 2, 3, 4)):
+					contacted.add(o.site_id_property_unit_number)
+		except Exception:
+			pass
+		# Recap-map the code so the key matches the modal's current property number.
+		_recap = (flt.get('universe') or {}).get('recap_map') or {}
+		for code, yr, mo, su in all_units:
+			if su in contacted:
+				ecode = _recap.get(int(code), int(code))
+				k = f"{ecode}|{yr}|{mo}"
+				eng[k] = eng.get(k, 0) + 1
+	except Exception as ex:
+		print('Renewal engagement endpoint failed:', ex)
+	return JsonResponse({'engagement': eng})
+
+
+@login_required
+def renewal_tracking_lease_status(request):
+	"""API: per-lease renewal status for ONE property + month, for the inline
+	drill-in under the Expirations by Property modal. Returns each expiring lease's
+	resident, decision status, contact count + full timeline, merged notes
+	(override > workbook > RealPage retention), agent and offer — the complete
+	renewal-process picture. Lazy-loaded when a property row is expanded."""
+	from django.db import connection
+	prop = request.GET.get('property')
+	year = request.GET.get('year')
+	month = request.GET.get('month')
+	try:
+		prop_i, year_i, month_i = int(prop), int(year), int(month)
+	except (TypeError, ValueError):
+		return JsonResponse({'leases': [], 'count': 0})
+
+	# The modal shows the CURRENT property code, but a recapped property's lease
+	# data still lives under its OLD code — include both so the drill-in finds it.
+	_codes = [prop_i]
+	try:
+		from .property_utils import _load_recap_map
+		_rmap, _rrev, _ = _load_recap_map()
+		_old = _rrev.get(prop_i)
+		if _old and _old not in _codes:
+			_codes.append(_old)
+	except Exception:
+		pass
+	_code_ph = ','.join(['%s'] * len(_codes))
+
+	sql = f"""
+	SELECT DISTINCT ON (fl.site_id_property_unit_number)
+		fl.site_id_property_unit_number AS su,
+		fl.lease_end_date,
+		ler.name AS resident,
+		fl.floor_plan,
+		ler.actual_rent, ler.new_rent, ler.new_lease_term,
+		ler.leasing_consultant,
+		{_RENEWAL_DECISION_CASE} AS category
+	FROM web_ai.vw_fact_lease fl
+	LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
+		ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
+		AND ler.import_type = 'Current'
+		AND ler.lease_end_date = fl.lease_end_date
+	WHERE SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int IN ({_code_ph})
+	  AND EXTRACT(YEAR FROM fl.lease_end_date)::int = %s
+	  AND EXTRACT(MONTH FROM fl.lease_end_date)::int = %s
+	  AND fl.occupancy_status IN ('Current resident', 'Former resident')
+	ORDER BY fl.site_id_property_unit_number, fl.lease_end_date DESC
+	"""
+	with connection.cursor() as cur:
+		cur.execute(sql, _codes + [year_i, month_i])
+		rows = cur.fetchall()
+
+	site_units = [r[0] for r in rows]
+	contacts = _renewal_contact_activity(site_units)
+	retention = _load_realpage_retention_notes_map(site_units)
+	workbook = _load_renewal_workbook_map(site_units)
+
+	ov_map = {}
+	try:
+		from .models import RenewalTrackingOverride
+		for o in RenewalTrackingOverride.objects.filter(site_id_property_unit_number__in=site_units):
+			if o.lease_expiration:
+				ov_map[f"{o.site_id_property_unit_number}|{o.lease_expiration.isoformat()}"] = o
+	except Exception:
+		pass
+
+	def _money(v):
+		if v is None:
+			return None
+		try:
+			return float(str(v).replace('$', '').replace(',', '').strip() or 0)
+		except (ValueError, TypeError):
+			return None
+
+	leases = []
+	for r in rows:
+		su, lease_end, resident, fp, actual_rent, new_rent, new_term, consultant, category = r
+		parts = (su or '').split('-')
+		unit = '-'.join(parts[2:]) if len(parts) > 2 else (su or '')
+		key = f"{su}|{lease_end.isoformat()}" if lease_end else su
+		ov = ov_map.get(key)
+		wb = workbook.get(key, {})
+		wb_notes = (wb.get('notes') or '').strip()
+		second = wb_notes if wb_notes else retention.get(su, '')
+		ov_notes = (ov.notes if (ov and getattr(ov, 'notes', '')) else '')
+		merged_notes = _merge_notes_for_display(ov_notes, second)
+		agent = ((ov.agent_assigned if ov else '') or wb.get('agent_assigned', '') or (consultant or '')).strip()
+		decision = ((ov.renewal_decision if ov else '') or wb.get('renewal_decision', '')).strip()
+		ar, nr = _money(actual_rent), _money(new_rent)
+		inc_pct = round((nr - ar) / ar * 100, 1) if (ar and nr and ar > 0) else None
+		inc_dol = round(nr - ar) if (ar is not None and nr is not None) else None
+		# Contacts come from three sources, same as the data-details table: RealPage
+		# activity timeline (rich: date/type/by) PLUS manually-logged contact dates
+		# from the override or renewal workbook (Excel-tracked properties have no
+		# RealPage activity, so without this their contacts show as "none"). Manual
+		# dates are merged in (deduped by date) and labelled "Logged".
+		clist = list(contacts.get(su, []))
+		_seen = {ci['date'] for ci in clist}
+		for _n in (1, 2, 3, 4):
+			_cv = ((getattr(ov, f'contact_{_n}', '') if ov else '') or wb.get(f'contact_{_n}', '') or '').strip()
+			if _cv and _cv not in _seen:
+				clist.append({'date': _cv, 'type': 'Logged', 'by': ''})
+				_seen.add(_cv)
+
+		def _cdate(ci):
+			try:
+				return datetime.strptime(ci['date'], '%m/%d/%Y')
+			except (ValueError, KeyError):
+				return datetime.min
+		clist.sort(key=_cdate)
+		leases.append({
+			'unit': unit,
+			'resident': (resident or '').strip(),
+			'status': category,
+			'contact_count': len(clist),
+			'last_contact': clist[-1]['date'] if clist else '',
+			'contacts': clist,
+			'notes': merged_notes or '',
+			'agent': agent,
+			'decision': decision,
+			'new_term': new_term if new_term else '',
+			'increase_pct': inc_pct,
+			'increase_dollar': inc_dol,
+			'new_rent': nr,
+		})
+	leases.sort(key=lambda x: (-x['contact_count'], x['unit']))
+	return JsonResponse({'leases': leases, 'count': len(leases)})
 
 
 @login_required
@@ -31858,7 +32420,20 @@ def renewal_tracking_unit_breakdown(request):
 
 	def _money(v):
 		if v is None: return None
-		return float(str(v).replace('$','').replace(',',''))
+		s = str(v).strip().replace('$', '').replace(',', '')
+		if not s:
+			return None
+		neg = False
+		# Accounting-style negatives, e.g. "(302.00)" -> -302.00 (seen in
+		# recently-acquired properties' ledger-formatted LER values).
+		if s.startswith('(') and s.endswith(')'):
+			neg = True
+			s = s[1:-1].strip()
+		try:
+			val = float(s)
+		except (ValueError, TypeError):
+			return None
+		return -val if neg else val
 
 	units = []
 	with connection.cursor() as cur:
@@ -32198,17 +32773,78 @@ def _sanitize_renewal_segment(s: str) -> str:
 	return _re.sub(r'\s+', ' ', clean).strip()
 
 
-def _renewal_workbook_site_path(property_name: str) -> str:
+# Connective words (articles/prepositions) dropped in every name variant.
+_RENEWAL_CONNECTIVES = {'the', 'at', 'on', 'of', 'a', 'an', 'and', 'in'}
+# Additional words dropped in the most-aggressive variant: subsite slugs use
+# shorthand marketing names that routinely omit the chain prefix ("Olympus")
+# and generic suffixes — e.g. "Olympus Falcon Landing" -> falconlanding,
+# "Angelene Apartments" -> angelene, "The Enclave" -> enclave.
+_RENEWAL_SLUG_STOPWORDS = _RENEWAL_CONNECTIVES | {
+	'olympus', 'apartments', 'apartment', 'homes', 'luxury', 'phase',
+	'station', 'residences',
+}
+
+
+def _renewal_slug_norm(s: str) -> str:
+	"""Lowercase + strip every non-alphanumeric char (for slug comparison)."""
+	return re.sub(r'[^a-z0-9]', '', (s or '').lower())
+
+
+def _renewal_name_variants(property_name: str) -> set:
+	"""Normalized name forms compared (by exact equality) against subsite slugs:
+	  • full        — every token joined ("olympusatdaybreak")
+	  • connective  — drop only articles/prepositions ("olympusdaybreak")
+	  • stripped    — also drop chain prefix + generic suffixes ("daybreak")
+	Only exact equality is ever accepted, so a match is unambiguous and a
+	workbook is never routed to the wrong property's site. "Olympus Falcon
+	Landing" yields {'olympusfalconlanding', 'falconlanding'} (matches slug
+	'falconlanding'); "Olympus at Daybreak" yields 'olympusdaybreak'."""
+	toks = [t for t in re.split(r'[^a-z0-9]+', (property_name or '').lower()) if t]
+	full = ''.join(toks)
+	connective = ''.join(t for t in toks if t not in _RENEWAL_CONNECTIVES)
+	stripped = ''.join(t for t in toks if t not in _RENEWAL_SLUG_STOPWORDS)
+	return {v for v in (full, connective, stripped) if v}
+
+
+def _resolve_renewal_slug(property_name: str, *, allow_graph: bool = True) -> str:
+	"""Resolve a dashboard property name to its SharePoint subsite slug.
+
+	Resolution order (safe → fuzzy; only exact matches are ever auto-chosen so
+	a workbook is never routed to the wrong property's site):
+	  1. RENEWAL_WORKBOOK_SLUG_OVERRIDES — curated map for non-derivable
+	     shorthand slugs (e.g. "1818 Church" -> "1818", "Oceanside Lantana"
+	     -> "townlantana"). Verified against each site's existing renewal files.
+	  2. Exact normalized-name match against the live /MyProperties subsite list
+	     (full name OR stopword-stripped name). Handles the bulk of properties
+	     automatically — incl. new ones — without hardcoding.
+	  3. Legacy fallback: sanitize + strip spaces. Usually 404s for shorthand
+	     subsites, which surfaces the "no site configured" message.
+	"""
+	name = (property_name or '').strip()
+	overrides = getattr(settings, 'RENEWAL_WORKBOOK_SLUG_OVERRIDES', {}) or {}
+	if name in overrides:
+		return overrides[name]
+	if allow_graph:
+		try:
+			from . import graph_api as _gx
+			host = getattr(settings, 'RENEWAL_WORKBOOK_SITE_HOST', '')
+			if host:
+				want = _renewal_name_variants(name)
+				for sub in _gx.list_property_subsites(host):
+					if _renewal_slug_norm(sub.get('slug', '')) in want:
+						return sub['slug']
+		except Exception as exc:
+			print(f'[RENEWAL_WORKBOOK] subsite resolve failed for {name!r}: {exc}')
+	return _sanitize_renewal_segment(name).replace(' ', '') or 'Unknown'
+
+
+def _renewal_workbook_site_path(property_name: str, *, allow_graph: bool = True) -> str:
 	"""Server-relative SharePoint site path for a property's subsite.
 
-	Default slug rule: sanitize, then strip spaces (Olympus convention —
-	"Odyssey Lake" → "OdysseyLake"). RENEWAL_WORKBOOK_SLUG_OVERRIDES wins
-	for exceptions ("1818 Church" → "1818").
+	Slug resolution is delegated to _resolve_renewal_slug (overrides →
+	live exact-name match → legacy strip rule).
 	"""
-	overrides = getattr(settings, 'RENEWAL_WORKBOOK_SLUG_OVERRIDES', {}) or {}
-	slug = overrides.get((property_name or '').strip())
-	if not slug:
-		slug = _sanitize_renewal_segment(property_name).replace(' ', '') or 'Unknown'
+	slug = _resolve_renewal_slug(property_name, allow_graph=allow_graph)
 	template = getattr(settings, 'RENEWAL_WORKBOOK_SITE_PATH_TEMPLATE', '/MyProperties/{slug}')
 	return template.format(slug=slug)
 
@@ -32285,14 +32921,15 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 			else:
 				continue
 			# Month — padded number with digit-boundary guard (so "05" doesn't match "2050").
+			month_hit = False
 			if _re.search(rf'(?<!\d){month_padded}(?!\d)', full_lower):
-				score += 10
+				score += 10; month_hit = True
 			elif _re.search(rf'(?<!\d){month_unpadded}(?!\d)', full_lower):
-				score += 6
+				score += 6; month_hit = True
 			if month_name in full_lower:
-				score += 10
+				score += 10; month_hit = True
 			elif month_abbr in full_lower and month_abbr != month_name[:3]:
-				score += 5
+				score += 5; month_hit = True
 			# Property name in filename — strong signal.
 			if prop_lower and prop_lower in name_lower:
 				score += 8
@@ -32300,9 +32937,17 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 				# Partial token match (Odyssey OR Lake)
 				if any(t in name_lower for t in prop_tokens):
 					score += 4
-			# "Renewal" in filename = right kind of file, not e.g. a budget sheet.
-			if 'renewal' in name_lower:
-				score += 5
+			# Hard gates: a real monthly renewal workbook has BOTH a month signal
+			# AND "renewal" somewhere in its PATH — either the filename or a
+			# parent "Renewals" folder. Checking the full path (not just the name)
+			# keeps legitimately-named files that live inside a Renewals folder
+			# but don't repeat "renewal" in the filename, while still rejecting
+			# generic property files that share only year + property name (e.g.
+			# "<Property> Google Tracker.xlsx" or monthly MMR/ROS reports) which
+			# would otherwise wrongly block Create (409) or open the wrong file.
+			if not month_hit or 'renewal' not in full_lower:
+				continue
+			score += 5  # "renewal" present (already gated above)
 			# Attach full library-relative path so the caller can display it.
 			item['path'] = full
 			candidates.append((score, item))
@@ -32318,12 +32963,19 @@ def _find_renewal_file_smart(drive_id: str, property_name: str, year: int, month
 	return best_item
 
 
-# Path to the stripped master template (built by
-# scripts/build_renewal_template_master.py from the Enclave file). Single sheet
-# 'Renewal Worksheet', headers preserved, data rows empty. The create endpoint
-# loads this on every create, fills in banner cells + pre-filled unit rows,
-# and uploads to SharePoint at the target path.
-RENEWAL_WORKBOOK_TEMPLATE_PATH = r"Z:\BI_Reports\Scripts\Renewal Workbooks\renewal_template_master.xlsx"
+# Path to the stripped master template (single sheet 'Renewal Worksheet',
+# headers/legend/dropdown preserved, data rows empty; rebuilt from the team's
+# current template by scripts/build_renewal_template_master.py). The create
+# endpoint loads it on every create, fills banner cells + pre-filled unit rows,
+# and uploads to SharePoint.
+#
+# BUNDLED INSIDE THE APP (dashboard/data/) so it loads on the Linux prod server —
+# the old hardcoded Z:\ path only exists on Windows workstations, so Create New
+# failed in production with "Master template not found". An env var can override.
+RENEWAL_WORKBOOK_TEMPLATE_PATH = os.getenv(
+	"RENEWAL_WORKBOOK_TEMPLATE_PATH",
+	os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "renewal_template_master.xlsx"),
+)
 
 # Properties whose teams already use the Enclave-format workbook (which is
 # what the master template is built from). Create New only works for these.
@@ -32375,13 +33027,51 @@ _RENEWAL_TEMPLATE_DATA_ROW_START = 13
 _RENEWAL_TEMPLATE_DATA_ROW_END = 91
 
 
+def _resolve_renewal_property_codes(property_name: str) -> list:
+	"""Resolve a dashboard property name to ALL of its property codes — current
+	AND historical/recap — so lease data filed under an old code is still found.
+	(E.g. "Ocio Plaza Del Rio" is SOT code 369, but every lease lives under the
+	pre-recap code 351.) Matches case-insensitively against both the SOT
+	community_name — the dropdown's own source — and dim_info_property
+	(which keeps a row per code, so it surfaces old codes too), and tolerates a
+	leading "<code>-" prefix on the dropdown label."""
+	from django.db import connection
+	import re as _re
+	name = (property_name or '').strip()
+	if not name:
+		return []
+	m = _re.match(r'^\s*\d+\s*-\s*(.+)$', name)  # strip a "123-Name" prefix if present
+	bare = m.group(1).strip() if m else name
+	codes = set()
+	try:
+		with connection.cursor() as c:
+			c.execute(
+				"SELECT DISTINCT property_code FROM web_ai.vw_property_source_of_truth "
+				"WHERE community_name ILIKE %s OR community_name ILIKE %s",
+				[name, bare])
+			codes.update(int(r[0]) for r in c.fetchall() if r[0] is not None)
+			c.execute(
+				"SELECT DISTINCT property_number FROM analytics.dim_info_property "
+				"WHERE property_name ILIKE %s OR property_name ILIKE %s",
+				[name, bare])
+			codes.update(int(r[0]) for r in c.fetchall() if r[0] is not None)
+	except Exception as exc:
+		print(f'[RENEWAL_WORKBOOK] code resolve failed for {name!r}: {exc}')
+	return sorted(codes)
+
+
 def _query_units_for_renewal_workbook(property_name: str, year: int, month: int) -> list[dict]:
 	"""Pull every unit expiring in the given (property, year, month) with
 	the columns the workbook pre-fills. Reuses the same SQL shape as the
-	renewal tracker page so behavior stays aligned."""
+	renewal tracker page so behavior stays aligned. Resolves the property to
+	ALL its codes (current + recap) so data under an old code is still found."""
 	from django.db import connection
 	from datetime import date
 	import calendar as _cal
+
+	codes = _resolve_renewal_property_codes(property_name)
+	if not codes:
+		return []
 
 	last_day = _cal.monthrange(year, month)[1]
 	start = date(year, month, 1)
@@ -32416,13 +33106,6 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	     WHERE r.insert_date::date = ls.max_date
 	     GROUP BY r.site_id_property_unit_number, r."Floor_Plan"
 	),
-	prop AS (
-	    SELECT DISTINCT ON (property_number)
-	           property_number, property_name
-	      FROM analytics.dim_info_property
-	     WHERE property_name = %s
-	     ORDER BY property_number, modified_date DESC NULLS LAST
-	),
 	joined AS (
 	    SELECT
 	        fl.site_id_property_unit_number,
@@ -32454,7 +33137,6 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	        (ler.name IS NOT NULL) AS has_ler,
 	        (rp.offer_12_month IS NOT NULL) AS has_roar
 	      FROM web_ai.vw_fact_lease fl
-	      JOIN prop p ON p.property_number = SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int
 	      LEFT JOIN web_ai.vw_fact_lease_expiration_renewal ler
 	        ON ler.site_id_property_unit_number = fl.site_id_property_unit_number
 	       AND ler.import_type = 'Current'
@@ -32468,7 +33150,8 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	           offer data. */
 	        ON rp.site_id_property_unit_number =
 	           REPLACE(fl.site_id_property_unit_number, '-N/A-', '-')
-	     WHERE fl.lease_end_date >= %s
+	     WHERE SPLIT_PART(fl.site_id_property_unit_number, '-', 2)::int = ANY(%s)
+	       AND fl.lease_end_date >= %s
 	       AND fl.lease_end_date <= %s
 	       AND fl.occupancy_status IN ('Current resident', 'Former resident')
 	)
@@ -32482,100 +33165,242 @@ def _query_units_for_renewal_workbook(property_name: str, year: int, month: int)
 	"""
 	rows: list[dict] = []
 	with connection.cursor() as c:
-		c.execute(sql, [property_name, start, end])
+		c.execute(sql, [codes, start, end])
 		cols = [d[0] for d in c.description]
 		for r in c.fetchall():
 			rows.append(dict(zip(cols, r)))
 	return rows
 
 
-def _build_renewal_workbook_from_template(property_name: str, year: int, month: int) -> bytes:
-	"""Load the master template, fill the banner + data rows for the given
-	(property, year, month), and return the .xlsx bytes ready to upload."""
+# The sheet in the workbook that carries the unit grid (master template + the
+# full Enclave-format team workbooks both name it this).
+_RENEWAL_WORKSHEET_NAME = 'Renewal Worksheet'
+
+# Columns that are pure source-system data — always overwritten on a refresh.
+_RENEWAL_OVERWRITE_COLS = (
+	'apt', 'floorplan', 'resident_name', 'first_name', 'last_name',
+	'move_in', 'lease_start', 'lease_end', 'current_term',
+	'aip', 'mo12_offer', 'other_billings', 'best_rate', 'mtm_offer',
+)
+# Columns the team may negotiate/decide — only filled when the cell is empty, so
+# a refresh never clobbers a manually entered value. Everything NOT listed in
+# _RENEWAL_DATA_COLS (contacts, notes, sqft, best_rate_term…) is never touched.
+_RENEWAL_FILL_IF_EMPTY_COLS = ('new_lease', 'renewal_decision')
+
+
+def _renewal_unit_cell_values(u: dict) -> tuple:
+	"""Map one unit row (from _query_units_for_renewal_workbook) to
+	({col_letter: value} for overwrite cols, {col_letter: value} for
+	fill-if-empty cols). Splits resident name and derives current term."""
+	import datetime as _dt
+	first_name, last_name = '', ''
+	rn = u.get('resident_name')
+	if rn and ',' in str(rn):
+		parts = str(rn).split(',', 1)
+		last_name, first_name = parts[0].strip(), parts[1].strip()
+	elif rn:
+		first_name = str(rn).strip()
+	current_term = u.get('current_lease_term')
+	if current_term is None and u.get('lease_start_date') and u.get('lease_end_date'):
+		ls, le = u['lease_start_date'], u['lease_end_date']
+		if isinstance(ls, _dt.date) and isinstance(le, _dt.date):
+			current_term = (le.year - ls.year) * 12 + (le.month - ls.month)
+
+	overwrite = {
+		_RENEWAL_DATA_COLS['apt']:            u.get('apt') or '',
+		_RENEWAL_DATA_COLS['floorplan']:      u.get('floor_plan') or '',
+		_RENEWAL_DATA_COLS['resident_name']:  u.get('resident_name') or '',
+		_RENEWAL_DATA_COLS['first_name']:     first_name,
+		_RENEWAL_DATA_COLS['last_name']:      last_name,
+		_RENEWAL_DATA_COLS['move_in']:        u.get('move_in_date'),
+		_RENEWAL_DATA_COLS['lease_start']:    u.get('lease_start_date'),
+		_RENEWAL_DATA_COLS['lease_end']:      u.get('lease_end_date'),
+		_RENEWAL_DATA_COLS['current_term']:   current_term,
+		_RENEWAL_DATA_COLS['aip']:            u.get('actual_rent'),
+		_RENEWAL_DATA_COLS['mo12_offer']:     u.get('offer_12_month'),
+		_RENEWAL_DATA_COLS['other_billings']: u.get('other_billings'),
+		_RENEWAL_DATA_COLS['best_rate']:      u.get('best_rate'),
+		_RENEWAL_DATA_COLS['mtm_offer']:      u.get('offer_mtm'),
+	}
+	fill_if_empty = {}
+	new_rent = u.get('new_rent')
+	decision = (u.get('decision') or '').strip()
+	if new_rent and decision.lower() in ('renewed', 'renew'):
+		fill_if_empty[_RENEWAL_DATA_COLS['new_lease']] = new_rent
+	if decision and decision.lower() not in ('', 'pending'):
+		fill_if_empty[_RENEWAL_DATA_COLS['renewal_decision']] = decision
+	return overwrite, fill_if_empty
+
+
+def _fill_renewal_worksheet(ws, property_name: str, year: int, month: int) -> dict:
+	"""Populate the banner + unit grid on `ws` for (property, year, month),
+	matching existing rows by apartment number so manual columns (contacts,
+	notes, negotiated values) are preserved on a re-run. Works for both a fresh
+	template (all rows empty → everything appended) and an existing workbook
+	(rows matched in place, new expirations appended). Returns fill stats."""
 	import calendar as _cal
 	import datetime as _dt
+
+	# Banner — safe to (re)write every time. as_of_date reflects this run.
+	last_day = _cal.monthrange(year, month)[1]
+	today = _dt.date.today()
+	ws[_RENEWAL_BANNER_CELLS['property']]    = property_name
+	ws[_RENEWAL_BANNER_CELLS['as_of_date']]  = f"As of Date: {today.month}/{today.day}/{today.year}"
+	ws[_RENEWAL_BANNER_CELLS['expir_start']] = _dt.datetime(year, month, 1)
+	ws[_RENEWAL_BANNER_CELLS['expir_end']]   = _dt.datetime(year, month, last_day)
+
+	apt_col = _RENEWAL_DATA_COLS['apt']
+	rownum_col = _RENEWAL_DATA_COLS['row_num']
+
+	def _apt_key(v):
+		return str(v).strip() if v not in (None, '') else ''
+
+	# Map existing apt -> row, and find the first free row.
+	apt_to_row, free_rows = {}, []
+	for r in range(_RENEWAL_TEMPLATE_DATA_ROW_START, _RENEWAL_TEMPLATE_DATA_ROW_END + 1):
+		key = _apt_key(ws[f"{apt_col}{r}"].value)
+		if key:
+			apt_to_row.setdefault(key, r)
+		else:
+			free_rows.append(r)
+	free_iter = iter(free_rows)
+
+	units = _query_units_for_renewal_workbook(property_name, year, month)
+	stats = {
+		'units': len(units), 'matched': 0, 'appended': 0, 'written': 0, 'truncated': 0,
+		# Data-availability counts so the UI can warn when a month is "too far
+		# out" to have data yet (and tell the user to Refresh later).
+		'has_resident': sum(1 for u in units if u.get('resident_name')),
+		'has_offer':    sum(1 for u in units if u.get('offer_12_month') or u.get('offer_mtm') or u.get('best_rate')),
+		'has_decision': sum(1 for u in units if (u.get('decision') or '').strip()),
+	}
+
+	for u in units:
+		overwrite, fill_if_empty = _renewal_unit_cell_values(u)
+		key = _apt_key(u.get('apt'))
+		row = apt_to_row.get(key)
+		if row is None:
+			row = next(free_iter, None)
+			if row is None:
+				stats['truncated'] += 1
+				continue  # grid full — team can extend the sheet manually
+			ws[f"{rownum_col}{row}"] = (row - _RENEWAL_TEMPLATE_DATA_ROW_START + 1)
+			if key:
+				apt_to_row[key] = row
+			stats['appended'] += 1
+		else:
+			stats['matched'] += 1
+		for col, val in overwrite.items():
+			ws[f"{col}{row}"] = val
+		for col, val in fill_if_empty.items():
+			cur = ws[f"{col}{row}"].value
+			if cur in (None, ''):
+				ws[f"{col}{row}"] = val
+		stats['written'] += 1
+	return stats
+
+
+def _build_renewal_workbook_from_template(property_name: str, year: int, month: int) -> tuple:
+	"""Load the master template, fill the banner + data rows for the given
+	(property, year, month). Returns (xlsx_bytes, fill_stats)."""
 	import openpyxl
 	from io import BytesIO
-	from openpyxl.utils import get_column_letter
 
 	if not os.path.exists(RENEWAL_WORKBOOK_TEMPLATE_PATH):
 		raise FileNotFoundError(
 			f"Master template not found at {RENEWAL_WORKBOOK_TEMPLATE_PATH}. "
 			f"Run `python scripts/build_renewal_template_master.py` to regenerate."
 		)
-
 	wb = openpyxl.load_workbook(RENEWAL_WORKBOOK_TEMPLATE_PATH, data_only=False)
 	ws = wb.active  # 'Renewal Worksheet' is the only sheet in the master
-
-	# Banner cells
-	last_day = _cal.monthrange(year, month)[1]
-	today = _dt.date.today()
-	as_of_str = f"{today.month}/{today.day}/{today.year}"  # platform-agnostic no-leading-zero
-	ws[_RENEWAL_BANNER_CELLS['property']]    = property_name
-	ws[_RENEWAL_BANNER_CELLS['as_of_date']]  = f"As of Date: {as_of_str}"
-	ws[_RENEWAL_BANNER_CELLS['expir_start']] = _dt.datetime(year, month, 1)
-	ws[_RENEWAL_BANNER_CELLS['expir_end']]   = _dt.datetime(year, month, last_day)
-
-	# Pre-fill data rows
-	units = _query_units_for_renewal_workbook(property_name, year, month)
-	row_idx = _RENEWAL_TEMPLATE_DATA_ROW_START
-	for i, u in enumerate(units, 1):
-		if row_idx > _RENEWAL_TEMPLATE_DATA_ROW_END:
-			# Template only has 79 data rows. Log and stop. The team can
-			# extend manually if a property has >79 expirations in one month.
-			break
-		# Split resident name (format usually "Last, First")
-		first_name, last_name = '', ''
-		if u.get('resident_name') and ',' in str(u['resident_name']):
-			parts = str(u['resident_name']).split(',', 1)
-			last_name = parts[0].strip()
-			first_name = parts[1].strip()
-		elif u.get('resident_name'):
-			first_name = str(u['resident_name']).strip()
-		# Current term: months between lease_start and lease_end (use ROAR's
-		# value if available, else compute from dates)
-		current_term = u.get('current_lease_term')
-		if current_term is None and u.get('lease_start_date') and u.get('lease_end_date'):
-			ls = u['lease_start_date']
-			le = u['lease_end_date']
-			if isinstance(ls, _dt.date) and isinstance(le, _dt.date):
-				months = (le.year - ls.year) * 12 + (le.month - ls.month)
-				current_term = months
-
-		def _set(col_letter, value):
-			ws[f"{col_letter}{row_idx}"] = value
-
-		_set(_RENEWAL_DATA_COLS['row_num'], i)
-		_set(_RENEWAL_DATA_COLS['apt'], u.get('apt') or '')
-		_set(_RENEWAL_DATA_COLS['floorplan'], u.get('floor_plan') or '')
-		# sqft: no reliable source — leave blank
-		_set(_RENEWAL_DATA_COLS['resident_name'], u.get('resident_name') or '')
-		_set(_RENEWAL_DATA_COLS['first_name'], first_name)
-		_set(_RENEWAL_DATA_COLS['last_name'], last_name)
-		_set(_RENEWAL_DATA_COLS['move_in'], u.get('move_in_date'))
-		_set(_RENEWAL_DATA_COLS['lease_start'], u.get('lease_start_date'))
-		_set(_RENEWAL_DATA_COLS['lease_end'], u.get('lease_end_date'))
-		_set(_RENEWAL_DATA_COLS['current_term'], current_term)
-		_set(_RENEWAL_DATA_COLS['aip'], u.get('actual_rent'))
-		# New Lease: only fill if the team has actually decided a renewal
-		new_rent = u.get('new_rent')
-		decision = (u.get('decision') or '').strip()
-		if new_rent and decision.lower() in ('renewed', 'renew'):
-			_set(_RENEWAL_DATA_COLS['new_lease'], new_rent)
-		_set(_RENEWAL_DATA_COLS['mo12_offer'], u.get('offer_12_month'))
-		_set(_RENEWAL_DATA_COLS['other_billings'], u.get('other_billings'))
-		# Best Rate Term: derived from ROAR best_rate offer's term (not in
-		# pivot today — leave blank, team can fill).
-		_set(_RENEWAL_DATA_COLS['best_rate'], u.get('best_rate'))
-		_set(_RENEWAL_DATA_COLS['mtm_offer'], u.get('offer_mtm'))
-		# Renewal Decision: only fill if already decided in LER
-		if decision and decision.lower() not in ('', 'pending'):
-			_set(_RENEWAL_DATA_COLS['renewal_decision'], decision)
-		row_idx += 1
-
+	stats = _fill_renewal_worksheet(ws, property_name, year, month)
 	buf = BytesIO()
 	wb.save(buf)
-	return buf.getvalue()
+	return buf.getvalue(), stats
+
+
+def _refresh_renewal_workbook_bytes(existing_bytes: bytes, property_name: str,
+                                    year: int, month: int) -> tuple:
+	"""Re-pull DB data into an EXISTING workbook's 'Renewal Worksheet',
+	overwriting source-data columns and filling-if-empty negotiated columns,
+	while leaving contacts/notes and all other cells untouched. Returns
+	(new_bytes, stats). Raises ValueError if the workbook isn't in the
+	supported Renewal-Worksheet format (so we never corrupt a foreign layout)."""
+	import openpyxl
+	from io import BytesIO
+
+	wb = openpyxl.load_workbook(BytesIO(existing_bytes), data_only=False)
+	if _RENEWAL_WORKSHEET_NAME in wb.sheetnames:
+		ws = wb[_RENEWAL_WORKSHEET_NAME]
+	else:
+		raise ValueError(
+			f"This workbook has no '{_RENEWAL_WORKSHEET_NAME}' sheet, so it isn't "
+			f"in the format this tool manages. Refresh only works on workbooks "
+			f"created by the Renewal Tracker."
+		)
+	stats = _fill_renewal_worksheet(ws, property_name, year, month)
+	buf = BytesIO()
+	wb.save(buf)
+	return buf.getvalue(), stats
+
+
+def _renewal_data_readiness(property_name: str, year: int, month: int) -> dict | None:
+	"""Counts + a `reason` for the modal so the user sees what will flow in and,
+	when nothing does, WHY — distinguishing "too far out" (data exists for this
+	property, just not this far ahead) from "no data feed for this property"
+	(nothing in the system under any of its codes). Returns None on failure.
+
+	reason ∈ {ok, no_offers, too_far_out, none_this_month, no_property_data}.
+	"""
+	from django.db import connection
+	from datetime import date
+	import calendar as _cal
+	try:
+		rows = _query_units_for_renewal_workbook(property_name, year, month)
+	except Exception as exc:
+		print(f'[RENEWAL_WORKBOOK] readiness query failed: {exc}')
+		return None
+	units = len(rows)
+	has_offer = sum(1 for r in rows if r.get('offer_12_month') or r.get('offer_mtm') or r.get('best_rate'))
+	out = {
+		'units':        units,
+		'has_resident': sum(1 for r in rows if r.get('resident_name')),
+		'has_offer':    has_offer,
+		'has_decision': sum(1 for r in rows if (r.get('decision') or '').strip()),
+		'reason':       'ok',
+	}
+	if units > 0:
+		if out['has_resident'] == 0:
+			out['reason'] = 'lease_only'   # on the lease feed but not LER/ROAR yet
+		elif has_offer == 0:
+			out['reason'] = 'no_offers'
+		else:
+			out['reason'] = 'ok'
+		return out
+
+	# 0 units — figure out why so the note is accurate, not a blanket "too far out".
+	codes = _resolve_renewal_property_codes(property_name)
+	if not codes:
+		out['reason'] = 'no_property_data'
+		return out
+	try:
+		with connection.cursor() as c:
+			c.execute(
+				"SELECT COUNT(*), MAX(lease_end_date) FROM web_ai.vw_fact_lease "
+				"WHERE SPLIT_PART(site_id_property_unit_number, '-', 2)::int = ANY(%s) "
+				"AND occupancy_status IN ('Current resident', 'Former resident')",
+				[codes])
+			total, max_end = c.fetchone()
+	except Exception as exc:
+		print(f'[RENEWAL_WORKBOOK] readiness horizon query failed: {exc}')
+		total, max_end = 0, None
+	if not total:
+		out['reason'] = 'no_property_data'        # property has no lease feed at all
+	elif max_end and date(year, month, 1) > max_end:
+		out['reason'] = 'too_far_out'             # beyond the property's known horizon
+	else:
+		out['reason'] = 'none_this_month'         # has data, just no expirations this month
+	return out
 
 
 def _build_blank_renewal_workbook() -> bytes:
@@ -32629,6 +33454,7 @@ def renewal_workbook_api(request):
 		raw_property = str(body.get('property', '')).strip()
 		raw_year = str(body.get('year', '')).strip()
 		raw_month = str(body.get('month', '')).strip()
+		post_action = str(body.get('action', 'create')).strip().lower()
 	else:
 		return JsonResponse({'error': 'GET or POST required'}, status=405)
 
@@ -32662,16 +33488,22 @@ def renewal_workbook_api(request):
 			'path': path_preview,
 			'full_path': f'{display_url}/{library or "Documents"}/{path_preview}',
 			'site_url': display_url,
+			'readiness': _renewal_data_readiness(raw_property, year, month),
 		})
 
 	drive_id = _gx.resolve_drive_id(site_host, site_path, library)
 	if not drive_id:
 		return JsonResponse({
-			'error': (f"Couldn't reach the SharePoint site for this property "
-			          f"({display_url}). Either the subsite name is different "
-			          f"from the property name (add an entry to "
-			          f"RENEWAL_WORKBOOK_SLUG_OVERRIDES) or the app's service "
-			          f"principal doesn't have access to this site yet."),
+			'error': (
+				f"No SharePoint site is configured for “{raw_property}” yet, "
+				f"so there's nowhere to open or create its renewal workbook. "
+				f"Expected a subsite at {display_url}. Ask an admin to set up the "
+				f"property's /MyProperties subsite (or, if it exists under a "
+				f"different name, add a "
+				f"RENEWAL_WORKBOOK_SLUG_OVERRIDES entry mapping “{raw_property}” "
+				f"to that subsite slug)."
+			),
+			'reason': 'no_subsite',
 			'site_url': display_url,
 		}, status=502)
 
@@ -32707,21 +33539,67 @@ def renewal_workbook_api(request):
 			})
 		return JsonResponse({'exists': False, 'path': path, 'full_path': full_display})
 
-	# POST → create. First check the allowlist — the master template matches
-	# the Enclave/Odyssey workbook format. Other properties (Aiya, Cedar
-	# Park, etc.) use different layouts; creating an Enclave-format workbook
-	# for them would generate the wrong shape. Return 400 with a clear
-	# message so the UI can guide the user.
-	if raw_property not in RENEWAL_WORKBOOK_CREATE_ALLOWED:
+	# POST action=refresh → re-pull DB data into an EXISTING workbook, preserving
+	# the team's manual contact/notes columns (matched by apartment number), and
+	# re-upload it. This is how a workbook created early (before offers/decisions
+	# existed) gets its data filled in once it becomes available — and how a sheet
+	# stays current as offers/decisions change day to day.
+	if post_action == 'refresh':
+		target = _gx.get_drive_item_by_path(drive_id, path)
+		ref_path = path
+		if not target:
+			smart = _find_renewal_file_smart(drive_id, raw_property, year, month)
+			if smart:
+				target = smart
+				ref_path = smart.get('path', path)
+		if not target:
+			return JsonResponse({
+				'error': (f"No existing workbook found for {raw_property} to refresh. "
+				          f"Use Create new first."),
+				'reason': 'not_found',
+			}, status=404)
+		raw = _gx.download_drive_item_content(
+			drive_id, item_id=target.get('id', ''), path=ref_path,
+		)
+		if raw is None:
+			return JsonResponse({
+				'error': 'Could not download the existing workbook to refresh it.',
+				'full_path': full_display,
+			}, status=502)
+		try:
+			content, stats = _refresh_renewal_workbook_bytes(raw, raw_property, year, month)
+		except ValueError as exc:
+			return JsonResponse({'error': str(exc), 'reason': 'unsupported_format'}, status=422)
+		except Exception as exc:
+			import traceback
+			traceback.print_exc()
+			return JsonResponse({
+				'error': f"Refresh failed: {type(exc).__name__}: {exc}",
+			}, status=500)
+		item = _gx.upload_drive_item_by_path(
+			drive_id, ref_path, content,
+			content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+			conflict_behavior='replace',
+		)
+		if not item:
+			return JsonResponse({
+				'error': f'Refresh built OK but re-upload failed at {full_display}.',
+				'full_path': full_display,
+			}, status=502)
 		return JsonResponse({
-			'error': (
-				f'Create New is only available for {", ".join(RENEWAL_WORKBOOK_CREATE_ALLOWED)} '
-				f'right now. Other properties use different workbook formats. '
-				f'You can still OPEN existing workbooks for {raw_property} via this modal.'
-			),
-			'reason': 'property_not_allowlisted',
-			'allowed': RENEWAL_WORKBOOK_CREATE_ALLOWED,
-		}, status=400)
+			'refreshed': True,
+			'webUrl': item.get('webUrl', '') or target.get('webUrl', ''),
+			'path': ref_path,
+			'full_path': full_display,
+			'stats': stats,
+		})
+
+	# POST → create. Create New is available for ALL properties: the master
+	# template (Enclave/Odyssey layout) is property-agnostic — the build query
+	# fills it with whatever property+month is requested. The only per-property
+	# requirement is a resolvable SharePoint subsite (handled by the drive_id
+	# check above, which now returns a clear "no site configured" message when
+	# a property has no /MyProperties subsite yet).
 
 	# Hard-block when a file already exists at the target path OR when the
 	# smart search finds one under a slightly different filename (so the team
@@ -32756,7 +33634,7 @@ def renewal_workbook_api(request):
 	# No existing file — build from the master template (pre-filled with
 	# the property's units for this month) and upload.
 	try:
-		content = _build_renewal_workbook_from_template(raw_property, year, month)
+		content, stats = _build_renewal_workbook_from_template(raw_property, year, month)
 	except FileNotFoundError as exc:
 		return JsonResponse({'error': str(exc)}, status=503)
 	except Exception as exc:
@@ -32776,12 +33654,25 @@ def renewal_workbook_api(request):
 			'error': f'Failed to create workbook at {full_display}. Check server logs for the Graph API error.',
 			'full_path': full_display,
 		}, status=502)
+	# Classify the data state so the UI shows an accurate note (not a blanket
+	# "too far out"). units>0 is cheap; only the empty case needs the horizon check.
+	if stats.get('units'):
+		if not stats.get('has_resident'):
+			stats['reason'] = 'lease_only'
+		elif not stats.get('has_offer'):
+			stats['reason'] = 'no_offers'
+		else:
+			stats['reason'] = 'ok'
+	else:
+		_rd = _renewal_data_readiness(raw_property, year, month)
+		stats['reason'] = (_rd or {}).get('reason', 'no_property_data')
 	return JsonResponse({
 		'created': True,
 		'exists': True,
 		'webUrl': item.get('webUrl', ''),
 		'path': path,
 		'full_path': full_display,
+		'stats': stats,
 	})
 
 
@@ -34210,10 +35101,24 @@ def overview_page(request):
 	rc_py_rate = None
 	try:
 		if latest_kpi_date and _rc_codes:
-			_rc_py_month = latest_kpi_date.month
-			_rc_py_year = latest_kpi_date.year - 1
-			# v2 key: method changed from fact_lease_report to renewal_metrics.
-			_rc_py_cache_key = f'overview_rc_py_v2_{_rls_key}_{_state_filter_raw}_{latest_kpi_date.year}_{latest_kpi_date.month:02d}'
+			# Anchor PY to the latest COMPLETE KPI month <= as-of — the same month
+			# the snapshot uses for the current-side renewal value. The current
+			# calendar month is incomplete (no KPI row yet), so the displayed
+			# renewal % comes from the prior complete month (e.g. on 06/30 the card
+			# shows May). Keying PY off latest_kpi_date.month instead compared the
+			# current value (May 2026) against prior-year June 2025 — a month
+			# mismatch. Resolve the effective month so both sides are the same
+			# calendar month (May 2026 vs May 2025).
+			_rc_eff_month = (
+				kpi_qs.filter(enddateofmonth__lte=latest_kpi_date)
+				      .aggregate(_m=Max('enddateofmonth'))['_m']
+			) or latest_kpi_date
+			_rc_py_month = _rc_eff_month.month
+			_rc_py_year = _rc_eff_month.year - 1
+			# v3 key: PY now anchored to the resolved effective month (v2 used raw
+			# latest_kpi_date.month, which drifted a month when the current-month
+			# KPI row was missing).
+			_rc_py_cache_key = f'overview_rc_py_v3_{_rls_key}_{_state_filter_raw}_{_rc_eff_month.year}_{_rc_eff_month.month:02d}'
 			rc_py_rate = _ov_cache.get(_rc_py_cache_key)
 			if rc_py_rate is None:
 				import calendar as _rc_cal_py
@@ -35518,12 +36423,69 @@ def overview_page(request):
 					if exp_curr_rate is not None and exp_py_rate is not None
 					else None
 				)
-				# Delinquency YoY always uses KPI-snapshot current-side value
-				# (_del_curr_kpi_pct, preserved before the collections override) so
-				# methodology matches prior-side py_delinquency_pct. Headline card
-				# display continues to show avg_delinquency (which may be the
-				# collections-based override). Updated 2026-04-24.
-				health_yoy['delinquency'] = _pp_yoy(_del_curr_kpi_pct, py_delinquency_pct)
+				# Delinquency YoY — compare on the SAME basis as the headline card.
+				# The card shows a COLLECTIONS-based delinquency % (balance ÷ collected)
+				# for the current fiscal period, sourced from delinquency_drill_through /
+				# management_fee_collected, which are populated for the in-progress month
+				# even though the KPI monthly table is not. The old behavior compared a
+				# KPI-MODEL current value against a KPI-model prior value; in the current
+				# calendar month the KPI table has no row, so the current side was 0 and
+				# the pill showed a meaningless "improvement to zero" (e.g. ▼1.75%).
+				# Fix: when the card is collections-based, compute the prior-year
+				# collections-based delinquency for the SAME fiscal month so the pill is
+				# consistent with the headline (headline − Δ == prior year) and reflects
+				# the real trend. Same property scope (today's portfolio) on both sides.
+				_del_yoy = None
+				if _delinquency_source == 'collections' and _collections_total and avg_delinquency is not None:
+					try:
+						_del_py_fp = f'{latest_kpi_date.month:02d}{latest_kpi_date.year - 1}'
+						_del_yoy_names = list(_kpi_scope_names) if _kpi_scope_names else (
+							list(_active_props.names.values()) if _active_props and _active_props.names else []
+						)
+						if _del_yoy_names:
+							_dyn_ph = ','.join(['%s'] * len(_del_yoy_names))
+							with connection.cursor() as _dpy_cur:
+								# PY delinquency balance (same scope + filters as the card numerator)
+								_dpy_cur.execute(
+									f'SELECT SUM(total_delinquent::numeric) '
+									f'FROM web_ai.delinquency_drill_through '
+									f"WHERE LOWER(COALESCE(equity_partner,'')) NOT LIKE '%%livcor%%' "
+									f'  AND total_delinquent::numeric > 0 '
+									f'  AND "Fiscal As Of month Year" = %s '
+									f'  AND community_name IN ({_dyn_ph})',
+									[_del_py_fp] + _del_yoy_names,
+								)
+								_pyb = _dpy_cur.fetchone()
+								# PY collections (same latest-report-per-property logic as the card denom)
+								_dpy_cur.execute(
+									f'SELECT SUM(c.collected_amount) '
+									f'FROM web_ai.vw_property_source_of_truth sot '
+									f'INNER JOIN web_ai.management_fee_collected c '
+									f'  ON c.property_code = CAST(sot.property_code AS INTEGER) '
+									f'INNER JOIN (SELECT property_code, MAX(report_date) AS max_date '
+									f'            FROM web_ai.management_fee_collected '
+									f'            WHERE fiscal_period = %s GROUP BY property_code) latest '
+									f'  ON c.property_code = latest.property_code '
+									f'     AND c.report_date = latest.max_date '
+									f'     AND c.fiscal_period = %s '
+									f"WHERE sot.is_current_flag = 'Y' "
+									f'  AND sot.community_name IN ({_dyn_ph})',
+									[_del_py_fp, _del_py_fp] + _del_yoy_names,
+								)
+								_pyc = _dpy_cur.fetchone()
+							_py_bal = float(_pyb[0]) if _pyb and _pyb[0] is not None else None
+							_py_coll = float(_pyc[0]) if _pyc and _pyc[0] is not None else None
+							if _py_bal is not None and _py_coll and _py_coll > 0:
+								_py_del_pct = round(_py_bal / _py_coll * 100, 2)
+								_del_yoy = _pp_yoy(avg_delinquency, _py_del_pct)
+					except Exception as _del_yoy_exc:
+						print(f'[OVERVIEW] collections-based delinquency YoY failed: {_del_yoy_exc}')
+				# Fallback — KPI-model on both sides (the pre-2026-06 methodology), but
+				# ONLY when the current month actually has a KPI row. Never compare a
+				# current value of 0 (missing current-month KPI data) against prior year.
+				if _del_yoy is None and _del_curr_kpi_pct and _del_curr_kpi_pct > 0:
+					_del_yoy = _pp_yoy(_del_curr_kpi_pct, py_delinquency_pct)
+				health_yoy['delinquency'] = _del_yoy
 				# Service requests: relative % change, up = bad
 				health_yoy['service_requests'] = _pct_yoy(total_service, py_service)
 				# Avg turn time: absolute day diff (not relative %), up = bad
@@ -60814,6 +61776,616 @@ def rental_income_page(request):
 	return render(request, 'dashboard/rental_income.html', context)
 
 
+# ── Rent Roll YOY (Comparison) ────────────────────────────────────────────────
+# Recreates the "Comparison" tab of the LTO "Rent Roll YOY" workbook, sourced
+# entirely from the database.
+#
+# Approach (per Charlotte): "back into" the rent roll from the Lease Trade Out
+# report. analytics.fact_lease_trade_out_report stores, per unit, the current
+# lease AND the previous lease — each with a GrossRent (money) and start/end
+# dates. From the latest full-roster snapshot we union every current+previous
+# lease into a per-unit lease timeline, then for any as-of date pick the lease
+# whose [start, expiration] interval contains that date (latest start wins).
+# Summing those gross rents reproduces the in-place gross rent roll as-of the
+# date. We do this for the prior date and the current date to get a true gross
+# YOY, all from real lease-level gross rent.
+#
+# Property # = split_part(site_id_property_unit_number,'-',2) =
+# olympus_lease_trend_analysis.property_code (supplies RM / occupancy). Newly
+# acquired properties (acquisition_date after the prior date) show a blank prior
+# column — Olympus did not own them then — matching the source workbook.
+_RRY_DEFAULT_DATE1 = '2025-07-15'   # prior-year (left) column  — Excel F3
+_RRY_DEFAULT_DATE2 = '2026-06-15'   # current (right) column    — Excel G3
+
+# Per-unit lease timeline = every current lease UNION every previous lease in
+# the chosen snapshot. %(snap)s is bound to the snapshot date.
+_RRY_LEASES_CTE = '''
+WITH snap AS (
+	SELECT * FROM analytics.fact_lease_trade_out_report
+	WHERE "Insert_date"::date = %(snap)s AND COALESCE(is_deleted, 0) = 0
+),
+leases AS (
+	SELECT split_part(site_id_property_unit_number, '-', 2)::int AS code,
+	       site_id_property_unit_number AS unit,
+	       "Current_lease_Lease_Start" AS s, "Current_lease_Lease_End" AS e,
+	       "Current_lease_Gross_Rent"::numeric AS g
+	FROM snap
+	UNION ALL
+	SELECT split_part(site_id_property_unit_number, '-', 2)::int,
+	       site_id_property_unit_number,
+	       "Previous_Lease_Lease_Start",
+	       COALESCE("Previous_Lease_Actual_Lease_End", "Previous_Lease_Scheduled_Lease_End"),
+	       "Previous_Lease_Gross_Rent"::numeric
+	FROM snap
+)
+'''
+
+
+def _rry_parse_date(raw, fallback):
+	from datetime import date as _date
+	try:
+		y, m, d = str(raw).split('-')
+		return _date(int(y), int(m), int(d))
+	except Exception:
+		y, m, d = fallback.split('-')
+		return _date(int(y), int(m), int(d))
+
+
+def _rry_month_window_start(asof):
+	"""Lower bound (exclusive) for 'avg lease for the month' — mirrors the Excel
+	formula EOMONTH(asof, -2) + 15 days (a ~1-month trailing window ending asof)."""
+	import calendar as _cal
+	from datetime import date as _date, timedelta as _td
+	m, y = asof.month - 2, asof.year
+	while m <= 0:
+		m += 12
+		y -= 1
+	eom = _date(y, m, _cal.monthrange(y, m)[1])
+	return eom + _td(days=15)
+
+
+def _rry_norm_occ(val):
+	"""Normalize percentage_occupacy to a 0..1 fraction (some rows store %)."""
+	if val is None:
+		return None
+	try:
+		v = float(val)
+	except (TypeError, ValueError):
+		return None
+	return v / 100.0 if v > 1.5 else v
+
+
+def _rent_roll_yoy_dataset(request):
+	"""Shared data builder for the Rent Roll YOY page and its Excel export."""
+	from django.db import connection
+
+	date1 = _rry_parse_date(request.GET.get('date1'), _RRY_DEFAULT_DATE1)
+	date2 = _rry_parse_date(request.GET.get('date2'), _RRY_DEFAULT_DATE2)
+
+	# RLS / property access scope (None ⇒ full access)
+	allowed_nums, _allowed_names = _get_user_property_access(request)
+	allowed_set = None
+	if allowed_nums is not None:
+		allowed_set = set()
+		for n in allowed_nums:
+			try:
+				allowed_set.add(int(n))
+			except (TypeError, ValueError):
+				pass
+
+	# Latest FULL-roster trade-out snapshot (the day with the most rows; ties →
+	# most recent). Intermediate days hold only incremental turnover rows.
+	with connection.cursor() as cur:
+		cur.execute(
+			'SELECT "Insert_date"::date FROM analytics.fact_lease_trade_out_report '
+			'GROUP BY 1 ORDER BY COUNT(*) DESC, 1 DESC LIMIT 1'
+		)
+		row = cur.fetchone()
+	snap = row[0] if row else None
+
+	def _rollup(asof):
+		"""{code: (units, gross)} — in-place gross rent roll reconstructed as-of asof."""
+		out = {}
+		if not snap:
+			return out
+		with connection.cursor() as cur:
+			cur.execute(
+				_RRY_LEASES_CTE + '''
+				, active AS (
+					SELECT DISTINCT ON (unit) code, unit, g
+					FROM leases
+					WHERE s <= %(asof)s::date AND e >= %(asof)s::date AND g > 0
+					ORDER BY unit, s DESC
+				)
+				SELECT code, COUNT(*) AS units, SUM(g) AS gross FROM active GROUP BY code
+				''',
+				{'snap': snap, 'asof': asof},
+			)
+			for code, units, gross in cur.fetchall():
+				out[code] = (int(units or 0), float(gross or 0))
+		return out
+
+	def _month_avg(asof):
+		"""{code: avg_gross} for leases that STARTED in the trailing month ending asof."""
+		out = {}
+		if not snap:
+			return out
+		win_start = _rry_month_window_start(asof)
+		with connection.cursor() as cur:
+			cur.execute(
+				_RRY_LEASES_CTE + '''
+				, started AS (
+					SELECT DISTINCT code, unit, s, g FROM leases
+					WHERE g > 0 AND s > %(ws)s::date AND s <= %(asof)s::date
+				)
+				SELECT code, AVG(g) FROM started GROUP BY code
+				''',
+				{'snap': snap, 'ws': win_start, 'asof': asof},
+			)
+			for code, avg_g in cur.fetchall():
+				out[code] = float(avg_g or 0)
+		return out
+
+	def _name_map():
+		"""{code: property_name} from the snapshot (most common name per code)."""
+		out = {}
+		if not snap:
+			return out
+		with connection.cursor() as cur:
+			cur.execute(
+				'''
+				SELECT split_part(site_id_property_unit_number,'-',2)::int AS code,
+				       MODE() WITHIN GROUP (ORDER BY "Property_Name") AS nm
+				FROM analytics.fact_lease_trade_out_report
+				WHERE "Insert_date"::date = %s AND COALESCE(is_deleted,0)=0
+				GROUP BY 1
+				''',
+				[snap],
+			)
+			for code, nm in cur.fetchall():
+				out[code] = (nm or '').strip() or None
+		return out
+
+	def _occ_at(asof):
+		"""{code: occ_fraction} at the latest lease-trend snapshot on/before asof."""
+		out = {}
+		with connection.cursor() as cur:
+			cur.execute(
+				'''
+				WITH s AS (
+					SELECT MAX(snapshot_date) AS d
+					FROM web_ai.olympus_lease_trend_analysis WHERE snapshot_date <= %s
+				)
+				SELECT property_code, percentage_occupacy
+				FROM web_ai.olympus_lease_trend_analysis, s
+				WHERE snapshot_date = s.d
+				''',
+				[asof],
+			)
+			for code, occ in cur.fetchall():
+				if code is not None:
+					out[int(code)] = _rry_norm_occ(occ)
+		return out
+
+	# RM / investor from the date2 lease-trend snapshot.
+	meta = {}
+	with connection.cursor() as cur:
+		cur.execute(
+			'''
+			WITH s AS (
+				SELECT MAX(snapshot_date) AS d
+				FROM web_ai.olympus_lease_trend_analysis WHERE snapshot_date <= %s
+			)
+			SELECT property_code, community_name, regional_area_manager, equity_partner
+			FROM web_ai.olympus_lease_trend_analysis, s
+			WHERE snapshot_date = s.d
+			''',
+			[date2],
+		)
+		for code, cname, rm, partner in cur.fetchall():
+			if code is None:
+				continue
+			meta[int(code)] = {
+				'community_name': (cname or '').strip() or None,
+				'rm':             (rm or '').strip() or None,
+				'investor':       None if (partner or '').strip().lower() in ('', 'olympus') else partner.strip(),
+			}
+
+	# Acquisition / management date per property_code (acq preferred).
+	acq = {}
+	with connection.cursor() as cur:
+		cur.execute(
+			'SELECT property_code, MAX(acquisition_date), MAX(management_date) '
+			'FROM web_ai.vw_property_timeline GROUP BY property_code'
+		)
+		for code, a, mgmt in cur.fetchall():
+			try:
+				code = int(code)
+			except (TypeError, ValueError):
+				continue
+			acq[code] = {'date': a or mgmt, 'source': 'acquisition' if a else ('management' if mgmt else None)}
+
+	def _realpage_current():
+		"""Current rent roll from the RealPage system-of-record rent roll (latest
+		snapshot per property), mapped to property_code at the unit level via the
+		trade-out site/unit keys. {code: (units, rent)}. This is the COMPLETE
+		current rent roll — it includes first-generation leases the trade-out
+		report omits. RealPage retains only ~2 weeks, so it backs the current
+		column only; the prior column stays on the trade-out reconstruction."""
+		from collections import defaultdict as _dd
+		out = _dd(lambda: [0, 0.0])
+		with connection.cursor() as cur:
+			# (siteid, unit) -> property_code, and siteid -> set(codes), from the
+			# trade-out snapshot (siteid == RealPage onsiteid).
+			cur.execute(
+				'''
+				SELECT DISTINCT split_part(site_id_property_unit_number,'-',1) AS siteid,
+				       regexp_replace(site_id_property_unit_number,'^[0-9]+-[0-9]+-','') AS unit,
+				       split_part(site_id_property_unit_number,'-',2)::int AS code
+				FROM analytics.fact_lease_trade_out_report
+				WHERE "Insert_date"::date = %s AND COALESCE(is_deleted,0)=0
+				''',
+				[snap],
+			)
+			unit_map, site_codes = {}, _dd(set)
+			for siteid, unit, code in cur.fetchall():
+				unit_map[(siteid, str(unit).strip())] = code
+				site_codes[siteid].add(code)
+			cur.execute(
+				'''
+				WITH latest AS (SELECT property_name, MAX(as_of_date) d
+				                FROM analytics.realpage_rent_roll_lease_charges GROUP BY 1)
+				SELECT r.onsiteid, r.unit, (r.charges_json->>'RENT')::numeric
+				FROM analytics.realpage_rent_roll_lease_charges r
+				JOIN latest l ON r.property_name=l.property_name AND r.as_of_date=l.d
+				WHERE r.unit_lease_status ILIKE 'occupied%%'
+				''',
+			)
+			rp_rows = cur.fetchall()
+		# Pass 1: units that map directly to a code; tally per (site, code).
+		counts = _dd(lambda: _dd(int))
+		firstgen = []
+		for siteid, unit, rent in rp_rows:
+			sid = str(siteid).strip(); u = str(unit).strip(); rent = float(rent or 0)
+			code = unit_map.get((sid, u))
+			if code is not None:
+				out[code][0] += 1; out[code][1] += rent
+				counts[sid][code] += 1
+			else:
+				firstgen.append((sid, rent))
+		# Pass 2: first-gen units (absent from trade-out) -> the site's single code,
+		# or the dominant code for the 3 split sites.
+		for sid, rent in firstgen:
+			cs = site_codes.get(sid)
+			if not cs:
+				continue
+			code = next(iter(cs)) if len(cs) == 1 else max(cs, key=lambda c: counts[sid].get(c, 0))
+			out[code][0] += 1; out[code][1] += rent
+		return {c: (v[0], v[1]) for c, v in out.items()}
+
+	def _occupied_units_at(asof):
+		"""{code: occupied_units} from lease-trend — the actual occupied count, used
+		as the denominator for prior-side trade-out coverage."""
+		out = {}
+		with connection.cursor() as cur:
+			cur.execute(
+				'''
+				WITH s AS (SELECT MAX(snapshot_date) d FROM web_ai.olympus_lease_trend_analysis WHERE snapshot_date <= %s)
+				SELECT property_code, occupied_units FROM web_ai.olympus_lease_trend_analysis, s WHERE snapshot_date = s.d
+				''',
+				[asof],
+			)
+			for code, ou in cur.fetchall():
+				if code is not None and ou is not None:
+					out[int(code)] = int(ou)
+		return out
+
+	r1, r2 = _rollup(date1), _rollup(date2)
+	m1, m2 = _month_avg(date1), _month_avg(date2)
+	occ1, occ2 = _occ_at(date1), _occ_at(date2)
+	names = _name_map()
+	realpage_cur = _realpage_current()       # complete current rent roll (system of record)
+	occ_units_1 = _occupied_units_at(date1)  # actual occupied a year ago (coverage denominator)
+
+	# Universe: properties with a current rent roll (RealPage and/or trade-out).
+	codes = set(realpage_cur.keys()) | set(r2.keys())
+	if allowed_set is not None:
+		codes &= allowed_set
+
+	def _pct(curr, prev):
+		if prev in (None, 0) or curr is None:
+			return None
+		return (curr - prev) / prev
+
+	rows = []
+	excluded = 0   # no reconstructable prior-year (same-store) total
+	flagged = 0    # included, but prior trade-out coverage is low (lease-ups)
+	tot = {'rr1': 0.0, 'rr2': 0.0, 'u1': 0, 'u2': 0}
+	mo1_vals, mo2_vals, occ1_vals, occ2_vals = [], [], [], []
+
+	for code in codes:
+		name = names.get(code) or meta.get(code, {}).get('community_name')
+		if not name:
+			continue
+
+		u1, rr1 = r1.get(code, (None, None))
+		# Current column: COMPLETE RealPage rent roll (system of record) where
+		# available — it includes first-gen leases the trade-out omits; otherwise
+		# fall back to the trade-out reconstruction.
+		rp = realpage_cur.get(code)
+		u2, rr2 = rp if rp else r2.get(code, (None, None))
+		cur_src = 'realpage' if rp else 'trade-out'
+
+		a = acq.get(code, {})
+		acq_date = a.get('date')
+		# True same-store = owned on the prior date AND has a reconstructable
+		# prior-year total. New acquisitions / brand-new lease-ups are dropped.
+		owned_prior = (acq_date is None) or (acq_date <= date1)
+		if not rr1 or not owned_prior:
+			excluded += 1
+			continue
+
+		# Prior-side coverage guard: if the prior trade-out captured materially
+		# fewer units than were actually occupied a year ago (a lease-up), the
+		# prior — and thus the YoY — is understated. Flag it and suppress the
+		# change columns; such rows are also excluded from the totals.
+		occ_u1 = occ_units_1.get(code)
+		low_prior = bool(occ_u1 and u1 and (u1 / occ_u1) < 0.90)
+		if low_prior:
+			flagged += 1
+
+		avg1 = (rr1 / u1) if (rr1 and u1) else None
+		avg2 = (rr2 / u2) if (rr2 and u2) else None
+		mo1, mo2 = m1.get(code), m2.get(code)
+		o1, o2 = occ1.get(code), occ2.get(code)
+		occ_cmp = None
+		if o1 is not None and o2 is not None:
+			diff = o2 - o1
+			occ_cmp = 'flat' if abs(diff) < 0.001 else ('up' if diff > 0 else 'down')
+
+		rr_chg  = None if low_prior else ((rr2 - rr1) if (rr1 is not None and rr2 is not None) else None)
+		rr_pct  = None if low_prior else _pct(rr2, rr1)
+		avg_chg = None if low_prior else ((avg2 - avg1) if (avg1 is not None and avg2 is not None) else None)
+		avg_pct = None if low_prior else _pct(avg2, avg1)
+
+		rows.append({
+			'rm':            meta.get(code, {}).get('rm'),
+			'investor':      meta.get(code, {}).get('investor'),
+			'property_name': name,
+			'prop_num':      code,
+			'acq_date':      a.get('date'),
+			'acq_source':    a.get('source'),
+			'u1': u1, 'u2': u2,
+			'rr1': rr1, 'rr2': rr2,
+			'rr_chg': rr_chg, 'rr_pct': rr_pct,
+			'avg1': avg1, 'avg2': avg2,
+			'avg_chg': avg_chg, 'avg_pct': avg_pct,
+			'mo1': mo1, 'mo2': mo2,
+			'occ1': o1, 'occ2': o2,
+			'occ_cmp': occ_cmp,
+			'occ_pp': (o2 - o1) if (o1 is not None and o2 is not None) else None,
+			'low_prior_coverage': low_prior,
+			'cur_src': cur_src,
+		})
+
+		# Flagged (low prior coverage) rows are kept visible but excluded from the
+		# portfolio totals so the YoY stays trustworthy.
+		if not low_prior:
+			tot['rr1'] += rr1; tot['u1'] += (u1 or 0)
+			if rr2 is not None:
+				tot['rr2'] += rr2; tot['u2'] += (u2 or 0)
+			if mo1 is not None: mo1_vals.append(mo1)
+			if mo2 is not None: mo2_vals.append(mo2)
+			if o1 is not None: occ1_vals.append(o1)
+			if o2 is not None: occ2_vals.append(o2)
+
+	rows.sort(key=lambda r: r['property_name'].lower())
+
+	def _mean(xs):
+		return (sum(xs) / len(xs)) if xs else None
+	t_avg1 = (tot['rr1'] / tot['u1']) if tot['u1'] else None
+	t_avg2 = (tot['rr2'] / tot['u2']) if tot['u2'] else None
+	totals = {
+		'rr1': tot['rr1'] or None, 'rr2': tot['rr2'] or None,
+		'rr_chg': (tot['rr2'] - tot['rr1']) if (tot['rr1'] and tot['rr2']) else None,
+		'rr_pct': _pct(tot['rr2'] or None, tot['rr1'] or None),
+		'avg1': t_avg1, 'avg2': t_avg2,
+		'avg_chg': (t_avg2 - t_avg1) if (t_avg1 and t_avg2) else None,
+		'avg_pct': _pct(t_avg2, t_avg1),
+		# Portfolio averages for the per-lease columns (simple mean across props).
+		'mo1': _mean(mo1_vals), 'mo2': _mean(mo2_vals),
+		'occ1': _mean(occ1_vals), 'occ2': _mean(occ2_vals),
+	}
+
+	return {
+		'rows': rows, 'totals': totals,
+		'date1': date1, 'date2': date2, 'snap': snap,
+		'excluded_count': excluded,
+		'flagged_count': flagged,
+		'property_count': len(rows),
+	}
+
+
+@register_page('rent_roll_yoy', 'Rent Roll YOY', url_prefix='/revenue-management/rent-roll-yoy/')
+@login_required
+def rent_roll_yoy_page(request):
+	"""Rent Roll YOY (Comparison) — gross rent roll, average lease, and occupancy
+	for two as-of dates, reconstructed in-place from the Lease Trade Out ledger."""
+	data = _rent_roll_yoy_dataset(request)
+	rows = data['rows']
+
+	# Leaderboards (over the full included set): top/bottom movers by rent-roll
+	# % change and by rent-roll $ change.
+	def _top_bottom(key, n=5):
+		vals = [r for r in rows if r.get(key) is not None]
+		asc = sorted(vals, key=lambda r: r[key])
+		return list(reversed(asc[-n:])), asc[:n]
+	lb_top_pct, lb_bot_pct = _top_bottom('rr_pct')
+	lb_top_chg, lb_bot_chg = _top_bottom('rr_chg')
+	lb_top_occ, lb_bot_occ = _top_bottom('occ_pp')
+
+	# Scatter: occupancy change (pp, x) vs rent-roll % change (y) per property —
+	# reveals organic (occupancy-driven) vs rate-driven rent-roll growth.
+	scatter_data = [
+		{'x': round(r['occ_pp'] * 100, 2), 'y': round(r['rr_pct'] * 100, 2), 'name': r['property_name']}
+		for r in rows if r.get('occ_pp') is not None and r.get('rr_pct') is not None
+	]
+
+	context = {
+		'rows':                 rows,
+		'totals':               data['totals'],
+		'date1':                data['date1'],
+		'date2':                data['date2'],
+		'date1_value':          data['date1'].isoformat(),
+		'date2_value':          data['date2'].isoformat(),
+		'snap':                 data['snap'],
+		'excluded_count':       data['excluded_count'],
+		'flagged_count':        data['flagged_count'],
+		'property_count':       data['property_count'],
+		'lb_top_pct':           lb_top_pct,
+		'lb_bot_pct':           lb_bot_pct,
+		'lb_top_chg':           lb_top_chg,
+		'lb_bot_chg':           lb_bot_chg,
+		'lb_top_occ':           lb_top_occ,
+		'lb_bot_occ':           lb_bot_occ,
+		'scatter_data':         scatter_data,
+		'sso_profile':          getattr(request, 'sso_profile', {}),
+		'sso_group_names':      getattr(request, 'sso_group_names', {}),
+	}
+	return render(request, 'dashboard/rent_roll_yoy.html', context)
+
+
+@login_required
+def rent_roll_yoy_export(request):
+	"""Export the Rent Roll YOY comparison to Excel, mirroring the grouped
+	layout of the source workbook's Comparison tab."""
+	import openpyxl
+	from openpyxl.utils import get_column_letter
+	from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+	from io import BytesIO
+
+	data = _rent_roll_yoy_dataset(request)
+	rows, totals = data['rows'], data['totals']
+	date1, date2 = data['date1'], data['date2']
+	d1s, d2s = date1.strftime('%m/%d/%Y'), date2.strftime('%m/%d/%Y')
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = 'Comparison'
+
+	navy = PatternFill('solid', fgColor='1C2C4A')
+	teal = PatternFill('solid', fgColor='1F6B75')
+	grp  = PatternFill('solid', fgColor='0E555A')
+	total_fill = PatternFill('solid', fgColor='D9EFF0')
+	# Conditional fills for the current-year occupancy column (vs prior year).
+	occ_fill = {
+		'up':   PatternFill('solid', fgColor='C6F0D2'),   # green
+		'down': PatternFill('solid', fgColor='FBD0C7'),   # salmon pink
+		'flat': PatternFill('solid', fgColor='FCEFC2'),   # yellow
+	}
+	white_bold = Font(bold=True, color='FFFFFF', size=11)
+	white_grp  = Font(bold=True, color='FFFFFF', size=10)
+	total_font = Font(bold=True)
+	center = Alignment(horizontal='center', vertical='center')
+	thin = Side(style='thin', color='CBD5E1')
+	border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+	CUR, PCT = '"$"#,##0', '0.0%'
+
+	ws.cell(row=1, column=1, value=f"Rent Roll YOY — Comparison  ({d1s} vs {d2s})").font = Font(bold=True, size=14)
+	ws.cell(row=2, column=1,
+		value=f"{data['property_count']} properties · Gross rent roll reconstructed in-place from the Lease Trade Out ledger · Occupancy as-of each date").font = Font(size=10, italic=True, color='64748B')
+
+	def put(r, c, v, fmt=None, font=None, fill=None):
+		cell = ws.cell(row=r, column=c, value=v)
+		if fmt: cell.number_format = fmt
+		if font: cell.font = font
+		if fill: cell.fill = fill
+		cell.border = border
+		return cell
+
+	# Total row — placed ABOVE the headers (row 3), matching the source workbook
+	# (whose SUBTOTAL totals lived in row 1).
+	total_row = 3
+	put(total_row, 3, 'Total', font=total_font, fill=total_fill)
+	for c in (1, 2, 4, 5):
+		put(total_row, c, None, fill=total_fill)
+	for c, key, fmt in [(6, 'rr1', CUR), (7, 'rr2', CUR), (8, 'rr_chg', CUR), (9, 'rr_pct', PCT),
+	                    (10, 'avg1', CUR), (11, 'avg2', CUR), (12, 'avg_chg', CUR), (13, 'avg_pct', PCT),
+	                    (14, 'mo1', CUR), (15, 'mo2', CUR), (16, 'occ1', PCT), (17, 'occ2', PCT)]:
+		put(total_row, c, totals[key], fmt, total_font, total_fill)
+
+	from openpyxl.comments import Comment
+	grp_notes = {
+		'Average Lease': "Average gross rent across ALL in-place leases on this date "
+		                 "(Total Rent Roll / occupied units) - the entire resident base, long-term and new alike.",
+		'Avg Lease for Month': "Average gross rent of only the leases that STARTED in the ~30 days ending on this date "
+		                       "(new move-ins & renewals that month) - reflects current leasing rates, not the whole roster.",
+	}
+	grp_row, hdr_row = 4, 5
+	# A-E meta | F-I Total Rent Roll | J-M Average Lease | N-O Avg Lease/Month | P-Q Occupancy
+	for title, c0, c1 in [('Total Rent Roll', 6, 9), ('Average Lease', 10, 13),
+	                      ('Avg Lease for Month', 14, 15), ('Occupancy', 16, 17)]:
+		ws.merge_cells(start_row=grp_row, start_column=c0, end_row=grp_row, end_column=c1)
+		cell = ws.cell(row=grp_row, column=c0, value=title)
+		cell.fill = grp; cell.font = white_grp; cell.alignment = center
+		if title in grp_notes:
+			cell.comment = Comment(grp_notes[title], 'Rent Roll YOY')
+
+	headers = ['RM', 'Investor', 'Property Name', 'Prop #', 'Acq Date',
+	           d1s, d2s, '$ Chg', '% Chg', d1s, d2s, '$ Chg', '% Chg', d1s, d2s, d1s, d2s]
+	for i, h in enumerate(headers, 1):
+		c = ws.cell(row=hdr_row, column=i, value=h)
+		c.fill = teal if i > 5 else navy
+		c.font = white_bold; c.alignment = center; c.border = border
+
+	ri = hdr_row + 1
+	for row in rows:
+		put(ri, 1, row['rm']); put(ri, 2, row['investor'])
+		put(ri, 3, ('⚠ ' if row.get('low_prior_coverage') else '') + row['property_name']); put(ri, 4, row['prop_num'])
+		acq_cell = put(ri, 5, row['acq_date']); acq_cell.number_format = 'mm/dd/yyyy'
+		if row['acq_source'] == 'management':
+			acq_cell.font = Font(italic=True)
+		put(ri, 6, row['rr1'], CUR); put(ri, 7, row['rr2'], CUR)
+		put(ri, 8, row['rr_chg'], CUR); put(ri, 9, row['rr_pct'], PCT)
+		put(ri, 10, row['avg1'], CUR); put(ri, 11, row['avg2'], CUR)
+		put(ri, 12, row['avg_chg'], CUR); put(ri, 13, row['avg_pct'], PCT)
+		put(ri, 14, row['mo1'], CUR); put(ri, 15, row['mo2'], CUR)
+		put(ri, 16, row['occ1'], PCT)
+		occ2_cell = put(ri, 17, row['occ2'], PCT)
+		if row.get('occ_cmp') in occ_fill:
+			occ2_cell.fill = occ_fill[row['occ_cmp']]
+		ri += 1
+
+	note = (
+		f"Method: Current = RealPage rent roll (system of record, complete). Prior ({d1s}) = in-place lease "
+		f"reconstructed from the Lease Trade Out ledger. Gross base rent, same-store (owned both dates). "
+		f"{data['excluded_count']} propert{'y' if data['excluded_count']==1 else 'ies'} excluded (acquired after {d1s} / no prior data)."
+	)
+	if data.get('flagged_count'):
+		note += (f"  ⚠ {data['flagged_count']} flagged: low prior-year trade-out coverage (lease-up) — "
+		         f"YoY suppressed and excluded from the Total.")
+	ws.cell(row=ri + 1, column=1, value=note).font = Font(size=9, italic=True, color='64748B')
+
+	widths = [16, 12, 30, 8, 12, 13, 13, 11, 9, 12, 12, 11, 9, 12, 12, 11, 11]
+	for i, w in enumerate(widths, 1):
+		ws.column_dimensions[get_column_letter(i)].width = w
+	ws.freeze_panes = 'F6'
+
+	buf = BytesIO()
+	wb.save(buf)
+	buf.seek(0)
+	from django.utils import timezone as _tz
+	ts = _tz.now().strftime('%Y%m%d_%H%M%S')
+	filename = f"rent_roll_yoy_{date1.isoformat()}_vs_{date2.isoformat()}_{ts}.xlsx"
+	response = HttpResponse(
+		buf.getvalue(),
+		content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	)
+	response['Content-Disposition'] = f'attachment; filename="{filename}"'
+	return response
+
+
 @login_required
 def concession_gl_drillthrough(request):
 	"""Drill-through: each Concession GL contributing to a property's
@@ -62730,6 +64302,79 @@ def _save_synthetic_monitor_runs(runs):
 	os.replace(tmp_path, _SYNTHETIC_MONITOR_RUNS_FILE)
 
 
+# Failure alerts for the synthetic monitor are emailed via Graph — the same path
+# the check_report_coverage / check_data_anomalies monitors use (no SMTP creds or
+# Teams webhook needed). Only genuine failures reach here now that the cold-start
+# false positive is fixed, so this is not noisy. Edit these two constants to change
+# who is notified.
+_SYNTHETIC_MONITOR_ALERT_FROM = 'morgan.smith@olympusproperty.com'
+_SYNTHETIC_MONITOR_ALERT_TO = ['morgan.smith@olympusproperty.com']
+
+
+def _send_synthetic_monitor_alert(payload):
+	"""Email an alert when a synthetic-monitor run reports failures.
+
+	Called from the ingest endpoint on every uploaded run; sends only when the run
+	actually has failing pages. Strictly best-effort: any error (bad payload, Graph
+	hiccup) is swallowed so a failed alert can never fail the POST that triggered it.
+	"""
+	try:
+		results = payload.get('results') or []
+		failed = [r for r in results if not r.get('passed')]
+		if not failed:
+			return
+		target = payload.get('target') or 'test'
+		base_url = payload.get('base_url') or ''
+		persona = payload.get('persona_email') or ''
+		who = f'persona {persona}' if persona else 'developer baseline'
+		ts = payload.get('ts') or ''
+
+		row_html = ''
+		for r in failed:
+			bad = '; '.join(
+				f"{c.get('check')}: {c.get('detail')}"
+				for c in (r.get('checks') or []) if not c.get('passed')
+			)
+			row_html += (
+				"<tr><td style='padding:8px 12px;border-bottom:1px solid #eee;'>"
+				f"<strong>{r.get('name', '')}</strong><br>"
+				f"<code style='color:#6D6A63;'>{r.get('path', '')}</code></td>"
+				"<td style='padding:8px 12px;border-bottom:1px solid #eee;color:#B91C1C;'>"
+				f"{bad}</td></tr>"
+			)
+
+		body = (
+			"<div style=\"font-family:'Segoe UI',Arial,sans-serif;color:#1C2B4A;max-width:680px;\">"
+			f"<h2 style='color:#B91C1C;margin:0 0 4px;'>Synthetic Monitor — {len(failed)} page(s) failed</h2>"
+			f"<p style='color:#6D6A63;margin:0 0 14px;'>Target <strong>{target}</strong>"
+			f" ({base_url}) &middot; {who} &middot; run {ts}</p>"
+			"<table style='border-collapse:collapse;width:100%;'>"
+			"<tr style='background:#1E3A5F;color:#fff;'>"
+			"<th style='padding:8px 12px;text-align:left;'>Page</th>"
+			"<th style='padding:8px 12px;text-align:left;'>Failed check</th></tr>"
+			f"{row_html}</table>"
+			"<p style='margin-top:16px;'>This monitor checks page liveness and access control"
+			f" (row-level security) on the {target} server. A failure means a page errored,"
+			" was too slow, or returned the wrong access result for the impersonated user.</p>"
+			"<p style='color:#6D6A63;font-size:12px;margin-top:18px;'>Full results:"
+			" <a href='https://10.200.155.15:8000/monitor-status/'>/monitor-status/</a>."
+			" Generated by the synthetic-monitor ingest endpoint.</p></div>"
+		)
+
+		from dashboard.graph_api import send_mail
+		send_mail(
+			from_email=_SYNTHETIC_MONITOR_ALERT_FROM,
+			to_emails=list(_SYNTHETIC_MONITOR_ALERT_TO),
+			subject=f'⚠ Synthetic Monitor FAILURE — {target} — {who} — {len(failed)} page(s)',
+			body_html=body,
+		)
+	except Exception as exc:
+		try:
+			print(f'[synthetic_monitor] alert email failed: {exc}')
+		except Exception:
+			pass
+
+
 @login_required
 def synthetic_monitor_personas(request):
 	"""Return the list of personas the monitor should impersonate.
@@ -62752,7 +64397,18 @@ def synthetic_monitor_personas(request):
 	# Discover all override pages so the monitor can verify each override.
 	# Each distinct page_slug → its URL prefix (resolved via spdeveloper row)
 	from .models import GroupAccessPolicy
-	override_slugs = list(UserAccessOverride.objects.values_list('page_slug', flat=True).distinct())
+	# NOTE: .order_by('page_slug') is required. UserAccessOverride.Meta.ordering
+	# is ['email', 'page_slug'], and Django injects ordering columns into a
+	# SELECT DISTINCT — so a bare .distinct() dedupes over (page_slug, email)
+	# and returns the same slug once per user. Re-ordering by page_slug alone
+	# makes DISTINCT operate on page_slug only. (Without this, /site-visit/ etc.
+	# get crawled once per override user.)
+	override_slugs = list(
+		UserAccessOverride.objects
+		.order_by('page_slug')
+		.values_list('page_slug', flat=True)
+		.distinct()
+	)
 	override_meta = {
 		row['page_slug']: row
 		for row in GroupAccessPolicy.objects.filter(
@@ -62808,11 +64464,19 @@ def synthetic_monitor_personas(request):
 
 	# Helper: compute expected access for a user using the same logic as
 	# AccessControlMiddleware._is_path_allowed (group policy + user overrides).
+	# IMPORTANT: pass the user's FULL resolved group set — the same union the
+	# middleware evaluates under impersonation (_get_user_group_slugs stops at
+	# Layer 1 = the target's mirrored groups). Collapsing a multi-group user to
+	# a single group produced intermittent false failures: e.g. a user in both
+	# spregionalmanager (allowed) and spbusinessmanagers (denied) would be
+	# scored as denied whenever the arbitrary pick landed on the restrictive
+	# group, while real access (the union) correctly allowed the page → 200.
 	from .middleware import _is_path_allowed
-	def _expected_access(group_slug, email):
+	from .impersonation import _user_group_slugs
+	def _expected_access(group_slugs_set, email):
 		if not paths:
 			return None
-		group_slugs_set = {group_slug}
+		group_slugs_set = set(group_slugs_set)
 		return {p: _is_path_allowed(p.split('?')[0], group_slugs_set, email) for p in paths}
 
 	for slug in target_slugs:
@@ -62826,26 +64490,31 @@ def synthetic_monitor_personas(request):
 			.exclude(email='')
 			.exclude(username__iexact='agent-monitor@olympusproperty.com')
 			.order_by('-last_login')
-			.values('id', 'username', 'email', 'last_login')
 			.distinct())
 		for u in qs:
-			email = (u['email'] or u['username'] or '').strip().lower()
+			email = (u.email or u.username or '').strip().lower()
 			if not email or email in seen_emails:
 				continue
+			# Score against the persona's full resolved group set (they may be
+			# in more groups than the one they were selected by).
+			user_slugs = _user_group_slugs(u) or {slug}
 			entry = {
 				'email': email,
 				'group': slug,
-				'last_login': u['last_login'].isoformat() if u['last_login'] else None,
+				'last_login': u.last_login.isoformat() if u.last_login else None,
 			}
-			access = _expected_access(slug, email)
+			access = _expected_access(user_slugs, email)
 			if access is not None:
 				entry['expected_access'] = access
 			personas.append(entry)
 			seen_emails.add(email)
 			break  # one persona per group is enough
 
-	# User overrides — anyone with at least one UserAccessOverride record
+	# User overrides — anyone with at least one UserAccessOverride record.
+	# .order_by('email') overrides Meta.ordering so DISTINCT dedupes on email
+	# alone (same injected-ordering-column trap as override_slugs above).
 	override_emails = (UserAccessOverride.objects
+		.order_by('email')
 		.values_list('email', flat=True)
 		.distinct())
 	for email in override_emails:
@@ -62857,17 +64526,18 @@ def synthetic_monitor_personas(request):
 		).first()
 		if not u or u.id in impersonator_user_ids:
 			continue
-		# Determine the user's primary group slug for policy resolution
-		user_groups = {g.lower() for g in u.groups.values_list('name', flat=True)}
-		resolved = {uuid_map.get(g, g) for g in user_groups}
-		primary = next(iter(resolved & {'spcorporate', 'spregionalmanager', 'spbusinessmanagers'}), '')
+		# Full resolved group set (matches what impersonation evaluates). Score
+		# expected access against the union, not one arbitrarily-picked group.
+		resolved = _user_group_slugs(u)
+		# underlying_group is display-only; pick deterministically for stability.
+		primary = next(iter(sorted(resolved & {'spcorporate', 'spregionalmanager', 'spbusinessmanagers'})), '')
 		entry = {
 			'email': em,
 			'group': 'user_override',
 			'underlying_group': primary,
 			'last_login': u.last_login.isoformat() if u.last_login else None,
 		}
-		access = _expected_access(primary, em)
+		access = _expected_access(resolved or {primary}, em)
 		if access is not None:
 			entry['expected_access'] = access
 		personas.append(entry)
@@ -62915,6 +64585,8 @@ def synthetic_monitor_ingest(request):
 	runs.append(payload)
 	runs = runs[-_SYNTHETIC_MONITOR_MAX_RUNS:]
 	_save_synthetic_monitor_runs(runs)
+	# Email an alert if this run had failures (best-effort; never fails the POST).
+	_send_synthetic_monitor_alert(payload)
 	return JsonResponse({'ok': True, 'stored': len(runs)})
 
 
@@ -62990,7 +64662,10 @@ _ETL_EXCLUDED_OBJECTS = [
     ('web_ai',    'vw_to_update_delinquency_column'),
     ('web_ai',    'vw_to_update_delinquency_column_part1'),
     ('web_ai',    'delinquency_drill_through_v2'),
-    ('web_ai',    'fact_unit_renewel_offer_analysis_snapshot'),
+    # NOTE: web_ai.fact_unit_renewel_offer_analysis_snapshot was removed from this
+    # list on 2026-06-25 — it IS consumed by the renewal pages (9 `FROM` queries in
+    # views.py), refreshes nightly, and so must stay monitored. Hiding it meant a
+    # failed refresh of a live read-layer object would not surface anywhere.
     ('web_ai',    'vw_renewal_tracking_drillthrough'),
     ('web_ai',    'occupancy_drill_through'),
     ('web_ai',    'occupancy_revenue_drill_through'),
@@ -63157,7 +64832,17 @@ _ETL_MERGED_VIEWS_SQL = """
     WHERE c.relkind IN ('m', 'v')
       AND """ + _etl_not_excluded('s.target_schema', 's.target_table') + """
     UNION ALL
-    SELECT v.view_schema, v.view_name, v.view_type, v.status, v.row_count,
+    SELECT v.view_schema, v.view_name, v.view_type,
+           -- A regular (non-materialized) view is recomputed from its base tables on
+           -- every read, so it is always live and CANNOT be "stale" on freshness grounds.
+           -- The nightly view-health checker still records last_refreshed=NULL for these
+           -- and flags them 'stale' — a false positive (e.g. vw_property_source_of_truth,
+           -- vw_bi_dim_info_property). Override that freshness verdict to 'healthy' while
+           -- preserving genuine 'error'/'empty' verdicts. etl_monitor_view_health_api
+           -- relabels their refresh age as 'live' to match.
+           CASE WHEN v.view_type = 'regular' AND v.status = 'stale' THEN 'healthy'
+                ELSE v.status END AS status,
+           v.row_count,
            v.expected_min_rows, v.last_refreshed, v.error_message, v.checked_at
     FROM analytics.etl_latest_view_snapshot v
     WHERE NOT EXISTS (
@@ -63202,6 +64887,153 @@ _ETL_REAL_CATEGORIES = frozenset({
 def _etl_normalize_category(value):
     cat = (value or '').strip().lower()
     return cat if cat in _ETL_REAL_CATEGORIES else 'other'
+
+
+# ── Per-entity data-freshness feeds ───────────────────────────────────────────
+# The rest of the monitor is OBJECT-level: it asks "did this table/view/run load
+# successfully and recently?". That is structurally blind to a feed that loads
+# fine every night while individual entities INSIDE it silently stop updating —
+# e.g. one property's occupancy feed freezing while the other 79 keep flowing.
+# The table's load still succeeds, its row count still grows, so every existing
+# check stays green. (This is exactly how Olympus Falcon Landing sat stale for days
+# without a single alert.)
+#
+# Each rule below watches one feed at ENTITY granularity:
+#   • lag      — entities whose newest row trails the feed's global max date by
+#                more than max_lag_days (a silent per-entity freeze). Restricted
+#                to entities last seen within active_window_days so a property that
+#                legitimately left the feed long ago doesn't linger as noise.
+#   • coverage — distinct-entity count in the newest snapshot vs the trailing
+#                baseline (catches a CLUSTER dropping out in one night).
+# IMPORTANT — scope each feed to the Olympus portfolio. These tables physically
+# carry Livcor rows, but Livcor is a separate portfolio that every Olympus report
+# excludes. Without the filter the check flags ~40 Livcor properties (which left the
+# Olympus pipeline on 2026-04-07, as expected) as "stale" — noise that buries the
+# real signal. Use the per-feed `filter` to apply the same exclusion the app uses.
+# Identifiers are hard-coded constants, so they are safe to interpolate into SQL
+# (same trust model as _ETL_EXCLUDED_OBJECTS). Mixed-case names (Property_Name)
+# are double-quoted, so every identifier is quoted uniformly.
+#
+# Livcor exclusion clause (mirrors `.exclude(investor__iexact='Livcor')` elsewhere;
+# keeps NULL equity_partner rows, same as Django's .exclude()).
+_ETL_NOT_LIVCOR = "(equity_partner IS NULL OR lower(equity_partner) <> 'livcor')"
+
+_ETL_FRESHNESS_FEEDS = [
+    {
+        'label': 'Property occupancy / lease-trend',
+        'schema': 'web_ai', 'table': 'olympus_lease_trend_analysis',
+        'entity_col': 'property_code', 'label_col': 'community_name',
+        'date_col': 'snapshot_date', 'filter': _ETL_NOT_LIVCOR,
+        'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
+    },
+    {
+        'label': 'Renewal offers',
+        'schema': 'analytics', 'table': 'fact_unit_renewel_offer_analysis_snapshot',
+        'entity_col': 'Property_Name', 'label_col': 'Property_Name',
+        'date_col': 'insert_date', 'filter': None,
+        'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
+    },
+    {
+        'label': 'Unit trend (month-end)',
+        'schema': 'web_ai', 'table': 'olympus_unit_trend_analysis_month_end',
+        'entity_col': 'property_code', 'label_col': 'community_name',
+        'date_col': 'snapshot_date', 'filter': _ETL_NOT_LIVCOR,
+        'cadence': 'monthly', 'max_lag_days': 40, 'active_window_days': 400,
+    },
+    {
+        'label': 'Yardi rent roll (lease charges)',
+        'schema': 'analytics', 'table': 'yardi_rent_roll_lease_charges',
+        'entity_col': 'property_name', 'label_col': 'property_name',
+        'date_col': 'as_of_date', 'filter': "is_active = 'Y'",
+        'cadence': 'daily', 'max_lag_days': 2, 'active_window_days': 180,
+    },
+]
+
+
+def etl_monitor_entity_freshness_api(request):
+    """Per-entity freshness & coverage for the high-value feed tables.
+
+    For every rule in _ETL_FRESHNESS_FEEDS, returns:
+      • global_max — newest date present in the feed
+      • lagging    — entities whose newest row trails global_max by > max_lag_days
+                     (still within active_window_days), newest-freeze first
+      • coverage   — newest distinct-entity count vs the trailing median baseline,
+                     with a short per-date series for the sparkline
+    Each feed is wrapped independently so one bad rule can't take down the rest.
+    """
+    denied = _require_developer(request)
+    if denied:
+        return denied
+    import statistics
+    from datetime import date as _date
+    today = _date.today()
+    feeds_out = []
+    for f in _ETL_FRESHNESS_FEEDS:
+        sch, tbl = f['schema'], f['table']
+        full = '"%s"."%s"' % (sch, tbl)
+        ent = '"%s"' % f['entity_col']
+        lbl = '"%s"' % f['label_col']
+        dt = '"%s"' % f['date_col']
+        where = ('WHERE %s' % f['filter']) if f.get('filter') else ''
+        out = {
+            'label': f['label'], 'schema': sch, 'table': tbl,
+            'full_name': '%s.%s' % (sch, tbl), 'cadence': f['cadence'],
+            'date_col': f['date_col'], 'max_lag_days': f['max_lag_days'],
+            'global_max': None, 'global_max_age_days': None, 'feed_stale': False,
+            'lagging': [], 'coverage': None,
+        }
+        try:
+            with connection.cursor() as cur:
+                cur.execute('SELECT MAX(%s)::date FROM %s %s' % (dt, full, where))
+                gmax = cur.fetchone()[0]
+                out['global_max'] = gmax.isoformat() if gmax else None
+                if gmax:
+                    # Whole-feed freeze: if the NEWEST date in the feed is itself
+                    # older than the per-entity threshold, the entire feed stopped
+                    # (per-entity lag can't catch this — every entity sits at the
+                    # same stale max). Surfaced separately so it can't hide.
+                    age = (today - gmax).days
+                    out['global_max_age_days'] = age
+                    out['feed_stale'] = age > f['max_lag_days']
+                    cur.execute(
+                        'SELECT %s::text AS e, MAX(%s::text) AS lbl, '
+                        '       MAX(%s)::date AS last, '
+                        '       (%%s::date - MAX(%s)::date) AS days_behind '
+                        'FROM %s %s '
+                        'GROUP BY %s '
+                        'HAVING MAX(%s)::date < %%s::date '
+                        '   AND MAX(%s)::date >= %%s::date - %%s '
+                        'ORDER BY MAX(%s)::date DESC, e'
+                        % (ent, lbl, dt, dt, full, where, ent, dt, dt, dt),
+                        [gmax, gmax, gmax, f['active_window_days']],
+                    )
+                    for e, lblv, last, db in cur.fetchall():
+                        if db is not None and int(db) > f['max_lag_days']:
+                            out['lagging'].append({
+                                'entity': e, 'label': lblv,
+                                'last': last.isoformat(), 'days_behind': int(db),
+                            })
+                # Coverage: distinct entities per recent snapshot date.
+                cur.execute(
+                    'SELECT d, c FROM ('
+                    '  SELECT %s::date AS d, COUNT(DISTINCT %s) AS c '
+                    '  FROM %s %s GROUP BY 1 ORDER BY 1 DESC LIMIT 15'
+                    ') x ORDER BY d' % (dt, ent, full, where)
+                )
+                hist = [(d, int(c)) for d, c in cur.fetchall()]
+            if len(hist) >= 4:
+                latest_d, latest_c = hist[-1]
+                base = statistics.median([c for _, c in hist[:-1]])
+                out['coverage'] = {
+                    'latest': latest_c,
+                    'baseline': round(base),
+                    'dropped_by': int(round(base) - latest_c) if base > latest_c else 0,
+                    'series': [{'date': d.isoformat(), 'count': c} for d, c in hist],
+                }
+        except Exception as exc:
+            out['error'] = str(exc)
+        feeds_out.append(out)
+    return JsonResponse(feeds_out, safe=False)
 
 
 def etl_monitor_page(request):
@@ -63642,7 +65474,10 @@ def etl_monitor_view_health_api(request):
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         for r in rows:
             r['age_label']     = _etl_age_label(r['checked_at'])
-            r['refresh_label'] = _etl_age_label(r['last_refreshed'])
+            # Regular views are recomputed on every read (no scheduled refresh), so a
+            # 'never' refresh age is misleading — present them as 'live'. Materialized
+            # views keep their real last-refresh age.
+            r['refresh_label'] = 'live' if r['view_type'] == 'regular' else _etl_age_label(r['last_refreshed'])
             r['checked_at']    = r['checked_at'].isoformat()     if r['checked_at']     else None
             r['last_refreshed'] = r['last_refreshed'].isoformat() if r['last_refreshed'] else None
             r['row_count']     = int(r['row_count']) if r['row_count'] is not None else None
@@ -63820,11 +65655,83 @@ def etl_monitor_app_managed_api(request):
 
 # Short, human summaries shown on hover over a process name. Keyed by process_name
 # (lower-case). Falls back to the scheduler task's display name when not listed here.
+# Per-process descriptions for the ETL monitor's Scheduled Processes table.
+# Shown both in the hover tooltip on the process name AND in the click-through
+# detail popup (etl_monitor.html: data-desc + .pd-desc). Keyed by process_name
+# (lower-case). Keep these grounded in what the script actually does — name the
+# source report/system and the destination table, and note upstream/downstream
+# siblings so the daily chain is legible. When a process has no entry here the
+# API falls back to the scheduler's task display name (vaguer), so prefer adding
+# an entry. Keys must match web_ai.process_run.process_name exactly (lower-case).
 _ETL_PROCESS_DESCRIPTIONS = {
+    # ── Activity Reports ──────────────────────────────────────────────────
+    'import_activity_reports': (
+        "Daily loader for RealPage Activity Report CSVs (per-property "
+        "'{id}_{name}_Activity Report.csv') into web_ai.realpage_activity_report. "
+        "Standalone psycopg2 on the report server; dedupes on source_file + row "
+        "hash so rolling daily files only insert new rows."
+    ),
+    # ── Critical Incidents ────────────────────────────────────────────────
+    'import_critical_incidents': (
+        "Imports the two Leonardo incident spreadsheets (Olympus 25-column + "
+        "LivCor 12-column) the Outlook rule drops into Z:\\Critical Incident "
+        "Reporting each morning, with header-driven column mapping. Skips when "
+        "files are unchanged, then runs the Claude Haiku AI criticality "
+        "assessment on the new rows."
+    ),
+    # ── Finance ───────────────────────────────────────────────────────────
+    'fetch_income_statement_selenium': (
+        "Logs into RealPage via M365 SSO (Selenium) and runs the 'NP - Power BI - "
+        "Income Statement Trend (Oly.ai) - 12 Month Offset' report for All Current "
+        "Prop as CSV, saving the dated file to the Income Statement Trend folder. "
+        "Upstream fetch for import_income_statement."
+    ),
     'import_income_statement': (
         "Imports the daily per-property Income Statement Trend CSV (RealPage actual "
         "P&L) into web_ai.income_statement_actual. UPSERTs by property/month/account, "
-        "so re-runs and historical backfills are safe."
+        "so re-runs and historical backfills are safe. Downstream of "
+        "fetch_income_statement_selenium."
+    ),
+    'import_daily_is_summary': (
+        "Connects to the revenuemanagement Outlook mailbox, finds today's 'NP - IS "
+        "Summary 2019 - 2025 w Period Comp' email, and saves the Report.csv "
+        "attachment (dated) into the IS Summary folder. Email-download step that "
+        "feeds import_is_summary."
+    ),
+    'import_is_summary': (
+        "Standalone psycopg2 importer: scans the IS Summary folder, picks the latest "
+        "'NP - IS Summary 2019 - 2025 w Period Comp' CSV, and full-refreshes (REPLACE) "
+        "the IS-summary table. Downstream of import_daily_is_summary."
+    ),
+    'import_daily_balance_sheet': (
+        "Connects to the revenuemanagement Outlook mailbox, finds today's "
+        "'Comparative Balance Sheet (w/ CY Depr)' email, and saves the Report.csv "
+        "attachment (dated) into the Comparative Balance Sheet folder. Email-download "
+        "step that feeds import_balance_sheet."
+    ),
+    'import_balance_sheet': (
+        "Standalone psycopg2 importer: scans the Comparative Balance Sheet (w/ CY "
+        "Depr) folder, picks the latest CSV, and full-refreshes (REPLACE) the "
+        "balance-sheet table. Downstream of import_daily_balance_sheet."
+    ),
+    'import_concessions': (
+        "Standalone importer for OneSite '*_Concessions.xls' files: parses the "
+        "Concessions-by-Unit and Projection-by-Unit sections and upserts into "
+        "concession_by_unit / concession_projection_by_unit, with >14-day "
+        "lease-start change tracking."
+    ),
+    'run_mgmt_download': (
+        "Daily 9am driver that pulls the Management Fee Summary files from all 4 "
+        "RealPage groups via Selenium into Z:\\BI_Reports\\Mgmt Fee (first driver "
+        "--clean wipes the folder, the next three append). Upstream of "
+        "import_management_fee."
+    ),
+    'import_management_fee': (
+        "Standalone importer for OneSite Management Fee Summary .xls files: maps "
+        "OneSite IDs to Olympus property_codes and upserts web_ai.management_fee_"
+        "collected. Runs a coverage check (imported rows vs file count) and exits "
+        "non-zero on shortfall so the Teams alert fires. Downstream of "
+        "run_mgmt_download."
     ),
     'jpm_paymentnet_daily': (
         "Pulls the JPM PaymentNet 'NP Scheduled' Transaction Detail CSV from JPMorgan "
@@ -63836,6 +65743,88 @@ _ETL_PROCESS_DESCRIPTIONS = {
         "analytics.dim_card_transaction (delete-then-reinsert by transaction_id), then "
         "REFRESHes web_ai.card_transactions — the matview behind the Corporate Card "
         "dashboard and the weekly P-Card digest email."
+    ),
+    # ── Monitoring ────────────────────────────────────────────────────────
+    'synthetic_monitor_test': (
+        "Daily synthetic liveness + row-level-security check against the test server "
+        "(10.200.155.15:8000); posts results to /api/synthetic-monitor/runs/, visible "
+        "on /monitor-status/."
+    ),
+    # ── Reminders ─────────────────────────────────────────────────────────
+    'reminder_private_finals': (
+        "Monthly Teams reminder to Theresa to run Private Portfolio Finals for the "
+        "prior month. Fires every weekday at 5am but gates internally so it only "
+        "sends on the 15th (or the following Monday if the 15th is a weekend)."
+    ),
+    # ── Renewals ──────────────────────────────────────────────────────────
+    'import_renewal_workbooks': (
+        "Daily loader for the SharePoint renewal workbooks (Odyssey Lake, Aiya, "
+        "Cedar Park + Canyon Falls) into web_ai.renewal_workbook_row, via Graph API "
+        "download and per-property parsers. Standalone psycopg2 on the report server."
+    ),
+    # ── Revenue Management ────────────────────────────────────────────────
+    'copy_property_info': (
+        "Copies RevenueManagementPropertyInfo.xlsm from the revenuemanagement "
+        "OneDrive to the Z: RevenueManagement folder each morning (validates the "
+        "workbook opens and is non-empty first), giving downstream property-info "
+        "loads a stable source file."
+    ),
+    # ── Site Visit (Entra sign-in IP → site-visit inference) ──────────────
+    'import_property_external_ips': (
+        "Loads the weekly System Information Report into web_ai.property_external_ip "
+        "— the property → external-IP map used to infer site visits from sign-in IPs."
+    ),
+    'import_property_external_ips_from_email': (
+        "Auto-fetches the weekly System Information Report from email and loads it "
+        "into web_ai.property_external_ip (email-driven variant of "
+        "import_property_external_ips)."
+    ),
+    'sync_entra_signins': (
+        "Pulls Microsoft Graph /auditLogs/signIns for the current RM / RVP / SVP "
+        "roster into web_ai.entra_signin_log."
+    ),
+    'sync_site_visits_from_ip': (
+        "Joins entra_signin_log to property_external_ip and writes source='ip_match' "
+        "SiteVisit rows — a sign-in counts as a visit only when its external IP maps "
+        "to exactly one property (shared / NAT / VPN IPs are dropped)."
+    ),
+    # ── Yardi ─────────────────────────────────────────────────────────────
+    'export_resident_directory': (
+        "Selenium export of the Yardi Resident Directory (Voyager 8 / Community "
+        "Manager / LIVE, Status = Current) to the page's Yardi Uploads folder as "
+        "Resident_Directory_<MMDDYYYY>.xlsx. Upstream of import_yardi_resident_"
+        "directory."
+    ),
+    'import_yardi_resident_directory': (
+        "Standalone psycopg2 import of the Yardi Resident Directory xlsx into "
+        "web_ai.yardi_resident_directory (daily upsert keyed by property + tenant + "
+        "unit + move-in date). Downstream of export_resident_directory."
+    ),
+    'export_resident_activity_transfers': (
+        "Selenium export of Yardi Resident Activity Detail (Voyager 8 / Community "
+        "Manager / LIVE) filtered to Unit Transfers for the trailing 14 days; saved "
+        "to the Loop & Tie move-in folder."
+    ),
+    'import_yardi_resident_activity': (
+        "Standalone psycopg2 import of the Yardi Resident Activity Detail xlsx into "
+        "web_ai.yardi_resident_activity (daily upsert keyed by property + unit + "
+        "event date + resident)."
+    ),
+    'main_export_box_score_summary': (
+        "Daily Selenium export of the Yardi BoxScore Summary report (Voyager 8 CRM "
+        "IQ / Community Manager / LIVE)."
+    ),
+    'main_export_box_score_summary_monday_morning_report': (
+        "Weekly (Sunday night) Selenium export of the Yardi BoxScore Summary "
+        "'Monday Morning' report variant."
+    ),
+    'main_export_box_score_summary_shoutouts_report': (
+        "Weekly (Friday) Selenium export of the Yardi BoxScore Summary 'ShoutOuts' "
+        "report variant."
+    ),
+    'main_export_rentroll_leasecharges': (
+        "Daily Selenium export of the Yardi RentRoll With Lease Charges report "
+        "(Voyager 8 CRM IQ / Community Manager / LIVE)."
     ),
 }
 
@@ -64095,27 +66084,117 @@ SOURCE_FILE_LINEAGE = {
 }
 
 
-def _classify_file_health(status, notes, date_valid):
+# Source files that legitimately are NOT .xlsx (the auditor opens files as .xlsx,
+# which is internally a zip; CSV/TXT exports fail that parse by nature). For these
+# we validate on the signals we DO have — presence, row count / size, and file
+# freshness — instead of painting the whole feed 'Not validated'.
+_SRC_FILE_STALE_DAYS = 7
+
+
+def _is_nonexcel_export(file_name):
+    """True for source files whose format the .xlsx auditor can't parse (CSV/TXT),
+    so a parse failure on them is expected, not a real problem."""
+    ext = (file_name or '').lower().rsplit('.', 1)[-1] if file_name and '.' in file_name else ''
+    return ext in ('csv', 'txt')
+
+
+def _src_file_stale(last_modified_at, max_days=_SRC_FILE_STALE_DAYS):
+    """Freshness proxy for non-Excel exports we can't open: stale if the file
+    hasn't been re-written within max_days. A missing timestamp counts as stale
+    (we can't confirm freshness). Best-effort: never raises."""
+    if not last_modified_at:
+        return True
+    try:
+        from django.utils import timezone as _tz
+        now = _tz.now()
+        if getattr(last_modified_at, 'tzinfo', None) is None:
+            now = now.replace(tzinfo=None)
+        return (now - last_modified_at).days > max_days
+    except Exception:
+        return False
+
+
+# Feeds whose RealPage report carries a date RANGE ("Report period X through Y")
+# rather than a single daily AS-OF date. The nightly audit's freshness rule looks
+# for an as-of date equal to today/yesterday, so it always misfires on these and
+# flags the whole feed 'date_invalid'. Validate them on presence/freshness instead
+# (same approach as the CSV/TXT exports). Keys are lower-cased report_group names.
+_PERIOD_RANGE_FEEDS = {'unit turnover'}
+
+
+def _is_period_range_feed(report_group):
+    return (report_group or '').strip().lower() in _PERIOD_RANGE_FEEDS
+
+
+def _present_file_health(row_count, file_size_bytes, last_modified_at):
+    """Health for a file that is present but can't be deep-date-validated (CSV/TXT,
+    or a period-range report): empty if it has no rows/bytes, stale if it hasn't
+    been refreshed within the freshness window, else ok."""
+    if row_count == 0 or file_size_bytes == 0:
+        return 'empty'
+    if _src_file_stale(last_modified_at):
+        return 'stale'
+    return 'ok'
+
+
+def _src_file_note(health, notes, file_name, report_group=None):
+    """Replace a misleading parser/as-of note on a reclassified row so an OK row
+    doesn't show a scary 'cannot read' / 'AS OF not matching' detail. Leaves every
+    other row's note untouched."""
+    n = (notes or '').lower()
+    if _is_nonexcel_export(file_name) and ('not a zip file' in n or 'cannot read file' in n):
+        ext = (file_name or '').lower().rsplit('.', 1)[-1].upper()
+        if health == 'ok':
+            return f'{ext} export — present and current (contents not deep-validated).'
+        if health == 'stale':
+            return f'{ext} export — not refreshed in over {_SRC_FILE_STALE_DAYS} days.'
+        if health == 'empty':
+            return f'{ext} export — file is empty.'
+    if _is_period_range_feed(report_group) and 'as of date' in n:
+        if health == 'ok':
+            return 'Period-range report (no daily AS-OF date) — present and current.'
+        if health == 'stale':
+            return f'Period-range report — not refreshed in over {_SRC_FILE_STALE_DAYS} days.'
+        if health == 'empty':
+            return 'Period-range report — file is empty.'
+    return notes
+
+
+def _classify_file_health(status, notes, date_valid, *, file_name=None,
+                          row_count=None, file_size_bytes=None, last_modified_at=None,
+                          report_group=None):
     """Collapse the raw status/notes into a small set of honest health buckets so the
     UI can stop painting known reader-limitations as hard errors.
       missing    – no file on disk (real problem, red)
-      stale      – file present but its AS-OF date is old (real warning, amber)
-      unreadable – present but the auditor can't parse it as .xlsx (CSV/TXT — neutral)
+      stale      – file present but old (AS-OF date for .xlsx; mtime for CSV/TXT)
+      unreadable – a real .xlsx the auditor genuinely can't parse (rare, neutral)
       combined   – this property's data lives in a combined multi-property file (info)
       empty      – file present but zero rows
-      ok         – present, fresh, parsed
+      ok         – present, fresh, parsed (or present+fresh+non-empty for CSV/TXT)
     Order matters: a CSV often carries BOTH the zip note and date_invalid status; the
-    parse limitation is the real reason, so it wins over 'stale'."""
+    parse limitation is the real reason, so it wins over 'stale'.
+
+    CSV/TXT handling: the auditor only opens .xlsx (a zip), so CSV/TXT exports always
+    fail that parse and would otherwise all show 'unreadable'/'Not validated' — a
+    confusing wall, even when the files are present, non-empty and freshly pulled. For
+    those we validate on presence/row-count/size/freshness instead. A genuine .xlsx
+    that won't open is still flagged 'unreadable' (a real problem)."""
     n = (notes or '').lower()
     if status == 'missing' or 'no file found' in n:
         return 'missing'
     if 'covered by combined' in n:
         return 'combined'
     if 'not a zip file' in n or 'cannot read file' in n:
-        return 'unreadable'
+        if _is_nonexcel_export(file_name):
+            return _present_file_health(row_count, file_size_bytes, last_modified_at)
+        return 'unreadable'   # a real .xlsx that won't open IS a problem
     if status == 'empty':
         return 'empty'
     if 'as of date' in n or status == 'date_invalid' or date_valid is False:
+        # Period-range reports (e.g. Unit Turnover) have no daily AS-OF date, so
+        # this check always misfires — validate them on presence/freshness instead.
+        if _is_period_range_feed(report_group):
+            return _present_file_health(row_count, file_size_bytes, last_modified_at)
         return 'stale'
     return 'ok'
 
@@ -64147,16 +66226,78 @@ def etl_monitor_source_file_api(request):
             rows = [dict(zip(cols, row)) for row in cur.fetchall()]
         audited_at = None
         for r in rows:
-            r['last_modified_at'] = r['last_modified_at'].isoformat() if r['last_modified_at'] else None
+            # Capture the raw last_modified_at (tz-aware datetime) BEFORE it is
+            # converted to a string — the CSV/TXT freshness check needs the datetime.
+            _lm_raw = r['last_modified_at']
+            r['last_modified_at'] = _lm_raw.isoformat() if _lm_raw else None
             r['checked_at']       = r['checked_at'].isoformat()       if r['checked_at']       else None
             r['row_count']        = int(r['row_count']) if r['row_count'] is not None else None
             r['file_size_bytes']  = int(r['file_size_bytes']) if r['file_size_bytes'] is not None else None
-            r['health']           = _classify_file_health(r['status'], r['notes'], r['date_valid'])
+            r['health']           = _classify_file_health(
+                                        r['status'], r['notes'], r['date_valid'],
+                                        file_name=r.get('file_name'),
+                                        row_count=r['row_count'],
+                                        file_size_bytes=r['file_size_bytes'],
+                                        last_modified_at=_lm_raw,
+                                        report_group=r.get('report_group'))
+            # For files we validate on presence/freshness (CSV/TXT exports, and
+            # period-range reports like Unit Turnover), swap the misleading parser /
+            # as-of note for an honest one.
+            r['notes']            = _src_file_note(r['health'], r['notes'],
+                                                   r.get('file_name'), r.get('report_group'))
             # full path so users can paste straight into Explorer (Windows-style join)
             fp, fn = r.get('folder_path'), r.get('file_name')
             r['full_path'] = (fp.rstrip('\\/') + '\\' + fn) if (fp and fn) else (fp or fn or None)
             if r['checked_at'] and (audited_at is None or r['checked_at'] > audited_at):
                 audited_at = r['checked_at']
+        # ── Surface active properties with NO audit coverage ──────────────────
+        # The nightly audit keys files by OneSite ID (onsiteid); a newly-acquired
+        # property that has no OneSite ID yet produces no audit rows and would
+        # silently drop off the count (e.g. the page showed 78 when 80 were
+        # active). For every canonically-active property absent from the audit,
+        # append a 'missing' row per feed so the page reflects the true active set
+        # and flags the gap instead of hiding it. The active set is SOT/timeline
+        # driven (get_active_properties_for_period) and does NOT require an
+        # onsiteid, matching the count every other page shows.
+        # Best-effort: any failure here leaves the real audit rows untouched.
+        try:
+            from datetime import datetime as _dt
+            from .property_utils import get_active_properties_for_period, month_end
+            # Use the CURRENT month-end — the exact reference date every filter
+            # panel / page uses for the default "current month" active set
+            # (parse_period_dates maps 'Mon-YYYY' to month_end). This guarantees
+            # this page's property count matches the count shown everywhere else,
+            # rather than drifting on properties acquired/sold between today and
+            # month-end. exclude_livcor defaults True, matching the app-wide set.
+            _now = _dt.now()
+            _active = get_active_properties_for_period(month_end(_now.year, _now.month))
+            _active_names = {(n or '').strip() for n in _active.names.values() if (n or '').strip()}
+            # case-insensitive presence test so a casing/whitespace diff can never
+            # create a duplicate of an already-audited property
+            _present_ci = {(r.get('property_name') or '').strip().casefold() for r in rows}
+            _missing = sorted(n for n in _active_names if n.casefold() not in _present_ci)
+            if _missing:
+                _feeds = sorted({r['report_group'] for r in rows if r.get('report_group')})
+                for _feed in _feeds:
+                    for _name in _missing:
+                        # 'pending', not 'missing': a property absent from EVERY feed
+                        # is newly-acquired and not yet onboarded into source pulls
+                        # (no OneSite ID), which is a different state from a genuinely
+                        # missing file for an onboarded property. Keeping it distinct
+                        # avoids 12 false red 'Missing' flags per new property and
+                        # keeps the Missing count meaningful. Once the property is
+                        # onboarded, the nightly writer emits real per-feed rows and
+                        # this synthetic augmentation stops firing for it.
+                        rows.append({
+                            'folder_path': None, 'report_group': _feed, 'onsiteid': None,
+                            'property_name': _name, 'file_name': None, 'file_size_bytes': None,
+                            'last_modified_at': None, 'row_count': None, 'date_valid': None,
+                            'status': 'pending',
+                            'notes': 'New property — not yet onboarded into source pulls (no OneSite ID yet).',
+                            'checked_at': None, 'full_path': None, 'health': 'pending',
+                        })
+        except Exception:
+            pass  # never let the active-set augmentation break the audit endpoint
         # serialize the lineage map for the client (tables as {name, short, kind})
         lineage = {}
         for grp, info in SOURCE_FILE_LINEAGE.items():
