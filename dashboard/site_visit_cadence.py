@@ -760,35 +760,36 @@ def compute_property_current_status(property_code: int,
     rvp_email = _find_email_by_full_name(rvp_name) if rvp_name else None
     svp_email = _find_email_by_full_name(svp_name) if svp_name else None
 
-    def _ln_iso(email: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    def _ln_iso(email: Optional[str]) -> tuple[Optional[str], Optional[str], Optional[str]]:
         if not email:
-            return (None, None)
-        last, nxt = _last_and_next_visit_by_person_to_property(
+            return (None, None, None)
+        last, nxt, last_is_ip = _last_and_next_visit_by_person_to_property(
             property_code, email, on_date,
         )
+        src = (('ip' if last_is_ip else 'calendar') if last else None)
         return (last.isoformat() if last else None,
-                nxt.isoformat() if nxt else None)
+                nxt.isoformat() if nxt else None, src)
 
     def _status_for(role: str, email: Optional[str]) -> Optional[str]:
         if not email:
             return None
         return _current_dot_status(property_code, email, role, on_date, floor)
 
-    rm_last, rm_next = _ln_iso(rm_email)
-    rvp_last, rvp_next = _ln_iso(rvp_email)
-    svp_last, svp_next = _ln_iso(svp_email)
+    rm_last, rm_next, rm_src = _ln_iso(rm_email)
+    rvp_last, rvp_next, rvp_src = _ln_iso(rvp_email)
+    svp_last, svp_next, svp_src = _ln_iso(svp_email)
 
     return {
         'red_now': is_red_property(property_code, on_date),
         'rm':  {'name': rm_name,  'email': rm_email,
                 'status': _status_for('RM', rm_email),
-                'last_visit': rm_last,  'next_visit': rm_next},
+                'last_visit': rm_last,  'next_visit': rm_next, 'last_source': rm_src},
         'rvp': {'name': rvp_name, 'email': rvp_email,
                 'status': _status_for('RVP', rvp_email),
-                'last_visit': rvp_last, 'next_visit': rvp_next},
+                'last_visit': rvp_last, 'next_visit': rvp_next, 'last_source': rvp_src},
         'svp': {'name': svp_name, 'email': svp_email,
                 'status': _status_for('SVP', svp_email),
-                'last_visit': svp_last, 'next_visit': svp_next},
+                'last_visit': svp_last, 'next_visit': svp_next, 'last_source': svp_src},
     }
 
 
@@ -872,31 +873,34 @@ def compute_property_overall_status(property_code: int,
 
 def _last_and_next_visit_by_person_to_property(
     property_code: int, email: str, on_date: date,
-) -> tuple[Optional[date], Optional[date]]:
-    """Returns (last_completed_visit, next_scheduled_visit) for this person at
-    this property. Both are MAX/MIN of visit_date_only on either side of
-    on_date — past+today counts as 'last visited', strictly future counts as
-    'next scheduled'. Either or both can be None."""
+) -> tuple[Optional[date], Optional[date], Optional[bool]]:
+    """Returns (last_completed_visit, next_scheduled_visit, last_is_ip) for this
+    person at this property. last/next are MAX/MIN of visit_date_only on either
+    side of on_date. last_is_ip is True when the effective last visit is an
+    IP-confirmed sign-in (source='ip_match'), False when it's a calendar/manual
+    visit, None when there's no completed visit. (IP-first precedence is applied,
+    so all counted past visits share one source — the last is representative.)"""
     if not email:
-        return (None, None)
+        return (None, None, None)
     with connection.cursor() as c:
         c.execute(
             """
             SELECT
               MAX(d.visit_date_only) FILTER (WHERE d.visit_date_only <= %s)  AS last_done,
-              MIN(d.visit_date_only) FILTER (WHERE d.visit_date_only >  %s)  AS next_sched
+              MIN(d.visit_date_only) FILTER (WHERE d.visit_date_only >  %s)  AS next_sched,
+              bool_or(v.source = 'ip_match') FILTER (WHERE d.visit_date_only <= %s) AS last_is_ip
               FROM web_ai.site_visit_day d
               JOIN web_ai.site_visit v ON v.id = d.visit_id
              WHERE d.property_code = %s
                AND lower(d.regional_manager_email) = %s
                AND COALESCE(v.deleted_in_outlook, FALSE) = FALSE
             """ + _IP_FIRST_PAST_AND,
-            [on_date, on_date, property_code, email.lower(), on_date, on_date],
+            [on_date, on_date, on_date, property_code, email.lower(), on_date, on_date],
         )
         row = c.fetchone()
     if not row:
-        return (None, None)
-    return (row[0], row[1])
+        return (None, None, None)
+    return (row[0], row[1], row[2])
 
 
 def compute_property_matrix_window(property_code: int,
@@ -934,27 +938,28 @@ def compute_property_matrix_window(property_code: int,
     rvp_email = _find_email_by_full_name(rvp_name) if rvp_name else None
     svp_email = _find_email_by_full_name(svp_name) if svp_name else None
 
-    def _ln_iso(email: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    def _ln_iso(email: Optional[str]) -> tuple[Optional[str], Optional[str], Optional[str]]:
         if not email:
-            return (None, None)
-        last, nxt = _last_and_next_visit_by_person_to_property(
+            return (None, None, None)
+        last, nxt, last_is_ip = _last_and_next_visit_by_person_to_property(
             property_code, email, on_date,
         )
+        src = (('ip' if last_is_ip else 'calendar') if last else None)
         return (last.isoformat() if last else None,
-                nxt.isoformat() if nxt else None)
+                nxt.isoformat() if nxt else None, src)
 
-    rm_last, rm_next = _ln_iso(rm_email)
-    rvp_last, rvp_next = _ln_iso(rvp_email)
-    svp_last, svp_next = _ln_iso(svp_email)
+    rm_last, rm_next, rm_src = _ln_iso(rm_email)
+    rvp_last, rvp_next, rvp_src = _ln_iso(rvp_email)
+    svp_last, svp_next, svp_src = _ln_iso(svp_email)
 
     out = {
         'red_now': is_red_property(property_code, on_date),
         'rm':  {'name': rm_name,  'email': rm_email,  'aggregate': None,
-                'by_month': {}, 'last_visit': rm_last,  'next_visit': rm_next},
+                'by_month': {}, 'last_visit': rm_last,  'next_visit': rm_next, 'last_source': rm_src},
         'rvp': {'name': rvp_name, 'email': rvp_email, 'aggregate': None,
-                'by_month': {}, 'last_visit': rvp_last, 'next_visit': rvp_next},
+                'by_month': {}, 'last_visit': rvp_last, 'next_visit': rvp_next, 'last_source': rvp_src},
         'svp': {'name': svp_name, 'email': svp_email, 'aggregate': None,
-                'by_month': {}, 'last_visit': svp_last, 'next_visit': svp_next},
+                'by_month': {}, 'last_visit': svp_last, 'next_visit': svp_next, 'last_source': svp_src},
     }
 
     today = on_date

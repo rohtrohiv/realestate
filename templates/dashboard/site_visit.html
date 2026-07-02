@@ -2001,6 +2001,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           status: cell.status,
           last_visit: cell.last_visit,
           next_visit: cell.next_visit,
+          last_source: cell.last_source,
         });
         const cur = cols[rk][name].worst;
         if ((STATUS_RANK[cell.status] || 0) > (STATUS_RANK[cur] || 0)) {
@@ -2017,6 +2018,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
       const mm = String(parseInt(p[1],10)).padStart(2,'0');
       const dd = String(parseInt(p[2],10)).padStart(2,'0');
       return `${mm}/${dd}/${p[0]}`;
+    }
+
+    // Source badge for a "Last visited" date: 📶 = IP-confirmed (on-site sign-in),
+    // 📅 = from the Outlook calendar only (not IP-confirmed).
+    function srcBadge(src) {
+      if (src === 'ip') return ` <span title="IP-confirmed — detected from an on-site sign-in" style="cursor:help;">📶</span>`;
+      if (src === 'calendar') return ` <span title="From the Outlook calendar (not IP-confirmed)" style="cursor:help;opacity:0.7;">📅</span>`;
+      return '';
     }
 
     function renderCol(colKey, targetId, roleUpper) {
@@ -2052,7 +2061,7 @@ table.sv-tbl tr:last-child td{border-bottom:none}
           const nextFmt = fmtDate(pr.next_visit);
           const dateBits = [];
           if (lastFmt) {
-            dateBits.push(`<span><strong style="color:var(--t1);">Last:</strong> ${lastFmt}</span>`);
+            dateBits.push(`<span><strong style="color:var(--t1);">Last:</strong> ${lastFmt}${srcBadge(pr.last_source)}</span>`);
           } else {
             dateBits.push(`<span style="color:#C16464;font-weight:600;">Never visited</span>`);
           }
@@ -2224,8 +2233,14 @@ table.sv-tbl tr:last-child td{border-bottom:none}
         // 2026-05-19). Each label is bold to separate "Last" from "Next".
         const dateLineStyle = 'display:block;margin-top:3px;font-size:12px;color:var(--t2);line-height:1.4;';
         const captions = [];
+        // 📶 = IP-confirmed (on-site sign-in) · 📅 = Outlook calendar only.
+        const lastBadge = cellData.last_source === 'ip'
+          ? ' <span title="IP-confirmed — detected from an on-site sign-in" style="cursor:help;">📶</span>'
+          : (cellData.last_source === 'calendar'
+             ? ' <span title="From the Outlook calendar (not IP-confirmed)" style="cursor:help;opacity:0.7;">📅</span>'
+             : '');
         if (lastFmt) {
-          captions.push(`<span style="${dateLineStyle}" title="Last completed visit by ${nameEsc} to this property"><strong style="color:var(--t1);">Last:</strong> ${lastFmt}</span>`);
+          captions.push(`<span style="${dateLineStyle}" title="Last completed visit by ${nameEsc} to this property"><strong style="color:var(--t1);">Last:</strong> ${lastFmt}${lastBadge}</span>`);
         } else {
           captions.push(`<span style="display:block;margin-top:3px;font-size:12px;color:#C16464;font-weight:600;line-height:1.4;" title="No completed visit by ${nameEsc} on record">Never visited</span>`);
         }
